@@ -41,13 +41,112 @@ const sources = (() => {
     return files
 })()
 
-/** What holds the strings: `i18n`, `i18n.value`, a `strings` or `t` parameter. */
-const stringsHolder = /(?<![\w$])(?:i18n(?:\.value)?|t|strings|en)\??$/
 const BEFORE = String.raw`(?<![A-Za-z0-9_$])`
 const AFTER = String.raw`(?![A-Za-z0-9_$])`
 /** A local name starts here: not a word character, and not a property of something else. */
 const LOCAL = String.raw`(?<![A-Za-z0-9_$.])`
-const word = (name: string) => new RegExp(`${BEFORE}${name}${AFTER}`)
+
+/**
+ * Single-pass static index over all source files recording every i18n path read directly or
+ * through a local alias / destructured binding, plus every bare identifier for 1-segment keys.
+ */
+const { wordTokens, referencedPaths } = (() => {
+    const tokens = new Set<string>()
+    const paths = new Set<string>()
+    const recordChain = (prefix: readonly string[], chain: string) => {
+        const parts = chain.split(/\??\./).filter(Boolean)
+        let current = prefix.join('.')
+        for (const part of parts) {
+            current = current ? `${current}.${part}` : part
+            paths.add(current)
+        }
+    }
+    const rootExpr = String.raw`[\w$.?]*(?:${BEFORE}i18n(?:\.value)?|${BEFORE}strings|${BEFORE}t)`
+    const chainPart = String.raw`(?:\??\.[A-Za-z0-9_$]+)`
+    const directRe = new RegExp(
+        String.raw`${BEFORE}(?:i18n(?:\.value)?|t|strings|en)(${chainPart}+)${AFTER}`,
+        'g',
+    )
+    const aliasRe = new RegExp(
+        String.raw`(?:const|let|var)\s+(\w+)\s*=\s*(?:computed\(\s*)?(?:\(\)\s*=>\s*)?${rootExpr}(${chainPart}*)${AFTER}(?!\??\.[\w$])`,
+        'g',
+    )
+    const rootTakeRe = new RegExp(
+        String.raw`(?:const|let|var)\s*\{([^}]*)\}\s*=\s*${rootExpr}(${chainPart}*)${AFTER}(?!\??\.[\w$])`,
+        'g',
+    )
+    const localTakeRe = new RegExp(
+        String.raw`(?:const|let|var)\s*\{([^}]*)\}\s*=\s*${LOCAL}(\w+)(?:\(\)|\.value)?${AFTER}`,
+        'g',
+    )
+    const identRe = /[A-Za-z0-9_$]+/g
+    const baseHolders = new Set(['i18n', 't', 'strings', 'en'])
+
+    const parseDestructure = (list: string): [string, string][] => {
+        const out: [string, string][] = []
+        for (const item of list.split(',')) {
+            const [from, to] = item.split(':').map((part) => part.trim())
+            if (from && /^\w+$/.test(from)) out.push([from, to && /^\w+$/.test(to) ? to : from])
+        }
+        return out
+    }
+
+    for (const text of sources) {
+        for (const [token] of text.matchAll(identRe)) tokens.add(token)
+        for (const [, chain] of text.matchAll(directRe)) recordChain([], chain!)
+
+        const bindings: [string, string[]][] = []
+        const seenBinding = new Set<string>()
+        const addBinding = (name: string, prefix: string[]) => {
+            const id = `${name}:${prefix.join('.')}`
+            if (seenBinding.has(id)) return
+            seenBinding.add(id)
+            bindings.push([name, prefix])
+        }
+
+        for (const [, name, chain] of text.matchAll(aliasRe)) {
+            addBinding(name!, chain ? chain.split(/\??\./).filter(Boolean) : [])
+        }
+        for (const [, list, chain] of text.matchAll(rootTakeRe)) {
+            const prefix = chain ? chain.split(/\??\./).filter(Boolean) : []
+            for (const [from, to] of parseDestructure(list!)) {
+                const next = [...prefix, from]
+                paths.add(next.join('.'))
+                addBinding(to, next)
+            }
+        }
+
+        if (bindings.length > 0) {
+            const localTakes = new Map<string, [string, string][]>()
+            for (const [, list, sourceName] of text.matchAll(localTakeRe)) {
+                const parsed = parseDestructure(list!)
+                if (!parsed.length) continue
+                const existing = localTakes.get(sourceName!)
+                if (existing) existing.push(...parsed)
+                else localTakes.set(sourceName!, parsed)
+            }
+            for (let i = 0; i < bindings.length; i++) {
+                const [name, prefix] = bindings[i]!
+                const taken = localTakes.get(name)
+                if (!taken) continue
+                for (const [from, to] of taken) {
+                    const next = [...prefix, from]
+                    paths.add(next.join('.'))
+                    addBinding(to, next)
+                }
+            }
+            for (const [name, prefix] of bindings) {
+                if (prefix.length === 0 && baseHolders.has(name)) continue
+                const useRe = new RegExp(
+                    String.raw`${LOCAL}${name}(?:\(\)|\.value)?(${chainPart}+)${AFTER}`,
+                    'g',
+                )
+                for (const [, chain] of text.matchAll(useRe)) recordChain(prefix, chain!)
+            }
+        }
+    }
+    return { wordTokens: tokens, referencedPaths: paths }
+})()
 
 /**
  * Whether some source file reads the key, by resolving its access path by name. The path is read
@@ -61,77 +160,8 @@ const word = (name: string) => new RegExp(`${BEFORE}${name}${AFTER}`)
  * in a file that mentions the section does not count. It is a static, name-based scan, not a
  * proof: the dynamic patterns below are listed by hand.
  */
-const referenced = (key: string) => {
-    const segments = key.split('.')
-    const leaf = segments.at(-1)!
-    const parent = segments.at(-2)
-    if (!parent) return sources.some((text) => word(leaf).test(text))
-    const join = (from: number, to = segments.length) =>
-        segments.slice(from, to).join(String.raw`\??\.`)
-    // The path read in full from the strings object (`i18n.value.commands.note.switched`,
-    // `t.history.details.title`). What holds it must be that object: `row.session.name` and
-    // `modals.form.group.label` do not read `session.name` or `group.label`.
-    const direct = new RegExp(String.raw`\.${join(0)}${AFTER}`, 'g')
-    const readInFull = (text: string) =>
-        [...text.matchAll(direct)].some(({ index }) =>
-            stringsHolder.test(text.slice(Math.max(0, index - 20), index)),
-        )
-    // What `consumed` leading segments of the key refer to: the strings object, or a section of it.
-    const root = String.raw`[\w$.?]*(?:${BEFORE}i18n(?:\.value)?|${BEFORE}strings|${BEFORE}t)`
-    const expression = (consumed: number) =>
-        consumed === 0
-            ? String.raw`${root}${AFTER}(?!\??\.[\w$])`
-            : String.raw`${root}\??\.${join(0, consumed)}${AFTER}(?!\??\.[\w$])`
-    const access = String.raw`(?:\(\)|\.value)?`
-    const patterns = segments.map((_, consumed) => ({
-        alias: new RegExp(
-            String.raw`(?:const|let|var)\s+(\w+)\s*=\s*(?:computed\(\s*)?(?:\(\)\s*=>\s*)?${expression(consumed)}`,
-            'g',
-        ),
-        take: new RegExp(
-            String.raw`(?:const|let|var)\s*\{([^}]*)\}\s*=\s*${expression(consumed)}`,
-            'g',
-        ),
-    }))
-    /** Names bound to `consumed` leading segments, as [name, consumed]. */
-    const bind = (text: string) => {
-        const names: [string, number][] = []
-        const takeFrom = (list: string, consumed: number) => {
-            for (const item of list.split(',')) {
-                const [from, to] = item.split(':').map((part) => part.trim())
-                if (from === segments[consumed] && (to ?? from))
-                    names.push([to ?? from!, consumed + 1])
-            }
-        }
-        patterns.forEach(({ alias, take }, consumed) => {
-            for (const [, name] of text.matchAll(alias)) names.push([name!, consumed])
-            for (const [, list] of text.matchAll(take)) takeFrom(list!, consumed)
-        })
-        for (let index = 0; index < names.length; index++) {
-            const [name, consumed] = names[index]!
-            if (consumed >= segments.length - 1) continue
-            const from = new RegExp(
-                String.raw`(?:const|let|var)\s*\{([^}]*)\}\s*=\s*${LOCAL}${name}${access}${AFTER}`,
-                'g',
-            )
-            for (const [, list] of text.matchAll(from)) takeFrom(list!, consumed)
-        }
-        return names
-    }
-    return sources.some(
-        (text) =>
-            text.includes(segments[0]!) &&
-            text.includes(leaf) &&
-            (readInFull(text) ||
-                bind(text).some(
-                    ([name, consumed]) =>
-                        consumed === segments.length ||
-                        new RegExp(
-                            String.raw`${LOCAL}${name}${access}\??\.${join(consumed)}${AFTER}`,
-                        ).test(text),
-                )),
-    )
-}
+const referenced = (key: string) =>
+    key.includes('.') ? referencedPaths.has(key) : wordTokens.has(key)
 
 const listLines =
     "the description's lines, read as choices[value] for each option in fieldDescription.ts"

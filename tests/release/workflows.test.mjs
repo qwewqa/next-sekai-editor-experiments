@@ -102,9 +102,9 @@ test('the browser jobs run beside the check job, and storage runs its core in sh
     for (const name of ['compatibility', 'compatibility-storage'])
         assert.doesNotMatch(section(check, name), /needs:/)
     // The unit suites run in a job of their own, beside the type check, lint and format check.
-    assert.match(section(check, 'unit'), /- run: npm test\n/)
+    assert.match(section(check, 'unit'), /- run: npm run test:full\n/)
     assert.doesNotMatch(section(check, 'unit'), /needs:/)
-    assert.doesNotMatch(section(check, 'check'), /run: npm test\n/)
+    assert.doesNotMatch(section(check, 'check'), /run: npm (?:test|run test:full)\n/)
     assert.match(
         section(check, 'compatibility'),
         /xvfb-run -a npx playwright test --config playwright.compatibility.config.ts .* --workers=2\n/,

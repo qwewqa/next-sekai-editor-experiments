@@ -37,9 +37,9 @@ jobs:
               with:
                   enable-cache: false
             - run: npm ci
-            - run: npm run check-type
-            - run: npm run check-lint
-            - run: npm run check-format
+            - run: npx vue-tsc --build --force
+            - run: npx eslint .
+            - run: npx prettier . --check
             # One call, so the completeFrom claims between files are checked: the golden pair's against
             # write-1, and the v1 fixtures' against each other.
             - name: Check the .nxsp fixtures with the independent checker
@@ -68,7 +68,7 @@ jobs:
               with:
                   enable-cache: false
             - run: npm ci
-            - run: npm test
+            - run: npm run test:full
 
     compatibility:
         if: ${{ !inputs.skip_browser_checks }}

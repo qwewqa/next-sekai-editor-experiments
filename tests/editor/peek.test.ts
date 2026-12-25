@@ -103,12 +103,10 @@ setPeekEffects({
 
 const key = (seq: number): EntryKey => entryKey('session', seq)
 
-beforeEach(async () => {
+beforeEach(() => {
     resetPeekForTests()
     setSlotLoader(undefined)
     notices.length = 0
-    // Clears the debounce window of an earlier test.
-    await wait(110)
     resetStates({ isDirty: false, step: initialStep(), state: fake('live') })
 })
 
@@ -571,8 +569,6 @@ test('the state shows after the bound when ready does not settle, and a failing 
         [key(1)]: { state: fake('one'), time: 1 },
         [key(2)]: { state: fake('two'), time: 2 },
     })
-    // Clears the debounce window of the previous test's request.
-    await wait(110)
     const started = Date.now()
     await peekEntry(key(1), { ready: () => new Promise(() => undefined) })
     const waited = Date.now() - started

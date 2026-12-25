@@ -858,7 +858,8 @@ test('a separate copy of a chart named by its song names its source by the song'
 // A closing page can hold its lock past the marker's wait and release it while the load runs. The
 // reload still opens a separate copy, and its notice says the session is open elsewhere only while
 // another tab holds it.
-test("a reload that finds its session held past the marker's wait says it is open elsewhere only while it is still held", async () => {
+test("a reload that finds its session held past the marker's wait says it is open elsewhere only while it is still held", async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
     const world = createWorld({ seed: 18 })
     const storage = new MemoryStorage()
     const first = await openJournalPage(world, 'first', storage)
@@ -872,12 +873,15 @@ test("a reload that finds its session held past the marker's wait says it is ope
         markUnloaded(tab, stored.id)
         const lock = holdSessionLock(closing.locks, stored.id)
         await closing.run(() => lock.granted)
-        const reload = await load(world, name, storage, {
+        const loading = load(world, name, storage, {
             tab,
             meanwhile: () => {
                 if (released) lock.release()
             },
         })
+        await world.idle()
+        t.mock.timers.tick(MARKER_WAIT_MS)
+        const reload = await loading
         lock.release()
         assert.equal(reload.claim.kind, 'duplicate')
         const copy = openSession(reload)
@@ -893,7 +897,8 @@ test("a reload that finds its session held past the marker's wait says it is ope
     assert.equal((await reloadHeld('held', false))?.elsewhere, true)
 })
 
-test("a reload of an unstored continuation held past the marker's wait says it is open elsewhere only while it is still held", async () => {
+test("a reload of an unstored continuation held past the marker's wait says it is open elsewhere only while it is still held", async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
     const world = createWorld({ seed: 19 })
     const storage = new MemoryStorage()
     const first = await openJournalPage(world, 'first', storage)
@@ -911,12 +916,15 @@ test("a reload of an unstored continuation held past the marker's wait says it i
         await parentHolder.run(() => parentHold.granted)
         const tab = new Map(closing.tab)
         markUnloaded(tab, continuation.id)
-        const reload = await load(world, name, storage, {
+        const loading = load(world, name, storage, {
             tab,
             meanwhile: () => {
                 if (released) closing.page.tab.kill()
             },
         })
+        await world.idle()
+        t.mock.timers.tick(MARKER_WAIT_MS)
+        const reload = await loading
         closing.page.tab.kill()
         parentHold.release()
         assert.equal(reload.claim.kind, 'duplicate')
