@@ -367,6 +367,153 @@ export const startClipPlayer = (options: {
     }
 }
 
+const bpmPreviewLookAhead = 0.25
+
+/**
+ * Plays a BGM buffer from `startTimeS` with synthesized beat and downbeat clicks on Play's
+ * managed audio context, for the Detect BPM dialog. Stops main playback and cleans up every
+ * scheduled node on stop.
+ */
+export const startBpmPreviewPlayer = (options: {
+    buffer: AudioBuffer
+    startTimeS: number
+    beats: () => readonly { readonly timeS: number; readonly isDownbeat: boolean }[]
+    clicksEnabled: () => boolean
+    bgmVolume?: () => number
+    onEnded?: () => void
+    onFailure: () => void
+}) => {
+    setAudioSession()
+    const replace = needsNewContext()
+    stopPlayback(replace)
+    stopPreviewPlayer()
+    if (replace) replaceContext()
+    const started = context
+    const startTime = started.currentTime
+    const contextTime = startTime + startupDelay
+    const startOffset = Math.max(0, Math.min(options.buffer.duration, options.startTimeS))
+    const bgmVolume = options.bgmVolume?.() ?? settings.playBgmVolume
+
+    let stopped = false
+    let scheduledUntil = contextTime
+    const activeClicks = new Set<{ osc: OscillatorNode; gain: GainNode }>()
+
+    const stopClicks = () => {
+        for (const click of activeClicks) {
+            click.osc.onended = null
+            try {
+                click.osc.stop()
+            } catch {
+                // Already stopped.
+            }
+            click.osc.disconnect()
+            click.gain.disconnect()
+        }
+        activeClicks.clear()
+    }
+
+    const scheduleClicks = () => {
+        if (stopped || started.state !== 'running' || !options.clicksEnabled()) return
+        const now = started.currentTime
+        const from = Math.max(contextTime, scheduledUntil, now)
+        const to = Math.max(from, now + bpmPreviewLookAhead)
+        if (to <= from) return
+        const fromAudio = startOffset + (from - contextTime)
+        const toAudio = startOffset + (to - contextTime)
+        const sfxScale = Math.max(0, Math.min(1, settings.playSfxVolume / 100))
+        if (sfxScale <= 0) {
+            scheduledUntil = to
+            return
+        }
+        for (const beat of options.beats()) {
+            if (beat.timeS < fromAudio - 1e-6) continue
+            if (beat.timeS >= toAudio) break
+            const when = contextTime + (beat.timeS - startOffset)
+            if (when < started.currentTime) continue
+            const osc = started.createOscillator()
+            const gain = started.createGain()
+            const duration = beat.isDownbeat ? 0.025 : 0.018
+            const peak = (beat.isDownbeat ? 0.35 : 0.2) * sfxScale
+            osc.type = 'triangle'
+            osc.frequency.setValueAtTime(beat.isDownbeat ? 1000 : 660, when)
+            gain.gain.setValueAtTime(peak, when)
+            gain.gain.exponentialRampToValueAtTime(0.001, when + duration)
+            osc.connect(gain)
+            gain.connect(started.destination)
+            const entry = { osc, gain }
+            activeClicks.add(entry)
+            osc.onended = () => {
+                activeClicks.delete(entry)
+                osc.disconnect()
+                gain.disconnect()
+            }
+            osc.start(when)
+            osc.stop(when + duration + 0.002)
+        }
+        scheduledUntil = to
+    }
+
+    const bgmAudio = createPlayerAudio(started, { buffer: options.buffer }, bgmVolume, () => {
+        if (stopped) return
+        stop(true)
+        options.onEnded?.()
+    })
+    bgmAudio.fadeIn(contextTime)
+    bgmAudio.start(contextTime, startOffset)
+
+    const clock = createDisplayClock()
+    const interval = setInterval(scheduleClicks, scheduleInterval)
+    const check = setTimeout(() => {
+        if (stopped || started.currentTime > startTime) return
+        stuckAt = startTime
+        fail()
+    }, startDeadline)
+
+    const stop = (immediately = false) => {
+        if (stopped) return
+        stopped = true
+        clearInterval(interval)
+        clearTimeout(check)
+        stopClicks()
+        if (immediately) bgmAudio.stop()
+        else bgmAudio.fadeOut()
+    }
+
+    const fail = () => {
+        stop(true)
+        options.onFailure()
+    }
+
+    resumeContext(() => {
+        if (!stopped) fail()
+    })
+    scheduleClicks()
+
+    return {
+        /** Current audio time in seconds, smoothed for display. */
+        time: () =>
+            Math.min(
+                options.buffer.duration,
+                Math.max(
+                    0,
+                    clock.read(
+                        started.currentTime,
+                        performance.now() / 1000,
+                        started.state === 'running',
+                    ) - contextTime,
+                ) + startOffset,
+            ),
+        stop,
+        /** Clears queued clicks and reschedules from now after a grid or mute change. */
+        rescheduleClicks() {
+            if (stopped) return
+            stopClicks()
+            scheduledUntil = Math.max(started.currentTime, contextTime)
+            scheduleClicks()
+        },
+    }
+}
+
 export const stopPreviewPlayer = () => {
     preview?.fadeOut()
     preview = undefined

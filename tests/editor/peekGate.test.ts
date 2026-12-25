@@ -140,6 +140,7 @@ const refused = [
     'slide4',
     'generateSlideNotes',
     'bpm',
+    'detectBpm',
     'timeScale',
     'event',
     'cameraEvent',
@@ -265,6 +266,7 @@ const entryPoints = [
     'src/editor/settings/SettingsLocalData.vue',
     'src/editor/switch.ts',
     'src/editor/toolbar/LevelEditorToolbar.vue',
+    'src/editor/utilities/UtilitiesModal.vue',
     'src/editor/workspace/properties/ViewProperties.vue',
     'src/preview/PreviewSettings.vue',
 ]
@@ -344,6 +346,14 @@ const gateChecks: Record<string, (path: string, source: string) => void> = {
             const body = declaration(path, 'changeBgm') ?? ''
             assert.match(body, /if \(isPeeking\.value\) \{\s*refuseWhilePeeking\(\)[^]*showModal\(/)
             asyncModalGate(body)
+        } else if (path === 'src/editor/commands/detectBpm/index.ts') {
+            const body = declaration(path, 'openDetectBpm') ?? ''
+            assert.match(body, /if \(isPeeking\.value\) \{\s*refuseWhilePeeking\(\)[^]*showModal\(/)
+            assert.match(
+                body,
+                /const guard = createDetectBpmEditGuard\(\)[^]*?await showModal\([^]*?if \(!guard\.isCurrent\(\)\)[^]*?\breturn\b[^]*?\bpushState\(/,
+            )
+            assert.match(body, /finally \{\s*guard\.dispose\(\)/)
         }
         if (path !== 'src/history/dynamicStages.ts')
             for (const name of names)

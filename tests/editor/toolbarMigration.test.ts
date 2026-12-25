@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { insertDetectBpm } from '../../src/settings/toolbarDetectBpm'
 import { insertExportLevel } from '../../src/settings/toolbarExport'
 import { insertExportVideo } from '../../src/settings/toolbarExportVideo'
 import { insertMinimap } from '../../src/settings/toolbarMinimap'
@@ -222,4 +223,29 @@ test('the Statistics and Export Video steps in order take the old first group to
             'open',
         ],
     ])
+})
+
+const formerBpm = ['timeScale', 'bpm']
+
+test('Detect BPM joins the exact default BPM group, leaving BPM as its visible face', () => {
+    assert.deepEqual(insertDetectBpm([['play'], formerBpm]), [
+        ['play'],
+        ['detectBpm', 'timeScale', 'bpm'],
+    ])
+})
+
+test('a customised BPM group, or a toolbar that has Detect BPM, is left as it is', () => {
+    for (const groups of [
+        [['bpm']],
+        [['bpm', 'timeScale']],
+        [[...formerBpm, 'offset']],
+        [['detectBpm'], formerBpm],
+    ]) {
+        assert.equal(insertDetectBpm(groups), groups)
+    }
+})
+
+test('the Detect BPM step is idempotent', () => {
+    const once = insertDetectBpm([formerBpm])
+    assert.equal(insertDetectBpm(once), once)
 })

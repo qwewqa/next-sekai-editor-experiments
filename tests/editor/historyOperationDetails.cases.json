@@ -1701,6 +1701,41 @@
         ]
     },
     {
+        "id": "bpm.detect.withOffset",
+        "cat": "header",
+        "locales": true,
+        "members": [
+            {
+                "input": {
+                    "id": "nse.bpm.detect",
+                    "data": {
+                        "sections": 3,
+                        "replaced": 2,
+                        "offset": {
+                            "before": 0,
+                            "after": -0.25
+                        }
+                    }
+                }
+            }
+        ]
+    },
+    {
+        "id": "bpm.detect.noOffset",
+        "cat": "header",
+        "members": [
+            {
+                "input": {
+                    "id": "nse.bpm.detect",
+                    "data": {
+                        "sections": 1,
+                        "replaced": 1
+                    }
+                }
+            }
+        ]
+    },
+    {
         "id": "dynamicStages.enable",
         "cat": "header",
         "members": [

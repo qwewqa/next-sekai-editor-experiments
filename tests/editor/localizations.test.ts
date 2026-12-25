@@ -158,6 +158,7 @@ test('division commands are named as their dialog is, as lane division commands 
         // Each label that asks first ends with an ellipsis and has a dialog title without one.
         for (const [label, title] of [
             ['commands.open.title', 'commands.open.dialogTitle'],
+            ['commands.detectBpm.title', 'commands.detectBpm.dialogTitle'],
             ['commands.scaleBeat.title', 'commands.scaleBeat.dialogTitle'],
             ['commands.scaleWidth.title', 'commands.scaleWidth.dialogTitle'],
             ['commands.scaleElevation.title', 'commands.scaleElevation.dialogTitle'],
@@ -243,6 +244,8 @@ test('Preview Editor units stay on the line of the word before them', () => {
 const identicalToEnglish: Record<string, string[]> = {
     fr: [
         'commands.bpm.title',
+        // French spells "Sections" the same.
+        'commands.detectBpm.sections',
         'commands.divisions.custom.modal.division',
         'commands.events.title',
         'commands.laneDivisions.custom.modal.division',

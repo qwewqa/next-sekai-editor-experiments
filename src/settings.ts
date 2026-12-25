@@ -29,6 +29,7 @@ import {
     type DefaultNoteSlideProperties,
 } from './settings/defaultProperties'
 import { exportVideoChoices, exportVideoStop } from './settings/exportVideo'
+import { insertDetectBpm } from './settings/toolbarDetectBpm'
 import { insertExportLevel } from './settings/toolbarExport'
 import { insertExportVideo } from './settings/toolbarExportVideo'
 import { insertMinimap } from './settings/toolbarMinimap'
@@ -335,7 +336,7 @@ const settingsProperties = {
                 ],
                 ['note3', 'note2', 'note1', 'note0', 'note'],
                 ['generateSlideNotes', 'slide4', 'slide3', 'slide2', 'slide1', 'slide0', 'slide'],
-                ['timeScale', 'bpm'],
+                ['detectBpm', 'timeScale', 'bpm'],
                 ['groupPrev', 'groupNext', 'groupAll', 'manageGroups'],
                 [
                     'stageTransformEvent',
@@ -638,6 +639,7 @@ const loadSetting = (key: string, defaultValue: unknown) => {
             ['toolbarMinimapMigrated', insertMinimap],
             ['toolbarStatisticsMigrated', insertStatistics],
             ['toolbarExportVideoMigrated', insertExportVideo],
+            ['toolbarDetectBpmMigrated', insertDetectBpm],
         ] as const
         const pending = steps.filter(([flag]) => storageGet(flag, false) !== true)
         const loaded = storageGet(key, defaultValue)

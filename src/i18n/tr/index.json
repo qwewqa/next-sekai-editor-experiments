@@ -621,6 +621,46 @@
     },
     "saveAs": {
       "title": "Farklı Kaydet…"
+    },
+    "detectBpm": {
+      "title": "BPM Algıla…",
+      "dialogTitle": "BPM Algıla",
+      "noBgm": "BPM algılamak için önce bir arka plan müziği yükleyin.",
+      "loading": "Yükleniyor…",
+      "preparing": "Hazırlanıyor…",
+      "analyzing": "Ses analiz ediliyor…",
+      "loadFailed": "BPM algılama yüklenemedi. Bağlantınızı kontrol edip tekrar deneyin.",
+      "analyzeFailed": "Bu ses analiz edilemedi.",
+      "tryAgain": "Tekrar Dene",
+      "fallbackWarning": "Güven düşük. Uygulamadan önce tempoyu ve vuruş hizalamasını kontrol edin.",
+      "uncertainWarning": "Bazı bölümlerin zamanlaması belirsiz.",
+      "offset": "Zaman Kayması",
+      "tempoScale": "Tempo Ölçeği",
+      "barPhase": "Ölçü Fazı",
+      "beatNumber": "Vuruş {0}",
+      "singleTempo": "Tek Tempo",
+      "preview": "Önizleme",
+      "play": "Oynat",
+      "stop": "Durdur",
+      "clicks": "Vuruş Tıkları",
+      "sections": "Bölümler",
+      "time": "Zaman",
+      "invalidBpm": "1 ile {0} arasında bir BPM girin.",
+      "invalidMeter": "Ölçü 0 değerinden büyük ve en fazla {0} olmalıdır.",
+      "removeChange": "Tempo Değişikliğini Kaldır",
+      "possibleChanges": "Olası Tempo Değişiklikleri",
+      "addChange": "Ekle",
+      "uncertainRegions": "Belirsiz Geçişler",
+      "weakQuiet": "Sessiz geçiş",
+      "weakCarried": "Zayıf vuruşlar",
+      "changeRestart": "Yeniden Başlat",
+      "changeRamp": "Kademeli",
+      "changeMeter": "Ölçü",
+      "overwriteBpmsAndNotes": "Mevcut {0} BPM değişikliğini değiştirir ve arka plan müziği zaman kaymasını günceller. Mevcut notalar vuruş konumlarını korur.",
+      "overwriteBpms": "Mevcut {0} BPM değişikliğini değiştirir ve arka plan müziği zaman kaymasını günceller.",
+      "overwriteNotes": "BPM değerini ve arka plan müziği zaman kaymasını günceller. Mevcut notalar vuruş konumlarını korur.",
+      "apply": "Uygula",
+      "chartChanged": "BPM Algıla açıkken harita değiştirildi."
     }
   },
   "help": {
@@ -1664,7 +1704,9 @@
       "bgmOffset": "Arka Plan Müziği Zaman Kayması",
       "pasteLocation": "Yapıştırma Konumu",
       "pointer": "İşaretçi",
-      "position": "Seçilen Konum"
+      "position": "Seçilen Konum",
+      "detectedSections": "BPM bölümleri",
+      "replacedBpms": "Değiştirilen BPM değişiklikleri"
     },
     "operation": {
       "changedHeader": "{0} değiştirildi",
@@ -1734,7 +1776,8 @@
       "movedGroupsInto": "{0} grup {1} klasörüne taşındı",
       "movedGroupsOut": "{0} grup klasörden çıkarıldı|{0} grup klasörlerden çıkarıldı",
       "movedStagesInto": "{0} sahne {1} klasörüne taşındı",
-      "movedStagesOut": "{0} sahne klasörden çıkarıldı|{0} sahne klasörlerden çıkarıldı"
+      "movedStagesOut": "{0} sahne klasörden çıkarıldı|{0} sahne klasörlerden çıkarıldı",
+      "detectBpm": "Algılanan BPM uygulandı"
     }
   },
   "modals": {

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added Detect BPM to analyze the loaded BGM, preview the detected beat grid with audio clicks and apply tempo changes and BGM offset in one undoable step.
+
 ## 0.6.1 (2026-11-25)
 
 - (Web) With Write to Chosen Files set to Auto, saves and exports are now downloaded in every browser.

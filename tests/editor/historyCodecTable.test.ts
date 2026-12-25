@@ -558,6 +558,25 @@ const table: Record<OperationId, Row> = {
         ],
         invalid: [['no file', { offset: { before: 0, after: 1 } }]],
     },
+    'nse.bpm.detect': {
+        valid: [
+            ['sections only', { sections: 1, replaced: 1 }],
+            [
+                'sections with offset',
+                { sections: 3, replaced: 2, offset: { before: 0, after: -0.25 } },
+            ],
+        ],
+        invalid: [
+            ['zero sections', { sections: 0, replaced: 1 }],
+            ['zero replaced', { sections: 1, replaced: 0 }],
+            ['fractional sections', { sections: 1.5, replaced: 1 }],
+            [
+                'non-finite offset',
+                { sections: 1, replaced: 1, offset: { before: 0, after: Infinity } },
+            ],
+            ['extra field', { sections: 1, replaced: 1, extra: true }],
+        ],
+    },
     // One Level Info Apply: its changes in field order, each field once; Initial Life never alone.
     'nse.levelInfo.set': {
         valid: [
@@ -946,7 +965,7 @@ const table: Record<OperationId, Row> = {
 
 test('the table covers every operation id', () => {
     assert.deepEqual(Object.keys(table).sort(), Object.keys(operationCodecs).sort())
-    assert.equal(Object.keys(operationCodecs).length, 36)
+    assert.equal(Object.keys(operationCodecs).length, 37)
     for (const [id, row] of Object.entries(table)) {
         assert(row.valid.length > 0, `${id} has a valid sample`)
         assert(row.invalid.length > 0, `${id} has an invalid sample`)

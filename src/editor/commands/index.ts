@@ -10,6 +10,7 @@ import { cut } from './cut'
 import { deleteSelection } from './deleteSelection'
 import { deleteSessions } from './deleteSessions'
 import { deselect } from './deselect'
+import { detectBpm } from './detectBpm'
 import { division } from './divisions'
 import { divisionCustom, laneDivisionCustom } from './divisions/custom'
 import { editorLayout } from './editorLayout'
@@ -174,6 +175,7 @@ const builtInCommands = {
     generateSlideNotes,
 
     bpm,
+    detectBpm,
     timeScale,
 
     manageGroups,

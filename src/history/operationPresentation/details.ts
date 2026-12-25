@@ -380,6 +380,33 @@ const nativeRecord = (
                 )
             break
         }
+        case 'nse.bpm.detect': {
+            const { sections, replaced, offset } = operation.data
+            rows.push(
+                ...valueRow(
+                    'sections',
+                    d.detectedSections,
+                    plain(message(context, d.counts.bpm, sections)),
+                ),
+                ...valueRow(
+                    'replaced',
+                    d.replacedBpms,
+                    plain(message(context, d.counts.bpm, replaced)),
+                ),
+            )
+            if (offset)
+                rows.push(
+                    ...numberChange(
+                        'offset',
+                        t.commands.bgm.modal.offset,
+                        offset.before,
+                        offset.after,
+                        context,
+                        3,
+                    ),
+                )
+            break
+        }
         case 'nse.levelInfo.set': {
             const fields = t.historyChanges.fields
             const labels = {

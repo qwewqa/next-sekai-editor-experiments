@@ -36,6 +36,7 @@ export const callSites: Record<string, { push: number; replace: number; gate: Ga
     'src/editor/commands/combineNotes/index.ts': { push: 1, replace: 0, gate: 'command' },
     'src/editor/commands/cut/index.ts': { push: 1, replace: 1, gate: 'command' },
     'src/editor/commands/deselect/index.ts': { push: 0, replace: 1, gate: 'selection' },
+    'src/editor/commands/detectBpm/index.ts': { push: 1, replace: 0, gate: 'command' },
     'src/editor/commands/flip/index.ts': { push: 1, replace: 0, gate: 'command' },
     'src/editor/commands/flipVertical/index.ts': { push: 1, replace: 0, gate: 'command' },
     'src/editor/commands/makeVertical/index.ts': { push: 1, replace: 0, gate: 'command' },

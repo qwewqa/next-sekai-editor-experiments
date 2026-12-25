@@ -379,6 +379,29 @@ T: Changed BGM file
 R: File [file]: A very long name that keeps going and going A very long name that keeps going and going A very long name that keeps going and going A very long name that keeps going and going A very long name that keeps going and going A very long name that keeps going an > A very long name that keeps going and going A very long name that keeps going and going A very long name that keeps going and going A very long name that keeps going and going A very long name that keeps going and going A very long name that keeps going an… [shortened]
 F: Text shortened for display
 
+#bpm.detect.withOffset en
+T: Applied detected BPM
+R: BPM sections [sections]: 3 BPM changes
+R: Replaced BPM changes [replaced]: 2 BPM changes
+R: Offset (ms) [offset]: 0 > -250
+
+#bpm.detect.withOffset fr
+T: BPM détecté appliqué
+R: Sections BPM [sections]: 3 changements de BPM
+R: Changements de BPM remplacés [replaced]: 2 changements de BPM
+R: Décalage (ms) [offset]: 0 > -250
+
+#bpm.detect.withOffset ja
+T: 検出したBPMを適用しました
+R: 検出したBPM区間 [sections]: 3個のBPM
+R: 置き換えたBPM [replaced]: 2個のBPM
+R: オフセット (ミリ秒) [offset]: 0 > -250
+
+#bpm.detect.noOffset en
+T: Applied detected BPM
+R: BPM sections [sections]: 1 BPM change
+R: Replaced BPM changes [replaced]: 1 BPM change
+
 #dynamicStages.enable en
 T: Enabled dynamic stages
 R: Added [created]: 1 stage mask event / 1 stage pivot event / 1 stage style event

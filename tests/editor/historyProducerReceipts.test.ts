@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import type { NoteObject } from '../../src/chart/note'
+import { buildDetectedTempoState } from '../../src/editor/commands/detectBpm/applyTempoMap'
 import {
     bgmInput,
     bgmOffsetInput,
@@ -994,6 +995,23 @@ test('owner.duplicate: the copies of the objects are counted, and nothing copied
 })
 
 test('origin, continue, restore, recovery and the file events carry their own fields only', () => {
+    const detected = buildDetectedTempoState(baseState(), {
+        offset: 0.125,
+        bpms: [
+            { beat: 0, bpm: 128, meter: 4 },
+            { beat: 32, bpm: 160, meter: 4 },
+        ],
+        sections: [],
+        previewBeats: [],
+    })
+    accepted(detected.input)
+    const detectedNoOffset = buildDetectedTempoState(baseState(), {
+        offset: 0,
+        bpms: [{ beat: 0, bpm: 140, meter: 4 }],
+        sections: [],
+        previewBeats: [],
+    })
+    accepted(detectedNoOffset.input)
     accepted({ id: 'nse.origin', data: { origin: 'new' } })
     accepted({ id: 'nse.origin', data: { origin: 'import', source: captureName('song.sus') } })
     accepted({ id: 'nse.continue', data: { fromTime: 1_600_000_000_000 } })
@@ -1032,5 +1050,5 @@ test('every operation id has a receipt test, in this file or in the browser test
         seen.add(id)
     }
     assert.deepEqual([...seen].sort(), Object.keys(operationCodecs).sort())
-    assert.equal(seen.size, 36)
+    assert.equal(seen.size, 37)
 })
