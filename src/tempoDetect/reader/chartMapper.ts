@@ -321,7 +321,13 @@ export function mapReaderResultToChart(
         if (isCleanExactJoin) {
             const snappedHalf = Math.round(rawNextBeat * 2) / 2
             const snappedAudioS = curAudioS + (snappedHalf - curBeat) * prevPeriod
-            if (Math.abs(snappedAudioS - targetAudioS) <= EXACT_JOIN_SNAP_TOL_S) {
+            const prevExactPeriod = 60 / (clampBpm(prevSec.bpm) * scale)
+            const roundingDriftS =
+                Math.abs(snappedHalf - curBeat) * Math.abs(prevPeriod - prevExactPeriod)
+            if (
+                Math.abs(snappedAudioS - targetAudioS) <=
+                EXACT_JOIN_SNAP_TOL_S + roundingDriftS + 1e-6
+            ) {
                 nextBeat = snappedHalf
                 isByTimeJoin = false
             } else {
@@ -353,6 +359,100 @@ export function mapReaderResultToChart(
         const nextBpm = scaledBpms[i] ?? 120
         const nextMeter = clampMeter(curSec.meter)
         const nextAudioS = curAudioS + (nextBeat - curBeat) * prevPeriod
+        const nextPeriod = 60 / nextBpm
+        const prevEmittedBpm = bpms[bpms.length - 1]?.bpm ?? nextBpm
+
+        const rawFirstBarS =
+            curSec.firstBarS !== null &&
+            Number.isFinite(curSec.firstBarS) &&
+            curSec.firstBarS > curSec.startS + 1e-3 &&
+            curSec.firstBarS < curSec.endS - 1e-3
+                ? curSec.firstBarS
+                : null
+
+        if (rawFirstBarS !== null) {
+            const rawPickupBeats = (rawFirstBarS - nextAudioS) / nextPeriod
+            const expectedPickup = curSec.pickupBeats > 0 ? curSec.pickupBeats * scale : null
+            let pickupDeltaBeats: number
+            if (
+                expectedPickup !== null &&
+                Math.abs(rawPickupBeats - expectedPickup) * nextPeriod <=
+                    EXACT_JOIN_SNAP_TOL_S + 0.01
+            ) {
+                pickupDeltaBeats = expectedPickup
+            } else {
+                const snappedHalf = Math.round(rawPickupBeats * 2) / 2
+                if (
+                    snappedHalf > 0 &&
+                    Math.abs(snappedHalf - rawPickupBeats) * nextPeriod <= EXACT_JOIN_SNAP_TOL_S
+                ) {
+                    pickupDeltaBeats = snappedHalf
+                } else {
+                    pickupDeltaBeats = Math.round(rawPickupBeats * 1e6) / 1e6
+                }
+            }
+
+            const firstBarBeat = nextBeat + pickupDeltaBeats
+            const firstBarAudioS = nextAudioS + pickupDeltaBeats * nextPeriod
+
+            if (
+                pickupDeltaBeats > 1e-6 &&
+                firstBarBeat <= maxBeat &&
+                firstBarAudioS < curSec.endS - 1e-3
+            ) {
+                if (Math.abs(nextBpm - prevEmittedBpm) < 1e-9) {
+                    const prevOut = sections[sections.length - 1]
+                    if (prevOut) {
+                        sections[sections.length - 1] = {
+                            ...prevOut,
+                            endTimeS: Math.max(prevOut.endTimeS, firstBarAudioS),
+                        }
+                    }
+                    bpms.push({ beat: firstBarBeat, bpm: nextBpm, meter: nextMeter })
+                    sections.push({
+                        startBeat: firstBarBeat,
+                        startTimeS: Math.max(0, firstBarAudioS),
+                        endTimeS: Math.max(Math.max(0, firstBarAudioS), curSec.endS),
+                        bpm: nextBpm,
+                        meter: nextMeter,
+                        changeKind: curSec.changeKind,
+                        confidence: curSec.confidence,
+                        isByTimeJoin: isByTimeJoin || !Number.isInteger(firstBarBeat * 2),
+                    })
+                    curBeat = firstBarBeat
+                    curAudioS = firstBarAudioS
+                    prevPeriod = nextPeriod
+                    continue
+                }
+
+                bpms.push({ beat: nextBeat, bpm: nextBpm, meter: nextMeter })
+                sections.push({
+                    startBeat: nextBeat,
+                    startTimeS: Math.max(0, nextAudioS),
+                    endTimeS: Math.max(Math.max(0, nextAudioS), firstBarAudioS),
+                    bpm: nextBpm,
+                    meter: nextMeter,
+                    changeKind: curSec.changeKind,
+                    confidence: curSec.confidence,
+                    isByTimeJoin,
+                })
+                bpms.push({ beat: firstBarBeat, bpm: nextBpm, meter: nextMeter })
+                sections.push({
+                    startBeat: firstBarBeat,
+                    startTimeS: Math.max(0, firstBarAudioS),
+                    endTimeS: Math.max(Math.max(0, firstBarAudioS), curSec.endS),
+                    bpm: nextBpm,
+                    meter: nextMeter,
+                    changeKind: 'pickup',
+                    confidence: curSec.confidence,
+                    isByTimeJoin: !Number.isInteger(firstBarBeat * 2),
+                })
+                curBeat = firstBarBeat
+                curAudioS = firstBarAudioS
+                prevPeriod = nextPeriod
+                continue
+            }
+        }
 
         bpms.push({ beat: nextBeat, bpm: nextBpm, meter: nextMeter })
         sections.push({
@@ -368,7 +468,7 @@ export function mapReaderResultToChart(
 
         curBeat = nextBeat
         curAudioS = nextAudioS
-        prevPeriod = 60 / nextBpm
+        prevPeriod = nextPeriod
     }
 
     // Generate per-integral previewBeats aligned directly to calculateBpms + offset.

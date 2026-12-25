@@ -24,6 +24,10 @@ const BEAT_EPS = 1e-9
 const TIME_EPS = 1e-12
 const DEFAULT_HISTORY_LIMIT = 100
 
+/** Clamps floating-point overshoot in `(maxBeat, maxBeat + BEAT_EPS]` onto `maxBeat`. */
+const clampMaxBeat = (beat: number): number =>
+    beat > maxBeat && beat <= maxBeat + BEAT_EPS ? maxBeat : beat
+
 export const MIN_SECTION_BEAT_GAP = 1 / 48
 export const MIN_SECTION_TIME_GAP_S = 0.001
 export const CLEAN_BPM_ROUND_TOL_S = 0.002
@@ -277,6 +281,9 @@ export const setTime = (
     const prevBpm =
         rounding === 'clean' ? roundStretchedBpm(exactPrevBpm, dBeatPrev, dtPrev) : exactPrevBpm
     const resolvedTime = rounding === 'clean' ? tPrev + (60 * dBeatPrev) / prevBpm : timeS
+    if (resolvedTime - tPrev < MIN_SECTION_TIME_GAP_S - TIME_EPS) {
+        return { ok: false, reason: 'previousSection' }
+    }
 
     const nextAnchors = anchors.slice()
     nextAnchors[index - 1] = { ...prev, bpm: prevBpm }
@@ -424,7 +431,7 @@ export const setBeat = (
 
     const nextAnchors = anchors.map((anchor, j) => {
         if (j === index) return { ...anchor, beat }
-        if (j > index) return { ...anchor, beat: anchor.beat + deltaBeats }
+        if (j > index) return { ...anchor, beat: clampMaxBeat(anchor.beat + deltaBeats) }
         return anchor
     })
 
@@ -514,7 +521,7 @@ export const setBpm = (
 
     const nextAnchors = anchors.map((anchor, j) => {
         if (j === index) return { ...anchor, bpm: resolvedBpm }
-        if (j > index) return { ...anchor, beat: anchor.beat + deltaBeats }
+        if (j > index) return { ...anchor, beat: clampMaxBeat(anchor.beat + deltaBeats) }
         return anchor
     })
 
@@ -714,15 +721,19 @@ export const startBar = (draft: TimingDraft, beat: number, hasNotes: boolean): T
         const k = rem > sec.meter / 2 ? rem - sec.meter : rem
         const firstLater = anchors[1]
         const last = anchors[anchors.length - 1]
+        const firstLaterSpanS = firstLater
+            ? ((firstLater.beat - k) * 60) / sec.bpm
+            : Number.POSITIVE_INFINITY
         const canShiftLater =
             !firstLater ||
             (firstLater.beat - k >= MIN_SECTION_BEAT_GAP - BEAT_EPS &&
+                firstLaterSpanS >= MIN_SECTION_TIME_GAP_S - TIME_EPS &&
                 (last?.beat ?? 0) - k <= maxBeat + BEAT_EPS)
 
         if (canShiftLater) {
             const nextOffset = normalizeOffset(draft.offset + (60 * k) / sec.bpm)
             const nextAnchors = anchors.map((anchor, j) =>
-                j === 0 ? anchor : { ...anchor, beat: anchor.beat - k },
+                j === 0 ? anchor : { ...anchor, beat: clampMaxBeat(anchor.beat - k) },
             )
             return {
                 ok: true,
@@ -806,7 +817,9 @@ export const deleteSection = (
         if (j === index) continue
         const anchor = anchors[j]
         if (!anchor) continue
-        nextAnchors.push(j > index ? { ...anchor, beat: anchor.beat + deltaBeats } : anchor)
+        nextAnchors.push(
+            j > index ? { ...anchor, beat: clampMaxBeat(anchor.beat + deltaBeats) } : anchor,
+        )
     }
 
     return {
@@ -847,7 +860,7 @@ export const scaleSection = (
 
     const nextAnchors = anchors.map((anchor, j) => ({
         ...anchor,
-        beat: j > index ? anchor.beat + deltaBeats : anchor.beat,
+        beat: j > index ? clampMaxBeat(anchor.beat + deltaBeats) : anchor.beat,
         bpm: j === index ? nextBpm : anchor.bpm,
     }))
 
@@ -892,7 +905,7 @@ export const scaleSong = (draft: TimingDraft, factor: 0.5 | 2): TimingEditResult
 
     const nextAnchors = anchors.map((anchor) => ({
         ...anchor,
-        beat: anchor.beat * factor,
+        beat: clampMaxBeat(anchor.beat * factor),
         bpm: anchor.bpm * factor,
     }))
 
@@ -932,6 +945,8 @@ export type TimingDraftHistory = {
     readonly canRedo: () => boolean
     readonly commit: (draft: TimingDraft, selectedId?: string) => boolean
     readonly replaceTop: (draft: TimingDraft, selectedId?: string) => void
+    /** Removes the top entry from the undo stack without pushing onto the redo stack (no-op at bottom). */
+    readonly dropTop: () => void
     readonly undo: () => TimingHistorySnapshot | null
     readonly redo: () => TimingHistorySnapshot | null
     readonly reset: (draft: TimingDraft, selectedId?: string) => void
@@ -985,6 +1000,11 @@ export const createTimingDraftHistory = (
                 selectedId ?? cur.selectedId,
             )
             entries[cursor] = { draft, selectedId: resolvedId }
+        },
+        dropTop(): void {
+            if (cursor <= 0) return
+            entries.splice(cursor, 1)
+            cursor--
         },
         undo(): TimingHistorySnapshot | null {
             if (cursor <= 0) return null

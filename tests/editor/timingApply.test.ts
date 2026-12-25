@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { maxMeter } from '../../src/chart/limits'
+import { maxBeat, maxMeter } from '../../src/chart/limits'
 import type { NoteObject } from '../../src/chart/note'
 import {
     buildTimingState,
@@ -104,6 +104,38 @@ test('buildTimingState rejects invalid maps before mutating state', () => {
             buildTimingState(
                 start,
                 sampleMapped({ bpms: [{ beat: 0, bpm: 120, meter: maxMeter + 1 }] }),
+            ),
+        RangeError,
+    )
+    assert.throws(() => buildTimingState(start, sampleMapped({ offset: Number.NaN })), RangeError)
+    assert.throws(
+        () => buildTimingState(start, sampleMapped({ offset: Number.POSITIVE_INFINITY })),
+        RangeError,
+    )
+    assert.throws(
+        () =>
+            buildTimingState(
+                start,
+                sampleMapped({
+                    bpms: [
+                        { beat: 0, bpm: 120, meter: 4 },
+                        { beat: maxBeat + 1, bpm: 120, meter: 4 },
+                    ],
+                }),
+            ),
+        RangeError,
+    )
+    assert.throws(
+        () =>
+            buildTimingState(
+                start,
+                sampleMapped({
+                    bpms: [
+                        { beat: 0, bpm: 120, meter: 4 },
+                        { beat: 4, bpm: 130, meter: 4 },
+                        { beat: 4, bpm: 140, meter: 4 },
+                    ],
+                }),
             ),
         RangeError,
     )

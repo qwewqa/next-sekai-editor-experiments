@@ -485,3 +485,142 @@ test('startBpmPreviewPlayer supports live setVolumes, setTapMuted, setScrubbing,
     secondGrace.cb()
     assert.equal(interrupted, 1)
 })
+
+test('first Play on a suspended pre-gesture AudioContext with async resume() unlocks and schedules clicks cleanly', async (t) => {
+    clearTimingClickCache()
+    let tick: () => void = () => {}
+    const timers: { cb: () => void; ms: number; cleared: boolean }[] = []
+    t.mock.method(globalThis, 'setInterval', (cb: () => void) => {
+        tick = cb
+        return 1
+    })
+    t.mock.method(globalThis, 'clearInterval', () => {})
+    t.mock.method(globalThis, 'setTimeout', (cb: () => void, ms: number) => {
+        const entry = { cb, ms, cleared: false }
+        timers.push(entry)
+        return timers.length
+    })
+    t.mock.method(globalThis, 'clearTimeout', (id: number) => {
+        const entry = timers[id - 1]
+        if (entry) entry.cleared = true
+    })
+
+    // Replace active context by putting the current one in 'closed' state so startBpmPreviewPlayer
+    // creates a fresh suspended AudioContext at currentTime = 0 (simulating Safari cold start).
+    playbackContext.state = 'closed'
+    let resolveResume!: () => void
+    const origResume = MockAudioContext.prototype.resume
+    const origState = Object.getOwnPropertyDescriptor(MockAudioContext.prototype, 'state')
+    let createdCount = 0
+    class SuspendedStartContext extends MockAudioContext {
+        constructor() {
+            super()
+            createdCount++
+            this.state = 'suspended'
+            this.currentTime = 0
+        }
+        override resume() {
+            this.resumes++
+            return new Promise<void>((resolve) => {
+                resolveResume = () => {
+                    this.state = 'running'
+                    this.dispatchEvent(new Event('statechange'))
+                    resolve()
+                }
+            })
+        }
+    }
+    const prevAudioContext = globalThis.AudioContext
+    Object.assign(globalThis, { AudioContext: SuspendedStartContext })
+    t.after(() => {
+        Object.assign(globalThis, { AudioContext: prevAudioContext })
+        MockAudioContext.prototype.resume = origResume
+        if (origState) Object.defineProperty(MockAudioContext.prototype, 'state', origState)
+    })
+
+    allGains.length = 0
+    const songBuffer = playbackContext.createBuffer(1, 48000 * 10, 48000)
+    let failed = 0
+    const handle = player.startBpmPreviewPlayer({
+        buffer: songBuffer,
+        startTimeS: 0,
+        beats: () => [
+            { timeS: 0.0, isDownbeat: true },
+            { timeS: 0.5, isDownbeat: false },
+        ],
+        clicksEnabled: () => true,
+        onFailure: () => failed++,
+    })
+
+    assert.equal(createdCount, 1)
+    const freshCtx = MockAudioContext.current
+    assert.equal(freshCtx.state, 'suspended')
+    assert.equal(freshCtx.currentTime, 0)
+
+    // Adjusting volumes while suspended must use setValueAtTime on clickBus (never setTargetAtTime at t = 0)
+    // and retain a single clean preroll attack on songGain (no duplicate setValueAtTime at identical time).
+    const clickBus = allGains[0]!
+    const songGain = allGains[1]!
+    handle.setVolumes(60, 40)
+    assert.equal(clickBus.gain.events.at(-1)?.method, 'set')
+    assert.equal(
+        clickBus.gain.events.some((e) => e.method === 'target'),
+        false,
+    )
+    assert.deepEqual(songGain.gain.events.slice(-2), [
+        { method: 'set', value: 0, time: 0.2 },
+        { method: 'ramp', value: 0.6, time: 0.2 + 0.005 },
+    ])
+
+    // Async resume() settles and advances audio clock; clicks schedule cleanly with zero failure.
+    resolveResume()
+    await Promise.resolve()
+    freshCtx.currentTime = 0.15
+    tick()
+
+    const clickSources = freshCtx.sources.filter((s) => s.buffer !== songBuffer)
+    assert.equal(clickSources.length, 1)
+    assert.equal(clickSources[0]?.starts[0]?.[0], 0.2)
+    assert.equal(failed, 0)
+
+    handle.stop(true)
+})
+
+test('reaching EOF while scrubbing does not fire onEnded or prevent subsequent seek from resuming', (t) => {
+    clearTimingClickCache()
+    t.mock.method(globalThis, 'setInterval', () => 1)
+    t.mock.method(globalThis, 'clearInterval', () => {})
+    t.mock.method(globalThis, 'setTimeout', () => 1)
+    t.mock.method(globalThis, 'clearTimeout', () => {})
+
+    const ctx = MockAudioContext.current
+    ctx.state = 'running'
+    ctx.currentTime = 30
+    ctx.sources = []
+
+    const songBuffer = ctx.createBuffer(1, 48000 * 10, 48000)
+    let endedCount = 0
+    const handle = player.startBpmPreviewPlayer({
+        buffer: songBuffer,
+        startTimeS: 9.5,
+        beats: () => [{ timeS: 0, isDownbeat: true }],
+        clicksEnabled: () => true,
+        onEnded: () => endedCount++,
+        onFailure: () => assert.fail('unexpected failure'),
+    })
+
+    const initialSrc = ctx.sources.find((s) => s.buffer === songBuffer)!
+    handle.setScrubbing(true)
+    // Natural EOF fires while user is still scrubbing near EOF.
+    initialSrc.onended?.()
+    assert.equal(endedCount, 0, 'onEnded must not fire while scrubbing')
+
+    // Releasing scrub via seek starts a fresh song epoch cleanly.
+    handle.seek(4.0)
+    const songSources = ctx.sources.filter((s) => s.buffer === songBuffer)
+    assert.equal(songSources.length, 2)
+    assert.equal(songSources.at(-1)?.starts[0]?.[1], 4.0)
+    assert.equal(endedCount, 0)
+
+    handle.stop(true)
+})

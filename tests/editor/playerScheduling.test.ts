@@ -48,6 +48,9 @@ class Context extends EventTarget {
     resume() {
         return Promise.resolve()
     }
+    createBufferSource() {
+        return new Source(this, {})
+    }
     constructor() {
         super()
         setMaxListeners(0, this)
@@ -57,11 +60,57 @@ class Context extends EventTarget {
 class Source {
     id = nextId++
     onended: (() => void) | null = null
+    readonly playbackRate = {
+        get value() {
+            return 1
+        },
+        set value(val: number) {
+            this._set(val)
+        },
+        _set: (val: number) => {
+            this.options.playbackRate = val
+        },
+    }
+    readonly detune = {
+        get value() {
+            return 0
+        },
+        set value(val: number) {
+            this._set(val)
+        },
+        _set: (val: number) => {
+            this.options.detune = val
+        },
+    }
     constructor(
         _context: unknown,
         readonly options: AudioBufferSourceOptions,
     ) {
         calls.push(['source', this.id, options])
+    }
+    get buffer() {
+        return this.options.buffer ?? null
+    }
+    set buffer(val: AudioBuffer | null) {
+        this.options.buffer = val
+    }
+    get loop() {
+        return this.options.loop ?? false
+    }
+    set loop(val: boolean) {
+        this.options.loop = val
+    }
+    get loopStart() {
+        return this.options.loopStart ?? 0
+    }
+    set loopStart(val: number) {
+        this.options.loopStart = val
+    }
+    get loopEnd() {
+        return this.options.loopEnd ?? 0
+    }
+    set loopEnd(val: number) {
+        this.options.loopEnd = val
     }
     connect(node: Gain) {
         calls.push(['connect', this.id, node.id])

@@ -27,11 +27,16 @@ export type FakeClock = {
     install: () => void
     restore: () => void
     driveUntil: <T>(promise: Promise<T>) => Promise<T>
+    trackIo: <T>(promise: Promise<T>) => Promise<T>
 }
 
 let activeClock: FakeClock | undefined
 
 export const isFakeClockActive = () => activeClock !== undefined
+
+/** Registers an external async I/O promise with the active fake clock's barrier, if any. */
+export const trackAsyncIo = <T>(promise: Promise<T>): Promise<T> =>
+    activeClock ? activeClock.trackIo(promise) : promise
 
 /** Yields one event-loop turn without advancing fake timers when the fake clock is active. */
 export const nextTurn = () =>
@@ -42,9 +47,9 @@ export const nextTurn = () =>
 
 /**
  * Single-step event-loop-drained fake clock for the save fault matrix.
- * Fires one earliest timer at a time and drains microtasks + `setImmediate` turns (plus a brief
- * real libuv turn before advancing virtual time past a long delay so in-flight WebCrypto / Blob
- * completions settle before timeouts fire).
+ * Fires one earliest timer at a time after draining microtasks, `setImmediate` turns, and
+ * an explicit refcount barrier for in-flight libuv WebCrypto / Blob I/O so slow CI runners
+ * never advance virtual time past timeouts while async I/O is still in flight.
  */
 export const createFakeClock = (): FakeClock => {
     let nowMs = realDateNow()
@@ -53,6 +58,36 @@ export const createFakeClock = (): FakeClock => {
     let nextSeq = 1
     const timers = new Map<number, TimerEntry>()
     let mutations = 0
+    let pendingIo = 0
+    const ioWaiters = new Set<() => void>()
+
+    const realBlobArrayBuffer = Blob.prototype.arrayBuffer
+    const realBlobText = Blob.prototype.text
+    const realBlobBytes =
+        typeof Blob.prototype.bytes === 'function' ? Blob.prototype.bytes : undefined
+    const realSubtleDigest = crypto.subtle.digest.bind(crypto.subtle)
+
+    const trackIo = <T>(promise: Promise<T>): Promise<T> => {
+        pendingIo++
+        mutations++
+        const done = () => {
+            pendingIo--
+            mutations++
+            if (pendingIo === 0) {
+                for (const wake of ioWaiters) wake()
+                ioWaiters.clear()
+            }
+        }
+        promise.then(done, done)
+        return promise
+    }
+
+    const waitForIo = () =>
+        pendingIo === 0
+            ? Promise.resolve()
+            : new Promise<void>((resolve) => {
+                  ioWaiters.add(resolve)
+              })
 
     const earliest = (): TimerEntry | undefined => {
         let best: TimerEntry | undefined
@@ -74,8 +109,24 @@ export const createFakeClock = (): FakeClock => {
     }
 
     const clock: FakeClock = {
+        trackIo,
+
         install() {
             activeClock = clock
+            Blob.prototype.arrayBuffer = function (this: Blob) {
+                return trackIo(realBlobArrayBuffer.call(this))
+            }
+            Blob.prototype.text = function (this: Blob) {
+                return trackIo(realBlobText.call(this))
+            }
+            if (realBlobBytes) {
+                Blob.prototype.bytes = function (this: Blob) {
+                    return trackIo(realBlobBytes.call(this))
+                }
+            }
+            crypto.subtle.digest = ((algorithm: AlgorithmIdentifier, data: BufferSource) =>
+                trackIo(realSubtleDigest(algorithm, data))) as typeof crypto.subtle.digest
+
             globalThis.setTimeout = ((
                 fn: (...args: unknown[]) => void,
                 delay?: number,
@@ -138,6 +189,12 @@ export const createFakeClock = (): FakeClock => {
 
         restore() {
             timers.clear()
+            ioWaiters.clear()
+            pendingIo = 0
+            Blob.prototype.arrayBuffer = realBlobArrayBuffer
+            Blob.prototype.text = realBlobText
+            if (realBlobBytes) Blob.prototype.bytes = realBlobBytes
+            crypto.subtle.digest = realSubtleDigest
             globalThis.setTimeout = realSetTimeout
             globalThis.clearTimeout = realClearTimeout
             Date.now = realDateNow
@@ -166,23 +223,18 @@ export const createFakeClock = (): FakeClock => {
                 await drainImmediate()
                 if (settled) break
 
-                let next = earliest()
-                if (!next) {
-                    // Waiting on libuv thread-pool work (WebCrypto / Blob I/O): yield briefly.
-                    await new Promise<void>((resolve) => realSetTimeout(resolve, 1))
+                if (pendingIo > 0) {
+                    await waitForIo()
                     continue
                 }
 
-                if (next.at > perfMs + 5) {
-                    // Before jumping virtual time past a long timer, let any in-flight WebCrypto or
-                    // Blob read finish on libuv so fast operations never trigger false timeouts.
-                    const before = mutations
-                    await new Promise<void>((resolve) => realSetTimeout(resolve, 4))
-                    await drainImmediate()
-                    if (settled) break
-                    if (mutations !== before) continue
-                    next = earliest()
-                    if (!next) continue
+                const next = earliest()
+                if (!next) {
+                    await new Promise<void>((resolve) => realSetImmediate(resolve))
+                    if (!settled && !earliest() && pendingIo === 0) {
+                        await new Promise<void>((resolve) => realSetTimeout(resolve, 1))
+                    }
+                    continue
                 }
 
                 timers.delete(next.id)

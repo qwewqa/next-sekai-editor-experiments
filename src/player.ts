@@ -1,11 +1,5 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import { createDisplayClock } from './displayClock'
-import {
-    MIN_LOOP_DURATION_S,
-    planBpmPreviewClicks,
-    type PreviewClickWatermark,
-} from './editor/timing/core/math'
-import type { TimingLoopRange } from './editor/timing/types'
 import { playbackBgm as bgm } from './history/bgm'
 import { bpms } from './history/bpms'
 import { store } from './history/store'
@@ -15,7 +9,14 @@ import { assetSession, setAudioDecoder, sfxSlots } from './preview/assets'
 import { settings } from './settings'
 import type { State } from './state'
 import type { Bgm } from './state/bgm'
-import { computeTimingMixGains, getTimingClickBuffers } from './timingClicks'
+import {
+    MIN_LOOP_DURATION_S,
+    computeTimingMixGains,
+    getTimingClickBuffers,
+    planBpmPreviewClicks,
+    type PreviewClickWatermark,
+    type TimingLoopRange,
+} from './timingClicks'
 import { decodeWithinLimit } from './utils/bgmLimit'
 import { optional } from './utils/optional'
 
@@ -262,16 +263,16 @@ export const previewPlayer = (bgmTime: number) => {
 
     setAudioSession()
     stopPreviewPlayer()
-    const audio = startPreview(bgmTime, duration)
-    // Auditions flush in an async Vue microtask; avoid poisoning pending-resume tracking
+    // Auditions flush in an async Vue microtask; avoid poisoning stuck/pending-resume tracking
     // before the context has ever unlocked on a direct user gesture.
     const trackPending = contextUnlocked || context.state === 'running'
+    const audio = startPreview(bgmTime, duration, trackPending)
     resumeContext(() => {
         if (audio && preview === audio) stopPreviewPlayer()
     }, trackPending)
 }
 
-const startPreview = (bgmTime: number, duration: number) => {
+const startPreview = (bgmTime: number, duration: number, trackStuck: boolean) => {
     if (!bgm.value.buffer) return
 
     const offset = bgmTime + bgm.value.offset
@@ -294,7 +295,7 @@ const startPreview = (bgmTime: number, duration: number) => {
     // An audition must not play when a context that could not start runs much later by itself.
     setTimeout(() => {
         if (started !== context || started.currentTime > time) return
-        stuckAt = time
+        if (trackStuck) stuckAt = time
         audio.stop()
     }, startDeadline)
     return audio
@@ -471,9 +472,10 @@ export const startBpmPreviewPlayer = (options: BpmPreviewPlayerOptions) => {
         if (target === lastClickBusTarget && !immediate) return
         lastClickBusTarget = target
         const now = started.currentTime
-        if (!immediate && typeof clickBus.gain.setTargetAtTime === 'function') {
+        if (!immediate && started.state === 'running') {
             clickBus.gain.setTargetAtTime(target, now, 0.01)
         } else {
+            clickBus.gain.cancelScheduledValues(now)
             clickBus.gain.setValueAtTime(target, now)
         }
     }
@@ -634,6 +636,10 @@ export const startBpmPreviewPlayer = (options: BpmPreviewPlayerOptions) => {
         const songVolumePct = scrubbing ? 0 : mix.songGain * 100
         const audio = createPlayerAudio(started, sourceOptions, songVolumePct, () => {
             if (stopped || token !== epochToken) return
+            if (scrubbing) {
+                bgmAudio = undefined
+                return
+            }
             stop(true)
             options.onEnded?.()
         })
@@ -776,7 +782,23 @@ export const startBpmPreviewPlayer = (options: BpmPreviewPlayerOptions) => {
                 watermark.lap = -1
                 watermark.beatIndex = -1
             } else {
-                bgmAudio?.setVolume(mix.songGain * 100)
+                if (!bgmAudio) {
+                    const pos = readPositions(false)
+                    if (!loop && pos.wrapped >= duration - 1e-4) {
+                        stop(true)
+                        options.onEnded?.()
+                        return
+                    }
+                    unwrappedBase = pos.unwrapped
+                    startEpoch(
+                        pos.wrapped,
+                        rate,
+                        loop,
+                        started.state === 'running' ? 0.015 : startupDelay,
+                    )
+                    return
+                }
+                bgmAudio.setVolume(mix.songGain * 100)
                 applyClickBusGain()
                 scheduleClicks()
             }

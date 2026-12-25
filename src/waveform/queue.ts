@@ -48,10 +48,12 @@ type ConsumerState = {
 }
 
 type BufferEntry = {
-    readonly buffer: AudioBuffer
+    buffer?: AudioBuffer
+    readonly sampleRate: number
     readonly totalRows: number
     readonly tileCount: number
     readonly tiles: (WaveformTilePixels | undefined)[]
+    completedTiles: number
     readonly consumers: Set<ConsumerState>
     readonly retainedUrls: Set<string>
     sampler?: (centerFrame: number, output: Uint8Array) => void
@@ -64,7 +66,14 @@ const urlToEntry = new Map<string, BufferEntry>()
 const activeConsumers = new Set<ConsumerState>()
 let schedulerRunning = false
 
-const getOrCreateEntry = (buffer: AudioBuffer): BufferEntry => {
+const releasePcmResources = (entry: BufferEntry) => {
+    entry.buffer = undefined
+    entry.sampler = undefined
+    entry.rowScratch = undefined
+    entry.inProgress = undefined
+}
+
+const getOrCreateEntry = (buffer: AudioBuffer, attachBuffer: boolean): BufferEntry => {
     let entry = bufferEntries.get(buffer)
     if (!entry) {
         const totalRows =
@@ -73,32 +82,41 @@ const getOrCreateEntry = (buffer: AudioBuffer): BufferEntry => {
                 : 0
         const tileCount = Math.ceil(totalRows / SPECTRUM_TILE_HEIGHT)
         entry = {
-            buffer,
+            ...(attachBuffer && tileCount > 0 ? { buffer } : {}),
+            sampleRate: buffer.sampleRate,
             totalRows,
             tileCount,
             tiles: new Array<WaveformTilePixels | undefined>(tileCount),
+            completedTiles: 0,
             consumers: new Set(),
             retainedUrls: new Set(),
         }
         bufferEntries.set(buffer, entry)
+    } else if (attachBuffer && entry.completedTiles < entry.tileCount) {
+        entry.buffer ??= buffer
     }
     return entry
 }
 
 const maybeDisposeEntry = (entry: BufferEntry) => {
+    if (entry.consumers.size === 0 || entry.completedTiles >= entry.tileCount) {
+        releasePcmResources(entry)
+    }
     if (entry.consumers.size > 0 || entry.retainedUrls.size > 0) return
     entry.tiles.fill(undefined)
-    entry.sampler = undefined
-    entry.rowScratch = undefined
-    entry.inProgress = undefined
+    entry.completedTiles = 0
 }
 
 const ensureSampler = (entry: BufferEntry) => {
     if (!entry.sampler || !entry.rowScratch) {
-        const channels = Array.from({ length: entry.buffer.numberOfChannels }, (_, i) =>
-            entry.buffer.getChannelData(i),
+        const buffer = entry.buffer
+        if (!buffer) {
+            throw new Error('Spectrum tile buffer was released before tile computation finished')
+        }
+        const channels = Array.from({ length: buffer.numberOfChannels }, (_, i) =>
+            buffer.getChannelData(i),
         )
-        entry.sampler = createSpectrumSampler(channels, entry.buffer.sampleRate)
+        entry.sampler = createSpectrumSampler(channels, buffer.sampleRate)
         entry.rowScratch = new Uint8Array(FFT_BINS)
     }
     return { sampler: entry.sampler, rowScratch: entry.rowScratch }
@@ -135,8 +153,12 @@ const completeTile = (entry: BufferEntry, index: number, alpha: Uint8Array) => {
         alpha,
         contrast: FFT_CONTRAST,
     }
+    if (!entry.tiles[index]) entry.completedTiles++
     entry.tiles[index] = tile
     entry.inProgress = undefined
+    if (entry.completedTiles >= entry.tileCount) {
+        releasePcmResources(entry)
+    }
 
     for (const consumer of [...entry.consumers]) {
         if (consumer.released) continue
@@ -156,6 +178,23 @@ const completeTile = (entry: BufferEntry, index: number, alpha: Uint8Array) => {
     }
 }
 
+const failTile = (entry: BufferEntry, index: number, error: unknown) => {
+    if (entry.inProgress?.index === index) entry.inProgress = undefined
+    for (const consumer of [...entry.consumers]) {
+        if (consumer.released) continue
+        if (consumer.queue.length > 0) {
+            consumer.queue = consumer.queue.filter((queued) => queued !== index)
+            if (consumer.queue.length === 0) activeConsumers.delete(consumer)
+        }
+        for (const waiter of [...consumer.waiters]) {
+            if (waiter.index !== index) continue
+            consumer.waiters.delete(waiter)
+            waiter.cleanup?.()
+            waiter.reject(error)
+        }
+    }
+}
+
 const runScheduler = async () => {
     if (schedulerRunning) return
     schedulerRunning = true
@@ -166,36 +205,43 @@ const runScheduler = async () => {
                 const job = pickNextJob()
                 if (!job) return
                 const { entry, index } = job
-                if (entry.inProgress && entry.inProgress.index !== index) {
-                    // Preserve partial work only while working on the same tile; a higher-priority
-                    // tile preempts immediately without blocking the viewport.
-                    entry.inProgress = undefined
-                }
-                const progress = (entry.inProgress ??= {
-                    index,
-                    alpha: new Uint8Array(FFT_BINS * SPECTRUM_TILE_HEIGHT),
-                    nextLocalRow: 0,
-                })
+                try {
+                    if (entry.inProgress && entry.inProgress.index !== index) {
+                        // Preserve partial work only while working on the same tile; a higher-priority
+                        // tile preempts immediately without blocking the viewport.
+                        entry.inProgress = undefined
+                    }
+                    const progress = (entry.inProgress ??= {
+                        index,
+                        alpha: new Uint8Array(FFT_BINS * SPECTRUM_TILE_HEIGHT),
+                        nextLocalRow: 0,
+                    })
 
-                const { sampler, rowScratch } = ensureSampler(entry)
-                const baseRow = index * SPECTRUM_TILE_HEIGHT
-                const validRows = Math.max(
-                    0,
-                    Math.min(SPECTRUM_TILE_HEIGHT, entry.totalRows - baseRow),
-                )
-                const sampleRate = entry.buffer.sampleRate
+                    const { sampler, rowScratch } = ensureSampler(entry)
+                    const baseRow = index * SPECTRUM_TILE_HEIGHT
+                    const validRows = Math.max(
+                        0,
+                        Math.min(SPECTRUM_TILE_HEIGHT, entry.totalRows - baseRow),
+                    )
+                    const sampleRate = entry.sampleRate
 
-                while (progress.nextLocalRow < validRows) {
-                    const localY = progress.nextLocalRow
-                    const globalY = baseRow + localY
-                    sampler(((globalY + 0.5) * sampleRate) / FFT_ROWS_PER_SECOND, rowScratch)
-                    progress.alpha.set(rowScratch, (SPECTRUM_TILE_HEIGHT - 1 - localY) * FFT_BINS)
-                    progress.nextLocalRow++
-                    if ((localY & 15) === 15 && performance.now() >= deadline) break
-                }
+                    while (progress.nextLocalRow < validRows) {
+                        const localY = progress.nextLocalRow
+                        const globalY = baseRow + localY
+                        sampler(((globalY + 0.5) * sampleRate) / FFT_ROWS_PER_SECOND, rowScratch)
+                        progress.alpha.set(
+                            rowScratch,
+                            (SPECTRUM_TILE_HEIGHT - 1 - localY) * FFT_BINS,
+                        )
+                        progress.nextLocalRow++
+                        if ((localY & 15) === 15 && performance.now() >= deadline) break
+                    }
 
-                if (progress.nextLocalRow >= validRows) {
-                    completeTile(entry, index, progress.alpha)
+                    if (progress.nextLocalRow >= validRows) {
+                        completeTile(entry, index, progress.alpha)
+                    }
+                } catch (error) {
+                    failTile(entry, index, error)
                 }
             }
             await timeout(0)
@@ -221,7 +267,7 @@ export const acquireSpectrumTiles = (
     buffer: AudioBuffer,
     options?: { readonly priority?: SpectrumTilePriority },
 ): SpectrumTileConsumer => {
-    const entry = getOrCreateEntry(buffer)
+    const entry = getOrCreateEntry(buffer, true)
     const state: ConsumerState = {
         entry,
         priority: options?.priority ?? 'high',
@@ -330,9 +376,10 @@ export const acquireSpectrumTiles = (
 
 /** Keeps `buffer`'s shared raw-dB tiles alive for the lifetime of a retained main-chart URL. */
 export const retainSpectrumTileUrl = (buffer: AudioBuffer, url: string) => {
-    const entry = getOrCreateEntry(buffer)
+    const entry = getOrCreateEntry(buffer, false)
     entry.retainedUrls.add(url)
     urlToEntry.set(url, entry)
+    maybeDisposeEntry(entry)
 }
 
 /** Releases a main-chart URL's reference on its shared spectrum cache entry. */

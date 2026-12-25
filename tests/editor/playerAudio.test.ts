@@ -13,10 +13,59 @@ const fixture = (t: TestContext) => {
         starts: number[][] = []
         stops: (number | undefined)[] = []
         disconnects = 0
+        readonly options: AudioBufferSourceOptions = {}
+        readonly playbackRate = {
+            get value() {
+                return 1
+            },
+            set value(val: number) {
+                this._setRate(val)
+            },
+            _setRate: (val: number) => {
+                this.options.playbackRate = val
+            },
+        }
+        readonly detune = {
+            get value() {
+                return 0
+            },
+            set value(val: number) {
+                this._setDetune(val)
+            },
+            _setDetune: (val: number) => {
+                this.options.detune = val
+            },
+        }
         constructor(
             readonly context: AudioContext,
-            readonly options: AudioBufferSourceOptions,
-        ) {}
+            options?: AudioBufferSourceOptions,
+        ) {
+            if (options) Object.assign(this.options, options)
+        }
+        get buffer() {
+            return this.options.buffer ?? null
+        }
+        set buffer(val: AudioBuffer | null) {
+            this.options.buffer = val
+        }
+        get loop() {
+            return this.options.loop ?? false
+        }
+        set loop(val: boolean) {
+            this.options.loop = val
+        }
+        get loopStart() {
+            return this.options.loopStart ?? 0
+        }
+        set loopStart(val: number) {
+            this.options.loopStart = val
+        }
+        get loopEnd() {
+            return this.options.loopEnd ?? 0
+        }
+        set loopEnd(val: number) {
+            this.options.loopEnd = val
+        }
         connect() {}
         disconnect() {
             this.disconnects++
@@ -69,6 +118,9 @@ const fixture = (t: TestContext) => {
         currentTime: 10,
         destination: {},
         state: 'running',
+        createBufferSource() {
+            return new Source(context)
+        },
     }) as unknown as AudioContext
     const buffer = {} as AudioBuffer
     const source = (audio: PlayerAudio) => audio.source as unknown as Source

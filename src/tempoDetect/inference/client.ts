@@ -39,20 +39,24 @@ type PendingJob = {
     readonly onAbort: () => void
 }
 
+const finiteSample = (v: number | undefined): number =>
+    v !== undefined && Number.isFinite(v) ? v : 0
+
 function copyDownmixToMono(buffer: AudioBuffer): Float32Array<ArrayBuffer> {
     const length = buffer.length
     const channelCount = buffer.numberOfChannels
     const mono = new Float32Array(length)
     if (length === 0 || channelCount === 0) return mono
     if (channelCount === 1) {
-        mono.set(buffer.getChannelData(0))
+        const ch = buffer.getChannelData(0)
+        for (let i = 0; i < length; i++) mono[i] = finiteSample(ch[i])
         return mono
     }
     if (channelCount === 2) {
         const left = buffer.getChannelData(0)
         const right = buffer.getChannelData(1)
         for (let i = 0; i < length; i++) {
-            mono[i] = 0.5 * ((left[i] ?? 0) + (right[i] ?? 0))
+            mono[i] = 0.5 * (finiteSample(left[i]) + finiteSample(right[i]))
         }
         return mono
     }
@@ -60,7 +64,7 @@ function copyDownmixToMono(buffer: AudioBuffer): Float32Array<ArrayBuffer> {
     const inv = 1.0 / channelCount
     for (let i = 0; i < length; i++) {
         let sum = 0
-        for (const ch of channels) sum += ch[i] ?? 0
+        for (const ch of channels) sum += finiteSample(ch[i])
         mono[i] = sum * inv
     }
     return mono

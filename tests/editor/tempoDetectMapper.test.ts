@@ -478,3 +478,72 @@ test('every synthetic parity fixture output maps cleanly and passes validateChar
         validateMappedChart(mapped)
     }
 })
+
+test('later sections with pickup_beats / first_bar_s emit aligned downbeats on first_bar_s', () => {
+    // Section 0: 120 BPM (0..16 s, 32 beats).
+    // Section 1: 150 BPM starting at 16.0 s with 2 pickup beats (0.8 s) -> first_bar_s = 16.8 s.
+    const result = makeResult([
+        makeSection({
+            start_s: 0,
+            end_s: 16,
+            bpm: 120,
+            first_bar_s: 0,
+            join_from_previous: { kind: 'exact_beats', beats: '32' },
+            join_to_next: { kind: 'exact_beats', beats: '32', half_beats: 64 },
+        }),
+        makeSection({
+            start_s: 16,
+            end_s: 32.8,
+            bpm: 150,
+            pickup_beats: 2,
+            first_bar_s: 16.8,
+            bar_starts_s: [16.8, 18.4, 20.0],
+            change_kind: 'step',
+        }),
+    ])
+    const mapped = mapReaderResultToChart(result, defaultTempoDetectAdjustments(), 33)
+    validateMappedChart(mapped)
+
+    assert.equal(mapped.bpms.length, 3)
+    assert.equal(mapped.bpms[1]?.beat, 32)
+    assert.equal(mapped.bpms[1]?.bpm, 150)
+    assert.equal(mapped.bpms[2]?.beat, 34)
+    assert.equal(mapped.bpms[2]?.bpm, 150)
+
+    const atFirstBar = mapped.previewBeats.find((b) => Math.abs(b.timeS - 16.8) < 1e-6)
+    assert.ok(atFirstBar)
+    assert.equal(atFirstBar.isDownbeat, true)
+    const atSecondBar = mapped.previewBeats.find((b) => Math.abs(b.timeS - 18.4) < 1e-6)
+    assert.ok(atSecondBar)
+    assert.equal(atSecondBar.isDownbeat, true)
+    const atMidBar = mapped.previewBeats.find((b) => Math.abs(b.timeS - 17.6) < 1e-6)
+    assert.ok(atMidBar)
+    assert.equal(atMidBar.isDownbeat, false)
+})
+
+test('long unsnapped exact_beats join stays snapped despite 0.001 BPM rounding drift', () => {
+    // 600 beats at 120.0004 BPM -> exact duration = 299.9990000033... s; rounded BPM = 120 -> 300.0 s (1 ms drift).
+    const rawBpm = 120.0004
+    const tSplit = (600 * 60) / rawBpm
+    const result = makeResult([
+        makeSection({
+            start_s: 0,
+            end_s: tSplit,
+            bpm: rawBpm,
+            first_bar_s: 0,
+            join_from_previous: { kind: 'exact_beats', beats: '600' },
+            join_to_next: { kind: 'exact_beats', beats: '600', half_beats: 1200 },
+        }),
+        makeSection({
+            start_s: tSplit,
+            end_s: tSplit + 20,
+            bpm: 140,
+            first_bar_s: tSplit,
+            change_kind: 'step',
+        }),
+    ])
+    const mapped = mapReaderResultToChart(result, defaultTempoDetectAdjustments(), tSplit + 20)
+    validateMappedChart(mapped)
+    assert.equal(mapped.bpms[1]?.beat, 600)
+    assert.equal(mapped.sections[1]?.isByTimeJoin, false)
+})

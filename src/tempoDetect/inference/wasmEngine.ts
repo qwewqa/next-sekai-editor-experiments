@@ -22,7 +22,6 @@ type RtenExports = {
 type BoundAbi = {
     load: (bytes: Uint8Array) => void
     runInto: (flat: Float32Array, consume: (view: Float32Array) => void) => void
-    memoryBytes: () => number
 }
 
 function bindAbi(exports: WebAssembly.Exports): BoundAbi {
@@ -70,18 +69,24 @@ function bindAbi(exports: WebAssembly.Exports): BoundAbi {
         runInto(flat: Float32Array, consume: (view: Float32Array) => void): void {
             const bytes = new Uint8Array(flat.buffer, flat.byteOffset, flat.byteLength)
             const ptr = putBytes(bytes)
-            const n = invoke(() => x.mel_run(ptr, flat.length))
-            x.buf_free(ptr, bytes.byteLength)
+            let n: number
+            try {
+                n = invoke(() => x.mel_run(ptr, flat.length))
+            } finally {
+                x.buf_free(ptr, bytes.byteLength)
+            }
             if (n < 0) {
                 throw new TempoDetectError(
                     'runtimeError',
                     `rten.wasm mel_run failed (${n}): ${readError()}`,
                 )
             }
-            consume(new Float32Array(x.memory.buffer, x.result_ptr(), x.result_len()))
-            x.result_clear()
+            try {
+                consume(new Float32Array(x.memory.buffer, x.result_ptr(), x.result_len()))
+            } finally {
+                x.result_clear()
+            }
         },
-        memoryBytes: () => x.memory.buffer.byteLength,
     }
 }
 
@@ -377,10 +382,6 @@ export class WasmInferenceEngine {
         const module = await WebAssembly.compile(copy)
         const instance = await WebAssembly.instantiate(module, {})
         return new WasmInferenceEngine(bindAbi(instance.exports))
-    }
-
-    memoryBytes(): number {
-        return this.abi.memoryBytes()
     }
 
     runSong(

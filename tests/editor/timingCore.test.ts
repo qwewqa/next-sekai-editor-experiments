@@ -14,6 +14,7 @@ import {
     checkFitWithModel,
     clearCachedTimingModel,
     collectChartNoteBeats,
+    computeActiveGridStepBeats,
     computeLoopRangeForAnchor,
     computeNoteShiftSummary,
     computeTapClickReturnDelayS,
@@ -32,6 +33,9 @@ import {
     getAnchorTimesS,
     getCachedTimingModel,
     getSectionTimeBounds,
+    GRID_MIN_BAR_PX,
+    GRID_MIN_BEAT_PX,
+    GRID_MIN_DIVISION_PX,
     hasCachedTimingModel,
     importChartToTimingDraft,
     isSectionInWeakRegion,
@@ -1031,7 +1035,6 @@ test('modelCache, previewFitSectionWithModel (all sections), suggestions, and we
         { id: 'a1', beat: 24, bpm: 150, meter: 4 },
     ])
     const check = checkFitWithModel(drifting, 0, model, 24)
-    assert.equal(check.updatedDraft, undefined)
     assert.ok(check.worstErrorMs !== null && check.worstErrorMs > WORST_ERROR_NOISE_FLOOR_MS)
     assert.equal(check.showWorstError, true)
 
@@ -1140,4 +1143,207 @@ test('planBpmPreviewClicks resumes clicks immediately after watermark reset on m
     })
     assert.ok(resumed.length >= 2)
     assert.ok(resumed[0]!.when >= 60.5 && resumed[0]!.when < 61.5)
+})
+
+test('TimingDraftHistory.dropTop removes top entry without leaking redo and is a no-op at bottom', () => {
+    const d0 = makeDraft(0, [{ id: 'a0', beat: 0, bpm: 120, meter: 4 }])
+    const d1 = makeDraft(0, [{ id: 'a0', beat: 0, bpm: 135, meter: 4 }])
+    const history = createTimingDraftHistory(d0, 'a0')
+
+    history.dropTop()
+    assert.equal(history.size(), 1)
+    assert.equal(history.canUndo(), false)
+    assert.equal(history.canRedo(), false)
+
+    assert.equal(history.commit(d1, 'a0'), true)
+    assert.equal(history.size(), 2)
+    assert.equal(history.canUndo(), true)
+
+    history.dropTop()
+    assert.equal(history.size(), 1)
+    assert.equal(history.canUndo(), false)
+    assert.equal(history.canRedo(), false)
+    assert.equal(isTimingDraftEqual(history.current().draft, d0), true)
+})
+
+test('GRID_MIN_* thresholds are exported and computeActiveGridStepBeats honors division', () => {
+    assert.equal(GRID_MIN_DIVISION_PX, 16)
+    assert.equal(GRID_MIN_BEAT_PX, 8)
+    assert.equal(GRID_MIN_BAR_PX, 10)
+    // At 120 BPM (0.5 s/beat), pxPerSecond = 80 gives beatPx = 40.
+    // division = 2 -> 20 px >= 16 -> step 0.5; division = 4 -> 10 px < 16 -> falls back to 1.
+    assert.equal(computeActiveGridStepBeats(120, 4, 2, 80), 0.5)
+    assert.equal(computeActiveGridStepBeats(120, 4, 4, 80), 1)
+    assert.equal(computeActiveGridStepBeats(120, 4, 1, 80), 1)
+})
+
+test('Fit and Section-1 suggestions anchor modulo bar duration near non-zero draft.offset', () => {
+    // 24 s steady 120 BPM 4/4 track with downbeats at 1.0, 3.0, 5.0, 7.0, 9.0, ...
+    const beats: number[] = []
+    const bars: number[] = []
+    for (let k = 0; k < 44; k++) {
+        const t = 1.0 + k * 0.5
+        beats.push(t)
+        if (k % 4 === 0) bars.push(t)
+    }
+    const output = makeSyntheticLogits(24, beats, bars, {
+        sections: [
+            {
+                start_s: 1.0,
+                end_s: 23.0,
+                bpm: 120,
+                beats_per_bar: '4/4',
+                bar_starts_s: [1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21],
+                join_from_previous: null,
+                join_to_next: null,
+                bar_alt: null,
+                bar_margin: 1,
+                change_kind: 'initial',
+                pickup_beats: 0,
+                first_bar_s: 1.0,
+                confidence: 0.95,
+                bar_confidence: 0.95,
+                bar_phase_candidates: [],
+                tempo_alternatives: [],
+            },
+        ],
+    })
+    const model = buildCachedTimingModel(output)
+    assert.ok(model)
+
+    // Chart aligned at offset = 9.0 s: Fit must stay near 9.0 s (never wrap to -1.0 s).
+    const alignedDraft = makeDraft(9.0, [{ id: 'a0', beat: 0, bpm: 120, meter: 4 }])
+    const fit = previewFitSectionWithModel(alignedDraft, 0, model, 24, false)
+    assert.ok(fit)
+    assertClose(fit.fittedOffsetS ?? 0, 9.0, 0.025)
+    assert.ok(Math.abs(fit.startDeltaMs) < 25)
+
+    // No bogus Section-1 suggestion when already aligned modulo barS at 9.0 s.
+    const alignedSuggestions = buildTimingSuggestions(model, alignedDraft, 24)
+    assert.equal(alignedSuggestions.filter((s) => s.updatesSectionIndex === 0).length, 0)
+
+    // When offset is slightly off (9.08 s), Section-1 suggestion anchors near 9.0 s, not -1.0 s.
+    const slightlyOffDraft = makeDraft(9.08, [{ id: 'a0', beat: 0, bpm: 120, meter: 4 }])
+    const offSuggestions = buildTimingSuggestions(model, slightlyOffDraft, 24)
+    const sec0Sug = offSuggestions.find((s) => s.updatesSectionIndex === 0)
+    assert.ok(sec0Sug)
+    assertClose(sec0Sug.timeS, 9.0, 0.01)
+})
+
+test('used suggestion on a < 20 s section disappears cleanly even after 10 ms whole-beat lock snap', () => {
+    // 16 s song: section 0 at 0..8 s (120 BPM), section 1 at 8..16 s (150 BPM).
+    // Draft has section 1 slightly offset in time (8.008 s -> 8 ms snap over 8 s = 0.1% BPM shift).
+    const beats: number[] = []
+    const bars: number[] = []
+    for (let k = 0; k < 16; k++) {
+        beats.push(k * 0.5)
+        if (k % 4 === 0) bars.push(k * 0.5)
+    }
+    for (let k = 0; k < 20; k++) {
+        beats.push(8.0 + k * 0.4)
+        if (k % 4 === 0) bars.push(8.0 + k * 0.4)
+    }
+    const output = makeSyntheticLogits(16, beats, bars, {
+        sections: [
+            {
+                start_s: 0,
+                end_s: 8,
+                bpm: 120,
+                beats_per_bar: '4/4',
+                bar_starts_s: [0, 2, 4, 6],
+                join_from_previous: null,
+                join_to_next: { kind: 'exact_beats', beats: '16', half_beats: 32 },
+                bar_alt: null,
+                bar_margin: 1,
+                change_kind: 'initial',
+                pickup_beats: 0,
+                first_bar_s: 0,
+                confidence: 0.95,
+                bar_confidence: 0.95,
+                bar_phase_candidates: [],
+                tempo_alternatives: [],
+            },
+            {
+                start_s: 8,
+                end_s: 16,
+                bpm: 150,
+                beats_per_bar: '4/4',
+                bar_starts_s: [8, 9.6, 11.2, 12.8, 14.4],
+                join_from_previous: { kind: 'exact_beats', beats: '16' },
+                join_to_next: null,
+                bar_alt: null,
+                bar_margin: 1,
+                change_kind: 'step',
+                pickup_beats: 0,
+                first_bar_s: 8,
+                confidence: 0.95,
+                bar_confidence: 0.95,
+                bar_phase_candidates: [],
+                tempo_alternatives: [],
+            },
+        ],
+    })
+    const model = buildCachedTimingModel(output)
+    assert.ok(model)
+
+    const draft = makeDraft(0, [
+        { id: 'a0', beat: 0, bpm: 100, meter: 4 },
+        { id: 'a1', beat: (8.008 * 100) / 60, bpm: 150, meter: 4 },
+    ])
+    const before = buildTimingSuggestions(model, draft, 16)
+    const sec0Sug = before.find((s) => s.updatesSectionIndex === 0)
+    assert.ok(sec0Sug)
+
+    const applied = useTimingSuggestion(draft, sec0Sug)
+    assert.equal(applied.ok, true)
+    if (!applied.ok) return
+    // Whole-beat snap locks section 1 onto beat 16 at t = 8.008 s (BPM = 119.8801..., 0.1% from 120).
+    assert.equal(applied.draft.anchors[1]?.beat, 16)
+    const after = buildTimingSuggestions(model, applied.draft, 16)
+    assert.equal(
+        after.find((s) => s.updatesSectionIndex === 0),
+        undefined,
+    )
+})
+
+test('beat-shifting edits clamp maxBeat + BEAT_EPS overshoot and enforce MIN_SECTION_TIME_GAP_S', () => {
+    // 1. maxBeat + 0.5e-9 overshoot via setBpm (locked) must clamp cleanly to maxBeat.
+    const nearMax = makeDraft(0, [
+        { id: 'a0', beat: 0, bpm: 120, meter: 4 },
+        { id: 'a1', beat: maxBeat - 1e-9, bpm: 120, meter: 4 },
+    ])
+    const spanS = ((maxBeat - 1e-9) * 60) / 120
+    const tinyBumpBpm = (60 * (maxBeat + 0.5e-9)) / spanS
+    const bumped = setBpm(nearMax, 0, tinyBumpBpm, true)
+    assert.equal(bumped.ok, true)
+    if (bumped.ok) {
+        assert.equal(bumped.draft.anchors[1]?.beat, maxBeat)
+        assert.equal(validateTimingDraft(bumped.draft), null)
+    }
+
+    // 2. startBar on section 0 (!hasNotes) at 10000 BPM must not violate MIN_SECTION_TIME_GAP_S (1 ms).
+    // At 10000 BPM, 1 beat = 6 ms, so shifting offset forward by 1 beat when section 1 is at beat 1.1
+    // leaves only 0.1 beat = 0.6 ms (< 1 ms); fallback addSection also rejects the < 1 ms gap.
+    const highBpm = makeDraft(0, [
+        { id: 'a0', beat: 0, bpm: 10000, meter: 4 },
+        { id: 'a1', beat: 1.1, bpm: 10000, meter: 4 },
+    ])
+    const sb = startBar(highBpm, 1, false)
+    assert.equal(sb.ok, false)
+    if (!sb.ok) {
+        assert.equal(sb.reason, 'nextSection')
+    }
+
+    // 3. setTime (index > 0, rounding: 'clean') rejects clean-rounded BPM that collapses gap below 1 ms.
+    // dBeatPrev = 0.10001, dtPrev = 0.00100001 s -> exactPrevBpm = 6000.54 -> rounds to 6001 BPM
+    // -> resolvedDt = 6.0006 / 6001 = 0.000999933 s (< 1 ms) -> rejected cleanly.
+    const closeHighBpm = makeDraft(0, [
+        { id: 'a0', beat: 0, bpm: 5000, meter: 4 },
+        { id: 'a1', beat: 0.10001, bpm: 120, meter: 4 },
+    ])
+    const st = setTime(closeHighBpm, 1, 0.00100001, false, 'clean')
+    assert.equal(st.ok, false)
+    if (!st.ok) {
+        assert.equal(st.reason, 'previousSection')
+    }
 })

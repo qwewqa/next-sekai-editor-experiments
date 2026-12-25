@@ -74,26 +74,41 @@ function sinc(t: number): number {
     return Math.sin(pt) / pt
 }
 
+const finiteSample = (v: number | undefined): number =>
+    v !== undefined && Number.isFinite(v) ? v : 0
+
 /** Downmixes planar audio channels to mono in float64, matching (L + R) / 2 for stereo. */
 export function downmixToMono(channels: readonly Float32Array[]): Float32Array {
     if (channels.length === 0) return new Float32Array(0)
     const first = channels[0]
     if (!first) return new Float32Array(0)
-    if (channels.length === 1) return first
+    if (channels.length === 1) {
+        let hasNonFinite = false
+        for (const v of first) {
+            if (!Number.isFinite(v)) {
+                hasNonFinite = true
+                break
+            }
+        }
+        if (!hasNonFinite) return first
+        const clean = new Float32Array(first.length)
+        for (let i = 0; i < first.length; i++) clean[i] = finiteSample(first[i])
+        return clean
+    }
     const len = first.length
     const out = new Float32Array(len)
     if (channels.length === 2) {
         const second = channels[1]
-        if (!second) return first
+        if (!second) return downmixToMono([first])
         for (let i = 0; i < len; i++) {
-            out[i] = 0.5 * ((first[i] ?? 0) + (second[i] ?? 0))
+            out[i] = 0.5 * (finiteSample(first[i]) + finiteSample(second[i]))
         }
         return out
     }
     const inv = 1.0 / channels.length
     for (let i = 0; i < len; i++) {
         let sum = 0
-        for (const ch of channels) sum += ch[i] ?? 0
+        for (const ch of channels) sum += finiteSample(ch[i])
         out[i] = sum * inv
     }
     return out
@@ -114,7 +129,11 @@ export function kaiserSincResample(
     const rateIn = Math.round(inRate)
     const rateOut = Math.round(outRate)
     if (rateIn <= 0 || rateOut <= 0) return new Float32Array(0)
-    if (rateIn === rateOut) return new Float32Array(input)
+    if (rateIn === rateOut) {
+        const copy = new Float32Array(nIn)
+        for (let i = 0; i < nIn; i++) copy[i] = finiteSample(input[i])
+        return copy
+    }
 
     const g = gcd(rateOut, rateIn)
     const up = rateOut / g
@@ -185,13 +204,13 @@ export function kaiserSincResample(
         let acc = 0
         if (base >= 0 && base + tapCount <= nIn) {
             for (let idx = 0; idx < tapCount; idx++) {
-                acc += (taps[idx] ?? 0) * (input[base + idx] ?? 0)
+                acc += (taps[idx] ?? 0) * finiteSample(input[base + idx])
             }
         } else {
             const lo = Math.max(0, -base)
             const hi = Math.min(tapCount, nIn - base)
             for (let idx = lo; idx < hi; idx++) {
-                acc += (taps[idx] ?? 0) * (input[base + idx] ?? 0)
+                acc += (taps[idx] ?? 0) * finiteSample(input[base + idx])
             }
         }
         out[k] = acc
@@ -440,12 +459,12 @@ export function logMelFrom22050(
         const start = t * HOP_LENGTH - pad
         if (start >= 0 && start + N_FFT <= nSamples) {
             for (let i = 0; i < N_FFT; i++) {
-                re[i] = (mono22050[start + i] ?? 0) * (HANN_WINDOW[i] ?? 0)
+                re[i] = finiteSample(mono22050[start + i]) * (HANN_WINDOW[i] ?? 0)
                 im[i] = 0
             }
         } else {
             for (let i = 0; i < N_FFT; i++) {
-                const sample = mono22050[reflectIndex(start + i, nSamples)] ?? 0
+                const sample = finiteSample(mono22050[reflectIndex(start + i, nSamples)])
                 re[i] = sample * (HANN_WINDOW[i] ?? 0)
                 im[i] = 0
             }

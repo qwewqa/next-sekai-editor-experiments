@@ -1,5 +1,5 @@
 import { watch } from 'vue'
-import { maxMeter } from '../../../chart/limits'
+import { maxBeat, maxMeter } from '../../../chart/limits'
 import type { NativeOperationInput } from '../../../history/operations'
 import { session } from '../../../history/session'
 import { isPeeking, liveState } from '../../../history/stack'
@@ -56,9 +56,15 @@ export const buildTimingState = (
     live: State,
     mapped: MappedTempoChart,
 ): { nextState: State; input: NativeOperationInput } => {
+    if (!Number.isFinite(mapped.offset)) throw new RangeError('Invalid BGM offset')
     if (!mapped.bpms.some(({ beat }) => beat === 0))
         throw new Error('Timing map requires an initial BPM at beat 0')
+    const seenBeats = new Set<number>()
     for (const entry of mapped.bpms) {
+        if (!Number.isFinite(entry.beat) || entry.beat < 0 || entry.beat > maxBeat)
+            throw new RangeError(`Invalid BPM beat (must be within [0, ${maxBeat}])`)
+        if (seenBeats.has(entry.beat)) throw new RangeError(`Duplicate BPM beat: ${entry.beat}`)
+        seenBeats.add(entry.beat)
         if (!isValidTimingBpm(entry.bpm)) throw new RangeError('Invalid BPM value')
         if (!isValidTimingMeter(entry.meter))
             throw new RangeError(`Invalid meter value (max ${maxMeter})`)

@@ -335,3 +335,31 @@ test('downsampleTempoTo125Hz averages 4-frame stride blocks into compact 12.5 Hz
     }
     assert.equal(downsampleTempoTo125Hz(tempo50, 0).length, 0)
 })
+
+test('audio frontend sanitizes non-finite PCM samples to 0 without propagating NaN/Infinity', () => {
+    const left = new Float32Array([
+        0.5,
+        Number.NaN,
+        Number.POSITIVE_INFINITY,
+        -0.5,
+        Number.NEGATIVE_INFINITY,
+    ])
+    const right = new Float32Array([0.5, 0.25, 0.5, Number.NaN, 0.25])
+    const stereo = downmixToMono([left, right])
+    assert.ok(stereo.every(Number.isFinite))
+    assert.deepEqual([...stereo], [0.5, 0.125, 0.25, -0.25, 0.125])
+
+    const monoClean = downmixToMono([left])
+    assert.ok(monoClean.every(Number.isFinite))
+    assert.deepEqual([...monoClean], [0.5, 0, 0, -0.5, 0])
+
+    const corrupted = makeSyntheticClickTrack(44_100, 0.5, 120)
+    corrupted[100] = Number.NaN
+    corrupted[200] = Number.POSITIVE_INFINITY
+    corrupted[300] = Number.NEGATIVE_INFINITY
+    const resampled = kaiserSincResample(corrupted, 44_100, 22_050)
+    assert.ok(resampled.every(Number.isFinite))
+
+    const { mel } = computeLogMel([corrupted], 44_100, { roundF16: true })
+    assert.ok(mel.every(Number.isFinite))
+})

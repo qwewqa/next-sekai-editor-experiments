@@ -31,7 +31,7 @@ import {
     TIE_EPS,
 } from '../../../tempoDetect/reader/primitives'
 import { levelEvidence } from '../../../tempoDetect/reader/tempo'
-import type { ReaderV2WeakRegion } from '../../../tempoDetect/types'
+import type { ReaderV2Result, ReaderV2WeakRegion } from '../../../tempoDetect/types'
 import type {
     CachedTimingModel,
     FitPreview,
@@ -83,6 +83,38 @@ const barCal = DEFAULT_CALIBRATION.barPlatt
 const latencyS = DEFAULT_FROZEN_LATENCY_S
 
 const clampBpm = (bpm: number): number => Math.min(MAX_TIMING_BPM, Math.max(MIN_TIMING_BPM, bpm))
+
+const clampMaxBeat = (beat: number): number =>
+    beat > maxBeat && beat <= maxBeat + BEAT_EPS ? maxBeat : beat
+
+type CachedDetectedAnchors = {
+    readonly anchors: readonly TimingDraft['anchors'][number][]
+    readonly times: readonly number[]
+    readonly confidences: readonly number[]
+}
+
+const detectedAnchorsCache = new WeakMap<ReaderV2Result, Map<number, CachedDetectedAnchors>>()
+
+const getDetectedAnchors = (model: CachedTimingModel, safeDur: number): CachedDetectedAnchors => {
+    const durKey = Math.round(safeDur * 1000)
+    let byDur = detectedAnchorsCache.get(model.result)
+    if (!byDur) {
+        byDur = new Map()
+        detectedAnchorsCache.set(model.result, byDur)
+    }
+    const cached = byDur.get(durKey)
+    if (cached) return cached
+
+    const mapped = mapReaderResultToChart(model.result, defaultTempoDetectAdjustments(), safeDur)
+    const detectedDraft = importMappedChartToTimingDraft(mapped)
+    const entry: CachedDetectedAnchors = {
+        anchors: detectedDraft.anchors,
+        times: getAnchorTimesS(detectedDraft),
+        confidences: mapped.sections.map((section) => section.confidence),
+    }
+    byDur.set(durKey, entry)
+    return entry
+}
 
 const slicePeaks = (
     times: Float64Array,
@@ -258,6 +290,8 @@ const solveAlignedSingleOffset = (
     bpm: number,
     meter: number,
     durationS: number,
+    referenceOffsetS?: number,
+    maxOffsetS?: number,
 ): number => {
     const period = 60 / bpm
     const safeMeter = Number.isInteger(meter) && meter >= 2 && meter <= 16 ? meter : 4
@@ -319,6 +353,16 @@ const solveAlignedSingleOffset = (
         if (primary?.first_bar_s !== null && primary?.first_bar_s !== undefined) {
             firstBarS = primary.first_bar_s
         }
+    }
+
+    if (referenceOffsetS !== undefined && Number.isFinite(referenceOffsetS)) {
+        const kBars = Math.round((referenceOffsetS - firstBarS) / barS)
+        let aligned = firstBarS + kBars * barS
+        if (maxOffsetS !== undefined && aligned >= maxOffsetS) {
+            const back = Math.ceil((aligned - maxOffsetS) / barS)
+            aligned -= back * barS
+        }
+        return normalizeOffset(aligned)
     }
 
     if (firstBarS <= MAX_LEAD_PAD_S) {
@@ -398,7 +442,7 @@ const applySectionZeroUpdate = (
 
     const nextAnchors = draft.anchors.map((anchor, j) => {
         if (j === 0) return { ...anchor, bpm: resolvedBpm, meter: resolvedMeter }
-        return { ...anchor, beat: anchor.beat + deltaBeats }
+        return { ...anchor, beat: clampMaxBeat(anchor.beat + deltaBeats) }
     })
 
     return {
@@ -451,6 +495,9 @@ export const previewFitSectionWithModel = (
                 ? snapFree(leveled, ks, ts, ws, false, SNAP_MARGIN)
                 : [lineBpm(leveled), leveled.origin]
         const fittedBpm = clampBpm(rawBpm)
+        const nextSectionTime = lockLaterSections ? getAnchorTimesS(draft)[1] : undefined
+        const maxOffsetS =
+            nextSectionTime !== undefined ? nextSectionTime - MIN_SECTION_TIME_GAP_S : undefined
         const fittedOffset = solveAlignedSingleOffset(
             barF64,
             model,
@@ -458,6 +505,8 @@ export const previewFitSectionWithModel = (
             fittedBpm,
             anchor.meter,
             endS,
+            draft.offset,
+            maxOffsetS,
         )
 
         const applied = applySectionZeroUpdate(
@@ -537,7 +586,9 @@ export const canAutoReplaceDraftOnDetect = (
 
 /**
  * Builds the unified sorted list of model suggestions for an edited draft:
- * - Detected sections that do not already match an existing section within 50 ms and 0.05% BPM.
+ * - Detected sections that do not already match an existing section within 50 ms and 0.05% BPM
+ *   (anchoring Section 1 modulo its bar duration near `draft.offset`, and reconciling short-section
+ *   10 ms whole-beat lock-snap span drift so accepted suggestions disappear cleanly).
  * - Unmatched `change_candidates` more than 0.5 s from any existing section or emitted section suggestion.
  * Filters out any suggestion IDs present in `dismissedIds`.
  */
@@ -548,25 +599,53 @@ export const buildTimingSuggestions = (
     dismissedIds?: ReadonlySet<string>,
 ): TimingSuggestion[] => {
     const safeDur = Math.max(0, Number.isFinite(durationS) ? durationS : model.frames / 50)
-    const mapped = mapReaderResultToChart(model.result, defaultTempoDetectAdjustments(), safeDur)
-    const detectedDraft = importMappedChartToTimingDraft(mapped)
-    const detectedTimes = getAnchorTimesS(detectedDraft)
+    const detected = getDetectedAnchors(model, safeDur)
+    const detectedTimes = detected.times
     const draftTimes = getAnchorTimesS(draft)
 
     const out: TimingSuggestion[] = []
     const emittedTimes: number[] = []
 
-    for (let k = 0; k < detectedDraft.anchors.length; k++) {
-        const detAnchor = detectedDraft.anchors[k]
+    for (let k = 0; k < detected.anchors.length; k++) {
+        const detAnchor = detected.anchors[k]
         const detTimeS = detectedTimes[k]
         if (!detAnchor || detTimeS === undefined || !isValidTimingBpm(detAnchor.bpm)) continue
+
+        let targetTimeS = detTimeS
+        if (k === 0 && Number.isFinite(draft.offset)) {
+            const detBarS = (detAnchor.meter * 60) / detAnchor.bpm
+            if (detBarS > 0) {
+                const shiftBars = Math.round((draft.offset - detTimeS) / detBarS)
+                targetTimeS = normalizeOffset(detTimeS + shiftBars * detBarS)
+                const nextDraftT = draftTimes[1]
+                if (
+                    nextDraftT !== undefined &&
+                    targetTimeS >= nextDraftT - MIN_SECTION_TIME_GAP_S
+                ) {
+                    const back = Math.ceil(
+                        (targetTimeS - (nextDraftT - MIN_SECTION_TIME_GAP_S)) / detBarS,
+                    )
+                    targetTimeS = normalizeOffset(targetTimeS - back * detBarS)
+                }
+            }
+        }
 
         const alreadyPresent = draft.anchors.some((existing, j) => {
             const t = draftTimes[j]
             if (t === undefined) return false
-            if (Math.abs(t - detTimeS) > SUGGESTION_MATCH_TIME_TOL_S) return false
+            if (Math.abs(t - targetTimeS) > SUGGESTION_MATCH_TIME_TOL_S) return false
             const relBpm = Math.abs(existing.bpm - detAnchor.bpm) / Math.max(1e-6, existing.bpm)
-            return relBpm <= SUGGESTION_MATCH_BPM_REL_TOL
+            if (relBpm <= SUGGESTION_MATCH_BPM_REL_TOL) return true
+            const nextT = draftTimes[j + 1]
+            if (nextT !== undefined) {
+                const spanS = nextT - t
+                if (spanS > 0 && relBpm <= 0.02) {
+                    const spanDriftS =
+                        Math.abs(spanS * (existing.bpm - detAnchor.bpm)) / detAnchor.bpm
+                    if (spanDriftS <= WHOLE_BEAT_SNAP_MODEL_TOL_S + 1e-6) return true
+                }
+            }
+            return false
         })
         if (alreadyPresent) continue
 
@@ -576,7 +655,7 @@ export const buildTimingSuggestions = (
         } else {
             let bestDist = SUGGESTION_MATCH_TIME_TOL_S
             for (let j = 0; j < draftTimes.length; j++) {
-                const d = Math.abs((draftTimes[j] ?? 0) - detTimeS)
+                const d = Math.abs((draftTimes[j] ?? 0) - targetTimeS)
                 if (d <= bestDist) {
                     bestDist = d
                     updatesSectionIndex = j
@@ -585,16 +664,16 @@ export const buildTimingSuggestions = (
         }
 
         const id = `sec-${k}-${Math.round(detTimeS * 1000)}`
-        emittedTimes.push(detTimeS)
+        emittedTimes.push(targetTimeS)
         if (dismissedIds?.has(id)) continue
 
         out.push({
             id,
             source: 'section',
-            timeS: detTimeS,
+            timeS: targetTimeS,
             bpm: Number(detAnchor.bpm.toFixed(3)),
             meter: detAnchor.meter,
-            confidence: mapped.sections[k]?.confidence ?? model.result.confidence,
+            confidence: detected.confidences[k] ?? model.result.confidence,
             updatesSectionIndex,
         })
     }

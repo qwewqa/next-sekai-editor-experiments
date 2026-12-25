@@ -37,11 +37,18 @@ export const lyonNoticeFiles = [...lyonNoticeHashes.keys()]
 // beside this one, staged below), and in validateFileNames and tests/release/artifacts.test.mjs.
 // gate.js is the support gate: a classic script that index.html loads ahead of the bundle.
 export const staticFiles = ['favicon.ico', 'thumbnail.png', 'gate.js']
-export const tempoDetectFiles = [
-    'tempo-detect/staged-17-f16.rten.onnx.bundle.br',
-    'tempo-detect/config.json',
-    'tempo-detect/rten.wasm',
-]
+export const tempoDetectHashes = new Map([
+    [
+        'tempo-detect/staged-17-f16.rten.onnx.bundle.br',
+        'e7cffe4bf4d962e7097a3ca4430d651a8d4b02d7d5e6a0e7d057980835905a66',
+    ],
+    [
+        'tempo-detect/config.json',
+        'afbfc17dd6661e9241ea2c6810b33324c006941c63d601f896ca2821197fce31',
+    ],
+    ['tempo-detect/rten.wasm', '40c976c27a13b38e14f4cf7fa345e595e9270c4d0d8d356481c25d417898b6c7'],
+])
+export const tempoDetectFiles = [...tempoDetectHashes.keys()]
 export const builtinTypes = ['skin', 'particle', 'background', 'effect']
 // The four Built-in packages, and the Sonolus server folder made from them.
 export const builtinFiles = builtinTypes.map((type) => `builtin/${type}.scp`)
@@ -387,11 +394,21 @@ async function checkLyonRelease(directory, files) {
     }
 }
 
+async function checkTempoDetectRelease(directory, files) {
+    for (const [file, expectedHash] of tempoDetectHashes) {
+        if (!files.includes(file)) throw new Error(`Missing release file: ${file}`)
+        if (sha256(await regularFile(containedPath(directory, file))) !== expectedHash) {
+            throw new Error(`Tempo-detection asset differs from its pinned SHA-256: ${file}`)
+        }
+    }
+}
+
 export async function writeReleaseManifest(directory, metadata, assets) {
     const files = (await listFiles(directory)).filter((file) => file !== 'release-manifest.json')
     validateFileNames(files, assets)
     await checkLyonRelease(directory, files)
     await checkBuiltinRelease(directory, files)
+    await checkTempoDetectRelease(directory, files)
     const hashes = {}
     for (const file of files) hashes[file] = sha256(await regularFile(join(directory, file)))
     const manifest = {
@@ -566,6 +583,7 @@ export async function checkRelease(directory, expected = {}, sizeLimit = pagesSi
     validateFileNames(files, assets)
     await checkLyonRelease(directory, files)
     await checkBuiltinRelease(directory, files)
+    await checkTempoDetectRelease(directory, files)
     await checkPages(directory, files, manifest)
     await checkStylesheet(directory, files)
     await checkLandingStylesheets(directory, files)

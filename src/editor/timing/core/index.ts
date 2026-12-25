@@ -89,6 +89,9 @@ export {
     type PcmAudioSource,
 } from './onsetSnap'
 export {
+    GRID_MIN_BAR_PX,
+    GRID_MIN_BEAT_PX,
+    GRID_MIN_DIVISION_PX,
     SNAP_DETECTED_BEAT_ONSET_REFINE_S,
     SNAP_MAX_RADIUS_S,
     SNAP_RADIUS_MOUSE_PX,

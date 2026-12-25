@@ -137,7 +137,17 @@ test('Mediabunny is pinned and its unmodified licence is included in releases', 
     assert.ok(annotationFor(annotations, 'deployment/notices/Mediabunny-MPL-2.0.txt')?.explicit)
 })
 
-test('tempo-detection stack and model files are AGPL-3.0-or-later with exact upstream exceptions', () => {
+test('root LICENSE.txt keeps the upstream MIT notice and states the AGPL-3.0-or-later scope', () => {
+    const rootLicense = readFileSync(new URL('../LICENSE.txt', import.meta.url), 'utf8')
+    assert.ok(rootLicense.includes('Copyright (c) 2025 NonSpicyBurrito'))
+    assert.ok(rootLicense.includes('AGPL-3.0-or-later'))
+    assert.ok(rootLicense.includes('2026 Kyle Chang'))
+    assert.ok(rootLicense.includes('src/tempoDetect/LICENSE.txt'))
+    assert.ok(rootLicense.includes('LICENSES/AGPL-3.0-or-later.txt'))
+    assert.ok(rootLicense.includes('public/tempo-detect/rten.wasm'))
+})
+
+test('tempo-detection code and model files are AGPL-3.0-or-later with exact upstream exceptions', () => {
     const read = (path) => readFileSync(new URL('../' + path, import.meta.url), 'utf8')
     const agpl = read('LICENSES/AGPL-3.0-or-later.txt')
     assert.ok(agpl.includes('GNU AFFERO GENERAL PUBLIC LICENSE'))
@@ -150,22 +160,24 @@ test('tempo-detection stack and model files are AGPL-3.0-or-later with exact ups
     )
 
     const notice = read('src/tempoDetect/LICENSE.txt')
+    assert.ok(notice.includes('Copyright (C) 2026 Kyle Chang'))
     assert.ok(notice.includes('AGPL-3.0-or-later'))
     assert.ok(notice.includes('staged-17-f16.rten.onnx.bundle.br'))
     assert.ok(notice.includes('config.json'))
     assert.ok(notice.includes('brotliDecode.js'))
     assert.ok(notice.includes('Corresponding Source'))
 
+    const rtenNotice = read('deployment/notices/rten-MIT-Apache-2.0.txt')
+    assert.ok(rtenNotice.includes('rten-onnx 0.27.0'))
+
     for (const file of [
         'public/tempo-detect/staged-17-f16.rten.onnx.bundle.br',
         'public/tempo-detect/config.json',
         'src/tempoDetect/LICENSE.txt',
     ]) {
-        assert.equal(
-            annotationFor(annotations, file)?.annotation['SPDX-License-Identifier'],
-            'AGPL-3.0-or-later',
-            file,
-        )
+        const entry = annotationFor(annotations, file)?.annotation
+        assert.equal(entry?.['SPDX-License-Identifier'], 'AGPL-3.0-or-later', file)
+        assert.equal(entry?.['SPDX-FileCopyrightText'], '2026 Kyle Chang', file)
     }
 
     const tempoDetectFiles = tracked.filter((file) => file.startsWith('src/tempoDetect/'))

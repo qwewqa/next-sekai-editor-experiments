@@ -21,3 +21,6 @@ scripts/ci/** text eol=lf
 tests/fonts/selawik/*.ttf binary
 tests/fonts/inter/*.ttf binary
 tests/fonts/fonts.conf text eol=lf
+
+# Tempo-detection assets are SHA-256 verified at runtime: never convert line endings.
+public/tempo-detect/** -text

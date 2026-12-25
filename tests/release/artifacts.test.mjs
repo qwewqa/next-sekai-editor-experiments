@@ -68,6 +68,26 @@ test('staging includes site notices without reading local preview packages', asy
         await readFile(join(directory, 'notices/LGPL-3.0.txt'), 'utf8'),
         /GNU LESSER GENERAL PUBLIC LICENSE/,
     )
+    assert.match(
+        await readFile(join(directory, 'notices/AGPL-3.0-or-later.txt'), 'utf8'),
+        /GNU AFFERO GENERAL PUBLIC LICENSE/,
+    )
+    assert.equal(
+        await readFile(join(directory, 'LICENSE.txt'), 'utf8'),
+        await readFile(join(root, 'LICENSE.txt'), 'utf8'),
+    )
+    assert.equal(
+        await readFile(join(directory, 'notices/tempo-detect-AGPL-3.0.txt'), 'utf8'),
+        await readFile(join(root, 'src/tempoDetect/LICENSE.txt'), 'utf8'),
+    )
+    assert.match(
+        await readFile(join(directory, 'notices/rten-MIT-Apache-2.0.txt'), 'utf8'),
+        /rten-onnx 0\.27\.0/,
+    )
+    assert.match(notices, /2026 Kyle Chang/)
+    assert.match(notices, /AGPL-3\.0-or-later/)
+    assert.match(notices, /notices\/AGPL-3\.0-or-later\.txt/)
+    assert.match(notices, /notices\/tempo-detect-AGPL-3\.0\.txt/)
 })
 
 test('artifact verification detects file tampering and unexpected files', async (t) => {
@@ -629,9 +649,9 @@ test('a kept file must be on disk, unchanged, a hashed asset, and not current', 
 test('a release over the Pages size limit fails and says how much is kept', async (t) => {
     const { directory } = await releaseFixture(t)
     await retain(directory, 'assets/big-Ab12Cd34.js', 'x'.repeat(3_000_000))
-    await checkRelease(directory, {}, 10_000_000)
+    await checkRelease(directory, {}, 40_000_000)
     await assert.rejects(
-        checkRelease(directory, {}, 4_000_000),
-        /The site is \d+ MB, over the 4 MB Pages limit: \d+ MB current, 3 MB kept from earlier builds/,
+        checkRelease(directory, {}, 28_000_000),
+        /The site is \d+ MB, over the 28 MB Pages limit: \d+ MB current, 3 MB kept from earlier builds/,
     )
 })

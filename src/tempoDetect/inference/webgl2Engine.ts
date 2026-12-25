@@ -835,10 +835,18 @@ export class WebGL2InferenceEngine {
                     )
                 }
             }
+            this.checkGlError('float probe')
         } finally {
             this.deleteTexture(tex)
             this.gl.deleteProgram(probeProg.program)
             this.programs.delete('probe')
+        }
+    }
+
+    private checkGlError(stage: string): void {
+        const err = this.gl.getError()
+        if (err !== this.gl.NO_ERROR) {
+            throw new WebGL2FallbackError(`WebGL 2 error 0x${err.toString(16)} during ${stage}.`)
         }
     }
 
@@ -874,6 +882,9 @@ export class WebGL2InferenceEngine {
             this.gl.FLOAT,
             data,
         )
+        if (width * height >= 4096) {
+            this.checkGlError(`texture allocation (${width}x${height})`)
+        }
         return { tex, width, height }
     }
 
@@ -1823,9 +1834,11 @@ export class WebGL2InferenceEngine {
 
             // Single end-of-window readback for beat, bar, and tempo.
             this.checkContext()
+            this.checkGlError('pre-readback')
             const bbPixels = this.readStripTexture(beatBarStrip)
             const tempoPixels = this.readStripTexture(tempoStrip)
             this.checkContext()
+            this.checkGlError('readback')
 
             const beat = new Float32Array(t)
             const bar = new Float32Array(t)

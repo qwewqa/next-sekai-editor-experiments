@@ -1,7 +1,7 @@
 // A small release that passes checkRelease: shared by the release checker's and the asset store's tests.
 
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -95,8 +95,11 @@ export async function releaseFixture(t) {
             asset.file,
             `test ${asset.file.slice('resource/'.length, -'.scp'.length)} package`,
         )
-    for (const file of [...staticFiles, ...tempoDetectFiles, ...noticeFiles])
+    for (const file of [...staticFiles, ...noticeFiles])
         await write(directory, file, `test ${file}`)
+    await mkdir(join(directory, 'tempo-detect'), { recursive: true })
+    for (const file of tempoDetectFiles)
+        await copyFile(join(root, 'public', file), join(directory, file))
     await write(directory, 'index.html', withPolicy(indexPage))
     await write(directory, 'privacy/index.html', withPolicy(page))
     await write(directory, 'terms/index.html', withPolicy(page))

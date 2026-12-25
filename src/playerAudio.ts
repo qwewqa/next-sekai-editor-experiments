@@ -17,18 +17,15 @@ const createBufferSource = (
     context: BaseAudioContext,
     options: AudioBufferSourceOptions,
 ): AudioBufferSourceNode => {
-    if (typeof context.createBufferSource === 'function') {
-        const source = context.createBufferSource()
-        // Assign `buffer` before loop/playbackRate setters so WebKit resolves bounds cleanly.
-        if (options.buffer !== undefined) source.buffer = options.buffer
-        if (options.playbackRate !== undefined) source.playbackRate.value = options.playbackRate
-        if (options.detune !== undefined) source.detune.value = options.detune
-        if (options.loop !== undefined) source.loop = options.loop
-        if (options.loopStart !== undefined) source.loopStart = options.loopStart
-        if (options.loopEnd !== undefined) source.loopEnd = options.loopEnd
-        return source
-    }
-    return new AudioBufferSourceNode(context, options)
+    const source = context.createBufferSource()
+    // Assign `buffer` before loop/playbackRate setters so WebKit resolves bounds cleanly.
+    if (options.buffer !== undefined) source.buffer = options.buffer
+    if (options.playbackRate !== undefined) source.playbackRate.value = options.playbackRate
+    if (options.detune !== undefined) source.detune.value = options.detune
+    if (options.loop !== undefined) source.loop = options.loop
+    if (options.loopStart !== undefined) source.loopStart = options.loopStart
+    if (options.loopEnd !== undefined) source.loopEnd = options.loopEnd
+    return source
 }
 
 export const createPlayerAudio = (
@@ -86,14 +83,17 @@ export const createPlayerAudio = (
         return value
     }
     const attackAt = (when: number, duration: number, elapsed = 0) => {
-        holdGain(when)
         elapsed = Math.min(duration, Math.max(0, elapsed))
-        addPoint({
-            time: when,
-            value: duration ? (targetGain * elapsed) / duration : 0,
-            linear: false,
-        })
-        addPoint({ time: when + duration - elapsed, value: targetGain, linear: true })
+        const remaining = duration - elapsed
+        const startValue = remaining > 0 ? (targetGain * elapsed) / duration : targetGain
+        node.gain.cancelScheduledValues(when)
+        points = points.filter((point) => point.time < when)
+        const startPoint = { time: when, value: startValue, linear: false }
+        addPoint(startPoint)
+        if (when === context.currentTime) points = [startPoint]
+        if (remaining > 0) {
+            addPoint({ time: when + remaining, value: targetGain, linear: true })
+        }
         attackEnvelope = { when: when - elapsed, duration }
     }
     const release = () => {
@@ -140,6 +140,14 @@ export const createPlayerAudio = (
                     }
                     return
                 }
+            }
+            if (context.state !== 'running') {
+                node.gain.cancelScheduledValues(when)
+                points = points.filter((point) => point.time < when)
+                const point = { time: when, value: targetGain, linear: false }
+                addPoint(point)
+                if (when === context.currentTime) points = [point]
+                return
             }
             holdGain(when)
             addPoint({ time: when + 0.005, value: targetGain, linear: true })

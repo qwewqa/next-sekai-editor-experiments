@@ -1,4 +1,7 @@
 import type { InferenceBackend, ReaderV2Result } from '../../tempoDetect/types'
+import type { TimingLoopRange } from '../../timingClicks'
+
+export type { TimingLoopRange }
 
 export type TimingAnchor = {
     readonly id: string
@@ -49,8 +52,6 @@ export type FitSectionKind = 'single' | 'last' | 'interior'
 export type FitSectionSummary = {
     readonly kind: FitSectionKind
     readonly sectionIndex: number
-    /** Updated draft when fit succeeded; omitted for check-only calls. */
-    readonly updatedDraft?: TimingDraft
     /** Matched beat count used to compute residuals. */
     readonly matchedBeats: number
     /** Median absolute timing residual in milliseconds, or `null` when too few peaks matched. */
@@ -158,11 +159,6 @@ export type TimingLayoutForm = 'two' | 'one' | 'land' | 'short'
 
 export type TimingPlaybackSpeed = 0.5 | 0.75 | 1
 
-export type TimingLoopRange = {
-    readonly startS: number
-    readonly endS: number
-}
-
 export type TimingViewport = {
     /** Left edge of the visible timeline in audio seconds (may be `< 0` for pre-zero padding). */
     readonly startS: number
@@ -187,12 +183,6 @@ export type TimingHitTarget =
           readonly sectionIndex: number
           readonly beat: number
           readonly timeS: number
-      }
-    | {
-          readonly kind: 'candidate'
-          readonly index: number
-          readonly timeS: number
-          readonly newBpm: number
       }
     | {
           readonly kind: 'suggestion'

@@ -9,7 +9,7 @@ import { stageNotices, tempoDetectFiles } from './release-utils.mjs'
 
 const defaultRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
-/** Stages the allowlisted public folder: Built-in, the notices, the CC0 text and theme.js if there is one. */
+/** Stages the allowlisted public folder: Built-in, tempo-detect assets, the notices, the CC0 text and theme.js if there is one. */
 export async function stageNativePublic(root, destination) {
     await mkdir(destination, { recursive: true })
     // The licence texts of public/third-party/ are staged by stageNotices.

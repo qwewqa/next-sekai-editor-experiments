@@ -11,9 +11,9 @@ export const SNAP_SOUND_GRID_SEP_TOUCH_PX = 12
 export const SNAP_DETECTED_BEAT_ONSET_REFINE_S = 0.03
 export const SUGGESTION_HALF_BEAT_TOL_S = 0.05
 
-const MIN_DIVISION_SPACING_PX = 16
-const MIN_BEAT_SPACING_PX = 8
-const MIN_BAR_SPACING_PX = 10
+export const GRID_MIN_DIVISION_PX = 16
+export const GRID_MIN_BEAT_PX = 8
+export const GRID_MIN_BAR_PX = 10
 const TIME_EPS = 1e-12
 
 export type SnapPointerType = 'mouse' | 'touch' | 'pen'
@@ -26,7 +26,9 @@ export const computeSnapRadiusS = (pxPerSecond: number, pointerType: SnapPointer
 }
 
 /**
- * Resolves the finest drawn beat grid step (in beats) at the current horizontal zoom.
+ * Resolves the finest active beat grid step (in beats) at the current horizontal zoom,
+ * honoring `division` when `beatPx / division >= GRID_MIN_DIVISION_PX`, then whole beats
+ * (`>= GRID_MIN_BEAT_PX`), and finally strided barlines (`>= GRID_MIN_BAR_PX`).
  */
 export const computeActiveGridStepBeats = (
     bpm: number,
@@ -38,11 +40,11 @@ export const computeActiveGridStepBeats = (
     const safeMeter = meter > 0 ? meter : 4
     const beatPx = pxPerSecond > 0 ? (60 / safeBpm) * pxPerSecond : 0
     const divStep = 1 / division
-    if (beatPx * divStep >= MIN_DIVISION_SPACING_PX) return divStep
-    if (beatPx >= MIN_BEAT_SPACING_PX) return 1
+    if (beatPx * divStep >= GRID_MIN_DIVISION_PX) return divStep
+    if (beatPx >= GRID_MIN_BEAT_PX) return 1
     const barPx = beatPx * safeMeter
-    if (barPx >= MIN_BAR_SPACING_PX) return safeMeter
-    const stride = barPx > 0 ? Math.ceil(MIN_BAR_SPACING_PX / barPx) : 1
+    if (barPx >= GRID_MIN_BAR_PX) return safeMeter
+    const stride = barPx > 0 ? Math.ceil(GRID_MIN_BAR_PX / barPx) : 1
     return stride * safeMeter
 }
 

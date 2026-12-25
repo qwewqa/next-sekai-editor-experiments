@@ -1,3 +1,4 @@
+import { downsampleTempoTo125Hz } from '../../../tempoDetect/inference/protocol'
 import {
     DEFAULT_CALIBRATION,
     DEFAULT_FROZEN_BEAT_A,
@@ -30,19 +31,7 @@ const ensureCoarseTempo125Hz = (
     }
     const mCount = Math.floor(frames / HEAD_STRIDE)
     if (tempo.length === frames * TEMPO_CLASSES && mCount > 0) {
-        const coarse = new Float32Array(mCount * TEMPO_CLASSES)
-        const invStride = 1 / HEAD_STRIDE
-        for (let m = 0; m < mCount; m++) {
-            const dstBase = m * TEMPO_CLASSES
-            for (let sub = 0; sub < HEAD_STRIDE; sub++) {
-                const srcBase = (m * HEAD_STRIDE + sub) * TEMPO_CLASSES
-                for (let c = 0; c < TEMPO_CLASSES; c++) {
-                    coarse[dstBase + c] =
-                        (coarse[dstBase + c] ?? 0) + (tempo[srcBase + c] ?? 0) * invStride
-                }
-            }
-        }
-        return { tempo: coarse, tempoFrames: mCount }
+        return { tempo: downsampleTempoTo125Hz(tempo, mCount), tempoFrames: mCount }
     }
     return { tempo: new Float32Array(0), tempoFrames: 0 }
 }

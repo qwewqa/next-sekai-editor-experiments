@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs'
 import { readFile, readdir } from 'node:fs/promises'
 import { dirname, join, posix, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { tempoDetectFiles, tempoDetectHashes } from './release-utils.mjs'
 
 const defaultRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -156,6 +157,22 @@ export async function checkNativeBundle(directory, { root = defaultRoot, full = 
         problems.push(
             'notices/tempo-detect-AGPL-3.0.txt is missing or differs from src/tempoDetect/LICENSE.txt',
         )
+    const rtenNotice = await readFile(join(root, 'deployment/notices/rten-MIT-Apache-2.0.txt'))
+    if (
+        !has('notices/rten-MIT-Apache-2.0.txt') ||
+        !contents.get('notices/rten-MIT-Apache-2.0.txt').equals(rtenNotice)
+    )
+        problems.push(
+            'notices/rten-MIT-Apache-2.0.txt is missing or differs from deployment/notices/rten-MIT-Apache-2.0.txt',
+        )
+    const brotliNotice = await readFile(join(root, 'deployment/notices/Brotli-MIT.txt'))
+    if (
+        !has('notices/Brotli-MIT.txt') ||
+        !contents.get('notices/Brotli-MIT.txt').equals(brotliNotice)
+    )
+        problems.push(
+            'notices/Brotli-MIT.txt is missing or differs from deployment/notices/Brotli-MIT.txt',
+        )
     for (const file of [
         'LICENSE.txt',
         'THIRD_PARTY_NOTICES.txt',
@@ -166,11 +183,13 @@ export async function checkNativeBundle(directory, { root = defaultRoot, full = 
         'notices/tempo-detect-AGPL-3.0.txt',
         'notices/rten-MIT-Apache-2.0.txt',
         'notices/Brotli-MIT.txt',
-        'tempo-detect/staged-17-f16.rten.onnx.bundle.br',
-        'tempo-detect/config.json',
-        'tempo-detect/rten.wasm',
     ])
         if (!has(file)) problems.push(`${file} is missing`)
+    for (const file of tempoDetectFiles) {
+        if (!has(file)) problems.push(`${file} is missing`)
+        else if (sha256(contents.get(file)) !== tempoDetectHashes.get(file))
+            problems.push(`${file} does not match its pinned SHA-256`)
+    }
     const notices = contents.get('THIRD_PARTY_NOTICES.txt')?.toString('utf8') ?? ''
     if (
         !/UI icons: Font Awesome Free by Fonticons, Inc\./.test(notices) ||

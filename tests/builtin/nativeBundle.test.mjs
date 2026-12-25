@@ -246,6 +246,16 @@ test('the bundle check fails on each kind of web-only content', async () => {
         ),
         tamper('cc0', (d) => rm(join(d, 'notices/builtin-assets-CC0.txt')), /CC0/),
         tamper(
+            'rten-notice',
+            (d) => writeFile(join(d, 'notices/rten-MIT-Apache-2.0.txt'), 'changed'),
+            /rten-MIT-Apache-2\.0\.txt/,
+        ),
+        tamper(
+            'brotli-notice',
+            (d) => writeFile(join(d, 'notices/Brotli-MIT.txt'), 'changed'),
+            /Brotli-MIT\.txt/,
+        ),
+        tamper(
             'credit',
             (d) => writeFile(join(d, 'THIRD_PARTY_NOTICES.txt'), 'nothing'),
             /Font Awesome credit/,

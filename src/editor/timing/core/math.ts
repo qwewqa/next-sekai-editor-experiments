@@ -9,11 +9,23 @@ import {
     type BpmIntegral,
 } from '../../../state/integrals/bpms'
 import type { MappedTempoChart, MappedTempoSection, PreviewBeat } from '../../../tempoDetect/types'
+import {
+    MIN_LOOP_DURATION_S,
+    planBpmPreviewClicks,
+    type PreviewClickWatermark,
+    type ScheduledPreviewClick,
+} from '../../../timingClicks'
 import type { NoteShiftSummary, TimingAnchor, TimingDraft, TimingLoopRange } from '../types'
+
+export {
+    MIN_LOOP_DURATION_S,
+    planBpmPreviewClicks,
+    type PreviewClickWatermark,
+    type ScheduledPreviewClick,
+}
 
 export const MIN_TIMING_BPM = 1
 export const MAX_TIMING_BPM = 10000
-export const MIN_LOOP_DURATION_S = 0.1
 
 const BEAT_EPS = 1e-9
 
@@ -538,116 +550,4 @@ export const computeNoteShiftSummary = (
     }
 
     return { affectedCount, maxShiftMs }
-}
-
-export type ScheduledPreviewClick = {
-    readonly when: number
-    readonly isDownbeat: boolean
-    readonly lap: number
-    readonly beatIndex: number
-}
-
-export type PreviewClickWatermark = {
-    lap: number
-    beatIndex: number
-}
-
-const lowerBoundBeats = (beats: readonly { readonly timeS: number }[], targetS: number): number => {
-    let lo = 0
-    let hi = beats.length
-    while (lo < hi) {
-        const mid = (lo + hi) >>> 1
-        if ((beats[mid]?.timeS ?? 0) < targetS) lo = mid + 1
-        else hi = mid
-    }
-    return lo
-}
-
-/**
- * Pure look-ahead beat-index click planner shared by `startBpmPreviewPlayer` and unit tests.
- * Uses half-open `[loop.startS, loop.endS)` per lap so loop wraps never double-click.
- */
-export const planBpmPreviewClicks = (params: {
-    readonly beats: readonly { readonly timeS: number; readonly isDownbeat: boolean }[]
-    readonly epochContextStart: number
-    readonly epochAudioStart: number
-    readonly rate: number
-    readonly loop: TimingLoopRange | null
-    readonly windowStartCtx: number
-    readonly windowEndCtx: number
-    readonly watermark: PreviewClickWatermark
-}): ScheduledPreviewClick[] => {
-    const {
-        beats,
-        epochContextStart,
-        epochAudioStart,
-        rate,
-        loop,
-        windowStartCtx,
-        windowEndCtx,
-        watermark,
-    } = params
-    if (beats.length === 0 || !(rate > 0) || windowEndCtx <= windowStartCtx) return []
-
-    const elapsedStart = Math.max(0, windowStartCtx - epochContextStart) * rate
-    const elapsedEnd = Math.max(0, windowEndCtx - epochContextStart) * rate
-    if (elapsedEnd <= elapsedStart) return []
-
-    const out: ScheduledPreviewClick[] = []
-
-    if (!loop) {
-        const fromA = epochAudioStart + elapsedStart
-        const toA = epochAudioStart + elapsedEnd
-        const loIdx = lowerBoundBeats(beats, fromA - 1e-6)
-        const hiIdx = lowerBoundBeats(beats, toA - 1e-6)
-        const firstIdx = watermark.lap === 0 ? Math.max(loIdx, watermark.beatIndex + 1) : loIdx
-        for (let idx = firstIdx; idx < hiIdx; idx++) {
-            const beat = beats[idx]
-            if (!beat) continue
-            const when = epochContextStart + (beat.timeS - epochAudioStart) / rate
-            out.push({ when, isDownbeat: beat.isDownbeat, lap: 0, beatIndex: idx })
-            watermark.lap = 0
-            watermark.beatIndex = idx
-        }
-        return out
-    }
-
-    const loopLen = loop.endS - loop.startS
-    if (!(loopLen > 0)) return []
-
-    const loopBeatStart = lowerBoundBeats(beats, loop.startS - 1e-6)
-    const loopBeatEnd = lowerBoundBeats(beats, loop.endS - 1e-6)
-    if (loopBeatEnd <= loopBeatStart) return []
-
-    const startOffsetInLoop = epochAudioStart - loop.startS
-    const totalStart = startOffsetInLoop + elapsedStart
-    const totalEnd = startOffsetInLoop + elapsedEnd
-    const startLap = Math.max(0, Math.floor(totalStart / loopLen))
-    const endLap = Math.max(startLap, Math.floor((totalEnd - 1e-9) / loopLen))
-
-    for (let lap = startLap; lap <= endLap; lap++) {
-        if (lap < watermark.lap) continue
-        const lapOriginElapsed = lap * loopLen - startOffsetInLoop
-        const segStartA =
-            lap === startLap ? loop.startS + Math.max(0, totalStart - lap * loopLen) : loop.startS
-        const segEndA =
-            lap === endLap ? loop.startS + Math.min(loopLen, totalEnd - lap * loopLen) : loop.endS
-        if (segEndA <= segStartA) continue
-
-        const loIdx = Math.max(loopBeatStart, lowerBoundBeats(beats, segStartA - 1e-6))
-        const hiIdx = Math.min(loopBeatEnd, lowerBoundBeats(beats, segEndA - 1e-6))
-        const firstIdx = lap === watermark.lap ? Math.max(loIdx, watermark.beatIndex + 1) : loIdx
-
-        for (let idx = firstIdx; idx < hiIdx; idx++) {
-            const beat = beats[idx]
-            if (!beat) continue
-            const beatElapsed = lapOriginElapsed + (beat.timeS - loop.startS)
-            const when = epochContextStart + beatElapsed / rate
-            out.push({ when, isDownbeat: beat.isDownbeat, lap, beatIndex: idx })
-            watermark.lap = lap
-            watermark.beatIndex = idx
-        }
-    }
-
-    return out
 }

@@ -27,14 +27,13 @@ export const createWaveformTilePixels = (
     width: number,
     height: number,
     index: number,
-    contrast?: Uint8Array,
 ): WaveformTilePixels => {
     const alpha = new Uint8Array(width * height)
     for (let y = 0; y < height; y++) {
         const source = (index * height + y) * width
         alpha.set(pixels.subarray(source, source + width), (height - 1 - y) * width)
     }
-    return contrast ? { width, height, alpha, contrast } : { width, height, alpha }
+    return { width, height, alpha }
 }
 
 // White pixels encode volume/spectral power in their alpha channel. Maximum
