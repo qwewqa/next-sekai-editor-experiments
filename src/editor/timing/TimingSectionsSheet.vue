@@ -1,120 +1,177 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, nextTick, useTemplateRef, watch } from 'vue'
 import { i18n } from '../../i18n'
-import type { ReaderV2ChangeCandidate } from '../../tempoDetect/types'
-import { formatBpm, formatTime } from '../../utils/format'
+import { formatBpm } from '../../utils/format'
 import { formatCount } from '../../utils/size'
 import CloseIcon from '../workspace/CloseIcon.vue'
-import { getAnchorTimesS } from './core'
-import type { TimingDraft } from './types'
+import { formatSectionTimeS, getAnchorTimesS } from './core'
+import type { TimingDraft, TimingSuggestion } from './types'
 
 const props = defineProps<{
-    mode: 'inline' | 'overlay'
+    mode: 'inline' | 'popup'
     draft: TimingDraft
     selectedAnchorId: string
-    candidates: readonly ReaderV2ChangeCandidate[]
-    canDeleteAt: (index: number) => boolean
+    suggestions: readonly TimingSuggestion[]
+    lockLater: boolean
     disabled?: boolean
 }>()
 
 const emit = defineEmits<{
-    selectFlag: [anchorId: string, timeS: number]
-    deleteFlag: [index: number]
-    acceptCandidate: [candidate: ReaderV2ChangeCandidate]
-    close: []
+    selectSection: [anchorId: string, timeS: number]
+    addSection: []
+    deleteSection: [index: number]
+    useSuggestion: [suggestion: TimingSuggestion]
+    dismissSuggestion: [id: string]
+    toggleLockLater: []
 }>()
 
+const listEl = useTemplateRef<HTMLDivElement>('listEl')
 const anchorTimes = computed(() => getAnchorTimesS(props.draft))
+
+const formatCompactBpm = (bpm: number) => formatBpm(Number(bpm.toFixed(3)))
+
+// Keep the selected row scrolled into view when selection changes via canvas or keyboard.
+watch(
+    () => props.selectedAnchorId,
+    async () => {
+        await nextTick()
+        const activeRow = listEl.value?.querySelector<HTMLElement>('[data-selected="true"]')
+        activeRow?.scrollIntoView({ block: 'nearest' })
+    },
+)
 </script>
 
 <template>
     <div
-        :class="
-            mode === 'overlay'
-                ? 'absolute inset-x-2 bottom-2 z-30 flex max-h-[60%] flex-col overflow-hidden rounded-xl bg-modal shadow-xl ring-1 ring-fg/10'
-                : 'flex min-h-0 flex-1 flex-col border-t border-fg/15'
-        "
+        class="flex min-h-0 flex-1 flex-col"
+        :class="mode === 'popup' ? 'gap-1.5 p-1 text-sm' : ''"
         data-timing-sections
     >
+        <!-- Header row: fixed 40px in inline mode -->
         <div
-            class="flex shrink-0 items-center justify-between gap-2 px-3 py-2"
-            :class="mode === 'overlay' ? 'bg-header font-bold' : 'text-xs font-bold text-fg/80'"
+            class="flex shrink-0 items-center justify-between gap-2 px-3"
+            :class="mode === 'inline' ? 'h-10 border-b border-fg/15' : 'py-1'"
         >
-            <span
-                >{{ i18n.commands.timing.sections }} ({{ formatCount(draft.anchors.length) }})</span
-            >
+            <span class="truncate text-xs font-bold text-fg/80 tabular-nums">
+                {{ i18n.commands.timing.sections }} ({{ formatCount(draft.anchors.length) }})
+            </span>
             <button
-                v-if="mode === 'overlay'"
                 type="button"
-                class="ghost ghost-band flex size-8 items-center justify-center rounded-full"
-                :aria-label="i18n.modals.close"
-                @click="emit('close')"
+                class="btn btn-secondary h-7 shrink-0 rounded-full px-2.5 text-xs"
+                :disabled="disabled"
+                data-timing-add-section
+                @mousedown.prevent
+                @click="emit('addSection')"
             >
-                <CloseIcon class="size-3.5" />
+                {{ i18n.commands.timing.addSection }}
             </button>
         </div>
 
-        <div class="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-2 pb-2 text-xs">
+        <!-- Always-scrolling section list (overflow-y: scroll prevents scrollbar width jumps on Safari 16+) -->
+        <div
+            ref="listEl"
+            class="flex min-h-0 flex-1 flex-col gap-1 px-2 py-1.5 text-xs"
+            :class="mode === 'inline' ? 'overflow-y-scroll' : 'max-h-60 overflow-y-auto'"
+        >
             <div
                 v-for="(anchor, index) in draft.anchors"
                 :key="anchor.id"
-                class="flex items-center gap-1 rounded-full p-0.5"
+                class="group flex items-center gap-1 rounded-full p-0.5"
                 :class="anchor.id === selectedAnchorId ? 'row-current' : ''"
                 :data-timing-section-row="index"
+                :data-selected="anchor.id === selectedAnchorId ? 'true' : undefined"
             >
                 <button
                     type="button"
-                    class="ghost focus-edge flex h-8 min-w-0 flex-1 items-center justify-between gap-2 rounded-full px-2.5 text-left tabular-nums"
+                    class="ghost focus-edge flex h-8 min-w-0 flex-1 items-center gap-2 rounded-full px-2 text-left tabular-nums"
                     :disabled="disabled"
-                    @click="emit('selectFlag', anchor.id, Math.max(0, anchorTimes[index] ?? 0))"
+                    @click="emit('selectSection', anchor.id, anchorTimes[index] ?? draft.offset)"
                 >
+                    <span class="w-4 shrink-0 text-right text-fg/70">{{ index + 1 }}</span>
                     <span class="shrink-0 text-fg/80">{{
-                        formatTime(Math.max(0, anchorTimes[index] ?? 0))
+                        formatSectionTimeS(anchorTimes[index] ?? draft.offset)
                     }}</span>
-                    <span class="truncate font-semibold text-fg">
-                        {{ formatBpm(anchor.bpm) }} · {{ formatBpm(anchor.meter) }}/4
+                    <span class="min-w-0 flex-1 truncate text-right font-semibold text-fg">
+                        {{ formatCompactBpm(anchor.bpm) }}
                     </span>
                 </button>
-                <button
-                    v-if="index > 0"
-                    type="button"
-                    class="ghost focus-out flex size-8 shrink-0 items-center justify-center rounded-full"
-                    :aria-label="i18n.commands.timing.deleteFlag"
-                    :title="i18n.commands.timing.deleteFlag"
-                    :disabled="disabled || !canDeleteAt(index)"
-                    :data-timing-section-delete="index"
-                    @click="emit('deleteFlag', index)"
-                >
-                    <CloseIcon class="size-3.5" />
-                </button>
-                <span v-else class="size-8 shrink-0" aria-hidden="true" />
+                <div class="flex size-8 shrink-0 items-center justify-center">
+                    <button
+                        v-if="index > 0"
+                        type="button"
+                        class="ghost focus-out flex size-8 items-center justify-center rounded-full"
+                        :class="
+                            anchor.id === selectedAnchorId
+                                ? 'opacity-100'
+                                : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
+                        "
+                        :aria-label="i18n.commands.timing.deleteSection"
+                        :title="i18n.commands.timing.deleteSection"
+                        :disabled="disabled"
+                        :data-timing-section-delete="index"
+                        @click="emit('deleteSection', index)"
+                    >
+                        <CloseIcon class="size-3.5" />
+                    </button>
+                </div>
             </div>
 
-            <template v-if="candidates.length > 0">
-                <div class="mt-2 px-1.5 text-xs font-bold text-fg/80">
-                    {{ i18n.commands.timing.possibleChanges }}
+            <!-- Unified model suggestions -->
+            <template v-if="suggestions.length > 0">
+                <div class="mt-1.5 px-2 text-xs font-bold text-fg/80">
+                    {{ i18n.commands.timing.suggestions }}
                 </div>
                 <div
-                    v-for="(cand, idx) in candidates"
-                    :key="`${cand.t_s}-${idx}`"
-                    class="flex items-center justify-between gap-1.5 rounded-full px-1 py-0.5 tabular-nums"
-                    :data-timing-candidate-row="idx"
+                    v-for="(sug, idx) in suggestions"
+                    :key="sug.id"
+                    class="flex items-center gap-1 rounded-full border border-dashed border-fg/25 px-1.5 py-0.5 tabular-nums"
+                    :data-timing-suggestion-row="idx"
                 >
-                    <span class="min-w-0 truncate pl-1.5 text-fg/80">
-                        {{ formatTime(cand.t_s) }} · {{ formatBpm(cand.old_bpm) }} →
-                        {{ formatBpm(cand.new_bpm) }}
+                    <span class="min-w-0 flex-1 truncate pl-1 text-fg/80">
+                        {{ formatSectionTimeS(sug.timeS) }} · {{ formatCompactBpm(sug.bpm) }}
                     </span>
                     <button
                         type="button"
-                        class="btn btn-secondary h-7 shrink-0 rounded-full px-2.5 text-xs"
+                        class="btn btn-secondary h-6.5 shrink-0 rounded-full px-2 text-xs"
                         :disabled="disabled"
-                        :data-timing-candidate-add="idx"
-                        @click="emit('acceptCandidate', cand)"
+                        :data-timing-suggestion-use="idx"
+                        @click="emit('useSuggestion', sug)"
                     >
-                        {{ i18n.commands.timing.addChange }}
+                        {{ i18n.commands.timing.useSuggestion }}
+                    </button>
+                    <button
+                        type="button"
+                        class="ghost focus-out flex size-6.5 shrink-0 items-center justify-center rounded-full"
+                        :aria-label="i18n.commands.timing.dismissSuggestion"
+                        :title="i18n.commands.timing.dismissSuggestion"
+                        :disabled="disabled"
+                        :data-timing-suggestion-dismiss="idx"
+                        @click="emit('dismissSuggestion', sug.id)"
+                    >
+                        <CloseIcon class="size-3" />
                     </button>
                 </div>
             </template>
+        </div>
+
+        <!-- Labeled Lock Later Sections toggle inside compact popup -->
+        <div v-if="mode === 'popup'" class="border-t border-fg/15 pt-1.5">
+            <button
+                type="button"
+                class="btn btn-secondary btn-toggle flex h-8 w-full items-center justify-center gap-1.5 rounded-full px-3 text-xs"
+                :aria-pressed="lockLater"
+                :disabled="disabled"
+                data-timing-lock-later-popup
+                @mousedown.prevent
+                @click="emit('toggleLockLater')"
+            >
+                <svg class="size-3.5 shrink-0 fill-current" viewBox="0 0 16 16" aria-hidden="true">
+                    <path
+                        d="M5 7V5a3 3 0 1 1 6 0v2h.5A1.5 1.5 0 0 1 13 8.5v5A1.5 1.5 0 0 1 11.5 15h-7A1.5 1.5 0 0 1 3 13.5v-5A1.5 1.5 0 0 1 4.5 7H5Zm1.5 0h3V5a1.5 1.5 0 1 0-3 0v2Z"
+                    />
+                </svg>
+                <span class="truncate">{{ i18n.commands.timing.lockLater }}</span>
+            </button>
         </div>
     </div>
 </template>

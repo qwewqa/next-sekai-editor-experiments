@@ -1,5 +1,4 @@
 import { maxBeat } from '../../../chart/limits'
-import type { State } from '../../../state'
 import { SNAP_STEPS } from '../../../tempoDetect/reader/fit'
 import { roundHalfUp } from '../../../tempoDetect/reader/primitives'
 import type {
@@ -10,7 +9,6 @@ import type {
     TimingRoundingMode,
 } from '../types'
 import {
-    draftAudioSToBeat,
     draftBeatToAudioS,
     findSectionIndexAtBeat,
     getAnchorTimesS,
@@ -36,10 +34,8 @@ const ROUND_BPM_STEPS: readonly number[] = [...SNAP_STEPS, 0.001]
 
 let nextAnchorSeq = 1
 
-export const createTimingAnchorId = (): string => `anchor-u${nextAnchorSeq++}`
-
-const clamp = (value: number, min: number, max: number): number =>
-    Math.min(max, Math.max(min, value))
+const createTimingAnchorIdImpl = (): string => `anchor-u${nextAnchorSeq++}`
+export const createTimingAnchorId = createTimingAnchorIdImpl
 
 export type TimeBounds = {
     readonly minTimeS: number
@@ -910,174 +906,6 @@ export const scaleSong = (draft: TimingDraft, factor: 0.5 | 2): TimingEditResult
             deltaBeats: 0,
         },
     }
-}
-
-// --- Legacy compatibility wrappers retained until UI components migrate ---
-
-export const getFlagDragTimeBounds = (baseDraft: TimingDraft, index: number): TimeBounds | null => {
-    if (index <= 0) return null
-    return getSectionTimeBounds(baseDraft, index, true)
-}
-
-export const moveFlagToAudioS = (
-    baseDraft: TimingDraft,
-    index: number,
-    targetTimeS: number,
-): TimingDraft => {
-    if (!Number.isFinite(targetTimeS)) return baseDraft
-    if (index === 0) {
-        return { offset: normalizeOffset(targetTimeS), anchors: baseDraft.anchors }
-    }
-    const bounds = getFlagDragTimeBounds(baseDraft, index)
-    if (!bounds) return baseDraft
-    const clampedT = clamp(targetTimeS, bounds.minTimeS, bounds.maxTimeS)
-    const res = setTime(baseDraft, index, clampedT, true, 'exact')
-    return res.ok ? res.draft : baseDraft
-}
-
-export const nudgeFlagByMs = (
-    baseDraft: TimingDraft,
-    index: number,
-    deltaMs: number,
-): TimingDraft => {
-    const res = nudgeSectionByMs(baseDraft, index, deltaMs, index > 0)
-    return res.ok ? res.draft : baseDraft
-}
-
-export const getBarlineWarpTimeBounds = (
-    baseDraft: TimingDraft,
-    sectionIndex: number,
-    beat: number,
-): TimeBounds | null => getBarlineTimeBounds(baseDraft, sectionIndex, beat, false)
-
-export type BarlineWarpResult = {
-    readonly draft: TimingDraft
-    readonly insertedAnchorId?: string
-}
-
-export const warpBarlineToAudioS = (
-    baseDraft: TimingDraft,
-    sectionIndex: number,
-    beat: number,
-    targetTimeS: number,
-    insertedAnchorId?: string,
-): BarlineWarpResult => {
-    void insertedAnchorId
-    const bounds = getBarlineTimeBounds(baseDraft, sectionIndex, beat, false)
-    if (!bounds) return { draft: baseDraft }
-    const clampedT = clamp(targetTimeS, bounds.minTimeS, bounds.maxTimeS)
-    const res = dragBarline(baseDraft, sectionIndex, beat, clampedT, false, 'exact')
-    return { draft: res.ok ? res.draft : baseDraft }
-}
-
-export type SplitResult =
-    | { readonly kind: 'inserted'; readonly anchorId: string; readonly draft: TimingDraft }
-    | { readonly kind: 'existing'; readonly anchorId: string; readonly draft: TimingDraft }
-    | { readonly kind: 'invalid' }
-
-export const splitAtAudioS = (draft: TimingDraft, audioS: number): SplitResult => {
-    if (!Number.isFinite(audioS)) return { kind: 'invalid' }
-    const rawBeat = draftAudioSToBeat(draft, audioS)
-    const targetBeat = Math.round(rawBeat)
-    if (targetBeat < 0 || targetBeat > maxBeat) return { kind: 'invalid' }
-
-    const existing = draft.anchors.find((anchor) => Math.abs(anchor.beat - targetBeat) <= BEAT_EPS)
-    if (existing) {
-        return { kind: 'existing', anchorId: existing.id, draft }
-    }
-
-    const res = addSection(draft, targetBeat)
-    if (!res.ok) return { kind: 'invalid' }
-    return { kind: 'inserted', anchorId: res.selectedId, draft: res.draft }
-}
-
-export const canSplitAtAudioS = (draft: TimingDraft, audioS: number): boolean =>
-    splitAtAudioS(draft, audioS).kind !== 'invalid'
-
-export const canDeleteFlag = (draft: TimingDraft, index: number): boolean =>
-    index > 0 && index < draft.anchors.length
-
-export const deleteFlag = (draft: TimingDraft, index: number): TimingDraft | null => {
-    const res = deleteSection(draft, index, false)
-    return res.ok ? res.draft : null
-}
-
-export const setFlagBpm = (draft: TimingDraft, index: number, bpm: number): TimingDraft | null => {
-    const res = setBpm(draft, index, bpm, false)
-    return res.ok ? res.draft : null
-}
-
-export const setFlagMeter = (
-    draft: TimingDraft,
-    index: number,
-    meter: number,
-): TimingDraft | null => {
-    const res = setMeter(draft, index, meter)
-    return res.ok ? res.draft : null
-}
-
-export const shiftSingleFlagPhaseBeats = (
-    draft: TimingDraft,
-    deltaBeats: number,
-): TimingDraft | null => {
-    if (draft.anchors.length !== 1 || !Number.isFinite(deltaBeats) || deltaBeats === 0) return null
-    const first = draft.anchors[0]
-    if (!first) return null
-    return {
-        offset: normalizeOffset(draft.offset + (deltaBeats * 60) / first.bpm),
-        anchors: draft.anchors,
-    }
-}
-
-export type ScaleEligibility =
-    | { readonly allowed: true }
-    | {
-          readonly allowed: false
-          readonly reason: 'has_entities' | 'non_integer_beat' | 'beat_limit' | 'bpm_limit'
-      }
-
-export const checkScaleSectionEligibility = (
-    draft: TimingDraft,
-    index: number,
-    factor: 0.5 | 2,
-    state?: Pick<State, 'store'>,
-): ScaleEligibility => {
-    void state
-    const res = scaleSection(draft, index, factor)
-    if (res.ok) return { allowed: true }
-    return { allowed: false, reason: res.reason === 'bpmRange' ? 'bpm_limit' : 'beat_limit' }
-}
-
-export const scaleSectionBpm = (
-    draft: TimingDraft,
-    index: number,
-    factor: 0.5 | 2,
-    state?: Pick<State, 'store'>,
-): TimingDraft | null => {
-    void state
-    const res = scaleSection(draft, index, factor)
-    return res.ok ? res.draft : null
-}
-
-export const checkScaleWholeSongEligibility = (
-    draft: TimingDraft,
-    factor: 0.5 | 2,
-    state?: Pick<State, 'store'>,
-): ScaleEligibility => {
-    void state
-    const res = scaleSong(draft, factor)
-    if (res.ok) return { allowed: true }
-    return { allowed: false, reason: res.reason === 'bpmRange' ? 'bpm_limit' : 'beat_limit' }
-}
-
-export const scaleWholeSongBpm = (
-    draft: TimingDraft,
-    factor: 0.5 | 2,
-    state?: Pick<State, 'store'>,
-): TimingDraft | null => {
-    void state
-    const res = scaleSong(draft, factor)
-    return res.ok ? res.draft : null
 }
 
 const resolveSelectionAfterTransition = (

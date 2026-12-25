@@ -193,7 +193,7 @@ test('WebGL 2, forced rten.wasm and webgl2-fail fallback agree on logits within 
     expect(Math.abs(report.glBpm - report.wasmBpm)).toBeLessThan(0.1)
 })
 
-test('Detect caches logits for Fit, cancels cleanly mid-fetch, and recovers from offline failure', async ({
+test('Detect caches logits for preview-first Fit…, cancels cleanly mid-fetch, and recovers from offline failure', async ({
     page,
 }) => {
     test.setTimeout(90_000)
@@ -202,11 +202,11 @@ test('Detect caches logits for Fit, cancels cleanly mid-fetch, and recovers from
     await seedBgm(page, makeClickTrackWav(10, 120), 0.1)
     const before = await readChartTempoState(page)
 
-    // 1. Offline failure + Try Again recovery.
+    // 1. Offline failure + Try Again recovery inside the permanently mounted status line.
     await page.route('**/tempo-detect/**', (route) => route.abort())
     await openTimingEditor(page)
     const dialog = page.getByRole('dialog', { name: 'Timing Editor' })
-    await expect(dialog.locator('[data-timing-fit]')).toBeDisabled()
+    await expect(dialog.locator('[data-timing-fit]')).toBeEnabled()
 
     await dialog.locator('[data-timing-detect]').click()
     await expect(dialog.locator('[data-timing-detect-error]')).toBeVisible({ timeout: 15_000 })
@@ -230,13 +230,48 @@ test('Detect caches logits for Fit, cancels cleanly mid-fetch, and recovers from
     await page.unroute('**/tempo-detect/staged-17-f16.rten.onnx.bundle.br')
     expect(await readChartTempoState(page)).toEqual(before)
 
-    // 3. Full Detect succeeds, enables cached-logits Fit, and applies atomically.
+    // 3. Full Detect succeeds non-destructively when chart has existing offset (0.1 s):
+    //    leaves user draft untouched (Apply stays disabled) and surfaces Suggestions + Replace All.
     await dialog.locator('[data-timing-detect]').click()
-    await expect(dialog.locator('[data-timing-fit]')).toBeEnabled({ timeout: 45_000 })
+    await expect(dialog.locator('[data-timing-suggestion-row="0"]')).toBeVisible({
+        timeout: 45_000,
+    })
+    await expect(dialog.locator('[data-timing-apply]')).toBeDisabled()
 
-    // Verify cached-logits Fit runs instantaneously and displays summary.
+    // Applying via Replace All updates the draft and enables Apply.
+    await dialog.getByRole('button', { name: 'Replace All', exact: true }).click()
+    await expect(dialog.locator('[data-timing-apply]')).toBeEnabled()
+
+    // 4. Cached logits enable instantaneous preview-first Fit… + Use Fit,
+    //    even right after an active Tap session (Fit… clears Tap status cleanly!).
+    await dialog.locator('[data-timing-tap]').click()
+    await expect(dialog.locator('[data-timing-tap-status]')).toBeVisible()
     await dialog.locator('[data-timing-fit]').click()
+    await expect(dialog.locator('[data-timing-tap-status]')).toHaveCount(0)
     await expect(dialog.locator('[data-timing-fit-summary]')).toBeVisible()
+    await expect(dialog.locator('[data-timing-use-fit]')).toBeVisible()
+    await dialog.locator('[data-timing-use-fit]').click()
+    await expect(dialog.locator('[data-timing-use-fit]')).toHaveCount(0)
+
+    // 5. Context-menu Fit… on an unselected section keeps its Fit preview visible.
+    const timeline = dialog.locator('[data-timing-timeline]')
+    const box = (await timeline.boundingBox())!
+    const startS = Number(await timeline.getAttribute('data-timing-start-s'))
+    const pxPerS = Number(await timeline.getAttribute('data-timing-px-per-s'))
+    await page.mouse.click(box.x + (3.0 - startS) * pxPerS, box.y + 20)
+    await dialog.locator('[data-timing-add-section]').click()
+    await expect(dialog.locator('[data-timing-section-row]')).toHaveCount(2)
+    // Section 2 is now selected; right-click Section 1's label pill (unselected) and choose Fit….
+    const startS2 = Number(await timeline.getAttribute('data-timing-start-s'))
+    const pxPerS2 = Number(await timeline.getAttribute('data-timing-px-per-s'))
+    await page.mouse.click(box.x + (0.01 - startS2) * pxPerS2 + 25, box.y + 38, { button: 'right' })
+    await dialog
+        .getByRole('menu', { name: 'Timing Editor' })
+        .getByRole('menuitem', { name: 'Fit…' })
+        .click()
+    await expect(dialog.locator('[data-timing-fit-summary]')).toBeVisible()
+    await expect(dialog.locator('[data-timing-use-fit]')).toBeVisible()
+    await dialog.locator('[data-timing-use-fit]').click()
 
     await dialog.locator('[data-timing-apply]').click()
     await expect(dialog).toHaveCount(0)

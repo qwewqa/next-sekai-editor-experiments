@@ -385,6 +385,18 @@ export const helpSections = [
         title: () => i18n.value.help.sections.timing,
         entries: [
             {
+                id: 'timingEditor',
+                commands: ['timing'],
+                lines: [
+                    { text: () => i18n.value.help.timing.open },
+                    {
+                        tap: () => i18n.value.help.timing.edit,
+                        click: () => i18n.value.help.timing.editClick,
+                    },
+                    { text: () => i18n.value.help.timing.assist },
+                ],
+            },
+            {
                 id: 'bpm',
                 commands: ['bpm'],
                 lines: [
@@ -519,7 +531,6 @@ export const NO_ENTRY = [
     'reset',
     // Each opens a dialog whose fields name what they show or set.
     'properties',
-    'timing',
     // The label and the notice say it.
     'speedDown',
     'speedUp',

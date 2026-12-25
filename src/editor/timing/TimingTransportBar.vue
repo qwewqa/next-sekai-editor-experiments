@@ -1,9 +1,20 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, useId, useTemplateRef } from 'vue'
+import PopupPanel from '../../components/PopupPanel.vue'
 import { i18n } from '../../i18n'
+import { focusAfterRemoval } from '../../utils/focusFallback'
 import { formatTime } from '../../utils/format'
 import { interpolateRaw } from '../../utils/interpolate'
-import type { TimingLayoutForm, TimingPlaybackSpeed } from './types'
+import { toDisplayedBeat } from '../beatDisplay'
+import ChevronIcon from '../workspace/ChevronIcon.vue'
+import ManagerMenu, { type ManagerMenuItem } from '../workspace/manager/ManagerMenu.vue'
+import {
+    SNAP_DIVISIONS,
+    type SnapConfig,
+    type SnapDivision,
+    type TimingLayoutForm,
+    type TimingPlaybackSpeed,
+} from './types'
 
 const props = defineProps<{
     form: TimingLayoutForm
@@ -12,11 +23,14 @@ const props = defineProps<{
     loopEnabled: boolean
     canLoop: boolean
     speed: TimingPlaybackSpeed
-    snapEnabled: boolean
+    snap: SnapConfig
+    lockLater: boolean
+    bgmVolume: number
+    clickVolume: number
     playheadS: number
     playheadBeat: number
+    playheadBar: number
     durationS: number
-    canSplit: boolean
     disabled?: boolean
 }>()
 
@@ -27,22 +41,133 @@ const emit = defineEmits<{
     cycleSpeed: []
     setSpeed: [speed: TimingPlaybackSpeed]
     toggleSnap: []
-    split: []
+    setSnapDivision: [division: SnapDivision]
+    toggleLockLater: []
+    updateVolumes: [bgmPct: number, clickPct: number]
     tap: []
+    addSection: []
     zoomIn: []
     zoomOut: []
+    'update:popupOpen': [open: boolean]
 }>()
 
+const ids = useId()
 const isCompact = computed(() => props.form === 'one' || props.form === 'short')
 const isLand = computed(() => props.form === 'land')
 const speeds: readonly TimingPlaybackSpeed[] = [0.5, 0.75, 1]
 
 const formatSpeed = (value: TimingPlaybackSpeed) => `${value}×`
 
-const formattedBeat = computed(() => {
-    const displayed = Math.round((props.playheadBeat + 1) * 100) / 100
-    return interpolateRaw(i18n.value.commands.timing.beatShort, displayed.toFixed(2))
+const formattedBeatBar = computed(() => {
+    const displayedBeat = Math.round(toDisplayedBeat(props.playheadBeat) * 100) / 100
+    const barNum = Math.max(1, props.playheadBar)
+    return interpolateRaw(
+        i18n.value.commands.timing.beatBarReadout,
+        displayedBeat.toFixed(2),
+        String(barNum),
+    )
 })
+
+// --- Volume Mixer Popup (`Clicks ⌄`) ---
+const volumeOpen = ref(false)
+const volumeTrigger = useTemplateRef<HTMLButtonElement>('volumeTrigger')
+
+// --- Snap Options Menu (`Snap ⌄`) ---
+const snapOpen = ref(false)
+const snapTrigger = useTemplateRef<HTMLButtonElement>('snapTrigger')
+
+const syncPopupState = () => {
+    emit('update:popupOpen', volumeOpen.value || snapOpen.value)
+}
+
+const toggleVolumePopup = () => {
+    snapOpen.value = false
+    volumeOpen.value = !volumeOpen.value
+    syncPopupState()
+}
+
+const fallbackFocusInsideDialog = (trigger: HTMLElement | null | undefined) =>
+    trigger?.closest('dialog')?.querySelector<HTMLElement>('[data-timing-root]') ?? trigger
+
+const closeVolumePopup = (restoreFocus: boolean) => {
+    volumeOpen.value = false
+    syncPopupState()
+    if (restoreFocus) {
+        volumeTrigger.value?.focus({ preventScroll: true })
+    } else {
+        void focusAfterRemoval(() => fallbackFocusInsideDialog(volumeTrigger.value))
+    }
+}
+
+const toggleSnapMenu = () => {
+    volumeOpen.value = false
+    snapOpen.value = !snapOpen.value
+    syncPopupState()
+}
+
+const closeSnapMenu = (restoreFocus: boolean) => {
+    snapOpen.value = false
+    syncPopupState()
+    if (restoreFocus) {
+        snapTrigger.value?.focus({ preventScroll: true })
+    } else {
+        void focusAfterRemoval(() => fallbackFocusInsideDialog(snapTrigger.value))
+    }
+}
+
+const closePopups = (): boolean => {
+    if (volumeOpen.value) {
+        closeVolumePopup(true)
+        return true
+    }
+    if (snapOpen.value) {
+        closeSnapMenu(true)
+        return true
+    }
+    return false
+}
+
+const snapMenuItems = computed((): ManagerMenuItem[] => [
+    {
+        key: 'toggle-snap',
+        label: i18n.value.commands.timing.snap,
+        checked: props.snap.enabled,
+    },
+    ...SNAP_DIVISIONS.map((div) => ({
+        key: `div-${div}`,
+        group: i18n.value.commands.timing.snapDivision,
+        label: interpolateRaw(i18n.value.commands.timing.divisionLabel, String(div)),
+        checked: props.snap.division === div,
+    })),
+    {
+        key: 'lock-later',
+        label: i18n.value.commands.timing.lockLater,
+        checked: props.lockLater,
+        separated: true,
+    },
+])
+
+const onSnapMenuSelect = (key: string, keyboard: boolean) => {
+    if (key === 'toggle-snap') {
+        emit('toggleSnap')
+    } else if (key === 'lock-later') {
+        emit('toggleLockLater')
+    } else if (key.startsWith('div-')) {
+        const div = Number(key.slice(4)) as SnapDivision
+        if (SNAP_DIVISIONS.includes(div)) emit('setSnapDivision', div)
+    }
+    closeSnapMenu(keyboard)
+}
+
+const onBgmInput = (event: Event) => {
+    const val = Number((event.target as HTMLInputElement).value)
+    if (Number.isFinite(val)) emit('updateVolumes', val, props.clickVolume)
+}
+
+const onClickVolInput = (event: Event) => {
+    const val = Number((event.target as HTMLInputElement).value)
+    if (Number.isFinite(val)) emit('updateVolumes', props.bgmVolume, val)
+}
 
 const onTapPointerDown = (event: PointerEvent) => {
     if (props.disabled) return
@@ -52,23 +177,27 @@ const onTapPointerDown = (event: PointerEvent) => {
 
 const onTapClick = (event: MouseEvent) => {
     if (props.disabled) return
-    // Pointer interactions already fired on pointerdown; click handles keyboard/VoiceOver.
     if (event.detail === 0) emit('tap')
 }
+
+defineExpose({
+    closePopups,
+})
 </script>
 
 <template>
     <div
-        class="surface-chrome flex shrink-0 items-center justify-between gap-1.5 bg-preview px-2.5 py-1.5 text-sm text-white/80"
+        class="timing-transport surface-chrome flex h-full shrink-0 items-center justify-between gap-1 bg-preview px-2 text-sm text-white/80"
         :class="isCompact ? 'border-y border-white/10' : 'border-b border-white/10'"
         data-timing-transport
     >
         <!-- Left transport controls -->
         <div class="flex min-w-0 items-center gap-1">
+            <!-- Play / Pause (stacked dual label keeps exact fixed width across states) -->
             <button
                 type="button"
-                class="btn btn-secondary flex h-8 shrink-0 items-center gap-1.5 rounded-full text-sm"
-                :class="isCompact || isLand ? 'size-8 justify-center px-0' : 'px-2.5'"
+                class="btn btn-secondary flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full text-sm"
+                :class="form === 'two' ? 'timing-play-wide px-2.5' : 'size-8 px-0'"
                 :disabled="disabled"
                 :aria-label="isPlaying ? i18n.commands.timing.pause : i18n.commands.timing.play"
                 :title="isPlaying ? i18n.commands.timing.pause : i18n.commands.timing.play"
@@ -93,30 +222,71 @@ const onTapClick = (event: MouseEvent) => {
                     <rect x="3" y="2.5" width="3.5" height="11" rx="1" />
                     <rect x="9.5" y="2.5" width="3.5" height="11" rx="1" />
                 </svg>
-                <span v-if="form === 'two'">{{
-                    isPlaying ? i18n.commands.timing.pause : i18n.commands.timing.play
-                }}</span>
+                <span v-if="form === 'two'" class="timing-wide-label grid items-center text-left">
+                    <span
+                        class="col-start-1 row-start-1"
+                        :class="{ invisible: isPlaying }"
+                        :aria-hidden="isPlaying || undefined"
+                        >{{ i18n.commands.timing.play }}</span
+                    >
+                    <span
+                        class="col-start-1 row-start-1"
+                        :class="{ invisible: !isPlaying }"
+                        :aria-hidden="!isPlaying || undefined"
+                        >{{ i18n.commands.timing.pause }}</span
+                    >
+                </span>
             </button>
 
-            <button
-                type="button"
-                class="btn btn-secondary btn-toggle flex h-8 shrink-0 items-center justify-center rounded-full"
-                :class="isCompact ? 'px-2 text-xs' : 'px-2.5 text-sm'"
-                :aria-pressed="clicksEnabled"
-                :aria-label="i18n.commands.timing.clicks"
-                :title="i18n.commands.timing.clicks"
-                :disabled="disabled"
-                data-timing-clicks
-                @mousedown.prevent
-                @click="emit('toggleClicks')"
-            >
-                {{ i18n.commands.timing.clicks }}
-            </button>
+            <!-- Clicks toggle + Volume mixer chevron (`Clicks ⌄`) -->
+            <div class="flex shrink-0 items-center">
+                <button
+                    type="button"
+                    class="btn btn-secondary btn-toggle flex h-8 shrink-0 items-center justify-center gap-1 rounded-l-full rounded-r-none"
+                    :class="form === 'two' ? 'timing-pill-wide px-2.5 text-sm' : 'w-8 px-0'"
+                    :aria-pressed="clicksEnabled"
+                    :aria-label="i18n.commands.timing.clicks"
+                    :title="i18n.commands.timing.clicks"
+                    :disabled="disabled"
+                    data-timing-clicks
+                    @mousedown.prevent
+                    @click="emit('toggleClicks')"
+                >
+                    <svg
+                        class="size-3.5 shrink-0 fill-current"
+                        viewBox="0 0 16 16"
+                        aria-hidden="true"
+                    >
+                        <path
+                            d="M7.2 2h1.6l3.4 11.2a.8.8 0 0 1-.76 1.05H4.56a.8.8 0 0 1-.76-1.05L7.2 2Zm.8 3.2-1.8 6.8h3.6L8 5.2Z"
+                        />
+                    </svg>
+                    <span v-if="form === 'two'" class="timing-wide-label">{{
+                        i18n.commands.timing.clicks
+                    }}</span>
+                </button>
+                <button
+                    ref="volumeTrigger"
+                    type="button"
+                    class="btn btn-secondary flex h-8 w-6 shrink-0 items-center justify-center rounded-l-none rounded-r-full border-l border-fg/15 px-0"
+                    aria-haspopup="dialog"
+                    :aria-expanded="volumeOpen"
+                    :aria-label="i18n.commands.timing.volumeMixer"
+                    :title="i18n.commands.timing.volumeMixer"
+                    :disabled="disabled"
+                    data-timing-volume-trigger
+                    @mousedown.prevent
+                    @click="toggleVolumePopup"
+                >
+                    <ChevronIcon direction="down" class="size-2.5" />
+                </button>
+            </div>
 
+            <!-- Loop toggle -->
             <button
                 type="button"
-                class="btn btn-secondary btn-toggle flex h-8 shrink-0 items-center justify-center rounded-full"
-                :class="isCompact ? 'px-2 text-xs' : 'px-2.5 text-sm'"
+                class="btn btn-secondary btn-toggle flex h-8 shrink-0 items-center justify-center gap-1 rounded-full"
+                :class="form === 'two' ? 'timing-pill-wide px-2.5 text-sm' : 'size-8 px-0'"
                 :aria-pressed="loopEnabled"
                 :aria-label="i18n.commands.timing.loop"
                 :title="i18n.commands.timing.loop"
@@ -125,35 +295,47 @@ const onTapClick = (event: MouseEvent) => {
                 @mousedown.prevent
                 @click="emit('toggleLoop')"
             >
-                {{ i18n.commands.timing.loop }}
+                <svg class="size-3.5 shrink-0 fill-current" viewBox="0 0 16 16" aria-hidden="true">
+                    <path
+                        d="M3.5 5A1.5 1.5 0 0 1 5 3.5h6V2l3 2.25L11 6.5V5H5v2.5H3.5V5Zm9 6A1.5 1.5 0 0 1 11 12.5H5V14l-3-2.25L5 9.5V11h6V8.5h1.5V11Z"
+                    />
+                </svg>
+                <span v-if="form === 'two'" class="timing-wide-label">{{
+                    i18n.commands.timing.loop
+                }}</span>
             </button>
 
-            <!-- Speed: cycle pill in compact/land, 3 quick pills in wide two-column -->
-            <template v-if="form === 'two'">
-                <div
-                    class="flex shrink-0 items-center gap-0.5 rounded-full bg-white/10 p-0.5"
-                    role="group"
-                    :aria-label="i18n.commands.timing.speed"
+            <!-- Speed: raised segmented control in `two`, fixed-width cycle pill in compact/`land` -->
+            <div
+                v-if="form === 'two'"
+                class="flex shrink-0 items-center rounded-full bg-recess p-0.5 text-white/85 shadow-track"
+                role="radiogroup"
+                :aria-label="i18n.commands.timing.speed"
+            >
+                <label
+                    v-for="value in speeds"
+                    :key="value"
+                    class="segment-choice relative shrink-0"
                 >
-                    <button
-                        v-for="value in speeds"
-                        :key="value"
-                        type="button"
-                        class="btn btn-secondary btn-toggle h-7 rounded-full px-2 text-xs tabular-nums"
-                        :aria-pressed="speed === value"
+                    <input
+                        class="peer absolute inset-0 size-full cursor-pointer opacity-0"
+                        type="radio"
+                        :name="`${ids}-speed`"
+                        :value
+                        :checked="speed === value"
                         :disabled="disabled"
                         :data-timing-speed="value"
-                        @mousedown.prevent
-                        @click="emit('setSpeed', value)"
-                    >
+                        @change="emit('setSpeed', value)"
+                    />
+                    <span class="segment-face h-7 px-2 text-xs tabular-nums peer-checked:text-fg">
                         {{ formatSpeed(value) }}
-                    </button>
-                </div>
-            </template>
+                    </span>
+                </label>
+            </div>
             <button
                 v-else
                 type="button"
-                class="btn btn-secondary h-8 shrink-0 rounded-full px-2 text-xs tabular-nums"
+                class="btn btn-secondary grid h-8 shrink-0 place-items-center rounded-full px-2 text-xs tabular-nums"
                 :aria-label="i18n.commands.timing.speed"
                 :title="i18n.commands.timing.speed"
                 :disabled="disabled"
@@ -161,63 +343,106 @@ const onTapClick = (event: MouseEvent) => {
                 @mousedown.prevent
                 @click="emit('cycleSpeed')"
             >
-                {{ formatSpeed(speed) }}
+                <span class="invisible col-start-1 row-start-1" aria-hidden="true">0.75×</span>
+                <span class="col-start-1 row-start-1">{{ formatSpeed(speed) }}</span>
             </button>
 
-            <button
-                type="button"
-                class="btn btn-secondary btn-toggle flex h-8 shrink-0 items-center justify-center rounded-full"
-                :class="isCompact ? 'px-2 text-xs' : 'px-2.5 text-sm'"
-                :aria-pressed="snapEnabled"
-                :aria-label="i18n.commands.timing.snap"
-                :title="i18n.commands.timing.snap"
-                :disabled="disabled"
-                data-timing-snap
-                @mousedown.prevent
-                @click="emit('toggleSnap')"
-            >
-                {{ i18n.commands.timing.snap }}
-            </button>
+            <!-- Snap toggle + Beat division / Lock menu chevron (`Snap ⌄`) -->
+            <div class="flex shrink-0 items-center">
+                <button
+                    type="button"
+                    class="btn btn-secondary btn-toggle flex h-8 shrink-0 items-center justify-center gap-1 rounded-l-full rounded-r-none"
+                    :class="form === 'two' ? 'timing-pill-wide px-2.5 text-sm' : 'w-8 px-0'"
+                    :aria-pressed="snap.enabled"
+                    :aria-label="i18n.commands.timing.snap"
+                    :title="i18n.commands.timing.snap"
+                    :disabled="disabled"
+                    data-timing-snap
+                    @mousedown.prevent
+                    @click="emit('toggleSnap')"
+                >
+                    <svg
+                        class="size-3.5 shrink-0 fill-current"
+                        viewBox="0 0 16 16"
+                        aria-hidden="true"
+                    >
+                        <path
+                            d="M4 2h2.5v5.5a1.5 1.5 0 0 0 3 0V2H12v5.5a4 4 0 0 1-8 0V2Zm0 10.5h2.5V14H4v-1.5Zm5.5 0H12V14H9.5v-1.5Z"
+                        />
+                    </svg>
+                    <span v-if="form === 'two'" class="timing-wide-label">{{
+                        i18n.commands.timing.snap
+                    }}</span>
+                </button>
+                <button
+                    ref="snapTrigger"
+                    type="button"
+                    class="btn btn-secondary flex h-8 w-6 shrink-0 items-center justify-center rounded-l-none rounded-r-full border-l border-fg/15 px-0"
+                    aria-haspopup="menu"
+                    :aria-expanded="snapOpen"
+                    :aria-label="i18n.commands.timing.snapOptions"
+                    :title="i18n.commands.timing.snapOptions"
+                    :disabled="disabled"
+                    data-timing-snap-trigger
+                    @mousedown.prevent
+                    @click="toggleSnapMenu"
+                >
+                    <ChevronIcon direction="down" class="size-2.5" />
+                </button>
+            </div>
+
+            <!-- Landscape quick actions (`Tap`, `Add`) -->
+            <template v-if="isLand">
+                <button
+                    type="button"
+                    class="ghost ghost-chrome flex h-8 shrink-0 items-center rounded-full px-2 text-xs"
+                    :disabled="disabled"
+                    data-timing-tap-bar
+                    @mousedown.prevent
+                    @pointerdown="onTapPointerDown"
+                    @click="onTapClick"
+                >
+                    {{ i18n.commands.timing.tap }}
+                </button>
+                <button
+                    type="button"
+                    class="ghost ghost-chrome flex h-8 shrink-0 items-center rounded-full px-2 text-xs"
+                    :disabled="disabled"
+                    data-timing-add-bar
+                    @mousedown.prevent
+                    @click="emit('addSection')"
+                >
+                    {{ i18n.commands.timing.addSection }}
+                </button>
+            </template>
         </div>
 
-        <!-- Right side: quick chart actions + time readout + zoom -->
-        <div class="flex min-w-0 shrink-0 items-center gap-1.5">
-            <button
+        <!-- Right side: fixed-width readout + zoom controls -->
+        <div class="flex shrink-0 items-center gap-1">
+            <!-- Two-line fixed-width readout in wide `two` -->
+            <div
                 v-if="form === 'two'"
-                type="button"
-                class="ghost ghost-chrome flex h-8 shrink-0 items-center rounded-full px-2.5 text-sm"
-                :disabled="disabled || !canSplit"
-                data-timing-split-bar
-                @mousedown.prevent
-                @click="emit('split')"
+                class="timing-readout-wide flex w-34 shrink-0 flex-col items-end overflow-hidden text-right leading-tight whitespace-nowrap text-white/85 tabular-nums"
+                data-timing-readout
             >
-                {{ i18n.commands.timing.split }}
-            </button>
-            <button
-                v-if="!isCompact"
-                type="button"
-                class="ghost ghost-chrome flex h-8 shrink-0 items-center rounded-full px-2 text-sm"
-                :disabled="disabled"
-                data-timing-tap-bar
-                @mousedown.prevent
-                @pointerdown="onTapPointerDown"
-                @click="onTapClick"
-            >
-                {{ i18n.commands.timing.tap }}
-            </button>
+                <span class="w-full truncate text-[11px]">
+                    {{ formatTime(playheadS) }} / {{ formatTime(durationS) }}
+                </span>
+                <span class="w-full truncate text-[11px] text-white/70">
+                    {{ formattedBeatBar }}
+                </span>
+            </div>
 
+            <!-- Compact single-line fixed-width time readout -->
             <span
-                class="shrink-0 text-xs text-white/80 tabular-nums"
-                :class="isCompact ? 'hidden min-[26rem]:inline' : 'inline'"
+                v-else
+                class="timing-readout-compact w-15 shrink-0 overflow-hidden text-right text-xs whitespace-nowrap text-white/85 tabular-nums"
                 data-timing-readout
             >
                 {{ formatTime(playheadS) }}
-                <template v-if="form === 'two'">
-                    / {{ formatTime(durationS) }} · {{ formattedBeat }}
-                </template>
             </span>
 
-            <div v-if="!isCompact" class="flex shrink-0 items-center gap-0.5">
+            <div v-if="form === 'two'" class="timing-zoom-group flex shrink-0 items-center gap-0.5">
                 <button
                     type="button"
                     class="ghost ghost-chrome flex size-8 items-center justify-center rounded-full"
@@ -251,4 +476,100 @@ const onTapClick = (event: MouseEvent) => {
             </div>
         </div>
     </div>
+
+    <!-- Volume mixer popup (`Clicks ⌄`) teleported into `<dialog>` top layer -->
+    <PopupPanel
+        v-if="volumeOpen && volumeTrigger"
+        :anchor="volumeTrigger"
+        :label="i18n.commands.timing.volumeMixer"
+        align="start"
+        panel-class="sm:w-64"
+        @close="closeVolumePopup($event)"
+    >
+        <div class="flex flex-col gap-2.5 p-2.5 text-sm" data-timing-volume-popup>
+            <div class="flex flex-col gap-0.5">
+                <div class="flex items-center justify-between gap-2 text-xs">
+                    <label :for="`${ids}-bgm-vol`" class="font-bold text-fg/80">{{
+                        i18n.commands.bgm.title
+                    }}</label>
+                    <span class="w-8 text-right text-fg tabular-nums" data-timing-bgm-vol-readout>{{
+                        Math.round(bgmVolume)
+                    }}</span>
+                </div>
+                <input
+                    :id="`${ids}-bgm-vol`"
+                    type="range"
+                    min="0"
+                    max="100"
+                    step="1"
+                    class="range focus-edge w-full"
+                    :value="bgmVolume"
+                    :aria-label="i18n.commands.bgm.title"
+                    data-timing-bgm-volume
+                    @input="onBgmInput"
+                />
+            </div>
+
+            <div class="flex flex-col gap-0.5">
+                <div class="flex items-center justify-between gap-2 text-xs">
+                    <label :for="`${ids}-click-vol`" class="font-bold text-fg/80">{{
+                        i18n.commands.timing.clicks
+                    }}</label>
+                    <span
+                        class="w-8 text-right text-fg tabular-nums"
+                        data-timing-click-vol-readout
+                        >{{ Math.round(clickVolume) }}</span
+                    >
+                </div>
+                <input
+                    :id="`${ids}-click-vol`"
+                    type="range"
+                    min="0"
+                    max="100"
+                    step="1"
+                    class="range focus-edge w-full"
+                    :value="clickVolume"
+                    :aria-label="i18n.commands.timing.clicks"
+                    data-timing-click-volume
+                    @input="onClickVolInput"
+                />
+            </div>
+        </div>
+    </PopupPanel>
+
+    <!-- Snap options menu (`Snap ⌄`) teleported into `<dialog>` top layer -->
+    <ManagerMenu
+        v-if="snapOpen && snapTrigger"
+        :anchor="snapTrigger"
+        :label="i18n.commands.timing.snapOptions"
+        :items="snapMenuItems"
+        @select="(key, kb) => onSnapMenuSelect(key, kb)"
+        @close="closeSnapMenu($event)"
+    />
 </template>
+
+<style scoped>
+.timing-transport {
+    container-type: inline-size;
+}
+
+@container (max-width: 47.99rem) {
+    .timing-wide-label,
+    .timing-zoom-group {
+        display: none;
+    }
+
+    .timing-play-wide,
+    .timing-pill-wide {
+        width: 2rem;
+        padding-left: 0;
+        padding-right: 0;
+    }
+}
+
+@container (max-width: 20.49rem) {
+    .timing-readout-compact {
+        display: none;
+    }
+}
+</style>

@@ -31,7 +31,7 @@ import {
     TIE_EPS,
 } from '../../../tempoDetect/reader/primitives'
 import { levelEvidence } from '../../../tempoDetect/reader/tempo'
-import type { ReaderV2ChangeCandidate, ReaderV2WeakRegion } from '../../../tempoDetect/types'
+import type { ReaderV2WeakRegion } from '../../../tempoDetect/types'
 import type {
     CachedTimingModel,
     FitPreview,
@@ -770,65 +770,4 @@ export const isSectionInWeakRegion = (
     }
     covered += curHi - curLo
     return covered / spanS >= minFraction - 1e-9
-}
-
-// --- Legacy compatibility wrappers retained until UI components migrate ---
-
-export const fitSectionWithModel = (
-    draft: TimingDraft,
-    sectionIndex: number,
-    model: CachedTimingModel,
-    durationS: number,
-): FitSectionSummary => {
-    const preview = previewFitSectionWithModel(draft, sectionIndex, model, durationS, false)
-    if (!preview) {
-        return checkFitWithModel(draft, sectionIndex, model, durationS)
-    }
-    return {
-        kind: preview.kind,
-        sectionIndex: preview.sectionIndex,
-        updatedDraft: preview.previewDraft,
-        matchedBeats: preview.matchedBeats,
-        medianErrorMs: preview.medianErrorMs,
-        worstErrorMs: preview.worstErrorMs,
-        worstErrorTimeS: preview.worstErrorTimeS,
-        showWorstError: preview.showWorstError,
-    }
-}
-
-export const getVisibleChangeCandidates = (
-    model: CachedTimingModel,
-    draft: TimingDraft,
-    minDistanceS = CANDIDATE_DUP_TOL_S,
-): ReaderV2ChangeCandidate[] => {
-    const anchorTimes = getAnchorTimesS(draft)
-    return model.result.change_candidates.filter(
-        (candidate) =>
-            Number.isFinite(candidate.t_s) &&
-            isValidTimingBpm(candidate.new_bpm) &&
-            !anchorTimes.some((t) => Math.abs(t - candidate.t_s) <= minDistanceS),
-    )
-}
-
-export type AcceptCandidateResult = {
-    readonly draft: TimingDraft
-    readonly anchorId: string
-}
-
-export const acceptChangeCandidate = (
-    draft: TimingDraft,
-    candidate: ReaderV2ChangeCandidate,
-): AcceptCandidateResult | null => {
-    const enclosing = draft.anchors[findSectionIndexAtAudioS(draft, candidate.t_s)]
-    const res = useTimingSuggestion(draft, {
-        id: `cand-${Math.round(candidate.t_s * 1000)}`,
-        source: 'candidate',
-        timeS: candidate.t_s,
-        bpm: candidate.new_bpm,
-        meter: enclosing?.meter ?? 4,
-        previousBpm: candidate.old_bpm,
-        confidence: candidate.score,
-    })
-    if (!res.ok) return null
-    return { draft: res.draft, anchorId: res.selectedId }
 }

@@ -10,105 +10,158 @@ import {
     useTemplateRef,
     watch,
 } from 'vue'
+import PopupPanel from '../../components/PopupPanel.vue'
 import { liveState } from '../../history'
 import { i18n } from '../../i18n'
 import BaseModal from '../../modals/BaseModal.vue'
 import { showChoice } from '../../modals/choice'
 import { startBpmPreviewPlayer } from '../../player'
+import { settings } from '../../settings'
 import { defaultTempoDetectAdjustments, mapReaderResultToChart } from '../../tempoDetect/reader'
 import {
     TempoDetectError,
     type InferenceProgress,
     type MappedTempoChart,
-    type ReaderV2ChangeCandidate,
     type TempoDetectClient,
 } from '../../tempoDetect/types'
+import { focusAfterRemoval } from '../../utils/focusFallback'
+import { formatBpm } from '../../utils/format'
 import { interpolateRaw } from '../../utils/interpolate'
 import { formatCount } from '../../utils/size'
 import { chooseAudio } from '../commands/bgm/chooseAudio'
-import SeverityIcon from '../SeverityIcon.vue'
 import ChevronIcon from '../workspace/ChevronIcon.vue'
+import ManagerMenu from '../workspace/manager/ManagerMenu.vue'
 import ResizeHandle from '../workspace/ResizeHandle.vue'
 import WaitBar from '../workspace/WaitBar.vue'
 import {
-    acceptChangeCandidate,
+    addSection,
+    alignBar,
     buildCachedTimingModel,
-    canDeleteFlag,
-    canSplitAtAudioS,
-    checkScaleSectionEligibility,
-    checkScaleWholeSongEligibility,
+    buildTimingSuggestions,
+    canAutoReplaceDraftOnDetect,
     collectChartNoteBeats,
     computeLoopRangeForAnchor,
     computeNoteShiftSummary,
     createTapTempoSession,
     createTimingDraftHistory,
-    deleteFlag,
+    deleteSection,
     draftAudioSToBeat,
     exportTimingDraftToChart,
-    fitSectionWithModel,
+    findSectionIndexAtAudioS,
+    findNearestSoundS,
+    formatSectionTimeS,
     generateDraftPreviewBeats,
     getAnchorTimesS,
     getCachedTimingModel,
-    getVisibleChangeCandidates,
+    getSectionEndTimeS,
+    hasNonBpmEntitiesAfterBeat,
     importChartToTimingDraft,
     importMappedChartToTimingDraft,
+    isSectionInWeakRegion,
     isTimingDraftEqual,
     MIN_LOOP_DURATION_S,
-    moveFlagToAudioS,
-    nudgeFlagByMs,
-    scaleSectionBpm,
-    scaleWholeSongBpm,
+    nudgeSectionByMs,
+    previewFitSectionWithModel,
+    scaleSection,
+    scaleSong,
+    setBeat,
+    setBpm,
     setCachedTimingModel,
-    setFlagBpm,
-    setFlagMeter,
-    shiftSingleFlagPhaseBeats,
-    snapTimeToOnset,
-    splitAtAudioS,
+    setMeter,
+    setTime,
+    SNAP_MAX_RADIUS_S,
+    snapForBeatEdit,
+    snapForTimeEdit,
+    startBar,
+    useTimingSuggestion,
     validateTimingDraft,
     type TapTempoEstimate,
     type TimingDraftHistory,
 } from './core'
 import TimingInspector from './TimingInspector.vue'
 import TimingSectionsSheet from './TimingSectionsSheet.vue'
+import TimingStatusLine from './TimingStatusLine.vue'
 import TimingTimelineCanvas from './TimingTimelineCanvas.vue'
 import TimingTransportBar from './TimingTransportBar.vue'
+import type { TimelineHitResult } from './canvas'
 import type {
     CachedTimingModel,
-    FitSectionSummary,
+    FitPreview,
+    NoteShiftSummary,
+    SnapConfig,
+    SnapDivision,
+    SnapKind,
     TimingDraft,
+    TimingEditFailureReason,
+    TimingEditResult,
     TimingLayoutForm,
     TimingLoopRange,
     TimingPlaybackSpeed,
     TimingSelection,
+    TimingStatusState,
+    TimingSuggestion,
 } from './types'
+
+type TimingMenuItem = {
+    key: string
+    label: string
+    disabled?: boolean
+    checked?: boolean
+    destructive?: boolean
+    separated?: boolean
+    group?: string
+    description?: string
+}
+
+type CanvasContextMenuRequest = {
+    readonly clientX: number
+    readonly clientY: number
+    readonly target: TimelineHitResult
+    readonly rawTimeS: number
+    readonly snappedTimeS: number
+    readonly snappedBeat: number
+    readonly snapKind: SnapKind
+    readonly timeSnappedTimeS: number
+    readonly timeSnapKind: SnapKind
+}
 
 const emit = defineEmits<{
     close: [mapped?: MappedTempoChart]
 }>()
 
 const ids = useId()
+const errorId = `${ids}-field-error`
 const root = useTemplateRef<HTMLDivElement>('root')
 const timelineRef = useTemplateRef<{
     zoomBy(factor: number): void
+    zoomToRange(startS: number, endS: number): void
+    showWholeSong(): void
     jumpToTime(timeS: number): void
     cancelActiveDrag(): boolean
+    getPxPerSecond(): number
     isDragging: boolean
 }>('timelineRef')
 const inspectorRef = useTemplateRef<{
     commitPendingField(): boolean
     revertPendingField(): boolean
     hasUncommittedText(): boolean
-    closeOverflow(): boolean
+    focusField(field: 'time' | 'beat' | 'bpm' | 'meter'): void
 }>('inspectorRef')
+const transportRef = useTemplateRef<{ closePopups(): boolean }>('transportRef')
+const statusRef = useTemplateRef<{ closePopups(): boolean }>('statusRef')
+const moreTrigger = useTemplateRef<HTMLButtonElement>('moreTrigger')
+const sectionsTrigger = useTemplateRef<HTMLButtonElement>('sectionsTrigger')
+const contextAnchor = useTemplateRef<HTMLDivElement>('contextAnchor')
 
-// --- Live BGM state ---
+// --- Live BGM & Chart Notes ---
 const liveBgm = computed(() => liveState.value.bgm)
 const bgmBuffer = computed(() => liveBgm.value.buffer)
 const isDecodingBgm = computed(() => !!liveBgm.value.meta && !liveBgm.value.buffer)
 const durationS = computed(() => bgmBuffer.value?.duration ?? 0)
 const noteBeats = computed(() => collectChartNoteBeats(liveState.value))
+const hasNotes = computed(() => noteBeats.value.length > 0)
 
-// --- Draft & Local Undo/Redo History ---
+// --- Draft, Local Undo/Redo History & Selection ---
 const initialDraft = shallowRef<TimingDraft>(importChartToTimingDraft(liveState.value))
 const history: TimingDraftHistory = createTimingDraftHistory(initialDraft.value)
 const draft = shallowRef<TimingDraft>(history.current().draft)
@@ -118,7 +171,8 @@ const selection = shallowRef<TimingSelection>({
     kind: 'flag',
     anchorId: draft.value.anchors[0]?.id ?? 'anchor-0',
 })
-const sectionsOpen = ref(false)
+const lockLater = ref(false)
+const snap = shallowRef<SnapConfig>({ enabled: true, division: 1 })
 
 const selectedIndex = computed(() => {
     const sel = selection.value
@@ -135,33 +189,70 @@ const selectedAnchorId = computed(
 
 const isDirty = computed(() => !isTimingDraftEqual(draft.value, initialDraft.value))
 const draftError = computed(() => validateTimingDraft(draft.value))
-const noteShift = computed(() => computeNoteShiftSummary(liveState.value, draft.value))
 
-const noteShiftWarning = computed(() => {
-    const summary = noteShift.value
-    if (summary.affectedCount <= 0) return undefined
-    const template = i18n.value.commands.timing.noteShiftWarning
-    const parts = template.split('|')
-    const chosen =
-        summary.affectedCount === 1 ? (parts[0] ?? template) : (parts[1] ?? parts[0] ?? template)
-    return interpolateRaw(
-        chosen,
-        formatCount(summary.affectedCount),
-        formatCount(Math.round(summary.maxShiftMs)),
-    )
-})
+// Throttled note-shift computation (<= 100 ms during drags; immediate on commit).
+const noteShift = shallowRef<NoteShiftSummary>(
+    computeNoteShiftSummary(liveState.value, draft.value),
+)
+let noteShiftTimer: ReturnType<typeof setTimeout> | undefined
+const updateNoteShiftNow = () => {
+    clearTimeout(noteShiftTimer)
+    noteShiftTimer = undefined
+    noteShift.value = computeNoteShiftSummary(liveState.value, draft.value)
+}
+const scheduleNoteShift = () => {
+    if (noteShiftTimer) return
+    noteShiftTimer = setTimeout(() => {
+        noteShiftTimer = undefined
+        noteShift.value = computeNoteShiftSummary(liveState.value, draft.value)
+    }, 100)
+}
 
-const syncHistoryState = () => {
-    const snap = history.current()
-    draft.value = snap.draft
-    canUndo.value = history.canUndo()
-    canRedo.value = history.canRedo()
-    if (selection.value.kind === 'flag') {
-        selection.value = { kind: 'flag', anchorId: snap.selectedId }
+const fieldErrorMessage = ref<string | null>(null)
+const playbackErrorMessage = ref<string | null>(null)
+const lastFeedbackMessage = ref<string | null>(null)
+const liveAnnouncement = ref('')
+
+const announce = (message: string) => {
+    lastFeedbackMessage.value = message
+    liveAnnouncement.value = ''
+    void nextTick(() => {
+        liveAnnouncement.value = message
+    })
+}
+
+const failureReasonText = (reason: TimingEditFailureReason): string => {
+    const t = i18n.value.commands.timing
+    switch (reason) {
+        case 'previousSection':
+            return t.cannotEditPrevious
+        case 'nextSection':
+            return t.cannotEditNext
+        case 'sameBeat':
+            return t.alreadyBarStart
+        case 'bpmRange':
+            return interpolateRaw(t.invalidBpm, 10000)
+        case 'beatRange':
+            return t.invalidBeat
+        case 'firstSection':
+            return t.cannotEditPrevious
     }
 }
 
-const commitDraft = (next: TimingDraft, nextSelection?: TimingSelection) => {
+const syncHistoryState = () => {
+    const snapEntry = history.current()
+    draft.value = snapEntry.draft
+    canUndo.value = history.canUndo()
+    canRedo.value = history.canRedo()
+    if (selection.value.kind === 'flag') {
+        selection.value = { kind: 'flag', anchorId: snapEntry.selectedId }
+    }
+    updateNoteShiftNow()
+}
+
+const commitDraft = (next: TimingDraft, nextSelection?: TimingSelection, message?: string) => {
+    endTapSession(false)
+    lastFeedbackMessage.value = null
     const targetId =
         nextSelection?.kind === 'flag'
             ? nextSelection.anchorId
@@ -170,46 +261,77 @@ const commitDraft = (next: TimingDraft, nextSelection?: TimingSelection) => {
     history.commit(next, targetId)
     syncHistoryState()
     if (nextSelection) selection.value = nextSelection
-    resetTapSession()
-    fitSummary.value = null
+    fitPreview.value = null
     refreshLoopAfterCommit()
+    if (message) announce(message)
 }
 
-// --- Cached Model & Auto-Detect State ---
+const applyEditResult = (res: TimingEditResult, message?: string): boolean => {
+    if (!res.ok) {
+        lastFeedbackMessage.value = failureReasonText(res.reason)
+        return false
+    }
+    commitDraft(res.draft, { kind: 'flag', anchorId: res.selectedId }, message)
+    return true
+}
+
+const applyFieldEditResult = (res: TimingEditResult): string | null => {
+    if (!res.ok) return failureReasonText(res.reason)
+    commitDraft(res.draft, { kind: 'flag', anchorId: res.selectedId })
+    return null
+}
+
+// --- Cached Model, Non-Destructive Detect, Suggestions & Fit Preview ---
 const cachedModel = shallowRef<CachedTimingModel>()
+const lastDetectedDraft = shallowRef<TimingDraft | null>(null)
+const dismissedSuggestionIds = ref<ReadonlySet<string>>(new Set())
 const isDetecting = ref(false)
 const detectProgress = ref<InferenceProgress>({ phase: 'fetch' })
 const detectErrorKind = ref<'load' | 'analyze' | undefined>()
 const detectErrorDetail = ref<string>()
-const isErrorDetailOpen = ref(false)
-const fitSummary = shallowRef<FitSectionSummary | null>(null)
+const fitPreview = shallowRef<FitPreview | null>(null)
+const pendingFitAfterDetect = ref(false)
+const lastDetectWasForFit = ref(false)
 
 let detectController: AbortController | undefined
+
+watch(
+    [lockLater, selectedAnchorId],
+    () => {
+        fitPreview.value = null
+    },
+    { flush: 'sync' },
+)
 
 watch(
     bgmBuffer,
     (buffer) => {
         cachedModel.value = buffer ? getCachedTimingModel(buffer) : undefined
-        fitSummary.value = null
+        lastDetectedDraft.value = null
+        dismissedSuggestionIds.value = new Set()
+        fitPreview.value = null
         detectErrorKind.value = undefined
         detectErrorDetail.value = undefined
     },
     { immediate: true },
 )
 
-const visibleCandidates = computed<readonly ReaderV2ChangeCandidate[]>(() =>
-    cachedModel.value ? getVisibleChangeCandidates(cachedModel.value, draft.value) : [],
+const suggestions = computed<readonly TimingSuggestion[]>(() =>
+    cachedModel.value
+        ? buildTimingSuggestions(
+              cachedModel.value,
+              draft.value,
+              durationS.value,
+              dismissedSuggestionIds.value,
+          )
+        : [],
 )
 
 const weakRegions = computed(() => cachedModel.value?.result.weak_regions ?? [])
 
-const modelConfidenceWarning = computed(() => {
-    const res = cachedModel.value?.result
-    if (!res) return undefined
-    if (res.fallback !== null) return i18n.value.commands.timing.fallbackWarning
-    if (res.confidence < 0.55) return i18n.value.commands.timing.uncertainWarning
-    return undefined
-})
+const selectedSectionInWeakRegion = computed(() =>
+    isSectionInWeakRegion(draft.value, selectedIndex.value, weakRegions.value, durationS.value),
+)
 
 const detectStatusText = computed(() => {
     switch (detectProgress.value.phase) {
@@ -238,22 +360,59 @@ const cancelDetect = () => {
     detectController?.abort()
     detectController = undefined
     isDetecting.value = false
+    pendingFitAfterDetect.value = false
 }
 
-const runDetect = async () => {
+const applyModelDetectResult = (model: CachedTimingModel, preserveDraft: boolean) => {
+    const mapped = mapReaderResultToChart(
+        model.result,
+        defaultTempoDetectAdjustments(),
+        durationS.value,
+    )
+    const detectedDraft = importMappedChartToTimingDraft(mapped)
+    dismissedSuggestionIds.value = new Set()
+
+    if (
+        !preserveDraft &&
+        canAutoReplaceDraftOnDetect(draft.value, hasNotes.value, lastDetectedDraft.value)
+    ) {
+        lastDetectedDraft.value = detectedDraft
+        const firstId = detectedDraft.anchors[0]?.id ?? 'anchor-0'
+        commitDraft(detectedDraft, { kind: 'flag', anchorId: firstId })
+        playheadS.value = Math.max(0, detectedDraft.offset)
+        timelineRef.value?.jumpToTime(playheadS.value)
+        return
+    }
+    lastDetectedDraft.value = detectedDraft
+}
+
+const runDetect = async (forFitOnly = false) => {
     const buffer = bgmBuffer.value
     if (!buffer || isDetecting.value) return
     if (!inspectorRef.value?.commitPendingField()) return
+    endTapSession(false)
+    playbackErrorMessage.value = null
+    lastFeedbackMessage.value = null
+
+    // Reuse cached model immediately for the same BGM without re-running worker inference.
+    if (cachedModel.value) {
+        if (forFitOnly) {
+            triggerFitPreview(cachedModel.value)
+        } else {
+            applyModelDetectResult(cachedModel.value, false)
+        }
+        return
+    }
 
     cancelDetect()
-    stopPreview(true)
     const controller = new AbortController()
     detectController = controller
     isDetecting.value = true
+    pendingFitAfterDetect.value = forFitOnly
+    lastDetectWasForFit.value = forFitOnly
     detectProgress.value = { phase: 'fetch', fraction: 0 }
     detectErrorKind.value = undefined
     detectErrorDetail.value = undefined
-    isErrorDetailOpen.value = false
 
     const isAborted = () => controller.signal.aborted
     let client: TempoDetectClient | undefined
@@ -273,17 +432,12 @@ const runDetect = async () => {
         if (cached) {
             setCachedTimingModel(buffer, cached)
             cachedModel.value = cached
+            if (pendingFitAfterDetect.value) {
+                triggerFitPreview(cached)
+            } else {
+                applyModelDetectResult(cached, false)
+            }
         }
-        const mapped = mapReaderResultToChart(
-            output.result,
-            defaultTempoDetectAdjustments(),
-            buffer.duration,
-        )
-        const nextDraft = importMappedChartToTimingDraft(mapped)
-        const firstId = nextDraft.anchors[0]?.id ?? 'anchor-0'
-        commitDraft(nextDraft, { kind: 'flag', anchorId: firstId })
-        playheadS.value = Math.max(0, nextDraft.offset)
-        timelineRef.value?.jumpToTime(playheadS.value)
     } catch (error) {
         if (
             controller.signal.aborted ||
@@ -303,108 +457,132 @@ const runDetect = async () => {
         }
         detectErrorDetail.value = error instanceof Error ? error.message : String(error)
     } finally {
-        // Always terminate worker so 22.75 MB+ WASM/WebGL2 never lingers resident.
         client?.dispose()
         if (detectController === controller) {
             detectController = undefined
             isDetecting.value = false
+            pendingFitAfterDetect.value = false
         }
     }
 }
 
-// --- Audition / Preview Playback ---
-type ArmedLoopAnchor = {
-    readonly anchorId: string
-    readonly barIndex: number
+const triggerFitPreview = (model: CachedTimingModel) => {
+    const preview = previewFitSectionWithModel(
+        draft.value,
+        selectedIndex.value,
+        model,
+        durationS.value,
+        lockLater.value,
+    )
+    if (!preview) {
+        fitPreview.value = null
+        lastFeedbackMessage.value = i18n.value.commands.timing.fitNoPeaks
+        return
+    }
+    fitPreview.value = preview
 }
 
+const onFitAction = () => {
+    if (!inspectorRef.value?.commitPendingField()) return
+    endTapSession(false)
+    playbackErrorMessage.value = null
+    lastFeedbackMessage.value = null
+    if (cachedModel.value) {
+        triggerFitPreview(cachedModel.value)
+    } else {
+        void runDetect(true)
+    }
+}
+
+const onUseFit = () => {
+    const preview = fitPreview.value
+    if (!preview) return
+    const targetId =
+        preview.previewDraft.anchors[preview.sectionIndex]?.id ?? selectedAnchorId.value
+    commitDraft(preview.previewDraft, { kind: 'flag', anchorId: targetId })
+}
+
+const onReplaceAllSuggestions = () => {
+    const model = cachedModel.value
+    if (!model) return
+    const mapped = mapReaderResultToChart(
+        model.result,
+        defaultTempoDetectAdjustments(),
+        durationS.value,
+    )
+    const detectedDraft = importMappedChartToTimingDraft(mapped)
+    lastDetectedDraft.value = detectedDraft
+    dismissedSuggestionIds.value = new Set()
+    const firstId = detectedDraft.anchors[0]?.id ?? 'anchor-0'
+    commitDraft(detectedDraft, { kind: 'flag', anchorId: firstId })
+    playheadS.value = Math.max(0, detectedDraft.offset)
+    timelineRef.value?.jumpToTime(playheadS.value)
+}
+
+const onUseSuggestion = (sug: TimingSuggestion) => {
+    if (!inspectorRef.value?.commitPendingField()) return
+    const res = useTimingSuggestion(draft.value, sug)
+    applyEditResult(res)
+    restoreDialogFocus(() => root.value)
+}
+
+const onDismissSuggestion = (id: string) => {
+    const next = new Set(dismissedSuggestionIds.value)
+    next.add(id)
+    dismissedSuggestionIds.value = next
+    if (selection.value.kind === 'suggestion' && selection.value.suggestionId === id) {
+        selection.value = { kind: 'flag', anchorId: selectedAnchorId.value }
+    }
+    restoreDialogFocus(() => root.value)
+}
+
+const onDismissAllSuggestions = () => {
+    const next = new Set(dismissedSuggestionIds.value)
+    for (const s of suggestions.value) next.add(s.id)
+    dismissedSuggestionIds.value = next
+}
+
+// --- Playback, Live Volumes, Silent Scrub & Adaptive Tap Tempo ---
 const isPlaying = ref(false)
 const playheadS = ref(Math.max(0, initialDraft.value.offset))
 const clicksEnabled = ref(true)
 const loopEnabled = ref(false)
 const speed = ref<TimingPlaybackSpeed>(1)
-const snapEnabled = ref(true)
-const armedLoopAnchor = shallowRef<ArmedLoopAnchor | null>(null)
-const frozenLoopRange = shallowRef<TimingLoopRange | null>(null)
+const customLoopRange = shallowRef<TimingLoopRange | null>(null)
+const bgmVolume = computed(() => settings.timingBgmVolume)
+const clickVolume = computed(() => settings.timingClickVolume)
 
 const playheadBeat = computed(() => draftAudioSToBeat(draft.value, playheadS.value))
+const playheadBar = computed(() => {
+    const beat = playheadBeat.value
+    let bar = 1
+    for (let i = 0; i < draft.value.anchors.length; i++) {
+        const cur = draft.value.anchors[i]
+        if (!cur) continue
+        const next = draft.value.anchors[i + 1]
+        const meter = cur.meter > 0 ? cur.meter : 4
+        if (!next || beat < next.beat - 1e-9) {
+            bar += Math.max(0, Math.floor((beat - cur.beat + 1e-9) / meter))
+            break
+        }
+        bar += Math.max(1, Math.ceil((next.beat - cur.beat) / meter - 1e-9))
+    }
+    return bar
+})
+
 const previewBeats = computed(() => generateDraftPreviewBeats(draft.value, durationS.value))
 const computedLoopRange = computed(() =>
     computeLoopRangeForAnchor(draft.value, selectedIndex.value, durationS.value, playheadS.value),
 )
 const activeLoopRange = computed(() =>
-    loopEnabled.value ? (frozenLoopRange.value ?? computedLoopRange.value) : null,
+    loopEnabled.value ? (customLoopRange.value ?? computedLoopRange.value) : null,
 )
-const canLoop = computed(() => computedLoopRange.value !== null)
-
-const sameLoopRange = (a: TimingLoopRange | null, b: TimingLoopRange | null): boolean => {
-    if (a === b) return true
-    if (!a || !b) return false
-    return Math.abs(a.startS - b.startS) < 1e-6 && Math.abs(a.endS - b.endS) < 1e-6
-}
-
-const captureArmedLoopAnchor = (
-    sectionIdx: number,
-    refPlayheadS?: number,
-): ArmedLoopAnchor | null => {
-    const anchor = draft.value.anchors[sectionIdx]
-    if (!anchor) return null
-    const barDurationS = (anchor.meter * 60) / anchor.bpm
-    let barIndex = 0
-    if (refPlayheadS !== undefined && barDurationS > 0 && Number.isFinite(barDurationS)) {
-        const times = getAnchorTimesS(draft.value)
-        const secStartS = times[sectionIdx] ?? draft.value.offset
-        const secEndS = times[sectionIdx + 1] ?? durationS.value
-        if (refPlayheadS >= secStartS - 1e-6 && refPlayheadS < secEndS - 1e-6) {
-            barIndex = Math.max(0, Math.floor((refPlayheadS - secStartS + 1e-9) / barDurationS))
-        }
-    }
-    return { anchorId: anchor.id, barIndex }
-}
-
-const computeArmedLoopRange = (armed: ArmedLoopAnchor | null): TimingLoopRange | null => {
-    const durS = durationS.value
-    if (!armed || !Number.isFinite(durS) || durS < MIN_LOOP_DURATION_S) return null
-    const foundIdx = draft.value.anchors.findIndex((a) => a.id === armed.anchorId)
-    const secIdx = foundIdx >= 0 ? foundIdx : selectedIndex.value
-    const anchor = draft.value.anchors[secIdx]
-    if (!anchor) return null
-    const barDurationS = (anchor.meter * 60) / anchor.bpm
-    if (!(barDurationS > 0) || !Number.isFinite(barDurationS)) return null
-    const times = getAnchorTimesS(draft.value)
-    const secStartS = times[secIdx] ?? draft.value.offset
-    let rawStartS = secStartS + armed.barIndex * barDurationS
-    if (rawStartS < 0) {
-        const skipBars = Math.ceil(-rawStartS / barDurationS - 1e-9)
-        rawStartS += skipBars * barDurationS
-    }
-    const startS = Math.max(0, Math.min(durS, rawStartS))
-    const endS = Math.max(startS, Math.min(durS, startS + 2 * barDurationS))
-    if (endS - startS < MIN_LOOP_DURATION_S) {
-        return computeLoopRangeForAnchor(draft.value, secIdx, durS)
-    }
-    return { startS, endS }
-}
-const canSplit = computed(() => canSplitAtAudioS(draft.value, playheadS.value))
-const canDeleteSelected = computed(() => canDeleteFlag(draft.value, selectedIndex.value))
-
-const sectionHalfEligibility = computed(() =>
-    checkScaleSectionEligibility(draft.value, selectedIndex.value, 0.5, liveState.value),
-)
-const sectionDoubleEligibility = computed(() =>
-    checkScaleSectionEligibility(draft.value, selectedIndex.value, 2, liveState.value),
-)
-const wholeHalfEligibility = computed(() =>
-    checkScaleWholeSongEligibility(draft.value, 0.5, liveState.value),
-)
-const wholeDoubleEligibility = computed(() =>
-    checkScaleWholeSongEligibility(draft.value, 2, liveState.value),
-)
+const canLoop = computed(() => computedLoopRange.value !== null || customLoopRange.value !== null)
 
 let previewPlayer: ReturnType<typeof startBpmPreviewPlayer> | undefined
 let previewFrame = 0
+let isScrubbing = false
 
-// Keep scheduled clicks aligned immediately when BPM/offset changes mid-playback.
 watch(previewBeats, () => {
     previewPlayer?.rescheduleClicks()
 })
@@ -412,6 +590,7 @@ watch(previewBeats, () => {
 const stopPreview = (immediately = false) => {
     cancelAnimationFrame(previewFrame)
     previewFrame = 0
+    isScrubbing = false
     if (previewPlayer) {
         previewPlayer.stop(immediately)
         previewPlayer = undefined
@@ -421,7 +600,9 @@ const stopPreview = (immediately = false) => {
 
 const syncPreviewClock = () => {
     if (!previewPlayer || !isPlaying.value) return
-    playheadS.value = previewPlayer.time()
+    if (!isScrubbing) {
+        playheadS.value = previewPlayer.time()
+    }
     previewFrame = requestAnimationFrame(syncPreviewClock)
 }
 
@@ -429,22 +610,25 @@ const startPreviewAt = (timeS: number) => {
     const buffer = bgmBuffer.value
     if (!buffer) return
     stopPreview(true)
-    const clamped = Math.max(0, Math.min(buffer.duration, timeS))
-    const loop = loopEnabled.value ? (frozenLoopRange.value ?? computedLoopRange.value) : null
-    if (loopEnabled.value) frozenLoopRange.value = loop
-    playheadS.value =
-        loop && (clamped < loop.startS || clamped >= loop.endS) ? loop.startS : clamped
+    playbackErrorMessage.value = null
+    const loop = loopEnabled.value ? (customLoopRange.value ?? computedLoopRange.value) : null
+    if (loopEnabled.value && !customLoopRange.value && loop) customLoopRange.value = loop
+    const startOffset = loop && (timeS < loop.startS || timeS >= loop.endS) ? loop.startS : timeS
+    playheadS.value = Math.max(0, Math.min(buffer.duration, startOffset))
     isPlaying.value = true
     previewPlayer = startBpmPreviewPlayer({
         buffer,
         startTimeS: playheadS.value,
         beats: () => previewBeats.value,
         clicksEnabled: () => clicksEnabled.value,
+        bgmVolume: () => bgmVolume.value,
+        clickVolume: () => clickVolume.value,
         playbackRate: speed.value,
         loopRange: loop,
         onInterrupted: () => {
             if (previewPlayer) playheadS.value = previewPlayer.time()
             stopPreview(true)
+            playbackErrorMessage.value = i18n.value.commands.timing.playbackStopped
         },
         onEnded: () => {
             stopPreview(true)
@@ -452,13 +636,15 @@ const startPreviewAt = (timeS: number) => {
         },
         onFailure: () => {
             stopPreview(true)
+            playbackErrorMessage.value = i18n.value.player.startFailed
         },
     })
+    if (tapReturnTimer !== undefined) previewPlayer.setTapMuted(true)
     previewFrame = requestAnimationFrame(syncPreviewClock)
 }
 
 const togglePlay = () => {
-    if (!bgmBuffer.value || isDetecting.value) return
+    if (!bgmBuffer.value) return
     if (!inspectorRef.value?.commitPendingField()) return
     if (isPlaying.value) {
         if (previewPlayer) playheadS.value = previewPlayer.time()
@@ -470,31 +656,62 @@ const togglePlay = () => {
 
 const toggleClicks = () => {
     clicksEnabled.value = !clicksEnabled.value
+    previewPlayer?.setVolumes(bgmVolume.value, clickVolume.value)
+    previewPlayer?.rescheduleClicks()
+}
+
+const onUpdateVolumes = (nextBgmPct: number, nextClickPct: number) => {
+    settings.timingBgmVolume = nextBgmPct
+    settings.timingClickVolume = nextClickPct
+    previewPlayer?.setVolumes(nextBgmPct, nextClickPct)
 }
 
 const toggleLoop = () => {
     if (!canLoop.value && !loopEnabled.value) return
     loopEnabled.value = !loopEnabled.value
     if (loopEnabled.value) {
-        armedLoopAnchor.value = captureArmedLoopAnchor(selectedIndex.value, playheadS.value)
-        frozenLoopRange.value = computeArmedLoopRange(armedLoopAnchor.value)
-        if (!frozenLoopRange.value) {
-            loopEnabled.value = false
-            armedLoopAnchor.value = null
-        }
+        customLoopRange.value ??= computedLoopRange.value
+        if (!customLoopRange.value) loopEnabled.value = false
     } else {
-        armedLoopAnchor.value = null
-        frozenLoopRange.value = null
+        customLoopRange.value = null
     }
     if (previewPlayer && isPlaying.value) {
-        previewPlayer.setLoopRange(frozenLoopRange.value)
+        previewPlayer.setLoopRange(activeLoopRange.value)
+    }
+}
+
+const onLoopSection = (index = selectedIndex.value) => {
+    const times = getAnchorTimesS(draft.value)
+    const startS = Math.max(0, times[index] ?? draft.value.offset)
+    const endS = Math.min(durationS.value, getSectionEndTimeS(draft.value, index, durationS.value))
+    if (endS - startS < MIN_LOOP_DURATION_S) return
+    customLoopRange.value = { startS, endS }
+    loopEnabled.value = true
+    if (previewPlayer && isPlaying.value) {
+        previewPlayer.setLoopRange(customLoopRange.value)
+    }
+}
+
+const onUpdateLoopRange = (range: TimingLoopRange) => {
+    customLoopRange.value = range
+    loopEnabled.value = true
+    if (previewPlayer && isPlaying.value) {
+        previewPlayer.setLoopRange(range)
+    }
+}
+
+const onRestoreLoopRange = (range: TimingLoopRange | null) => {
+    customLoopRange.value = range
+    loopEnabled.value = range !== null
+    if (previewPlayer && isPlaying.value) {
+        previewPlayer.setLoopRange(range)
     }
 }
 
 const setSpeed = (nextSpeed: TimingPlaybackSpeed) => {
     if (speed.value === nextSpeed) return
     speed.value = nextSpeed
-    resetTapSession()
+    endTapSession(false)
     if (previewPlayer && isPlaying.value) {
         previewPlayer.setPlaybackRate(nextSpeed)
     }
@@ -507,204 +724,399 @@ const cycleSpeed = () => {
 }
 
 const refreshLoopAfterCommit = () => {
-    if (!loopEnabled.value) return
-    const prevLoop = frozenLoopRange.value
-    if (
-        !armedLoopAnchor.value ||
-        !draft.value.anchors.some((a) => a.id === armedLoopAnchor.value?.anchorId)
-    ) {
-        armedLoopAnchor.value = captureArmedLoopAnchor(selectedIndex.value, prevLoop?.startS)
-    }
-    const nextLoop = computeArmedLoopRange(armedLoopAnchor.value)
-    frozenLoopRange.value = nextLoop
-    if (!nextLoop) {
+    if (!loopEnabled.value || tapSession.isActive()) return
+    const nextRange = customLoopRange.value ?? computedLoopRange.value
+    if (!nextRange) {
         loopEnabled.value = false
-        armedLoopAnchor.value = null
+        customLoopRange.value = null
     }
-    if (previewPlayer && isPlaying.value && !sameLoopRange(prevLoop, nextLoop)) {
-        previewPlayer.setLoopRange(nextLoop)
+    if (previewPlayer && isPlaying.value) {
+        previewPlayer.setLoopRange(nextRange)
     }
 }
 
-const onSeek = (timeS: number) => {
-    resetTapSession()
+// Silent ruler scrub (never restarts audio epochs on pointermove; single seek on release).
+const onScrubStart = (timeS: number) => {
+    endTapSession(false)
+    isScrubbing = true
     playheadS.value = Math.max(0, Math.min(durationS.value, timeS))
-    if (isPlaying.value) startPreviewAt(playheadS.value)
+    if (previewPlayer && isPlaying.value) {
+        previewPlayer.setScrubbing(true)
+    }
 }
 
-// --- Draft Mutation Handlers ---
-const onSelectIndex = (index: number) => {
+const onScrubMove = (timeS: number) => {
+    playheadS.value = Math.max(0, Math.min(durationS.value, timeS))
+}
+
+const onScrubEnd = (timeS: number) => {
+    isScrubbing = false
+    const clamped = Math.max(0, Math.min(durationS.value, timeS))
+    playheadS.value = clamped
+    if (previewPlayer && isPlaying.value) {
+        previewPlayer.seek(clamped)
+    }
+}
+
+let arrowSeekTimer: ReturnType<typeof setTimeout> | undefined
+const onSeek = (timeS: number, throttleDuringPlay = false) => {
+    endTapSession(false)
+    const clamped = Math.max(0, Math.min(durationS.value, timeS))
+    playheadS.value = clamped
+    if (previewPlayer && isPlaying.value) {
+        if (throttleDuringPlay) {
+            if (!arrowSeekTimer) {
+                previewPlayer.seek(clamped)
+                arrowSeekTimer = setTimeout(() => {
+                    arrowSeekTimer = undefined
+                }, 120)
+            }
+        } else {
+            previewPlayer.seek(clamped)
+        }
+    }
+}
+
+// --- Adaptive Tap Tempo (mutes clicks on first tap, fades back in adaptively, Esc restores pre-tap BPM) ---
+const tapSession = createTapTempoSession()
+const tapEstimate = shallowRef<TapTempoEstimate | null>(null)
+const tapCount = ref(0)
+let tapHasCommitted = false
+let tapBaseDraft: TimingDraft | null = null
+let tapReturnTimer: ReturnType<typeof setTimeout> | undefined
+
+const clearTapReturnTimer = () => {
+    clearTimeout(tapReturnTimer)
+    tapReturnTimer = undefined
+}
+
+const endTapSession = (restoreOriginal: boolean): boolean => {
+    clearTapReturnTimer()
+    const wasActive = tapSession.isActive()
+    if (!wasActive) return false
+    const originalBpm = tapSession.cancel()
+    tapEstimate.value = null
+    tapCount.value = 0
+    previewPlayer?.setTapMuted(false)
+
+    if (restoreOriginal && tapBaseDraft) {
+        if (tapHasCommitted) {
+            history.undo()
+            syncHistoryState()
+        } else {
+            draft.value = tapBaseDraft
+        }
+        tapHasCommitted = false
+        tapBaseDraft = null
+        return true
+    }
+
+    // Drop no-op history step if final tapped BPM returned to starting BPM.
+    if (tapHasCommitted && originalBpm !== null) {
+        const currentEntry = history.current()
+        const curBpm = currentEntry.draft.anchors[selectedIndex.value]?.bpm
+        if (curBpm !== undefined && Math.abs(curBpm - originalBpm) < 1e-9) {
+            history.undo()
+            syncHistoryState()
+        }
+    }
+    tapHasCommitted = false
+    tapBaseDraft = null
+    return true
+}
+
+const onTap = () => {
+    if (inspectorRef.value && !inspectorRef.value.commitPendingField()) return
+    // First tap while playing selects the section under the playhead automatically.
+    if (!tapSession.isActive() && isPlaying.value) {
+        const playingSec = findSectionIndexAtAudioS(draft.value, playheadS.value)
+        const target = draft.value.anchors[playingSec]
+        if (target) selection.value = { kind: 'flag', anchorId: target.id }
+    }
+    const curSection = draft.value.anchors[selectedIndex.value]
+    if (!curSection) return
+
+    const wallTimeS = performance.now() / 1000
+    const unwrappedAudioS = previewPlayer && isPlaying.value ? previewPlayer.unwrappedTime() : null
+    const res = tapSession.tap({
+        wallTimeS,
+        unwrappedAudioS,
+        originalBpm: curSection.bpm,
+    })
+
+    if (res.isNewSession) {
+        tapHasCommitted = false
+        tapBaseDraft = draft.value
+    }
+
+    tapCount.value = res.tapCount
+    tapEstimate.value = res.estimate
+    previewPlayer?.setTapMuted(true)
+    clearTapReturnTimer()
+    tapReturnTimer = setTimeout(() => {
+        tapReturnTimer = undefined
+        previewPlayer?.setTapMuted(false)
+    }, res.clickReturnDelayS * 1000)
+
+    if (!res.estimate) return
+    const nextRes = setBpm(
+        tapBaseDraft ?? draft.value,
+        selectedIndex.value,
+        res.estimate.snappedBpm,
+        lockLater.value,
+    )
+    if (!nextRes.ok) return
+    if (!tapHasCommitted) {
+        tapHasCommitted = history.commit(nextRes.draft, selectedAnchorId.value)
+        syncHistoryState()
+    } else {
+        history.replaceTop(nextRes.draft, selectedAnchorId.value)
+        syncHistoryState()
+    }
+    fitPreview.value = null
+}
+
+// --- Section & Draft Mutation Handlers ---
+const onSelectIndex = (index: number, shouldJump = true) => {
     const clamped = Math.max(0, Math.min(draft.value.anchors.length - 1, index))
     const target = draft.value.anchors[clamped]
     if (!target) return
-    resetTapSession()
+    endTapSession(false)
     selection.value = { kind: 'flag', anchorId: target.id }
-    const times = getAnchorTimesS(draft.value)
-    const timeS = Math.max(0, times[clamped] ?? 0)
-    timelineRef.value?.jumpToTime(timeS)
-    if (loopEnabled.value) {
-        armedLoopAnchor.value = { anchorId: target.id, barIndex: 0 }
-        refreshLoopAfterCommit()
+    if (shouldJump) {
+        const times = getAnchorTimesS(draft.value)
+        timelineRef.value?.jumpToTime(Math.max(0, times[clamped] ?? 0))
     }
 }
 
-const onSelectFlagFromSheet = (anchorId: string, timeS: number) => {
-    resetTapSession()
+const restoreDialogFocus = (opener?: () => HTMLElement | null | undefined) => {
+    void focusAfterRemoval(() => opener?.() ?? root.value)
+}
+
+const onSelectSectionFromList = (anchorId: string, timeS: number) => {
+    endTapSession(false)
     selection.value = { kind: 'flag', anchorId }
-    sectionsOpen.value = false
-    timelineRef.value?.jumpToTime(timeS)
-    if (loopEnabled.value) {
-        armedLoopAnchor.value = { anchorId, barIndex: 0 }
-        refreshLoopAfterCommit()
-    }
+    sectionsPopupOpen.value = false
+    syncOverlayState()
+    timelineRef.value?.jumpToTime(Math.max(0, timeS))
+    restoreDialogFocus(() => root.value)
 }
 
 const onCanvasSelect = (nextSel: TimingSelection) => {
-    resetTapSession()
+    endTapSession(false)
     selection.value = nextSel
 }
 
 const commitBeforeCanvasInteract = (): TimingDraft | null => {
-    if (isDetecting.value) return null
     if (inspectorRef.value && !inspectorRef.value.commitPendingField()) return null
     return draft.value
 }
 
-const onCommitOffsetMs = (offsetMs: number) => {
-    const nextOffset = Number((offsetMs / 1000).toPrecision(15))
-    const next = moveFlagToAudioS(draft.value, 0, nextOffset)
-    commitDraft(next)
-}
+const onCommitTimeS = (timeS: number): string | null =>
+    applyFieldEditResult(setTime(draft.value, selectedIndex.value, timeS, lockLater.value, 'exact'))
 
-const onCommitBpm = (bpm: number) => {
-    const next = setFlagBpm(draft.value, selectedIndex.value, bpm)
-    if (next) commitDraft(next)
-}
+const onCommitBeat = (beat: number): string | null =>
+    applyFieldEditResult(setBeat(draft.value, selectedIndex.value, beat, lockLater.value))
 
-const onCommitMeter = (meter: number) => {
-    const next = setFlagMeter(draft.value, selectedIndex.value, meter)
-    if (next) commitDraft(next)
-}
+const onCommitBpm = (bpm: number): string | null =>
+    applyFieldEditResult(setBpm(draft.value, selectedIndex.value, bpm, lockLater.value))
 
-// Hold-to-repeat nudge: preview live during hold, commit 1 undo snapshot on release.
-let nudgeBaseDraft: TimingDraft | undefined
-const onNudgeStep = (deltaMs: number) => {
-    nudgeBaseDraft ??= draft.value
-    draft.value = nudgeFlagByMs(draft.value, selectedIndex.value, deltaMs)
-}
+const onCommitMeter = (meter: number): string | null =>
+    applyFieldEditResult(setMeter(draft.value, selectedIndex.value, meter))
 
-const onNudgeCommit = () => {
-    const base = nudgeBaseDraft
-    nudgeBaseDraft = undefined
+// Arrow-up/down live stepping inside fields (commits 1 undo step on keyup/blur).
+let stepBaseDraft: TimingDraft | undefined
+const onPreviewStep = (res: TimingEditResult) => {
+    if (!res.ok) return
+    stepBaseDraft ??= draft.value
+    draft.value = res.draft
+    scheduleNoteShift()
+}
+const onCommitStep = () => {
+    const base = stepBaseDraft
+    stepBaseDraft = undefined
     if (!base) return
     commitDraft(draft.value)
 }
 
-const onNudgeCancel = () => {
+// Hold-to-repeat ms nudge buttons (preview live during hold, 1 undo snapshot on release).
+let nudgeBaseDraft: TimingDraft | undefined
+let repeatDelayTimer: ReturnType<typeof setTimeout> | undefined
+let repeatIntervalTimer: ReturnType<typeof setInterval> | undefined
+let activeNudgePointerId: number | undefined
+const activeNudgeDelta = ref<number | undefined>()
+
+const stepNudge = (deltaMs: number) => {
+    nudgeBaseDraft ??= draft.value
+    const res = nudgeSectionByMs(draft.value, selectedIndex.value, deltaMs, lockLater.value)
+    if (res.ok) {
+        draft.value = res.draft
+        scheduleNoteShift()
+    } else {
+        lastFeedbackMessage.value = failureReasonText(res.reason)
+    }
+}
+
+const stopNudgeHold = (outcome: 'commit' | 'cancel' | 'none'): boolean => {
+    clearTimeout(repeatDelayTimer)
+    clearInterval(repeatIntervalTimer)
+    repeatDelayTimer = undefined
+    repeatIntervalTimer = undefined
+    keyboardNudgeActive = false
+    const wasActive = activeNudgeDelta.value !== undefined || nudgeBaseDraft !== undefined
+    activeNudgePointerId = undefined
+    activeNudgeDelta.value = undefined
+    if (!wasActive) return false
     const base = nudgeBaseDraft
     nudgeBaseDraft = undefined
-    if (!base) return
-    draft.value = base
+    if (outcome === 'commit' && base && draft.value !== base) commitDraft(draft.value)
+    else if (outcome === 'cancel' && base) {
+        draft.value = base
+        updateNoteShiftNow()
+    }
+    return true
 }
 
-const onSplit = () => {
+const onNudgePointerDown = (deltaMs: number, event: PointerEvent) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return
     if (!inspectorRef.value?.commitPendingField()) return
-    const result = splitAtAudioS(draft.value, playheadS.value)
-    if (result.kind === 'invalid') return
-    if (result.kind === 'existing') {
-        selection.value = { kind: 'flag', anchorId: result.anchorId }
+    stopNudgeHold('none')
+    activeNudgePointerId = event.pointerId
+    activeNudgeDelta.value = deltaMs
+    try {
+        ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
+    } catch {
+        // Ignore synthetic pointer capture failure.
+    }
+    stepNudge(deltaMs)
+    repeatDelayTimer = setTimeout(() => {
+        repeatIntervalTimer = setInterval(() => {
+            stepNudge(deltaMs)
+        }, 65)
+    }, 320)
+}
+
+const onNudgePointerUp = (event: PointerEvent) => {
+    if (activeNudgePointerId !== event.pointerId) return
+    stopNudgeHold('commit')
+}
+
+const onNudgePointerCancel = (event: PointerEvent) => {
+    if (activeNudgePointerId !== event.pointerId) return
+    stopNudgeHold('cancel')
+}
+
+const onNudgeClick = (deltaMs: number, event: MouseEvent) => {
+    if (event.detail !== 0) return
+    if (!inspectorRef.value?.commitPendingField()) return
+    stepNudge(deltaMs)
+    stopNudgeHold('commit')
+}
+
+const onAddSectionAtPlayhead = () => {
+    if (!inspectorRef.value?.commitPendingField()) return
+    const snapped = snapForBeatEdit({
+        draft: draft.value,
+        timeS: playheadS.value,
+        config: snap.value,
+        pxPerSecond: timelineRef.value?.getPxPerSecond() ?? 80,
+        pointerType: 'mouse',
+        fixedRadiusS: SNAP_MAX_RADIUS_S,
+        buffer: bgmBuffer.value,
+        model: cachedModel.value,
+    })
+    const beat = snapped.beat ?? draftAudioSToBeat(draft.value, playheadS.value)
+    if (!(beat > 0)) {
+        lastFeedbackMessage.value = i18n.value.commands.timing.invalidBeat
         return
     }
-    commitDraft(result.draft, { kind: 'flag', anchorId: result.anchorId })
+    const res = addSection(draft.value, beat)
+    applyEditResult(res)
 }
 
-const onDeleteFlag = (index = selectedIndex.value) => {
+const onAddSectionAtBeat = (beat: number) => {
     if (!inspectorRef.value?.commitPendingField()) return
-    const next = deleteFlag(draft.value, index)
-    if (!next) return
-    const prevAnchor = next.anchors[Math.max(0, index - 1)]
-    commitDraft(next, prevAnchor ? { kind: 'flag', anchorId: prevAnchor.id } : undefined)
+    const res = addSection(draft.value, beat)
+    applyEditResult(res)
 }
 
-const onSnapToOnset = () => {
+const onDeleteSection = (index = selectedIndex.value) => {
+    if (!inspectorRef.value?.commitPendingField()) return
+    const res = deleteSection(draft.value, index, lockLater.value)
+    applyEditResult(res)
+    restoreDialogFocus(() => root.value)
+}
+
+const onSnapToSound = (index = selectedIndex.value) => {
     const buffer = bgmBuffer.value
     if (!buffer) return
+    if (!inspectorRef.value?.commitPendingField()) return
     const times = getAnchorTimesS(draft.value)
-    const curTime = times[selectedIndex.value] ?? draft.value.offset
-    const snapped = snapTimeToOnset(buffer, curTime)
-    if (!snapped) return
-    const next = moveFlagToAudioS(draft.value, selectedIndex.value, snapped.timeS)
-    commitDraft(next)
+    const curTime = times[index] ?? draft.value.offset
+    const sound = findNearestSoundS({
+        timeS: curTime,
+        radiusS: SNAP_MAX_RADIUS_S,
+        buffer,
+        model: cachedModel.value,
+    })
+    if (!sound) {
+        lastFeedbackMessage.value = i18n.value.commands.timing.noSoundFound
+        return
+    }
+    const res = setTime(draft.value, index, sound.timeS, lockLater.value, 'clean')
+    applyEditResult(res)
 }
 
-const onScaleSection = (factor: 0.5 | 2) => {
-    const next = scaleSectionBpm(draft.value, selectedIndex.value, factor, liveState.value)
-    if (next) commitDraft(next)
+const onStartBarAt = (timeS: number) => {
+    if (!inspectorRef.value?.commitPendingField()) return
+    const secIdx = findSectionIndexAtAudioS(draft.value, timeS)
+    const sec = draft.value.anchors[secIdx]
+    if (!sec) return
+    const times = getAnchorTimesS(draft.value)
+    const tSec = times[secIdx] ?? draft.value.offset
+    const relBeats = Math.round(((timeS - tSec) * sec.bpm) / 60)
+    const targetBeat = Math.max(0, sec.beat + relBeats)
+    const res = startBar(draft.value, targetBeat, hasNotes.value)
+    applyEditResult(res)
+}
+
+const onAlignBarAt = (timeS: number) => {
+    if (!inspectorRef.value?.commitPendingField()) return
+    const secIdx = findSectionIndexAtAudioS(draft.value, timeS)
+    const res = alignBar(draft.value, secIdx, timeS, lockLater.value)
+    applyEditResult(res)
+}
+
+const onSetOffsetAt = (timeS: number) => {
+    if (!inspectorRef.value?.commitPendingField()) return
+    const res = setTime(draft.value, 0, timeS, lockLater.value, 'exact')
+    applyEditResult(res)
+}
+
+const onScaleSection = (factor: 0.5 | 2, index = selectedIndex.value) => {
+    if (!inspectorRef.value?.commitPendingField()) return
+    const res = scaleSection(draft.value, index, factor)
+    applyEditResult(res)
 }
 
 const onScaleWholeSong = (factor: 0.5 | 2) => {
-    const next = scaleWholeSongBpm(draft.value, factor, liveState.value)
-    if (next) commitDraft(next)
-}
-
-const onShiftPhase = (deltaBeats: number) => {
-    const next = shiftSingleFlagPhaseBeats(draft.value, deltaBeats)
-    if (next) commitDraft(next)
-}
-
-const onFitSection = () => {
-    const model = cachedModel.value
-    if (!model) return
-    const summary = fitSectionWithModel(draft.value, selectedIndex.value, model, durationS.value)
-    if (summary.updatedDraft) {
-        commitDraft(summary.updatedDraft)
-    }
-    fitSummary.value = summary
-}
-
-const onAcceptCandidate = (cand: ReaderV2ChangeCandidate) => {
     if (!inspectorRef.value?.commitPendingField()) return
-    const accepted = acceptChangeCandidate(draft.value, cand)
-    if (!accepted) return
-    commitDraft(accepted.draft, { kind: 'flag', anchorId: accepted.anchorId })
+    const res = scaleSong(draft.value, factor)
+    applyEditResult(res)
 }
 
-// --- Tap Tempo (Unwrapped audio BPM-only, 1 undo snapshot per session) ---
-const tapSession = createTapTempoSession()
-const tapEstimate = shallowRef<TapTempoEstimate | null>(null)
-let tapHasCommittedSession = false
-
-const resetTapSession = () => {
-    tapSession.reset()
-    tapEstimate.value = null
-    tapHasCommittedSession = false
-}
-
-const onTap = () => {
-    if (isDetecting.value) return
-    if (inspectorRef.value && !inspectorRef.value.commitPendingField()) return
-    const wallTimeS = performance.now() / 1000
-    const unwrappedAudioS = previewPlayer && isPlaying.value ? previewPlayer.unwrappedTime() : null
-    const res = tapSession.tap({ wallTimeS, unwrappedAudioS })
-    if (res.isNewSession) tapHasCommittedSession = false
-    tapEstimate.value = res.estimate
-    if (!res.estimate) return
-    const next = setFlagBpm(draft.value, selectedIndex.value, res.estimate.snappedBpm)
-    if (!next) return
-    if (!tapHasCommittedSession) {
-        tapHasCommittedSession = history.commit(next, selectedAnchorId.value)
-        syncHistoryState()
-    } else {
-        history.replaceTop(next, selectedAnchorId.value)
-        syncHistoryState()
-    }
-    fitSummary.value = null
+const onZoomToSection = (index = selectedIndex.value) => {
+    const times = getAnchorTimesS(draft.value)
+    const startS = Math.max(0, times[index] ?? draft.value.offset)
+    const endS = Math.min(durationS.value, getSectionEndTimeS(draft.value, index, durationS.value))
+    timelineRef.value?.zoomToRange(startS, Math.max(startS + 1, endS))
 }
 
 // --- Drag callbacks from Timeline Canvas ---
 const onPreviewDraft = (next: TimingDraft, nextSel?: TimingSelection) => {
     draft.value = next
     if (nextSel) selection.value = nextSel
+    scheduleNoteShift()
 }
 
 const onCommitDrag = (next: TimingDraft, nextSel?: TimingSelection) => {
@@ -714,34 +1126,380 @@ const onCommitDrag = (next: TimingDraft, nextSel?: TimingSelection) => {
 const onCancelDrag = (baseDraft: TimingDraft, baseSel: TimingSelection) => {
     draft.value = baseDraft
     selection.value = baseSel
+    updateNoteShiftNow()
 }
 
 // --- Draft Undo / Redo ---
 const onUndo = () => {
-    if (isDetecting.value) return
     if (!inspectorRef.value?.commitPendingField()) return
-    const snap = history.undo()
-    if (!snap) return
-    resetTapSession()
-    fitSummary.value = null
+    endTapSession(false)
+    const snapEntry = history.undo()
+    if (!snapEntry) return
+    fitPreview.value = null
     syncHistoryState()
     refreshLoopAfterCommit()
 }
 
 const onRedo = () => {
-    if (isDetecting.value) return
     if (!inspectorRef.value?.commitPendingField()) return
-    const snap = history.redo()
-    if (!snap) return
-    resetTapSession()
-    fitSummary.value = null
+    endTapSession(false)
+    const snapEntry = history.redo()
+    if (!snapEntry) return
+    fitPreview.value = null
     syncHistoryState()
     refreshLoopAfterCommit()
 }
 
-// --- Strict 4-Form Layout Engine + Desktop ResizeHandle + Virtual Keyboard Freeze ---
+// --- Top-Layer Popups & Menus (`⋯`, compact Sections, Canvas Context Menu) ---
+const moreOpen = ref(false)
+const sectionsPopupOpen = ref(false)
+const transportPopupOpen = ref(false)
+const statusPopupOpen = ref(false)
+const contextMenuReq = shallowRef<CanvasContextMenuRequest | null>(null)
+const contextGuideTimeS = computed(() => {
+    const req = contextMenuReq.value
+    if (!req) return null
+    return req.timeSnapKind === 'sound' || req.timeSnapKind === 'detectedBeat'
+        ? req.timeSnappedTimeS
+        : req.snappedTimeS
+})
+
+const anyPopupOpen = computed(
+    () =>
+        moreOpen.value ||
+        sectionsPopupOpen.value ||
+        transportPopupOpen.value ||
+        statusPopupOpen.value ||
+        contextMenuReq.value !== null,
+)
+
+const syncOverlayState = () => {
+    if (sectionsPopupOpen.value) {
+        moreOpen.value = false
+        contextMenuReq.value = null
+    }
+}
+
+const closeAllPopups = (): boolean => {
+    if (moreOpen.value) {
+        moreOpen.value = false
+        restoreDialogFocus(() => moreTrigger.value)
+        return true
+    }
+    if (sectionsPopupOpen.value) {
+        sectionsPopupOpen.value = false
+        restoreDialogFocus(() => sectionsTrigger.value)
+        return true
+    }
+    if (contextMenuReq.value) {
+        contextMenuReq.value = null
+        restoreDialogFocus(() => root.value)
+        return true
+    }
+    if (transportRef.value?.closePopups()) return true
+    if (statusRef.value?.closePopups()) return true
+    return false
+}
+
+const sectionScaleCheck = (factor: 0.5 | 2, index = selectedIndex.value) =>
+    scaleSection(draft.value, index, factor).ok
+const wholeScaleCheck = (factor: 0.5 | 2) => scaleSong(draft.value, factor).ok
+
+const sectionHasFollowingNotes = (index = selectedIndex.value) => {
+    const beat = draft.value.anchors[index]?.beat ?? 0
+    return hasNonBpmEntitiesAfterBeat(liveState.value, beat)
+}
+
+const buildSectionMenuItems = (index: number): TimingMenuItem[] => {
+    const t = i18n.value.commands.timing
+    const group = interpolateRaw(t.sectionHeading, String(index + 1))
+    const notesFollow = sectionHasFollowingNotes(index)
+    const halfOk = sectionScaleCheck(0.5, index)
+    const doubleOk = sectionScaleCheck(2, index)
+    return [
+        { key: `sec-snap-${index}`, group, label: t.snapToSound },
+        {
+            key: `sec-half-${index}`,
+            group,
+            label: t.sectionHalf,
+            disabled: !halfOk,
+            description: !halfOk ? t.scaleLimitHint : notesFollow ? t.scaleNotesHint : undefined,
+        },
+        {
+            key: `sec-double-${index}`,
+            group,
+            label: t.sectionDouble,
+            disabled: !doubleOk,
+            description: !doubleOk ? t.scaleLimitHint : notesFollow ? t.scaleNotesHint : undefined,
+        },
+        { key: `sec-fit-${index}`, group, label: t.fitAction, disabled: isDetecting.value },
+        { key: `sec-loop-${index}`, group, label: t.loopSection },
+        {
+            key: `sec-delete-${index}`,
+            group,
+            label: t.deleteSection,
+            destructive: true,
+            disabled: index <= 0,
+        },
+    ]
+}
+
+const moreMenuItems = computed((): TimingMenuItem[] => {
+    const t = i18n.value.commands.timing
+    const wholeHalfOk = wholeScaleCheck(0.5)
+    const wholeDoubleOk = wholeScaleCheck(2)
+    const notesInChart = hasNotes.value
+    return [
+        ...buildSectionMenuItems(selectedIndex.value),
+        { key: 'playhead-add', group: t.atPlayhead, label: t.addSection },
+        { key: 'playhead-start-bar', group: t.atPlayhead, label: t.startBar },
+        { key: 'playhead-align-bar', group: t.atPlayhead, label: t.alignBar },
+        {
+            key: 'whole-half',
+            group: t.wholeSong,
+            label: t.sectionHalf,
+            disabled: !wholeHalfOk,
+            description: !wholeHalfOk
+                ? t.scaleLimitHint
+                : notesInChart
+                  ? t.scaleNotesHint
+                  : undefined,
+        },
+        {
+            key: 'whole-double',
+            group: t.wholeSong,
+            label: t.sectionDouble,
+            disabled: !wholeDoubleOk,
+            description: !wholeDoubleOk
+                ? t.scaleLimitHint
+                : notesInChart
+                  ? t.scaleNotesHint
+                  : undefined,
+        },
+        {
+            key: 'whole-dismiss',
+            group: t.wholeSong,
+            label: t.dismissSuggestions,
+            disabled: suggestions.value.length === 0,
+        },
+        { key: 'view-zoom-section', group: t.view, label: t.zoomToSection },
+        { key: 'view-whole-song', group: t.view, label: t.showWholeSong },
+    ]
+})
+
+const onMoreMenuSelect = (key: string, keyboard: boolean) => {
+    moreOpen.value = false
+    if (key.startsWith('sec-snap-')) onSnapToSound(Number(key.slice(9)))
+    else if (key.startsWith('sec-half-')) onScaleSection(0.5, Number(key.slice(9)))
+    else if (key.startsWith('sec-double-')) onScaleSection(2, Number(key.slice(11)))
+    else if (key.startsWith('sec-fit-')) {
+        onSelectIndex(Number(key.slice(8)), false)
+        onFitAction()
+    } else if (key.startsWith('sec-loop-')) onLoopSection(Number(key.slice(9)))
+    else if (key.startsWith('sec-delete-')) onDeleteSection(Number(key.slice(11)))
+    else if (key === 'playhead-add') onAddSectionAtPlayhead()
+    else if (key === 'playhead-start-bar') onStartBarAt(playheadS.value)
+    else if (key === 'playhead-align-bar') {
+        const snapped = snapForTimeEdit({
+            timeS: playheadS.value,
+            config: snap.value,
+            pxPerSecond: timelineRef.value?.getPxPerSecond() ?? 80,
+            pointerType: 'mouse',
+            fixedRadiusS: SNAP_MAX_RADIUS_S,
+            buffer: bgmBuffer.value,
+            model: cachedModel.value,
+        })
+        onAlignBarAt(snapped.timeS)
+    } else if (key === 'whole-half') onScaleWholeSong(0.5)
+    else if (key === 'whole-double') onScaleWholeSong(2)
+    else if (key === 'whole-dismiss') onDismissAllSuggestions()
+    else if (key === 'view-zoom-section') onZoomToSection()
+    else if (key === 'view-whole-song') timelineRef.value?.showWholeSong()
+
+    if (keyboard) moreTrigger.value?.focus({ preventScroll: true })
+    else restoreDialogFocus(() => root.value)
+}
+
+const contextMenuItems = computed((): TimingMenuItem[] => {
+    const req = contextMenuReq.value
+    if (!req) return []
+    const t = i18n.value.commands.timing
+    const hasSound = req.timeSnapKind === 'sound' || req.timeSnapKind === 'detectedBeat'
+    const displayTime = hasSound ? req.timeSnappedTimeS : req.snappedTimeS
+    const timeHeading = hasSound
+        ? `${formatSectionTimeS(displayTime)} · ${t.soundBadge}`
+        : formatSectionTimeS(displayTime)
+
+    if (req.target.kind === 'flag') {
+        return buildSectionMenuItems(req.target.index)
+    }
+    if (req.target.kind === 'suggestion') {
+        return [
+            { key: 'ctx-sug-use', group: timeHeading, label: t.useSuggestion },
+            { key: 'ctx-sug-dismiss', group: timeHeading, label: t.dismissSuggestion },
+            { key: 'ctx-play', group: timeHeading, label: t.play, separated: true },
+        ]
+    }
+    return [
+        { key: 'ctx-add', group: timeHeading, label: t.addSection },
+        { key: 'ctx-start-bar', group: timeHeading, label: t.startBar },
+        { key: 'ctx-align-bar', group: timeHeading, label: t.alignBar },
+        { key: 'ctx-set-offset', group: timeHeading, label: t.setOffset },
+        { key: 'ctx-play', group: timeHeading, label: t.play, separated: true },
+    ]
+})
+
+const onOpenCanvasContextMenu = async (req: CanvasContextMenuRequest) => {
+    moreOpen.value = false
+    sectionsPopupOpen.value = false
+    transportRef.value?.closePopups()
+    contextMenuReq.value = req
+    await nextTick()
+}
+
+const onContextMenuSelect = (key: string) => {
+    const req = contextMenuReq.value
+    contextMenuReq.value = null
+    if (!req) return
+
+    if (key.startsWith('sec-snap-')) onSnapToSound(Number(key.slice(9)))
+    else if (key.startsWith('sec-half-')) onScaleSection(0.5, Number(key.slice(9)))
+    else if (key.startsWith('sec-double-')) onScaleSection(2, Number(key.slice(11)))
+    else if (key.startsWith('sec-fit-')) {
+        onSelectIndex(Number(key.slice(8)), false)
+        onFitAction()
+    } else if (key.startsWith('sec-loop-')) onLoopSection(Number(key.slice(9)))
+    else if (key.startsWith('sec-delete-')) onDeleteSection(Number(key.slice(11)))
+    else if (key === 'ctx-sug-use' && req.target.kind === 'suggestion') {
+        const sugId = req.target.suggestionId
+        const sug = suggestions.value.find((s) => s.id === sugId)
+        if (sug) onUseSuggestion(sug)
+    } else if (key === 'ctx-sug-dismiss' && req.target.kind === 'suggestion') {
+        onDismissSuggestion(req.target.suggestionId)
+    } else if (key === 'ctx-add') {
+        onAddSectionAtBeat(req.snappedBeat)
+    } else if (key === 'ctx-start-bar') {
+        onStartBarAt(req.snappedTimeS)
+    } else if (key === 'ctx-align-bar') {
+        onAlignBarAt(req.timeSnappedTimeS)
+    } else if (key === 'ctx-set-offset') {
+        onSetOffsetAt(req.timeSnappedTimeS)
+    } else if (key === 'ctx-play') {
+        startPreviewAt(req.snappedTimeS)
+    }
+    restoreDialogFocus(() => root.value)
+}
+
+// --- Permanently Mounted Status Line Priority Resolver ---
+const noteShiftWarning = computed(() => {
+    const summary = noteShift.value
+    if (summary.affectedCount <= 0) return null
+    const template = i18n.value.commands.timing.noteShiftWarning
+    const parts = template.split('|')
+    const chosen =
+        summary.affectedCount === 1 ? (parts[0] ?? template) : (parts[1] ?? parts[0] ?? template)
+    return interpolateRaw(
+        chosen,
+        formatCount(summary.affectedCount),
+        formatCount(Math.round(summary.maxShiftMs)),
+    )
+})
+
+const rightStatus = computed<TimingStatusState | null>(() => {
+    if (fieldErrorMessage.value) {
+        return { kind: 'fieldError', message: fieldErrorMessage.value }
+    }
+    if (noteShiftWarning.value) {
+        return { kind: 'noteShift', message: noteShiftWarning.value, severity: 'warning' }
+    }
+    return null
+})
+
+const leftStatus = computed<TimingStatusState | null>(() => {
+    const t = i18n.value.commands.timing
+    if (isDetecting.value) {
+        return {
+            kind: 'analyzing',
+            message: detectStatusText.value,
+            actionLabel: i18n.value.modals.confirm.cancel,
+            progressPercent: detectProgressPercent.value,
+        }
+    }
+    if (detectErrorKind.value) {
+        return {
+            kind: 'analysisError',
+            message: detectErrorKind.value === 'load' ? t.loadFailed : t.analyzeFailed,
+            actionLabel: t.tryAgain,
+            severity: 'error',
+        }
+    }
+    if (playbackErrorMessage.value) {
+        return { kind: 'playbackError', message: playbackErrorMessage.value, severity: 'warning' }
+    }
+    if (tapCount.value > 0) {
+        const msg =
+            tapEstimate.value && tapCount.value >= 2
+                ? interpolateRaw(
+                      t.tapStatus,
+                      formatCount(tapCount.value),
+                      formatBpm(tapEstimate.value.snappedBpm),
+                  )
+                : t.tapStart
+        return { kind: 'tapping', message: msg }
+    }
+    if (fitPreview.value) {
+        const fp = fitPreview.value
+        const bpmStr = formatBpm(Number(fp.fittedBpm.toFixed(3)))
+        const errStr = fp.medianErrorMs !== null ? fp.medianErrorMs.toFixed(1) : '0.0'
+        const msg =
+            fp.sectionIndex === 0 && Math.abs(fp.startDeltaMs) >= 0.05
+                ? interpolateRaw(
+                      t.fitPreviewOffsetStatus,
+                      bpmStr,
+                      `${fp.startDeltaMs > 0 ? '+' : '−'}${Math.abs(fp.startDeltaMs).toFixed(1)}`,
+                      errStr,
+                  )
+                : interpolateRaw(t.fitPreviewStatus, bpmStr, errStr)
+        return { kind: 'fitPreview', message: msg, actionLabel: t.useFit }
+    }
+    if (suggestions.value.length > 0) {
+        const parts = t.suggestionsReady.split('|')
+        const tpl =
+            suggestions.value.length === 1
+                ? (parts[0] ?? t.suggestionsReady)
+                : (parts[1] ?? parts[0] ?? t.suggestionsReady)
+        return {
+            kind: 'suggestions',
+            message: interpolateRaw(tpl, formatCount(suggestions.value.length)),
+            actionLabel: t.replaceAll,
+        }
+    }
+    if (selectedSectionInWeakRegion.value) {
+        return { kind: 'weakRegion', message: t.weakSectionWarning, severity: 'warning' }
+    }
+    if (cachedModel.value?.result.fallback !== null && cachedModel.value) {
+        return { kind: 'weakRegion', message: t.fallbackWarning, severity: 'warning' }
+    }
+    return { kind: 'hint', message: lastFeedbackMessage.value ?? t.hintDefault }
+})
+
+const onStatusAction = (kind: TimingStatusState['kind']) => {
+    if (kind === 'analyzing') cancelDetect()
+    else if (kind === 'analysisError') void runDetect(lastDetectWasForFit.value)
+    else if (kind === 'fitPreview') onUseFit()
+    else if (kind === 'suggestions') onReplaceAllSuggestions()
+    restoreDialogFocus(() => root.value)
+}
+
+// --- 4-Form Zero-Pop CSS Grid Engine + ResizeHandle + Virtual Keyboard Freeze ---
 const form = ref<TimingLayoutForm>('two')
-const sideWidthPx = ref(272)
+const dialogWidthPx = ref(1152)
+const rawSideWidthPx = ref(272)
+const effectiveSideWidthPx = computed(() => {
+    const maxAllowed = Math.max(248, Math.min(384, dialogWidthPx.value - 600))
+    return Math.max(248, Math.min(maxAllowed, rawSideWidthPx.value))
+})
+const keyboardOpen = ref(false)
 let sideResizeStart: { origin: number } | undefined
 
 const isTypingInDialog = (dialog: Element | null) => {
@@ -763,39 +1521,48 @@ const measureForm = () => {
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
     const w = dialog.clientWidth
     const h = dialog.clientHeight
+    dialogWidthPx.value = w
     const next: TimingLayoutForm =
         h < 30 * rem ? (w >= 35 * rem ? 'land' : 'short') : w >= 53 * rem ? 'two' : 'one'
 
-    // Freeze layout form only when a virtual keyboard shrinks height at the same width while typing.
-    // Keep pre-keyboard lastDialogHeight intact while frozen so subsequent resize ticks stay held.
     const isKeyboardShrink =
         lastDialogWidth > 0 &&
         w === lastDialogWidth &&
-        h < lastDialogHeight &&
+        h < lastDialogHeight - 60 &&
         isTypingInDialog(dialog)
     if (isKeyboardShrink) {
+        keyboardOpen.value = true
         if (next !== form.value) layoutHeld = true
         return
     }
+    keyboardOpen.value = false
     lastDialogWidth = w
     lastDialogHeight = h
     layoutHeld = false
     form.value = next
-    if (next === 'two' || next === 'land') sectionsOpen.value = false
+    if (next === 'two') sectionsPopupOpen.value = false
 }
 
+watch(form, () => {
+    restoreDialogFocus(() => root.value)
+})
+
 const onSideResizeStart = () => {
-    sideResizeStart = { origin: sideWidthPx.value }
+    sideResizeStart = { origin: effectiveSideWidthPx.value }
 }
 const onSideResizeMove = (delta: number) => {
     if (!sideResizeStart) return
-    sideWidthPx.value = Math.max(224, Math.min(384, Math.round(sideResizeStart.origin - delta)))
+    const maxAllowed = Math.max(248, Math.min(384, dialogWidthPx.value - 600))
+    rawSideWidthPx.value = Math.max(
+        248,
+        Math.min(maxAllowed, Math.round(sideResizeStart.origin - delta)),
+    )
 }
 const onSideResizeEnd = () => {
     sideResizeStart = undefined
 }
 const onSideResizeCancel = () => {
-    if (sideResizeStart) sideWidthPx.value = sideResizeStart.origin
+    if (sideResizeStart) rawSideWidthPx.value = sideResizeStart.origin
     sideResizeStart = undefined
 }
 
@@ -803,7 +1570,20 @@ let dialogObserver: ResizeObserver | undefined
 let dialogEl: HTMLDialogElement | null | undefined
 
 const onDialogFocusOut = () => {
-    if (layoutHeld) setTimeout(measureForm, 0)
+    if (layoutHeld || keyboardOpen.value) setTimeout(measureForm, 0)
+}
+
+let keyboardNudgeActive = false
+const flushKeyboardNudge = () => {
+    if (!keyboardNudgeActive) return
+    keyboardNudgeActive = false
+    stopNudgeHold('commit')
+}
+
+const onKeyup = (event: KeyboardEvent) => {
+    if (event.code === 'Comma' || event.code === 'Period') {
+        flushKeyboardNudge()
+    }
 }
 
 onMounted(() => {
@@ -813,30 +1593,40 @@ onMounted(() => {
     window.visualViewport?.addEventListener('resize', measureForm)
     dialogEl?.addEventListener('focusout', onDialogFocusOut)
     dialogEl?.addEventListener('keydown', onKeydown)
+    dialogEl?.addEventListener('keyup', onKeyup)
+    window.addEventListener('blur', flushKeyboardNudge)
     measureForm()
 })
 
 onBeforeUnmount(() => {
+    clearTimeout(noteShiftTimer)
+    clearTimeout(arrowSeekTimer)
+    clearTapReturnTimer()
+    keyboardNudgeActive = false
+    stopNudgeHold('cancel')
     cancelDetect()
     stopPreview(true)
     dialogObserver?.disconnect()
     window.visualViewport?.removeEventListener('resize', measureForm)
     dialogEl?.removeEventListener('focusout', onDialogFocusOut)
     dialogEl?.removeEventListener('keydown', onKeydown)
+    dialogEl?.removeEventListener('keyup', onKeyup)
+    window.removeEventListener('blur', flushKeyboardNudge)
 })
 
-// --- Escape Hierarchy, Discard Confirm, & Atomic Apply ---
+// --- 7-Step Escape Hierarchy, Discard Confirm, & Atomic Apply ---
 const hasUncommittedInput = ref(false)
-const isOverflowOpen = ref(false)
 
 const modalBusy = computed(
     () =>
-        isDetecting.value ||
-        isDirty.value ||
+        anyPopupOpen.value ||
+        !!timelineRef.value?.isDragging ||
+        activeNudgeDelta.value !== undefined ||
         hasUncommittedInput.value ||
-        isOverflowOpen.value ||
-        sectionsOpen.value ||
-        !!timelineRef.value?.isDragging,
+        tapCount.value > 0 ||
+        fitPreview.value !== null ||
+        isDetecting.value ||
+        isDirty.value,
 )
 
 const confirmDiscard = async (): Promise<boolean> => {
@@ -865,28 +1655,44 @@ const onRequestClose = async () => {
     emit('close')
 }
 
-const onModalCancel = () => {
-    // 1. Cancel active canvas drag & revert.
-    if (timelineRef.value?.cancelActiveDrag()) return
-    // 2. Revert focused input field.
-    if (inspectorRef.value?.revertPendingField()) return
-    // 3. Cancel active detection.
+const handleInnerEscape = (): boolean => {
+    // 1. Close open popup or menu.
+    if (closeAllPopups()) return true
+    // 2. Cancel active canvas drag or held nudge (revert).
+    if (timelineRef.value?.cancelActiveDrag()) return true
+    if (stopNudgeHold('cancel')) return true
+    // 3. Revert uncommitted / invalid field text.
+    if (inspectorRef.value?.revertPendingField()) return true
+    // 4. Cancel active Tap Tempo session (restore pre-tap BPM).
+    if (endTapSession(true)) return true
+    // 5. Dismiss Fit preview.
+    if (fitPreview.value) {
+        fitPreview.value = null
+        return true
+    }
+    // 6. Cancel running Detect analysis.
     if (isDetecting.value) {
         cancelDetect()
-        return
+        return true
     }
-    // 4. Close open overflow menu or sections overlay.
-    if (inspectorRef.value?.closeOverflow()) return
-    if (sectionsOpen.value) {
-        sectionsOpen.value = false
-        return
-    }
-    // 5. Close with discard confirmation when dirty.
+    return false
+}
+
+const onModalCancel = () => {
+    if (handleInnerEscape()) return
+    // 7. Request modal close (with discard confirmation when dirty).
     void onRequestClose()
 }
 
 const onKeydown = (event: KeyboardEvent) => {
     if (event.defaultPrevented) return
+    if (event.key === 'Escape' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        if (handleInnerEscape()) {
+            event.preventDefault()
+            event.stopPropagation()
+            return
+        }
+    }
     const target = event.target as HTMLElement | null
     const inInput = !!target?.matches(
         'input:not([type="button"], [type="checkbox"], [type="radio"]), textarea, select',
@@ -914,6 +1720,12 @@ const onKeydown = (event: KeyboardEvent) => {
 
     if (inInput || event.ctrlKey || event.metaKey || event.altKey) return
 
+    if (event.key === 'Enter' && fitPreview.value && !target?.matches('button')) {
+        event.preventDefault()
+        onUseFit()
+        return
+    }
+
     if (event.key === ' ') {
         if (target?.matches('button, summary, [role="switch"], [role="menuitem"]')) return
         event.preventDefault()
@@ -925,7 +1737,38 @@ const onKeydown = (event: KeyboardEvent) => {
         if (target?.matches('button, [role="separator"], [role="menuitem"]')) return
         event.preventDefault()
         const step = event.shiftKey ? 1 : 0.1
-        onSeek(playheadS.value + (event.key === 'ArrowLeft' ? -step : step))
+        onSeek(playheadS.value + (event.key === 'ArrowLeft' ? -step : step), event.repeat)
+        return
+    }
+
+    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+        if (
+            target?.matches('[role="separator"], [role="menuitem"]') ||
+            (target?.matches('button') && !target.closest('[data-timing-sections]'))
+        ) {
+            return
+        }
+        event.preventDefault()
+        onSelectIndex(selectedIndex.value + (event.key === 'ArrowUp' ? -1 : 1))
+        return
+    }
+
+    // JIS-safe comma / period ms nudges via event.code (coalesce held repeats into 1 undo step).
+    if (event.code === 'Comma' || event.code === 'Period') {
+        event.preventDefault()
+        if (!keyboardNudgeActive && !inspectorRef.value?.commitPendingField()) return
+        keyboardNudgeActive = true
+        const delta = (event.code === 'Comma' ? -1 : 1) * (event.shiftKey ? 10 : 1)
+        stepNudge(delta)
+        return
+    }
+
+    if (event.key === 'Delete' || event.key === 'Backspace') {
+        if (target?.matches('[role="menuitem"]')) return
+        if (selectedIndex.value > 0) {
+            event.preventDefault()
+            onDeleteSection()
+        }
         return
     }
 
@@ -937,10 +1780,36 @@ const onKeydown = (event: KeyboardEvent) => {
     if (event.key === '-') {
         event.preventDefault()
         timelineRef.value?.zoomBy(1 / 1.35)
+        return
+    }
+    if (event.key === '0') {
+        event.preventDefault()
+        timelineRef.value?.showWholeSong()
+        return
+    }
+
+    const lower = event.key.toLowerCase()
+    if (lower === 't') {
+        if (event.repeat) return
+        event.preventDefault()
+        onTap()
+    } else if (lower === 'a') {
+        event.preventDefault()
+        onAddSectionAtPlayhead()
+    } else if (lower === 'f') {
+        event.preventDefault()
+        onFitAction()
+    } else if (lower === 'l') {
+        event.preventDefault()
+        toggleLoop()
+    } else if (lower === 'c') {
+        event.preventDefault()
+        toggleClicks()
     }
 }
 
 const onApply = async () => {
+    endTapSession(false)
     if (!inspectorRef.value?.commitPendingField()) return
     if (draftError.value || !isDirty.value) return
     stopPreview(true)
@@ -957,6 +1826,30 @@ const isCompactHeader = computed(() => form.value === 'one' || form.value === 's
 const canApply = computed(
     () => (isDirty.value || hasUncommittedInput.value) && !draftError.value && !isDetecting.value,
 )
+const sectionPillText = computed(() =>
+    interpolateRaw(
+        i18n.value.commands.timing.sectionCount,
+        String(selectedIndex.value + 1),
+        String(draft.value.anchors.length),
+    ),
+)
+const shortSectionPillText = computed(
+    () => `${selectedIndex.value + 1}/${draft.value.anchors.length}`,
+)
+const nudgeStepsDesktop = [-10, -1, 1, 10] as const
+const formatNudgeBtn = (delta: number) => (delta > 0 ? `+${delta}` : `−${Math.abs(delta)}`)
+
+const workspaceGridStyle = computed(() =>
+    form.value === 'two' ? { '--timing-side': `${effectiveSideWidthPx.value}px` } : undefined,
+)
+
+const onTapPointerDown = (event: PointerEvent) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return
+    onTap()
+}
+const onTapClick = (event: MouseEvent) => {
+    if (event.detail === 0) onTap()
+}
 </script>
 
 <template>
@@ -967,16 +1860,16 @@ const canApply = computed(
         @close="onRequestClose"
     >
         <template #header>
-            <div class="flex min-w-0 flex-1 items-center justify-between gap-2 pl-2.5">
+            <div class="flex min-w-0 flex-1 items-center justify-between gap-1.5 pl-2">
                 <span
                     class="min-w-0 truncate text-lg leading-tight font-bold"
-                    :class="isCompactHeader ? 'hidden min-[30rem]:inline' : 'inline'"
+                    :class="isCompactHeader ? 'hidden min-[28rem]:inline' : 'inline'"
                 >
                     {{ i18n.commands.timing.title }}
                 </span>
 
                 <div
-                    class="flex min-w-0 items-center gap-1.5"
+                    class="flex min-w-0 items-center gap-1"
                     :class="isCompactHeader ? 'flex-1 justify-end' : 'shrink-0'"
                 >
                     <button
@@ -1011,7 +1904,22 @@ const canApply = computed(
                             />
                         </svg>
                     </button>
-
+                    <button
+                        v-if="bgmBuffer"
+                        ref="moreTrigger"
+                        type="button"
+                        class="ghost ghost-band flex size-8 shrink-0 items-center justify-center rounded-full text-base"
+                        aria-haspopup="menu"
+                        :aria-expanded="moreOpen"
+                        :aria-label="i18n.commands.timing.moreActions"
+                        :title="i18n.commands.timing.moreActions"
+                        data-timing-more
+                        @mousedown.prevent
+                        @click="moreOpen = !moreOpen"
+                    >
+                        ⋯
+                    </button>
+                    <!-- Detect keeps its exact label while disabled so header width never shifts -->
                     <button
                         v-if="bgmBuffer"
                         type="button"
@@ -1019,18 +1927,13 @@ const canApply = computed(
                         :disabled="isDetecting"
                         data-timing-detect
                         @mousedown.prevent
-                        @click="runDetect"
+                        @click="runDetect(false)"
                     >
-                        {{
-                            isDetecting
-                                ? i18n.commands.timing.detecting
-                                : i18n.commands.timing.detect
-                        }}
+                        {{ i18n.commands.timing.detect }}
                     </button>
-
                     <button
                         type="button"
-                        class="btn btn-primary h-8 shrink-0 rounded-full px-3.5 text-sm font-normal"
+                        class="btn btn-primary h-8 shrink-0 rounded-full px-3 text-sm font-normal"
                         :disabled="!canApply"
                         data-timing-apply
                         @mousedown.prevent
@@ -1044,8 +1947,11 @@ const canApply = computed(
 
         <div
             ref="root"
-            class="flex min-h-0 flex-1 flex-col overflow-hidden"
+            tabindex="-1"
+            class="flex min-h-0 flex-1 flex-col overflow-hidden outline-none"
+            data-timing-root
             :data-timing-form="form"
+            :data-keyboard="keyboardOpen || undefined"
             :data-modal-busy="modalBusy || undefined"
             @modalcancel="onModalCancel"
         >
@@ -1075,296 +1981,674 @@ const canApply = computed(
                 </template>
             </div>
 
-            <!-- Active Timing Workspace -->
-            <template v-else>
-                <!-- Inline Detection Progress / Error / Warning Banner -->
+            <!-- Active Timing Workspace: single zero-auto CSS Grid across all 4 forms -->
+            <div
+                v-else
+                class="timing-grid min-h-0 flex-1 overflow-hidden"
+                :class="`timing-grid-${form}`"
+                :style="workspaceGridStyle"
+            >
+                <!-- Single-instance Transport Bar -->
                 <div
-                    v-if="isDetecting"
-                    class="flex shrink-0 items-center gap-3 border-b border-fg/15 bg-modal px-3 py-2 text-sm"
-                    data-timing-detect-progress
+                    class="timing-area-transport min-w-0 overflow-hidden"
+                    :inert="keyboardOpen && form === 'one'"
                 >
-                    <div class="flex min-w-0 flex-1 flex-col gap-1">
-                        <span :id="`${ids}-detect`" role="status">{{ detectStatusText }}</span>
-                        <WaitBar :value="detectProgressPercent" :labelledby="`${ids}-detect`" />
-                    </div>
+                    <TimingTransportBar
+                        ref="transportRef"
+                        :form
+                        :is-playing="isPlaying"
+                        :clicks-enabled="clicksEnabled"
+                        :loop-enabled="loopEnabled"
+                        :can-loop="canLoop"
+                        :speed="speed"
+                        :snap="snap"
+                        :lock-later="lockLater"
+                        :bgm-volume="bgmVolume"
+                        :click-volume="clickVolume"
+                        :playhead-s="playheadS"
+                        :playhead-beat="playheadBeat"
+                        :playhead-bar="playheadBar"
+                        :duration-s="durationS"
+                        @toggle-play="togglePlay"
+                        @toggle-clicks="toggleClicks"
+                        @toggle-loop="toggleLoop"
+                        @set-speed="setSpeed"
+                        @cycle-speed="cycleSpeed"
+                        @toggle-snap="snap = { ...snap, enabled: !snap.enabled }"
+                        @set-snap-division="(d: SnapDivision) => (snap = { ...snap, division: d })"
+                        @toggle-lock-later="lockLater = !lockLater"
+                        @update-volumes="onUpdateVolumes"
+                        @tap="onTap"
+                        @add-section="onAddSectionAtPlayhead"
+                        @zoom-in="timelineRef?.zoomBy(1.35)"
+                        @zoom-out="timelineRef?.zoomBy(1 / 1.35)"
+                        @update:popup-open="transportPopupOpen = $event"
+                    />
+                </div>
+
+                <!-- Single-instance Canvas -->
+                <div class="timing-area-canvas min-h-0 min-w-0 overflow-hidden">
+                    <TimingTimelineCanvas
+                        ref="timelineRef"
+                        :buffer="bgmBuffer"
+                        :draft="draft"
+                        :form="form"
+                        :playhead-s="playheadS"
+                        :is-playing="isPlaying"
+                        :selection="selection"
+                        :loop-range="activeLoopRange"
+                        :snap="snap"
+                        :lock-later="lockLater"
+                        :model="cachedModel"
+                        :suggestions="suggestions"
+                        :weak-regions="weakRegions"
+                        :note-beats="noteBeats"
+                        :fit-preview="fitPreview"
+                        :context-guide-time-s="contextGuideTimeS"
+                        :before-interact="commitBeforeCanvasInteract"
+                        @seek="onSeek($event)"
+                        @scrub-start="onScrubStart"
+                        @scrub-move="onScrubMove"
+                        @scrub-end="onScrubEnd"
+                        @select="onCanvasSelect"
+                        @preview-draft="onPreviewDraft"
+                        @commit-drag="onCommitDrag"
+                        @cancel-drag="onCancelDrag"
+                        @update-loop-range="onUpdateLoopRange"
+                        @restore-loop-range="onRestoreLoopRange"
+                        @add-section-at-beat="onAddSectionAtBeat"
+                        @open-context-menu="onOpenCanvasContextMenu"
+                    />
+                </div>
+
+                <!-- Desktop `two` ResizeHandle -->
+                <div v-if="form === 'two'" class="timing-area-divider relative z-10 w-px bg-fg/15">
+                    <ResizeHandle
+                        axis="x"
+                        :label="i18n.commands.timing.sections"
+                        :value="effectiveSideWidthPx"
+                        :min="248"
+                        :max="Math.max(248, Math.min(384, dialogWidthPx - 600))"
+                        @start="onSideResizeStart"
+                        @move="onSideResizeMove"
+                        @end="onSideResizeEnd"
+                        @cancel="onSideResizeCancel"
+                        @step="
+                            rawSideWidthPx = Math.max(
+                                248,
+                                Math.min(384, effectiveSideWidthPx - $event),
+                            )
+                        "
+                        @set="rawSideWidthPx = Math.max(248, Math.min(384, $event))"
+                        @reset="rawSideWidthPx = 272"
+                    />
+                </div>
+
+                <!-- `two` Side Sections List + Lock Later Sections -->
+                <div
+                    v-if="form === 'two'"
+                    class="timing-area-list flex min-h-0 flex-col overflow-hidden bg-modal"
+                    data-timing-side
+                >
+                    <TimingSectionsSheet
+                        mode="inline"
+                        :draft="draft"
+                        :selected-anchor-id="selectedAnchorId"
+                        :suggestions="suggestions"
+                        :lock-later="lockLater"
+                        @select-section="onSelectSectionFromList"
+                        @add-section="onAddSectionAtPlayhead"
+                        @delete-section="onDeleteSection"
+                        @use-suggestion="onUseSuggestion"
+                        @dismiss-suggestion="onDismissSuggestion"
+                        @toggle-lock-later="lockLater = !lockLater"
+                    />
+                </div>
+
+                <div
+                    v-if="form === 'two'"
+                    class="timing-area-lock flex items-center border-y border-fg/15 bg-modal px-3"
+                >
                     <button
                         type="button"
-                        class="btn btn-secondary h-8 shrink-0 rounded-full px-3 text-sm"
-                        data-timing-detect-cancel
-                        @click="cancelDetect"
+                        class="btn btn-secondary btn-toggle flex h-7 w-full items-center justify-center gap-1.5 rounded-full px-2.5 text-xs"
+                        :aria-pressed="lockLater"
+                        data-timing-lock-later
+                        @mousedown.prevent
+                        @click="lockLater = !lockLater"
                     >
-                        {{ i18n.modals.confirm.cancel }}
+                        <svg
+                            class="size-3 shrink-0 fill-current"
+                            viewBox="0 0 16 16"
+                            aria-hidden="true"
+                        >
+                            <path
+                                d="M5 7V5a3 3 0 1 1 6 0v2h.5A1.5 1.5 0 0 1 13 8.5v5A1.5 1.5 0 0 1 11.5 15h-7A1.5 1.5 0 0 1 3 13.5v-5A1.5 1.5 0 0 1 4.5 7H5Zm1.5 0h3V5a1.5 1.5 0 1 0-3 0v2Z"
+                            />
+                        </svg>
+                        <span class="truncate">{{ i18n.commands.timing.lockLater }}</span>
                     </button>
                 </div>
 
+                <!-- `land`, `one`, `short` Section Stepper Row -->
                 <div
-                    v-else-if="detectErrorKind"
-                    class="flex shrink-0 flex-col gap-2 border-b border-fg/15 bg-modal px-3 py-2 text-sm"
-                    data-timing-detect-error
+                    v-if="form !== 'two'"
+                    class="timing-area-stepper flex items-center gap-1 bg-modal px-2"
+                    :class="form === 'land' ? 'border-b border-l border-fg/15' : ''"
                 >
-                    <div class="flex flex-wrap items-center justify-between gap-2" role="status">
-                        <div class="flex min-w-0 items-start gap-2">
-                            <SeverityIcon severity="error" class="mt-0.5 size-4 shrink-0" />
-                            <span>{{
-                                detectErrorKind === 'load'
-                                    ? i18n.commands.timing.loadFailed
-                                    : i18n.commands.timing.analyzeFailed
-                            }}</span>
-                        </div>
+                    <button
+                        type="button"
+                        class="ghost flex size-8 shrink-0 items-center justify-center rounded-full"
+                        :aria-label="i18n.commands.timing.previousSection"
+                        :title="i18n.commands.timing.previousSection"
+                        :disabled="selectedIndex <= 0"
+                        data-timing-prev-section
+                        @mousedown.prevent
+                        @click="
+                            inspectorRef?.commitPendingField() && onSelectIndex(selectedIndex - 1)
+                        "
+                    >
+                        <ChevronIcon direction="left" />
+                    </button>
+                    <button
+                        ref="sectionsTrigger"
+                        type="button"
+                        class="btn btn-secondary flex h-8 min-w-0 flex-1 items-center justify-center gap-1 rounded-full px-2 text-xs tabular-nums"
+                        aria-haspopup="dialog"
+                        :aria-expanded="sectionsPopupOpen"
+                        data-timing-sections-toggle
+                        @mousedown.prevent
+                        @click="sectionsPopupOpen = !sectionsPopupOpen"
+                    >
+                        <span class="truncate">{{
+                            form === 'short' ? shortSectionPillText : sectionPillText
+                        }}</span>
+                        <ChevronIcon direction="down" class="size-2.5 shrink-0" />
+                    </button>
+                    <button
+                        type="button"
+                        class="ghost flex size-8 shrink-0 items-center justify-center rounded-full"
+                        :aria-label="i18n.commands.timing.nextSection"
+                        :title="i18n.commands.timing.nextSection"
+                        :disabled="selectedIndex >= draft.anchors.length - 1"
+                        data-timing-next-section
+                        @mousedown.prevent
+                        @click="
+                            inspectorRef?.commitPendingField() && onSelectIndex(selectedIndex + 1)
+                        "
+                    >
+                        <ChevronIcon direction="right" />
+                    </button>
+
+                    <!-- `one`: inline -1 / +1 ms nudge buttons beside stepper -->
+                    <template v-if="form === 'one'">
+                        <button
+                            v-for="delta in [-1, 1] as const"
+                            :key="delta"
+                            type="button"
+                            class="btn btn-secondary h-8 shrink-0 touch-manipulation rounded-full px-2 text-xs tabular-nums"
+                            :class="{ 'is-pressed': activeNudgeDelta === delta }"
+                            :data-timing-nudge="delta"
+                            @mousedown.prevent
+                            @pointerdown="onNudgePointerDown(delta, $event)"
+                            @pointerup="onNudgePointerUp"
+                            @pointercancel="onNudgePointerCancel"
+                            @blur="stopNudgeHold('commit')"
+                            @click="onNudgeClick(delta, $event)"
+                        >
+                            {{ formatNudgeBtn(delta) }}&nbsp;ms
+                        </button>
+                    </template>
+
+                    <!-- `short`: inline Tap, Add, Lock beside stepper -->
+                    <template v-if="form === 'short'">
                         <button
                             type="button"
-                            class="btn btn-primary h-8 shrink-0 rounded-full px-3 text-sm"
-                            data-timing-try-again
-                            @click="runDetect"
+                            class="btn btn-secondary h-8 shrink-0 rounded-full px-2.5 text-xs"
+                            data-timing-tap
+                            @mousedown.prevent
+                            @pointerdown="onTapPointerDown"
+                            @click="onTapClick"
                         >
-                            {{ i18n.commands.timing.tryAgain }}
+                            {{ i18n.commands.timing.tap }}
                         </button>
-                    </div>
-                    <details
-                        v-if="detectErrorDetail"
-                        class="max-h-24 overflow-auto text-xs wrap-break-word"
-                        @toggle="isErrorDetailOpen = ($event.target as HTMLDetailsElement).open"
-                    >
-                        <summary
-                            class="focus-ring flex h-6 w-fit list-none items-center gap-1.5 rounded-full pr-2 [&::-webkit-details-marker]:hidden"
+                        <button
+                            type="button"
+                            class="btn btn-secondary h-8 shrink-0 rounded-full px-2.5 text-xs"
+                            data-timing-add-section
+                            @mousedown.prevent
+                            @click="onAddSectionAtPlayhead"
                         >
-                            <ChevronIcon :direction="isErrorDetailOpen ? 'down' : 'right'" />
-                            {{ i18n.preview.errorDetails }}
-                        </summary>
-                        <p class="whitespace-break-spaces">{{ detectErrorDetail }}</p>
-                    </details>
+                            {{ i18n.commands.timing.addSection }}
+                        </button>
+                        <button
+                            type="button"
+                            class="btn btn-secondary btn-toggle flex size-8 shrink-0 items-center justify-center rounded-full"
+                            :aria-pressed="lockLater"
+                            :aria-label="i18n.commands.timing.lockLater"
+                            :title="i18n.commands.timing.lockLater"
+                            data-timing-lock-later
+                            @mousedown.prevent
+                            @click="lockLater = !lockLater"
+                        >
+                            <svg
+                                class="size-3.5 fill-current"
+                                viewBox="0 0 16 16"
+                                aria-hidden="true"
+                            >
+                                <path
+                                    d="M5 7V5a3 3 0 1 1 6 0v2h.5A1.5 1.5 0 0 1 13 8.5v5A1.5 1.5 0 0 1 11.5 15h-7A1.5 1.5 0 0 1 3 13.5v-5A1.5 1.5 0 0 1 4.5 7H5Zm1.5 0h3V5a1.5 1.5 0 1 0-3 0v2Z"
+                                />
+                            </svg>
+                        </button>
+                    </template>
                 </div>
 
+                <!-- Single-instance 4 Editable Fields (Time/Offset, Beat, BPM, Meter) -->
                 <div
-                    v-if="noteShiftWarning || (!isDetecting && modelConfidenceWarning)"
-                    class="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-fg/15 bg-modal px-3 py-1.5 text-xs text-fg/80"
-                    data-timing-warning
+                    class="timing-area-fields min-w-0 overflow-hidden bg-modal"
+                    :class="form === 'land' ? 'border-l border-fg/15' : ''"
                 >
-                    <span v-if="noteShiftWarning" class="flex items-center gap-1.5">
-                        <SeverityIcon severity="warning" class="size-3.5 shrink-0" />
-                        <span>{{ noteShiftWarning }}</span>
-                    </span>
-                    <span
-                        v-if="!isDetecting && modelConfidenceWarning"
-                        class="flex items-center gap-1.5"
-                    >
-                        <SeverityIcon severity="warning" class="size-3.5 shrink-0" />
-                        <span>{{ modelConfidenceWarning }}</span>
-                    </span>
-                </div>
-
-                <!-- Two-column (`two` / `land`) vs Stacked (`one` / `short`) Workspace Body -->
-                <div
-                    class="relative flex min-h-0 flex-1 overflow-hidden"
-                    :class="form === 'two' || form === 'land' ? 'flex-row' : 'flex-col'"
-                >
-                    <!-- Timeline + Transport column -->
-                    <div class="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-                        <TimingTransportBar
-                            v-if="form === 'two' || form === 'land'"
-                            :form
-                            :is-playing="isPlaying"
-                            :clicks-enabled="clicksEnabled"
-                            :loop-enabled="loopEnabled"
-                            :can-loop="canLoop"
-                            :speed="speed"
-                            :snap-enabled="snapEnabled"
-                            :playhead-s="playheadS"
-                            :playhead-beat="playheadBeat"
-                            :duration-s="durationS"
-                            :can-split="canSplit"
-                            :disabled="isDetecting"
-                            @toggle-play="togglePlay"
-                            @toggle-clicks="toggleClicks"
-                            @toggle-loop="toggleLoop"
-                            @cycle-speed="cycleSpeed"
-                            @set-speed="setSpeed"
-                            @toggle-snap="snapEnabled = !snapEnabled"
-                            @split="onSplit"
-                            @tap="onTap"
-                            @zoom-in="timelineRef?.zoomBy(1.35)"
-                            @zoom-out="timelineRef?.zoomBy(1 / 1.35)"
-                        />
-
-                        <TimingTimelineCanvas
-                            ref="timelineRef"
-                            :buffer="bgmBuffer"
-                            :draft="draft"
-                            :playhead-s="playheadS"
-                            :is-playing="isPlaying"
-                            :selection="selection"
-                            :loop-range="activeLoopRange"
-                            :snap-enabled="snapEnabled"
-                            :candidates="visibleCandidates"
-                            :weak-regions="weakRegions"
-                            :note-beats="noteBeats"
-                            :disabled="isDetecting"
-                            :before-interact="commitBeforeCanvasInteract"
-                            @seek="onSeek"
-                            @select="onCanvasSelect"
-                            @preview-draft="onPreviewDraft"
-                            @commit-drag="onCommitDrag"
-                            @cancel-drag="onCancelDrag"
-                            @accept-candidate="onAcceptCandidate"
-                        />
-
-                        <!-- Overlay sections sheet for `one` / `short` -->
-                        <TimingSectionsSheet
-                            v-if="(form === 'one' || form === 'short') && sectionsOpen"
-                            mode="overlay"
-                            :draft="draft"
-                            :selected-anchor-id="selectedAnchorId"
-                            :candidates="visibleCandidates"
-                            :can-delete-at="(idx) => canDeleteFlag(draft, idx)"
-                            :disabled="isDetecting"
-                            @select-flag="onSelectFlagFromSheet"
-                            @delete-flag="onDeleteFlag"
-                            @accept-candidate="onAcceptCandidate"
-                            @close="sectionsOpen = false"
-                        />
-
-                        <TimingTransportBar
-                            v-if="form === 'one' || form === 'short'"
-                            :form
-                            :is-playing="isPlaying"
-                            :clicks-enabled="clicksEnabled"
-                            :loop-enabled="loopEnabled"
-                            :can-loop="canLoop"
-                            :speed="speed"
-                            :snap-enabled="snapEnabled"
-                            :playhead-s="playheadS"
-                            :playhead-beat="playheadBeat"
-                            :duration-s="durationS"
-                            :can-split="canSplit"
-                            :disabled="isDetecting"
-                            @toggle-play="togglePlay"
-                            @toggle-clicks="toggleClicks"
-                            @toggle-loop="toggleLoop"
-                            @cycle-speed="cycleSpeed"
-                            @set-speed="setSpeed"
-                            @toggle-snap="snapEnabled = !snapEnabled"
-                            @split="onSplit"
-                            @tap="onTap"
-                            @zoom-in="timelineRef?.zoomBy(1.35)"
-                            @zoom-out="timelineRef?.zoomBy(1 / 1.35)"
-                        />
-                    </div>
-
-                    <!-- Desktop `two` ResizeHandle -->
-                    <div v-if="form === 'two'" class="relative z-10 w-px flex-none bg-fg/15">
-                        <ResizeHandle
-                            axis="x"
-                            :label="i18n.commands.timing.sections"
-                            :value="sideWidthPx"
-                            :min="224"
-                            :max="384"
-                            @start="onSideResizeStart"
-                            @move="onSideResizeMove"
-                            @end="onSideResizeEnd"
-                            @cancel="onSideResizeCancel"
-                            @step="sideWidthPx = Math.max(224, Math.min(384, sideWidthPx - $event))"
-                            @set="sideWidthPx = Math.max(224, Math.min(384, $event))"
-                            @reset="sideWidthPx = 272"
-                        />
-                    </div>
-
-                    <!-- Side Inspector Column (`two` & `land`) -->
-                    <aside
-                        v-if="form === 'two' || form === 'land'"
-                        class="flex min-h-0 flex-none flex-col overflow-hidden bg-modal"
-                        :class="form === 'land' ? 'w-[min(15rem,42%)] border-l border-fg/15' : ''"
-                        :style="form === 'two' ? { width: `${sideWidthPx}px` } : undefined"
-                        data-timing-side
-                    >
-                        <div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
-                            <TimingInspector
-                                ref="inspectorRef"
-                                mode="side"
-                                :draft="draft"
-                                :selected-index="selectedIndex"
-                                :can-delete="canDeleteSelected"
-                                :can-split="canSplit"
-                                :has-cached-model="!!cachedModel"
-                                :section-half-eligibility="sectionHalfEligibility"
-                                :section-double-eligibility="sectionDoubleEligibility"
-                                :whole-half-eligibility="wholeHalfEligibility"
-                                :whole-double-eligibility="wholeDoubleEligibility"
-                                :fit-summary="fitSummary"
-                                :tap-estimate="tapEstimate"
-                                :disabled="isDetecting"
-                                @select-index="onSelectIndex"
-                                @commit-offset-ms="onCommitOffsetMs"
-                                @commit-bpm="onCommitBpm"
-                                @commit-meter="onCommitMeter"
-                                @nudge-step="onNudgeStep"
-                                @nudge-commit="onNudgeCommit"
-                                @nudge-cancel="onNudgeCancel"
-                                @split="onSplit"
-                                @delete-flag="onDeleteFlag()"
-                                @tap="onTap"
-                                @snap-to-onset="onSnapToOnset"
-                                @scale-section="onScaleSection"
-                                @scale-whole-song="onScaleWholeSong"
-                                @shift-phase="onShiftPhase"
-                                @fit-section="onFitSection"
-                                @jump-to-time="timelineRef?.jumpToTime($event)"
-                                @update:has-uncommitted="hasUncommittedInput = $event"
-                                @update:overflow-open="isOverflowOpen = $event"
-                            />
-                            <TimingSectionsSheet
-                                mode="inline"
-                                :draft="draft"
-                                :selected-anchor-id="selectedAnchorId"
-                                :candidates="visibleCandidates"
-                                :can-delete-at="(idx) => canDeleteFlag(draft, idx)"
-                                :disabled="isDetecting"
-                                @select-flag="onSelectFlagFromSheet"
-                                @delete-flag="onDeleteFlag"
-                                @accept-candidate="onAcceptCandidate"
-                            />
-                        </div>
-                    </aside>
-
-                    <!-- Fixed 3-Row Bottom Dock (`one` & `short`) -->
                     <TimingInspector
-                        v-else
                         ref="inspectorRef"
-                        mode="dock"
+                        :form="form"
                         :draft="draft"
                         :selected-index="selectedIndex"
-                        :can-delete="canDeleteSelected"
-                        :can-split="canSplit"
-                        :has-cached-model="!!cachedModel"
-                        :section-half-eligibility="sectionHalfEligibility"
-                        :section-double-eligibility="sectionDoubleEligibility"
-                        :whole-half-eligibility="wholeHalfEligibility"
-                        :whole-double-eligibility="wholeDoubleEligibility"
-                        :fit-summary="fitSummary"
-                        :tap-estimate="tapEstimate"
-                        :sections-open="sectionsOpen"
-                        :disabled="isDetecting"
-                        @select-index="onSelectIndex"
-                        @commit-offset-ms="onCommitOffsetMs"
-                        @commit-bpm="onCommitBpm"
-                        @commit-meter="onCommitMeter"
-                        @nudge-step="onNudgeStep"
-                        @nudge-commit="onNudgeCommit"
-                        @nudge-cancel="onNudgeCancel"
-                        @split="onSplit"
-                        @delete-flag="onDeleteFlag()"
-                        @tap="onTap"
-                        @snap-to-onset="onSnapToOnset"
-                        @scale-section="onScaleSection"
-                        @scale-whole-song="onScaleWholeSong"
-                        @shift-phase="onShiftPhase"
-                        @fit-section="onFitSection"
-                        @jump-to-time="timelineRef?.jumpToTime($event)"
-                        @toggle-sections="sectionsOpen = !sectionsOpen"
+                        :error-id="errorId"
+                        :apply-time-s="onCommitTimeS"
+                        :apply-beat="onCommitBeat"
+                        :apply-bpm="onCommitBpm"
+                        :apply-meter="onCommitMeter"
+                        @preview-step-time-s="
+                            onPreviewStep(setTime(draft, selectedIndex, $event, lockLater, 'exact'))
+                        "
+                        @preview-step-beat="
+                            onPreviewStep(setBeat(draft, selectedIndex, $event, lockLater))
+                        "
+                        @preview-step-bpm="
+                            onPreviewStep(setBpm(draft, selectedIndex, $event, lockLater))
+                        "
+                        @preview-step-meter="onPreviewStep(setMeter(draft, selectedIndex, $event))"
+                        @commit-step="onCommitStep"
+                        @validation-error="fieldErrorMessage = $event"
                         @update:has-uncommitted="hasUncommittedInput = $event"
-                        @update:overflow-open="isOverflowOpen = $event"
                     />
                 </div>
-            </template>
+
+                <!-- `two` ms Nudge Row -->
+                <div
+                    v-if="form === 'two'"
+                    class="timing-area-nudges flex items-center gap-1 bg-modal px-3"
+                >
+                    <button
+                        v-for="delta in nudgeStepsDesktop"
+                        :key="delta"
+                        type="button"
+                        class="btn btn-secondary h-7 min-w-0 flex-1 touch-manipulation rounded-full px-1 text-xs whitespace-nowrap tabular-nums"
+                        :class="{ 'is-pressed': activeNudgeDelta === delta }"
+                        :data-timing-nudge="delta"
+                        @mousedown.prevent
+                        @pointerdown="onNudgePointerDown(delta, $event)"
+                        @pointerup="onNudgePointerUp"
+                        @pointercancel="onNudgePointerCancel"
+                        @blur="stopNudgeHold('commit')"
+                        @click="onNudgeClick(delta, $event)"
+                    >
+                        {{ formatNudgeBtn(delta) }}
+                    </button>
+                    <span class="shrink-0 pl-0.5 text-xs text-fg/70">ms</span>
+                </div>
+
+                <!-- `two` Quick Actions Row: [Tap] [Fit…] [Snap to Sound] -->
+                <div
+                    v-if="form === 'two'"
+                    class="timing-area-actions flex items-center gap-1.5 bg-modal px-3 pb-1"
+                >
+                    <button
+                        type="button"
+                        class="btn btn-secondary h-7 min-w-0 flex-1 rounded-full px-2 text-xs"
+                        data-timing-tap
+                        @mousedown.prevent
+                        @pointerdown="onTapPointerDown"
+                        @click="onTapClick"
+                    >
+                        {{ i18n.commands.timing.tap }}
+                    </button>
+                    <button
+                        type="button"
+                        class="btn btn-secondary h-7 min-w-0 flex-1 rounded-full px-2 text-xs"
+                        :disabled="isDetecting"
+                        data-timing-fit
+                        @mousedown.prevent
+                        @click="onFitAction"
+                    >
+                        {{ i18n.commands.timing.fitAction }}
+                    </button>
+                    <button
+                        type="button"
+                        class="btn btn-secondary flex size-7 shrink-0 items-center justify-center rounded-full"
+                        :aria-label="i18n.commands.timing.snapToSound"
+                        :title="i18n.commands.timing.snapToSound"
+                        data-timing-snap-sound
+                        @mousedown.prevent
+                        @click="onSnapToSound()"
+                    >
+                        <svg class="size-3.5 fill-current" viewBox="0 0 16 16" aria-hidden="true">
+                            <path
+                                d="M2 7h1.5v2H2V7Zm2.5-2.5H6v7H4.5v-7ZM7 2h1.5v12H7V2Zm2.5 2H11v8H9.5V4ZM12 6h1.5v4H12V6Z"
+                            />
+                        </svg>
+                    </button>
+                </div>
+
+                <!-- `land` Compact Controls Row: [-1 ms][+1 ms][🔒][🗑] -->
+                <div
+                    v-if="form === 'land'"
+                    class="timing-area-actions flex items-center gap-1 border-l border-fg/15 bg-modal px-2"
+                >
+                    <button
+                        v-for="delta in [-1, 1] as const"
+                        :key="delta"
+                        type="button"
+                        class="btn btn-secondary h-8 min-w-0 flex-1 touch-manipulation rounded-full px-1 text-xs tabular-nums"
+                        :class="{ 'is-pressed': activeNudgeDelta === delta }"
+                        :data-timing-nudge="delta"
+                        @mousedown.prevent
+                        @pointerdown="onNudgePointerDown(delta, $event)"
+                        @pointerup="onNudgePointerUp"
+                        @pointercancel="onNudgePointerCancel"
+                        @blur="stopNudgeHold('commit')"
+                        @click="onNudgeClick(delta, $event)"
+                    >
+                        {{ formatNudgeBtn(delta) }}
+                    </button>
+                    <button
+                        type="button"
+                        class="btn btn-secondary btn-toggle flex size-8 shrink-0 items-center justify-center rounded-full"
+                        :aria-pressed="lockLater"
+                        :aria-label="i18n.commands.timing.lockLater"
+                        :title="i18n.commands.timing.lockLater"
+                        data-timing-lock-later
+                        @mousedown.prevent
+                        @click="lockLater = !lockLater"
+                    >
+                        <svg class="size-3.5 fill-current" viewBox="0 0 16 16" aria-hidden="true">
+                            <path
+                                d="M5 7V5a3 3 0 1 1 6 0v2h.5A1.5 1.5 0 0 1 13 8.5v5A1.5 1.5 0 0 1 11.5 15h-7A1.5 1.5 0 0 1 3 13.5v-5A1.5 1.5 0 0 1 4.5 7H5Zm1.5 0h3V5a1.5 1.5 0 1 0-3 0v2Z"
+                            />
+                        </svg>
+                    </button>
+                    <button
+                        type="button"
+                        class="btn btn-danger-quiet flex size-8 shrink-0 items-center justify-center rounded-full"
+                        :aria-label="i18n.commands.timing.deleteSection"
+                        :title="i18n.commands.timing.deleteSection"
+                        :disabled="selectedIndex <= 0"
+                        data-timing-delete-section
+                        @mousedown.prevent
+                        @click="onDeleteSection()"
+                    >
+                        <svg class="size-3.5 fill-current" viewBox="0 0 16 16" aria-hidden="true">
+                            <path
+                                d="M6 2h4l.5 1H13v1.5H3V3h2.5L6 2Zm-2 3.5h8l-.6 7.5a1 1 0 0 1-1 .92H5.6a1 1 0 0 1-1-.92L4 5.5Z"
+                            />
+                        </svg>
+                    </button>
+                </div>
+
+                <!-- `land` Spacer cell to fill remaining right-column height cleanly -->
+                <div
+                    v-if="form === 'land'"
+                    class="timing-area-spacer border-l border-fg/15 bg-modal"
+                    aria-hidden="true"
+                />
+
+                <!-- `one` Quick Actions Row: [Tap] [Add] [Fit…] [🗑] [🔒] -->
+                <div
+                    v-if="form === 'one'"
+                    class="timing-area-actions flex items-center gap-1.5 overflow-hidden bg-modal px-2.5"
+                    :inert="keyboardOpen"
+                >
+                    <button
+                        type="button"
+                        class="btn btn-secondary h-8 min-w-0 flex-1 rounded-full px-2 text-xs"
+                        data-timing-tap
+                        @mousedown.prevent
+                        @pointerdown="onTapPointerDown"
+                        @click="onTapClick"
+                    >
+                        {{ i18n.commands.timing.tap }}
+                    </button>
+                    <button
+                        type="button"
+                        class="btn btn-secondary h-8 min-w-0 flex-1 rounded-full px-2 text-xs"
+                        data-timing-add-section
+                        @mousedown.prevent
+                        @click="onAddSectionAtPlayhead"
+                    >
+                        {{ i18n.commands.timing.addSection }}
+                    </button>
+                    <button
+                        type="button"
+                        class="btn btn-secondary h-8 min-w-0 flex-1 rounded-full px-2 text-xs"
+                        :disabled="isDetecting"
+                        data-timing-fit
+                        @mousedown.prevent
+                        @click="onFitAction"
+                    >
+                        {{ i18n.commands.timing.fitAction }}
+                    </button>
+                    <button
+                        type="button"
+                        class="btn btn-danger-quiet flex size-8 shrink-0 items-center justify-center rounded-full"
+                        :aria-label="i18n.commands.timing.deleteSection"
+                        :title="i18n.commands.timing.deleteSection"
+                        :disabled="selectedIndex <= 0"
+                        data-timing-delete-section
+                        @mousedown.prevent
+                        @click="onDeleteSection()"
+                    >
+                        <svg class="size-3.5 fill-current" viewBox="0 0 16 16" aria-hidden="true">
+                            <path
+                                d="M6 2h4l.5 1H13v1.5H3V3h2.5L6 2Zm-2 3.5h8l-.6 7.5a1 1 0 0 1-1 .92H5.6a1 1 0 0 1-1-.92L4 5.5Z"
+                            />
+                        </svg>
+                    </button>
+                    <button
+                        type="button"
+                        class="btn btn-secondary btn-toggle flex size-8 shrink-0 items-center justify-center rounded-full"
+                        :aria-pressed="lockLater"
+                        :aria-label="i18n.commands.timing.lockLater"
+                        :title="i18n.commands.timing.lockLater"
+                        data-timing-lock-later
+                        @mousedown.prevent
+                        @click="lockLater = !lockLater"
+                    >
+                        <svg class="size-3.5 fill-current" viewBox="0 0 16 16" aria-hidden="true">
+                            <path
+                                d="M5 7V5a3 3 0 1 1 6 0v2h.5A1.5 1.5 0 0 1 13 8.5v5A1.5 1.5 0 0 1 11.5 15h-7A1.5 1.5 0 0 1 3 13.5v-5A1.5 1.5 0 0 1 4.5 7H5Zm1.5 0h3V5a1.5 1.5 0 1 0-3 0v2Z"
+                            />
+                        </svg>
+                    </button>
+                </div>
+
+                <!-- Single-instance Permanently Mounted Status Line -->
+                <div class="timing-area-status min-w-0">
+                    <TimingStatusLine
+                        ref="statusRef"
+                        :form="form"
+                        :left-status="leftStatus"
+                        :right-status="rightStatus"
+                        :error-id="errorId"
+                        :error-detail="detectErrorDetail"
+                        :live-announcement="liveAnnouncement"
+                        :side-width-px="effectiveSideWidthPx"
+                        @action="onStatusAction"
+                        @update:popup-open="statusPopupOpen = $event"
+                    />
+                </div>
+            </div>
+
+            <!-- 1×1 anchor for canvas right-click / long-press context menu -->
+            <div
+                v-if="contextMenuReq"
+                ref="contextAnchor"
+                class="pointer-events-none fixed size-px"
+                :style="{ left: `${contextMenuReq.clientX}px`, top: `${contextMenuReq.clientY}px` }"
+                aria-hidden="true"
+            />
+
+            <!-- Top-layer `⋯` More Actions menu -->
+            <ManagerMenu
+                v-if="moreOpen && moreTrigger"
+                :anchor="moreTrigger"
+                :label="i18n.commands.timing.moreActions"
+                :items="moreMenuItems"
+                @select="(key, kb) => onMoreMenuSelect(key, kb)"
+                @close="
+                    (restore) => {
+                        moreOpen = false
+                        if (restore) moreTrigger?.focus({ preventScroll: true })
+                        else restoreDialogFocus(() => root)
+                    }
+                "
+            />
+
+            <!-- Top-layer Compact Sections Popup (`land`, `one`, `short`) -->
+            <PopupPanel
+                v-if="sectionsPopupOpen && sectionsTrigger"
+                :anchor="sectionsTrigger"
+                :label="i18n.commands.timing.sections"
+                panel-class="sm:w-72"
+                @close="
+                    (restore) => {
+                        sectionsPopupOpen = false
+                        if (restore) sectionsTrigger?.focus({ preventScroll: true })
+                        else restoreDialogFocus(() => root)
+                    }
+                "
+            >
+                <TimingSectionsSheet
+                    mode="popup"
+                    :draft="draft"
+                    :selected-anchor-id="selectedAnchorId"
+                    :suggestions="suggestions"
+                    :lock-later="lockLater"
+                    @select-section="onSelectSectionFromList"
+                    @add-section="onAddSectionAtPlayhead"
+                    @delete-section="onDeleteSection"
+                    @use-suggestion="onUseSuggestion"
+                    @dismiss-suggestion="onDismissSuggestion"
+                    @toggle-lock-later="lockLater = !lockLater"
+                />
+            </PopupPanel>
+
+            <!-- Top-layer Canvas Context Menu -->
+            <ManagerMenu
+                v-if="contextMenuReq && contextAnchor"
+                :anchor="contextAnchor"
+                :label="i18n.commands.timing.title"
+                :items="contextMenuItems"
+                @select="(key) => onContextMenuSelect(key)"
+                @close="
+                    () => {
+                        contextMenuReq = null
+                        restoreDialogFocus(() => root)
+                    }
+                "
+            />
         </div>
     </BaseModal>
 </template>
+
+<style scoped>
+/* Single zero-auto CSS Grid across all 4 layout forms: only the canvas track is 1fr. */
+.timing-grid {
+    display: grid;
+}
+
+.timing-grid-two {
+    grid-template-columns: minmax(0, 1fr) 1px var(--timing-side, 272px);
+    grid-template-rows: 3rem minmax(0, 1fr) 2.25rem 6.75rem 2.25rem 2.25rem 2.25rem;
+    grid-template-areas:
+        'transport divider list'
+        'canvas    divider list'
+        'canvas    divider lock'
+        'canvas    divider fields'
+        'canvas    divider nudges'
+        'canvas    divider actions'
+        'status    status  status';
+}
+
+.timing-grid-land {
+    grid-template-columns: minmax(0, 1fr) clamp(13.5rem, 29%, 15rem);
+    grid-template-rows: 2.5rem 6.5rem 2.5rem minmax(0, 1fr) 2rem;
+    grid-template-areas:
+        'transport stepper'
+        'canvas    fields'
+        'canvas    actions'
+        'canvas    spacer'
+        'status    status';
+}
+
+.timing-grid-one {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) 2.5rem 2.5rem 3.5rem 2.5rem 2.5rem;
+    grid-template-areas:
+        'canvas'
+        'transport'
+        'stepper'
+        'fields'
+        'actions'
+        'status';
+}
+
+[data-keyboard] .timing-grid-one {
+    grid-template-rows: minmax(0, 1fr) 0px 2.5rem 3.5rem 0px 2.5rem;
+}
+
+.timing-grid-short {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) 2.5rem 2.5rem 3.5rem 2rem;
+    grid-template-areas:
+        'canvas'
+        'transport'
+        'stepper'
+        'fields'
+        'status';
+}
+
+.timing-area-transport {
+    grid-area: transport;
+}
+.timing-area-canvas {
+    grid-area: canvas;
+}
+.timing-area-divider {
+    grid-area: divider;
+}
+.timing-area-list {
+    grid-area: list;
+}
+.timing-area-lock {
+    grid-area: lock;
+}
+.timing-area-stepper {
+    grid-area: stepper;
+}
+.timing-area-fields {
+    grid-area: fields;
+}
+.timing-area-nudges {
+    grid-area: nudges;
+}
+.timing-area-actions {
+    grid-area: actions;
+}
+.timing-area-spacer {
+    grid-area: spacer;
+}
+.timing-area-status {
+    grid-area: status;
+}
+</style>

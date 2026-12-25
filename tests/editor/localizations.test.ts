@@ -243,9 +243,14 @@ test('Preview Editor units stay on the line of the word before them', () => {
 const identicalToEnglish: Record<string, string[]> = {
     fr: [
         'commands.bpm.title',
-        // French spells "Pause" and "Sections" the same.
+        // French spells these timing terms identically to English.
         'commands.timing.pause',
+        'commands.timing.sectionCount',
+        'commands.timing.sectionDouble',
+        'commands.timing.sectionHeading',
         'commands.timing.sections',
+        'commands.timing.suggestions',
+        'commands.timing.volumeMixer',
         'commands.divisions.custom.modal.division',
         'commands.events.title',
         'commands.laneDivisions.custom.modal.division',
@@ -335,6 +340,8 @@ const identicalToEnglish: Record<string, string[]> = {
         'commands.previewAssets.nextSekai',
         'commands.previewAssets.nextSekai01',
         'commands.previewAssets.nextSekai02',
+        'commands.timing.sectionDouble',
+        'commands.timing.sectionHalf',
         'commands.toggleVolume.type.bgm',
         'commands.visibilities.toggle.types.bpm',
         // A file name, as Sonolus servers name level data.
@@ -375,6 +382,8 @@ const identicalToEnglish: Record<string, string[]> = {
         'commands.previewAssets.nextSekai',
         'commands.previewAssets.nextSekai01',
         'commands.previewAssets.nextSekai02',
+        'commands.timing.sectionDouble',
+        'commands.timing.sectionHalf',
         'commands.visibilities.toggle.types.bpm',
         // The device, the time and the count in one line.
         'conflict.saved',
@@ -423,6 +432,7 @@ const identicalToEnglish: Record<string, string[]> = {
         'commands.previewAssets.nextSekai',
         'commands.previewAssets.nextSekai01',
         'commands.previewAssets.nextSekai02',
+        'commands.timing.sectionDouble',
         'commands.visibilities.toggle.types.bpm',
         // The device, the time and the count in one line.
         'conflict.saved',
@@ -474,6 +484,8 @@ const identicalToEnglish: Record<string, string[]> = {
         'commands.previewAssets.nextSekai',
         'commands.previewAssets.nextSekai01',
         'commands.previewAssets.nextSekai02',
+        'commands.timing.sectionDouble',
+        'commands.timing.sectionHalf',
         'commands.visibilities.toggle.types.bpm',
         // A file name, as Sonolus servers name level data.
         'export.placeholder',
@@ -512,6 +524,8 @@ const identicalToEnglish: Record<string, string[]> = {
         'commands.previewAssets.nextSekai',
         'commands.previewAssets.nextSekai01',
         'commands.previewAssets.nextSekai02',
+        'commands.timing.sectionDouble',
+        'commands.timing.sectionHalf',
         'commands.toggleVolume.type.bgm',
         'commands.visibilities.toggle.types.bpm',
         // A file name, as Sonolus servers name level data.
