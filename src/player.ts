@@ -15,6 +15,7 @@ import { assetSession, setAudioDecoder, sfxSlots } from './preview/assets'
 import { settings } from './settings'
 import type { State } from './state'
 import type { Bgm } from './state/bgm'
+import { computeTimingMixGains, getTimingClickBuffers } from './timingClicks'
 import { decodeWithinLimit } from './utils/bgmLimit'
 import { optional } from './utils/optional'
 
@@ -81,6 +82,8 @@ let stuckAt: number | undefined
 // The resume() calls still pending on the context, and when the first of them was made.
 let pendingResumes = 0
 let resumeSince: number | undefined
+// Whether the current context has ever reached 'running' (guards async microtask auditions).
+let contextUnlocked = context.state === 'running'
 // The clock's last reading while playing, and when it changed.
 let clockReading: { time: number; at: number } | undefined
 /** The hash of the BGM Play started without audio, while it is still decoding. */
@@ -115,6 +118,7 @@ const checkClock = () => {
 const updateScheduler = () => {
     clearScheduler()
     clockReading = undefined
+    if (context.state === 'running') contextUnlocked = true
     if (!state.value || context.state !== 'running') return
     scheduleAudio()
     // Audio scheduling must not depend on whether the preview renders a frame.
@@ -259,9 +263,12 @@ export const previewPlayer = (bgmTime: number) => {
     setAudioSession()
     stopPreviewPlayer()
     const audio = startPreview(bgmTime, duration)
+    // Auditions flush in an async Vue microtask; avoid poisoning pending-resume tracking
+    // before the context has ever unlocked on a direct user gesture.
+    const trackPending = contextUnlocked || context.state === 'running'
     resumeContext(() => {
         if (audio && preview === audio) stopPreviewPlayer()
-    })
+    }, trackPending)
 }
 
 const startPreview = (bgmTime: number, duration: number) => {
@@ -375,18 +382,24 @@ export const startClipPlayer = (options: {
 
 const bpmPreviewLookAhead = 0.12
 const bpmPreviewScheduleInterval = 30
+const bpmPreviewInterruptGrace = 500
+const bpmPreviewClickDedupS = 0.02
+const bpmPreviewEofWrapS = 0.05
 
 export type BpmPreviewPlayerOptions = {
     buffer: AudioBuffer
     startTimeS: number
     beats: () => readonly { readonly timeS: number; readonly isDownbeat: boolean }[]
     clicksEnabled: () => boolean
+    /** Initial BGM volume (`0..100`), defaults to `settings.timingBgmVolume`. */
     bgmVolume?: () => number
+    /** Initial click volume (`0..100`), defaults to `settings.timingClickVolume`. */
+    clickVolume?: () => number
     /** Playback speed multiplier (`0.5 | 0.75 | 1`), defaults to `1`. */
     playbackRate?: number
     /** Clamped audio loop range `{ startS, endS } | null`, frozen while armed. */
     loopRange?: TimingLoopRange | null
-    /** Called when playback stops due to page hiding or AudioContext interruption. */
+    /** Called when playback stops due to page hiding or unrecovered AudioContext interruption. */
     onInterrupted?: () => void
     onEnded?: () => void
     onFailure: () => void
@@ -407,9 +420,10 @@ const normalizePlaybackRate = (rate: number | undefined): number =>
     rate !== undefined && Number.isFinite(rate) && rate > 0 ? rate : 1
 
 /**
- * Plays a BGM buffer from `startTimeS` with synthesized beat and downbeat clicks on Play's
- * managed audio context. Supports varispeed (`0.5×`/`0.75×`/`1×`), clamped loop playback,
- * and a 120 ms look-ahead beat-index click scheduler with clean WebKit lifecycle handling.
+ * Plays a BGM buffer from `startTimeS` with pre-rendered percussive beat and downbeat clicks
+ * on Play's managed audio context. Supports varispeed (`0.5×`/`0.75×`/`1×`), clamped loop
+ * playback, clip-proof live volume mixing, silent scrubbing, tap-tempo click muting, and
+ * WebKit-resilient interruption recovery.
  */
 export const startBpmPreviewPlayer = (options: BpmPreviewPlayerOptions) => {
     setAudioSession()
@@ -420,34 +434,81 @@ export const startBpmPreviewPlayer = (options: BpmPreviewPlayerOptions) => {
     const started = context
     const startTime = started.currentTime
     const duration = options.buffer.duration
-    const bgmVolume = options.bgmVolume?.() ?? settings.playBgmVolume
+    let bgmPct = options.bgmVolume?.() ?? settings.timingBgmVolume
+    let clickPct = options.clickVolume?.() ?? settings.timingClickVolume
+    let mix = computeTimingMixGains(bgmPct, clickPct)
 
     let stopped = false
     let hasRun = started.state === 'running'
+    if (hasRun) contextUnlocked = true
     let rate = normalizePlaybackRate(options.playbackRate)
     let loop = normalizeLoopRange(options.loopRange, duration)
+    let tapMuted = false
+    let scrubbing = false
     let epochToken = 0
     let epochContextStart = startTime + startupDelay
     let epochAudioStart = Math.max(0, Math.min(duration, options.startTimeS))
     let unwrappedBase = 0
     let bgmAudio: PlayerAudio | undefined
     const watermark: PreviewClickWatermark = { lap: -1, beatIndex: -1 }
-    const activeClicks = new Set<{ osc: OscillatorNode; gain: GainNode }>()
+    const activeClicks = new Set<{ source: AudioBufferSourceNode; when: number }>()
+    let lastSoundedClickWhen = -Infinity
+    let lastQueuedClickWhen = -Infinity
     const clock = createDisplayClock()
     let localClockReading: { time: number; at: number } | undefined
+    let interruptTimer: ReturnType<typeof setTimeout> | undefined
 
-    const stopClicks = () => {
-        for (const click of activeClicks) {
-            click.osc.onended = null
+    const targetClickGain = () =>
+        !stopped && !scrubbing && !tapMuted && options.clicksEnabled() ? mix.clickGain : 0
+
+    let lastClickBusTarget = targetClickGain()
+    const clickBus = new GainNode(started, { gain: lastClickBusTarget })
+    clickBus.connect(started.destination)
+    clickBus.gain.setValueAtTime(lastClickBusTarget, started.currentTime)
+
+    const applyClickBusGain = (immediate = false) => {
+        const target = targetClickGain()
+        if (target === lastClickBusTarget && !immediate) return
+        lastClickBusTarget = target
+        const now = started.currentTime
+        if (!immediate && typeof clickBus.gain.setTargetAtTime === 'function') {
+            clickBus.gain.setTargetAtTime(target, now, 0.01)
+        } else {
+            clickBus.gain.setValueAtTime(target, now)
+        }
+    }
+
+    const clearInterruptTimer = () => {
+        if (interruptTimer !== undefined) {
+            clearTimeout(interruptTimer)
+            interruptTimer = undefined
+        }
+    }
+
+    const stopClicks = (includeSounding: boolean) => {
+        const now = started.currentTime
+        let latestSounding = lastSoundedClickWhen
+        for (const click of [...activeClicks]) {
+            if (!includeSounding && click.when <= now) {
+                if (click.when > latestSounding) latestSounding = click.when
+                continue
+            }
+            activeClicks.delete(click)
+            click.source.onended = null
             try {
-                click.osc.stop()
+                click.source.stop()
             } catch {
                 // Already stopped.
             }
-            click.osc.disconnect()
-            click.gain.disconnect()
+            click.source.disconnect()
         }
-        activeClicks.clear()
+        if (includeSounding) {
+            lastSoundedClickWhen = -Infinity
+            lastQueuedClickWhen = -Infinity
+        } else {
+            lastSoundedClickWhen = latestSounding
+            lastQueuedClickWhen = latestSounding
+        }
     }
 
     const readPositions = (smoothed: boolean) => {
@@ -482,16 +543,18 @@ export const startBpmPreviewPlayer = (options: BpmPreviewPlayerOptions) => {
             stuckAt = now
         }
 
-        if (!options.clicksEnabled()) {
-            if (activeClicks.size > 0) stopClicks()
+        applyClickBusGain()
+
+        if (scrubbing || !options.clicksEnabled()) {
+            stopClicks(false)
             watermark.lap = -1
             watermark.beatIndex = -1
             return
         }
 
-        const sfxScale = Math.max(0, Math.min(1, settings.playSfxVolume / 100))
-        if (sfxScale <= 0) return
+        if (mix.clickGain <= 0 && !tapMuted) return
 
+        const clickBuffers = getTimingClickBuffers(started)
         const windowStartCtx = Math.max(epochContextStart, now)
         const windowEndCtx = Math.max(windowStartCtx, now + bpmPreviewLookAhead)
         const planned = planBpmPreviewClicks({
@@ -508,26 +571,36 @@ export const startBpmPreviewPlayer = (options: BpmPreviewPlayerOptions) => {
         for (const click of planned) {
             if (click.when < now - 0.005) continue
             const when = Math.max(click.when, now)
-            const osc = started.createOscillator()
-            const gain = started.createGain()
-            const clickDur = click.isDownbeat ? 0.025 : 0.018
-            const peak = (click.isDownbeat ? 0.35 : 0.2) * sfxScale
-            osc.type = 'triangle'
-            osc.frequency.setValueAtTime(click.isDownbeat ? 1000 : 660, when)
-            gain.gain.setValueAtTime(peak, when)
-            gain.gain.exponentialRampToValueAtTime(0.001, when + clickDur)
-            osc.connect(gain)
-            gain.connect(started.destination)
-            const entry = { osc, gain }
+            if (when - lastQueuedClickWhen < bpmPreviewClickDedupS - 1e-9) continue
+
+            const source = started.createBufferSource()
+            source.buffer = click.isDownbeat ? clickBuffers.downbeat : clickBuffers.beat
+            source.playbackRate.value = 1
+            source.connect(clickBus)
+            const entry = { source, when }
             activeClicks.add(entry)
-            osc.onended = () => {
+            source.onended = () => {
                 activeClicks.delete(entry)
-                osc.disconnect()
-                gain.disconnect()
+                if (entry.when > lastSoundedClickWhen) lastSoundedClickWhen = entry.when
+                source.disconnect()
             }
-            osc.start(when)
-            osc.stop(when + clickDur + 0.002)
+            source.start(when)
+            lastQueuedClickWhen = when
         }
+    }
+
+    const resolveStartOffset = (desiredAudioOffset: number, wrapEof: boolean) => {
+        if (loop) {
+            const upper = wrapEof ? loop.endS - bpmPreviewEofWrapS : loop.endS - 1e-4
+            return desiredAudioOffset >= loop.startS && desiredAudioOffset < upper
+                ? desiredAudioOffset
+                : loop.startS
+        }
+        const clamped = Math.max(0, Math.min(duration, desiredAudioOffset))
+        if (wrapEof && duration > bpmPreviewEofWrapS && clamped >= duration - bpmPreviewEofWrapS) {
+            return 0
+        }
+        return clamped
     }
 
     const startEpoch = (
@@ -535,6 +608,7 @@ export const startBpmPreviewPlayer = (options: BpmPreviewPlayerOptions) => {
         nextRate: number,
         nextLoop: TimingLoopRange | null,
         delay: number,
+        wrapEof = false,
     ) => {
         if (stopped) return
         const token = ++epochToken
@@ -542,22 +616,14 @@ export const startBpmPreviewPlayer = (options: BpmPreviewPlayerOptions) => {
             bgmAudio.stop()
             bgmAudio = undefined
         }
-        stopClicks()
+        stopClicks(true)
         watermark.lap = -1
         watermark.beatIndex = -1
         clock.reset()
 
         rate = nextRate
         loop = nextLoop
-        if (loop) {
-            const clamped =
-                desiredAudioOffset >= loop.startS && desiredAudioOffset < loop.endS - 1e-4
-                    ? desiredAudioOffset
-                    : loop.startS
-            epochAudioStart = clamped
-        } else {
-            epochAudioStart = Math.max(0, Math.min(duration, desiredAudioOffset))
-        }
+        epochAudioStart = resolveStartOffset(desiredAudioOffset, wrapEof)
         epochContextStart = started.currentTime + delay
 
         const sourceOptions: AudioBufferSourceOptions = {
@@ -565,7 +631,8 @@ export const startBpmPreviewPlayer = (options: BpmPreviewPlayerOptions) => {
             playbackRate: rate,
             ...(loop ? { loop: true, loopStart: loop.startS, loopEnd: loop.endS } : {}),
         }
-        const audio = createPlayerAudio(started, sourceOptions, bgmVolume, () => {
+        const songVolumePct = scrubbing ? 0 : mix.songGain * 100
+        const audio = createPlayerAudio(started, sourceOptions, songVolumePct, () => {
             if (stopped || token !== epochToken) return
             stop(true)
             options.onEnded?.()
@@ -586,13 +653,28 @@ export const startBpmPreviewPlayer = (options: BpmPreviewPlayerOptions) => {
         if (stopped) return
         if (started.state === 'running') {
             hasRun = true
+            contextUnlocked = true
+            clearInterruptTimer()
             scheduleClicks()
             return
         }
-        if (hasRun) {
+        if (started.state === 'closed') {
             stop(true)
             options.onInterrupted?.()
+            return
         }
+        if (!hasRun) return
+        if (document.visibilityState !== 'visible') {
+            stop(true)
+            options.onInterrupted?.()
+            return
+        }
+        interruptTimer ??= setTimeout(() => {
+            interruptTimer = undefined
+            if (stopped || started.state === 'running') return
+            stop(true)
+            options.onInterrupted?.()
+        }, bpmPreviewInterruptGrace)
     }
 
     document.addEventListener('visibilitychange', onVisibilityChange)
@@ -611,9 +693,11 @@ export const startBpmPreviewPlayer = (options: BpmPreviewPlayerOptions) => {
         epochToken++
         clearInterval(interval)
         clearTimeout(check)
+        clearInterruptTimer()
         document.removeEventListener('visibilitychange', onVisibilityChange)
         started.removeEventListener('statechange', onStateChange)
-        stopClicks()
+        stopClicks(true)
+        clickBus.disconnect()
         if (bgmAudio) {
             if (immediately) bgmAudio.stop()
             else bgmAudio.fadeOut()
@@ -626,10 +710,18 @@ export const startBpmPreviewPlayer = (options: BpmPreviewPlayerOptions) => {
         options.onFailure()
     }
 
+    const ensureRunning = () => {
+        if (started === context && started.state !== 'running') {
+            resumeContext(() => {
+                if (!stopped) fail()
+            })
+        }
+    }
+
     resumeContext(() => {
         if (!stopped) fail()
     })
-    startEpoch(options.startTimeS, rate, loop, startupDelay)
+    startEpoch(options.startTimeS, rate, loop, startupDelay, true)
 
     return {
         /** Current wrapped audio time in seconds, smoothed for display. */
@@ -641,6 +733,7 @@ export const startBpmPreviewPlayer = (options: BpmPreviewPlayerOptions) => {
             if (stopped) return
             const normalized = normalizePlaybackRate(nextRate)
             if (normalized === rate) return
+            ensureRunning()
             const pos = readPositions(false)
             unwrappedBase = pos.unwrapped
             startEpoch(pos.wrapped, normalized, loop, 0.015)
@@ -652,15 +745,61 @@ export const startBpmPreviewPlayer = (options: BpmPreviewPlayerOptions) => {
             if (normalized?.startS === loop?.startS && normalized?.endS === loop?.endS) {
                 return
             }
+            ensureRunning()
             const pos = readPositions(false)
             unwrappedBase = pos.unwrapped
             startEpoch(pos.wrapped, rate, normalized, 0.015)
         },
+        /** Updates song and click volume percentages live without restarting the epoch. */
+        setVolumes(nextBgmPct: number, nextClickPct: number) {
+            if (stopped) return
+            bgmPct = nextBgmPct
+            clickPct = nextClickPct
+            mix = computeTimingMixGains(bgmPct, clickPct)
+            if (!scrubbing) bgmAudio?.setVolume(mix.songGain * 100)
+            applyClickBusGain()
+        },
+        /** Smoothly mutes or unmutes click output during Tap Tempo while leaving song gain untouched. */
+        setTapMuted(muted: boolean) {
+            if (stopped || tapMuted === muted) return
+            tapMuted = muted
+            applyClickBusGain()
+        },
+        /** Fades song and silences clicks while scrubbing without restarting audio epochs. */
+        setScrubbing(nextScrubbing: boolean) {
+            if (stopped || scrubbing === nextScrubbing) return
+            scrubbing = nextScrubbing
+            if (scrubbing) {
+                bgmAudio?.setVolume(0)
+                applyClickBusGain()
+                stopClicks(false)
+                watermark.lap = -1
+                watermark.beatIndex = -1
+            } else {
+                bgmAudio?.setVolume(mix.songGain * 100)
+                applyClickBusGain()
+                scheduleClicks()
+            }
+        },
+        /** Exits any active scrub and starts a single clean epoch at `timeS`. */
+        seek(timeS: number) {
+            if (stopped) return
+            scrubbing = false
+            setAudioSession()
+            ensureRunning()
+            const pos = readPositions(false)
+            unwrappedBase = pos.unwrapped
+            applyClickBusGain()
+            startEpoch(timeS, rate, loop, started.state === 'running' ? 0.015 : startupDelay)
+        },
         stop,
-        /** Resets click watermarks and reschedules from now after an external reset. */
+        /**
+         * Cancels only unstarted future clicks and reschedules from now after a grid or mute change,
+         * letting already-sounding clicks decay cleanly without popping.
+         */
         rescheduleClicks() {
             if (stopped) return
-            stopClicks()
+            stopClicks(false)
             watermark.lap = -1
             watermark.beatIndex = -1
             scheduleClicks()
@@ -676,19 +815,31 @@ export const stopPreviewPlayer = () => {
 // On iOS, play through the silent switch (Audio Session API, Safari 16.4+).
 const setAudioSession = () => {
     const { audioSession } = navigator as Navigator & { audioSession?: { type: string } }
-    if (audioSession) audioSession.type = 'playback'
+    if (audioSession && audioSession.type !== 'playback') {
+        try {
+            audioSession.type = 'playback'
+        } catch {
+            // Ignore restricted environments where audioSession.type cannot be assigned.
+        }
+    }
 }
 
 // Retry resume() for each Play and audition while the context is not running. WebKit can
 // leave earlier calls pending.
-const resumeContext = (onFailure: () => void) => {
-    if (context.state === 'running') return
+const resumeContext = (onFailure: () => void, trackPending = true) => {
+    if (context.state === 'running') {
+        contextUnlocked = true
+        return
+    }
     const resumed = context
-    pendingResumes++
-    resumeSince ??= performance.now()
+    if (trackPending) {
+        pendingResumes++
+        resumeSince ??= performance.now()
+    }
     const settle = () => {
         if (resumed !== context) return
-        if (--pendingResumes === 0) resumeSince = undefined
+        if (resumed.state === 'running') contextUnlocked = true
+        if (trackPending && --pendingResumes === 0) resumeSince = undefined
     }
     void resumed.resume().then(settle, () => {
         settle()
@@ -729,6 +880,7 @@ const replaceContext = () => {
     stuckAt = undefined
     pendingResumes = 0
     resumeSince = undefined
+    contextUnlocked = context.state === 'running'
 }
 
 // When the page is shown again, marks a running context whose clock stands still, so the

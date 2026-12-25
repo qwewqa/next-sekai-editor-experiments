@@ -13,13 +13,31 @@ export type PlayerAudio = {
 
 export type ActivePlayerAudio = PlayerAudio & { endBeat: number; endTime: number }
 
+const createBufferSource = (
+    context: BaseAudioContext,
+    options: AudioBufferSourceOptions,
+): AudioBufferSourceNode => {
+    if (typeof context.createBufferSource === 'function') {
+        const source = context.createBufferSource()
+        // Assign `buffer` before loop/playbackRate setters so WebKit resolves bounds cleanly.
+        if (options.buffer !== undefined) source.buffer = options.buffer
+        if (options.playbackRate !== undefined) source.playbackRate.value = options.playbackRate
+        if (options.detune !== undefined) source.detune.value = options.detune
+        if (options.loop !== undefined) source.loop = options.loop
+        if (options.loopStart !== undefined) source.loopStart = options.loopStart
+        if (options.loopEnd !== undefined) source.loopEnd = options.loopEnd
+        return source
+    }
+    return new AudioBufferSourceNode(context, options)
+}
+
 export const createPlayerAudio = (
     context: BaseAudioContext,
     options: AudioBufferSourceOptions,
     volume: number,
     onEnded: () => void,
 ): PlayerAudio => {
-    const source = new AudioBufferSourceNode(context, options)
+    const source = createBufferSource(context, options)
     const node = new GainNode(context, { gain: volume / 100 })
     source.connect(node)
     node.connect(context.destination)
