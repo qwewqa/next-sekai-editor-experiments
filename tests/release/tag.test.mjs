@@ -277,6 +277,7 @@ test("the cut works on today's changelog", () => {
         ? text.replace('## Unreleased\n\n', '## Unreleased\n\n- A new line.\n')
         : text.replace('## Unreleased\n', '## Unreleased\n\n- A new line.\n')
     const result = cut(withLine, {
+        version: '99.0.0',
         released: notes,
         notes,
     })
