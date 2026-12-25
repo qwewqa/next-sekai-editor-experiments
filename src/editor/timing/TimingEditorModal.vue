@@ -12,6 +12,7 @@ import {
 } from 'vue'
 import { maxMeter } from '../../chart/limits'
 import PopupPanel from '../../components/PopupPanel.vue'
+import { vFocusRescue } from '../../directives/focusRescue'
 import { liveState } from '../../history'
 import { i18n } from '../../i18n'
 import { pluralForm } from '../../i18n/plural'
@@ -32,6 +33,7 @@ import { interpolateRaw } from '../../utils/interpolate'
 import { formatCount } from '../../utils/size'
 import { chooseAudio } from '../commands/bgm/chooseAudio'
 import { bgmStatus, knownRefusal, waitForCurrentBgm } from '../media/heldBgm'
+import { isInWorkspaceDock } from '../workspace'
 import ChevronIcon from '../workspace/ChevronIcon.vue'
 import ManagerMenu from '../workspace/manager/ManagerMenu.vue'
 import ResizeHandle from '../workspace/ResizeHandle.vue'
@@ -87,7 +89,7 @@ import TimingSectionsSheet from './TimingSectionsSheet.vue'
 import TimingStatusLine from './TimingStatusLine.vue'
 import TimingTimelineCanvas from './TimingTimelineCanvas.vue'
 import TimingTransportBar from './TimingTransportBar.vue'
-import type { TimelineHitResult } from './canvas'
+import { resolveSelectedBarline, type TimelineHitResult } from './canvas'
 import type {
     CachedTimingModel,
     FitPreview,
@@ -151,8 +153,10 @@ const inspectorRef = useTemplateRef<{
     settleStep(mode: 'commit' | 'cancel'): boolean
     hasUncommittedText(): boolean
 }>('inspectorRef')
-const transportRef = useTemplateRef<{ closePopups(): boolean }>('transportRef')
-const statusRef = useTemplateRef<{ closePopups(): boolean }>('statusRef')
+const transportRef = useTemplateRef<{ closePopups(restoreFocus?: boolean): boolean }>(
+    'transportRef',
+)
+const statusRef = useTemplateRef<{ closePopups(restoreFocus?: boolean): boolean }>('statusRef')
 const moreTrigger = useTemplateRef<HTMLButtonElement>('moreTrigger')
 const sectionsTrigger = useTemplateRef<HTMLButtonElement>('sectionsTrigger')
 const contextAnchor = useTemplateRef<HTMLDivElement>('contextAnchor')
@@ -302,6 +306,11 @@ const syncHistoryState = () => {
     canUndo.value = history.canUndo()
     canRedo.value = history.canRedo()
     if (selection.value.kind === 'flag') {
+        selection.value = { kind: 'flag', anchorId: snapEntry.selectedId }
+    } else if (
+        selection.value.kind === 'barline' &&
+        !resolveSelectedBarline(snapEntry.draft, selection.value)
+    ) {
         selection.value = { kind: 'flag', anchorId: snapEntry.selectedId }
     }
     updateNoteShiftNow()
@@ -666,7 +675,12 @@ const playheadBar = computed(() => {
 
 const previewBeats = computed(() => generateDraftPreviewBeats(draft.value, durationS.value))
 const computedLoopRange = computed(() =>
-    computeLoopRangeForAnchor(draft.value, selectedIndex.value, durationS.value, playheadS.value),
+    computeLoopRangeForAnchor(
+        draft.value,
+        findSectionIndexAtAudioS(draft.value, playheadS.value),
+        durationS.value,
+        playheadS.value,
+    ),
 )
 const activeLoopRange = computed(() =>
     loopEnabled.value ? (customLoopRange.value ?? computedLoopRange.value) : null,
@@ -991,6 +1005,7 @@ const onTap = () => {
 // --- Section & Draft Mutation Handlers ---
 const onSelectIndex = (index: number, shouldJump = true) => {
     const clamped = Math.max(0, Math.min(draft.value.anchors.length - 1, index))
+    if (clamped === selectedIndex.value && selection.value.kind === 'flag') return
     const target = draft.value.anchors[clamped]
     if (!target) return
     endTapSession(false)
@@ -1010,9 +1025,8 @@ const onSelectSectionFromList = (anchorId: string, timeS: number) => {
     endTapSession(false)
     lastFeedbackMessage.value = null
     selection.value = { kind: 'flag', anchorId }
-    sectionsPopupOpen.value = false
+    if (sectionsPopupOpen.value) closeSectionsPopup(true)
     timelineRef.value?.jumpToTime(Math.max(0, timeS))
-    restoreDialogFocus(() => root.value)
 }
 
 const onCanvasSelect = (nextSel: TimingSelection) => {
@@ -1129,6 +1143,9 @@ const settleActivePreview = (
 const onNudgePointerDown = (deltaMs: number, event: PointerEvent) => {
     if (event.pointerType === 'mouse' && event.button !== 0) return
     if (!inspectorRef.value?.commitPendingField()) return
+    if (event.pointerType !== 'touch' || !keyboardOpen.value) {
+        root.value?.focus({ preventScroll: true })
+    }
     stopNudgeHold('none')
     activeNudgePointerId = event.pointerId
     activeNudgeDelta.value = deltaMs
@@ -1162,19 +1179,49 @@ const onNudgeClick = (deltaMs: number, event: MouseEvent) => {
     stopNudgeHold('commit')
 }
 
+const findExactBarlineBeatAtTimeS = (targetDraft: TimingDraft, timeS: number): number | null => {
+    const times = getAnchorTimesS(targetDraft)
+    const secIdx = findSectionIndexAtAudioS(targetDraft, timeS)
+    const sec = targetDraft.anchors[secIdx]
+    if (!sec || !(sec.bpm > 0)) return null
+    const meter = sec.meter > 0 ? sec.meter : 4
+    const secStartS = times[secIdx] ?? targetDraft.offset
+    const relBeats = ((timeS - secStartS) * sec.bpm) / 60
+    const barIdx = Math.round(relBeats / meter)
+    if (barIdx < 0 || Math.abs(relBeats - barIdx * meter) > 1e-5) return null
+    const barBeat = sec.beat + barIdx * meter
+    const next = targetDraft.anchors[secIdx + 1]
+    if (next && barBeat >= next.beat - 1e-6) return null
+    return barBeat
+}
+
 const onAddSectionAtPlayhead = () => {
     if (!inspectorRef.value?.commitPendingField()) return
-    const snapped = snapForBeatEdit({
-        draft: draft.value,
-        timeS: playheadS.value,
-        config: snap.value,
-        pxPerSecond: timelineRef.value?.getPxPerSecond() ?? 80,
-        pointerType: 'mouse',
-        fixedRadiusS: SNAP_MAX_RADIUS_S,
-        buffer: bgmBuffer.value,
-        model: cachedModel.value,
-    })
-    const beat = snapped.beat ?? draftAudioSToBeat(draft.value, playheadS.value)
+    const selectedBarline = resolveSelectedBarline(draft.value, selection.value)
+    const exactBarBeat =
+        selectedBarline && Math.abs(playheadS.value - selectedBarline.timeS) <= 1e-4
+            ? selectedBarline.beat
+            : findExactBarlineBeatAtTimeS(draft.value, playheadS.value)
+    let beat: number
+    if (exactBarBeat !== null) {
+        beat = exactBarBeat
+    } else {
+        const snapped = snapForBeatEdit({
+            draft: draft.value,
+            timeS: playheadS.value,
+            config: snap.value,
+            pxPerSecond: timelineRef.value?.getPxPerSecond() ?? 80,
+            pointerType: 'mouse',
+            fixedRadiusS: SNAP_MAX_RADIUS_S,
+            buffer: bgmBuffer.value,
+            model: cachedModel.value,
+        })
+        beat = snapped.beat ?? draftAudioSToBeat(draft.value, playheadS.value)
+    }
+    if (Math.abs(beat) <= 1e-6) {
+        showFeedback(i18n.value.commands.timing.alreadyBarStart)
+        return
+    }
     if (!(beat > 0)) {
         showFeedback(i18n.value.commands.timing.invalidBeat)
         return
@@ -1307,9 +1354,12 @@ const sectionsPopupOpen = ref(false)
 const transportPopupOpen = ref(false)
 const statusPopupOpen = ref(false)
 const contextMenuReq = shallowRef<CanvasContextMenuRequest | null>(null)
+let moreOpener: HTMLElement | null = null
+let sectionsOpener: HTMLElement | null = null
 const contextGuideTimeS = computed(() => {
     const req = contextMenuReq.value
     if (!req) return null
+    if (req.target.kind === 'barline') return req.snappedTimeS
     return req.timeSnapKind === 'sound' || req.timeSnapKind === 'detectedBeat'
         ? req.timeSnappedTimeS
         : req.snappedTimeS
@@ -1324,24 +1374,61 @@ const anyPopupOpen = computed(
         contextMenuReq.value !== null,
 )
 
+const closeMoreMenu = (restoreFocus: boolean, forceRoot = false): boolean => {
+    if (!moreOpen.value) return false
+    const opener = moreOpener
+    moreOpener = null
+    moreOpen.value = false
+    const target = forceRoot ? root.value : (opener ?? root.value)
+    if (restoreFocus) target?.focus({ preventScroll: true })
+    else restoreDialogFocus(() => target)
+    return true
+}
+
+const closeSectionsPopup = (restoreFocus: boolean, forceRoot = false): boolean => {
+    if (!sectionsPopupOpen.value) return false
+    const opener = sectionsOpener
+    sectionsOpener = null
+    sectionsPopupOpen.value = false
+    const target = forceRoot ? root.value : (opener ?? root.value)
+    if (restoreFocus) target?.focus({ preventScroll: true })
+    else restoreDialogFocus(() => target)
+    return true
+}
+
 const closeOtherPopups = (except?: 'more' | 'sections' | 'context' | 'transport' | 'status') => {
-    if (except !== 'more') moreOpen.value = false
-    if (except !== 'sections') sectionsPopupOpen.value = false
+    if (except !== 'more') {
+        moreOpen.value = false
+        moreOpener = null
+    }
+    if (except !== 'sections') {
+        sectionsPopupOpen.value = false
+        sectionsOpener = null
+    }
     if (except !== 'context') contextMenuReq.value = null
-    if (except !== 'transport') transportRef.value?.closePopups()
-    if (except !== 'status') statusRef.value?.closePopups()
+    if (except !== 'transport') transportRef.value?.closePopups(false)
+    if (except !== 'status') statusRef.value?.closePopups(false)
 }
 
-const toggleMoreMenu = () => {
-    const next = !moreOpen.value
+const toggleMoreMenu = (event: MouseEvent) => {
+    if (moreOpen.value) {
+        closeMoreMenu(true, event.detail !== 0)
+        return
+    }
+    moreOpener = document.activeElement === moreTrigger.value ? moreTrigger.value : root.value
     closeOtherPopups('more')
-    moreOpen.value = next
+    moreOpen.value = true
 }
 
-const toggleSectionsPopup = () => {
-    const next = !sectionsPopupOpen.value
+const toggleSectionsPopup = (event: MouseEvent) => {
+    if (sectionsPopupOpen.value) {
+        closeSectionsPopup(true, event.detail !== 0)
+        return
+    }
+    sectionsOpener =
+        document.activeElement === sectionsTrigger.value ? sectionsTrigger.value : root.value
     closeOtherPopups('sections')
-    sectionsPopupOpen.value = next
+    sectionsPopupOpen.value = true
 }
 
 const onTransportPopupOpen = (open: boolean) => {
@@ -1355,23 +1442,15 @@ const onStatusPopupOpen = (open: boolean) => {
 }
 
 const closeAllPopups = (): boolean => {
-    if (moreOpen.value) {
-        moreOpen.value = false
-        restoreDialogFocus(() => moreTrigger.value)
-        return true
-    }
-    if (sectionsPopupOpen.value) {
-        sectionsPopupOpen.value = false
-        restoreDialogFocus(() => sectionsTrigger.value)
-        return true
-    }
+    if (closeMoreMenu(true)) return true
+    if (closeSectionsPopup(true)) return true
     if (contextMenuReq.value) {
         contextMenuReq.value = null
-        restoreDialogFocus(() => root.value)
+        root.value?.focus({ preventScroll: true })
         return true
     }
-    if (transportRef.value?.closePopups()) return true
-    if (statusRef.value?.closePopups()) return true
+    if (transportRef.value?.closePopups(true)) return true
+    if (statusRef.value?.closePopups(true)) return true
     return false
 }
 
@@ -1507,6 +1586,8 @@ const moreMenuItems = computed((): TimingMenuItem[] => {
 })
 
 const onMoreMenuSelect = (key: string, keyboard: boolean) => {
+    const opener = moreOpener
+    moreOpener = null
     moreOpen.value = false
     if (dispatchSectionMenuKey(key)) {
         // Handled by section dispatcher.
@@ -1530,8 +1611,8 @@ const onMoreMenuSelect = (key: string, keyboard: boolean) => {
     else if (key === 'view-zoom-section') onZoomToSection()
     else if (key === 'view-whole-song') timelineRef.value?.showWholeSong()
 
-    if (keyboard) moreTrigger.value?.focus({ preventScroll: true })
-    else restoreDialogFocus(() => root.value)
+    const target = keyboard ? (opener ?? moreTrigger.value ?? root.value) : root.value
+    target?.focus({ preventScroll: true })
 }
 
 const contextMenuItems = computed((): TimingMenuItem[] => {
@@ -1546,6 +1627,28 @@ const contextMenuItems = computed((): TimingMenuItem[] => {
 
     if (req.target.kind === 'flag') {
         return buildSectionMenuItems(req.target.index)
+    }
+    if (req.target.kind === 'barline') {
+        const barHeading = formatSectionTimeS(req.snappedTimeS)
+        return [
+            { key: 'ctx-add', group: barHeading, label: t.addSection },
+            {
+                key: 'ctx-start-bar',
+                group: barHeading,
+                label: t.startBar,
+                disabled: true,
+                description: t.alreadyBarStart,
+            },
+            {
+                key: 'ctx-align-bar',
+                group: barHeading,
+                label: t.alignBar,
+                disabled: !hasSound,
+                description: hasSound ? undefined : t.noSoundFound,
+            },
+            { key: 'ctx-set-offset', group: barHeading, label: t.setOffset },
+            { key: 'ctx-play', group: barHeading, label: t.play, separated: true },
+        ]
     }
     if (req.target.kind === 'suggestion') {
         return [
@@ -1588,11 +1691,11 @@ const onContextMenuSelect = (key: string) => {
     } else if (key === 'ctx-align-bar') {
         onAlignBarAt(req.timeSnappedTimeS)
     } else if (key === 'ctx-set-offset') {
-        onSetOffsetAt(req.timeSnappedTimeS)
+        onSetOffsetAt(req.target.kind === 'barline' ? req.snappedTimeS : req.timeSnappedTimeS)
     } else if (key === 'ctx-play') {
         startPreviewAt(req.snappedTimeS)
     }
-    restoreDialogFocus(() => root.value)
+    root.value?.focus({ preventScroll: true })
 }
 
 // --- Permanently Mounted Status Line Priority Resolver ---
@@ -1740,7 +1843,7 @@ const measureForm = () => {
     lastDialogHeight = h
     layoutHeld = false
     form.value = next
-    if (next === 'two') sectionsPopupOpen.value = false
+    if (next === 'two' && sectionsPopupOpen.value) closeSectionsPopup(true, true)
 }
 
 watch(form, () => {
@@ -1787,11 +1890,44 @@ const onKeyup = (event: KeyboardEvent) => {
     }
 }
 
+const hasInvalidInspectorInput = () => {
+    if (inspectorRef.value?.hasUncommittedText()) return true
+    const active = document.activeElement
+    return (
+        active instanceof HTMLElement &&
+        active.matches('[aria-invalid="true"]') &&
+        !!active.closest('[data-timing-inspector]')
+    )
+}
+
+const onCanvasPointerDown = (event: PointerEvent) => {
+    if (event.pointerType === 'touch' && keyboardOpen.value) return
+    if (hasInvalidInspectorInput()) return
+    root.value?.focus({ preventScroll: true })
+}
+
+// Pointer clicks return keyboard shortcuts to the editor root so Space/Arrows act on
+// playback and sections instead of re-activating clicked controls. Keyboard activation
+// (`event.detail === 0`) preserves focus for Tab users.
+const onPointerClick = (event: MouseEvent) => {
+    const target = event.target instanceof Element ? event.target : null
+    if (event.detail === 0 || isInWorkspaceDock(target)) return
+    if (target?.closest('[data-timing-inspector]')) return
+    const control = target?.closest('button, input[type="radio"], [role="separator"]')
+    const radioLabel = target?.closest('label')?.querySelector('input[type="radio"]')
+    if (control || radioLabel) {
+        if (inspectorRef.value && !inspectorRef.value.commitPendingField()) return
+        if (hasInvalidInspectorInput()) return
+        root.value?.focus({ preventScroll: true })
+    }
+}
+
 onMounted(() => {
     dialogEl = root.value?.closest('dialog') ?? null
     dialogObserver = new ResizeObserver(measureForm)
     if (dialogEl) dialogObserver.observe(dialogEl)
     window.visualViewport?.addEventListener('resize', measureForm)
+    dialogEl?.addEventListener('click', onPointerClick, true)
     dialogEl?.addEventListener('focusout', onDialogFocusOut)
     dialogEl?.addEventListener('keydown', onKeydown)
     dialogEl?.addEventListener('keyup', onKeyup)
@@ -1810,6 +1946,7 @@ onBeforeUnmount(() => {
     stopPreview(true)
     dialogObserver?.disconnect()
     window.visualViewport?.removeEventListener('resize', measureForm)
+    dialogEl?.removeEventListener('click', onPointerClick, true)
     dialogEl?.removeEventListener('focusout', onDialogFocusOut)
     dialogEl?.removeEventListener('keydown', onKeydown)
     dialogEl?.removeEventListener('keyup', onKeyup)
@@ -1938,16 +2075,12 @@ const onKeydown = (event: KeyboardEvent) => {
             return
         }
         event.preventDefault()
-        togglePlay()
+        if (!event.repeat) togglePlay()
         return
     }
 
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-        if (
-            target?.matches(
-                'button, [role="separator"], [role="menuitem"], input[type="radio"], input[type="range"]',
-            )
-        ) {
+        if (target?.matches('input[type="radio"], input[type="range"]')) {
             return
         }
         event.preventDefault()
@@ -1958,12 +2091,7 @@ const onKeydown = (event: KeyboardEvent) => {
     }
 
     if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-        if (
-            target?.matches(
-                '[role="separator"], [role="menuitem"], input[type="radio"], input[type="range"]',
-            ) ||
-            (target?.matches('button') && !target.closest('[data-timing-sections]'))
-        ) {
+        if (target?.matches('input[type="radio"], input[type="range"]')) {
             return
         }
         event.preventDefault()
@@ -1982,10 +2110,9 @@ const onKeydown = (event: KeyboardEvent) => {
     }
 
     if (event.key === 'Delete' || event.key === 'Backspace') {
-        if (target?.matches('[role="menuitem"]')) return
-        if (selectedIndex.value > 0) {
+        if (selection.value.kind === 'flag' && selectedIndex.value > 0) {
             event.preventDefault()
-            onDeleteSection()
+            if (!event.repeat) onDeleteSection()
         }
         return
     }
@@ -2008,21 +2135,20 @@ const onKeydown = (event: KeyboardEvent) => {
 
     const lower = event.key.toLowerCase()
     if (lower === 't') {
-        if (event.repeat) return
         event.preventDefault()
-        onTap()
+        if (!event.repeat) onTap()
     } else if (lower === 'a') {
         event.preventDefault()
-        onAddSectionAtPlayhead()
+        if (!event.repeat) onAddSectionAtPlayhead()
     } else if (lower === 'f') {
         event.preventDefault()
-        onFitAction()
+        if (!event.repeat) onFitAction()
     } else if (lower === 'l') {
         event.preventDefault()
-        toggleLoop()
+        if (!event.repeat) toggleLoop()
     } else if (lower === 'c') {
         event.preventDefault()
-        toggleClicks()
+        if (!event.repeat) toggleClicks()
     }
 }
 
@@ -2063,7 +2189,18 @@ const workspaceGridStyle = computed(() =>
 
 const onTapPointerDown = (event: PointerEvent) => {
     if (event.pointerType === 'mouse' && event.button !== 0) return
+    if (inspectorRef.value && !inspectorRef.value.commitPendingField()) return
     onTap()
+    if (event.pointerType !== 'touch' || !keyboardOpen.value) {
+        root.value?.focus({ preventScroll: true })
+    }
+}
+const onTransportTap = (pointerType?: string) => {
+    if (inspectorRef.value && !inspectorRef.value.commitPendingField()) return
+    onTap()
+    if (pointerType && pointerType !== 'touch') {
+        root.value?.focus({ preventScroll: true })
+    }
 }
 const onTapClick = (event: MouseEvent) => {
     if (event.detail === 0) onTap()
@@ -2091,6 +2228,7 @@ const onTapClick = (event: MouseEvent) => {
                     :class="isCompactHeader ? 'flex-1 justify-end' : 'shrink-0'"
                 >
                     <button
+                        v-focus-rescue="() => root"
                         type="button"
                         class="ghost ghost-band flex size-8 shrink-0 items-center justify-center rounded-full"
                         :aria-label="i18n.commands.undo.title"
@@ -2107,6 +2245,7 @@ const onTapClick = (event: MouseEvent) => {
                         </svg>
                     </button>
                     <button
+                        v-focus-rescue="() => root"
                         type="button"
                         class="ghost ghost-band flex size-8 shrink-0 items-center justify-center rounded-full"
                         :aria-label="i18n.commands.redo.title"
@@ -2140,6 +2279,7 @@ const onTapClick = (event: MouseEvent) => {
                     <!-- Detect keeps its exact label while disabled so header width never shifts -->
                     <button
                         v-if="bgmBuffer"
+                        v-focus-rescue="() => root"
                         type="button"
                         class="btn btn-secondary h-8 shrink-0 rounded-full px-3 text-sm font-normal"
                         :disabled="isDetecting"
@@ -2150,6 +2290,7 @@ const onTapClick = (event: MouseEvent) => {
                         {{ i18n.commands.timing.detect }}
                     </button>
                     <button
+                        v-focus-rescue="() => root"
                         type="button"
                         class="btn btn-primary h-8 shrink-0 rounded-full px-3 text-sm font-normal"
                         :disabled="!canApply"
@@ -2165,9 +2306,11 @@ const onTapClick = (event: MouseEvent) => {
 
         <div
             ref="root"
+            v-focus-rescue="() => root"
             tabindex="-1"
             class="flex min-h-0 flex-1 flex-col overflow-hidden outline-none"
             data-timing-root
+            :data-autofocus="bgmBuffer ? '' : undefined"
             :data-timing-form="form"
             :data-keyboard="keyboardOpen || undefined"
             :data-modal-busy="modalBusy || undefined"
@@ -2176,6 +2319,7 @@ const onTapClick = (event: MouseEvent) => {
             <!-- Empty / Decoding BGM State -->
             <div
                 v-if="!bgmBuffer"
+                v-focus-rescue="() => root"
                 class="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 p-6 text-center"
                 data-timing-empty
             >
@@ -2236,7 +2380,7 @@ const onTapClick = (event: MouseEvent) => {
                         @set-snap-division="(d: SnapDivision) => (snap = { ...snap, division: d })"
                         @toggle-lock-later="lockLater = !lockLater"
                         @update-volumes="onUpdateVolumes"
-                        @tap="onTap"
+                        @tap="onTransportTap"
                         @add-section="onAddSectionAtPlayhead"
                         @zoom-in="timelineRef?.zoomBy(1.35)"
                         @zoom-out="timelineRef?.zoomBy(1 / 1.35)"
@@ -2245,7 +2389,10 @@ const onTapClick = (event: MouseEvent) => {
                 </div>
 
                 <!-- Single-instance Canvas -->
-                <div class="timing-area-canvas min-h-0 min-w-0 overflow-hidden">
+                <div
+                    class="timing-area-canvas min-h-0 min-w-0 overflow-hidden"
+                    @pointerdown="onCanvasPointerDown"
+                >
                     <TimingTimelineCanvas
                         ref="timelineRef"
                         :buffer="bgmBuffer"
@@ -2355,6 +2502,7 @@ const onTapClick = (event: MouseEvent) => {
                     :class="form === 'land' ? 'border-b border-l border-fg/15' : ''"
                 >
                     <button
+                        v-focus-rescue="() => root"
                         type="button"
                         class="ghost relative flex size-8 shrink-0 items-center justify-center rounded-full before:absolute before:-inset-x-0.5 before:-inset-y-1"
                         :aria-label="i18n.commands.timing.previousSection"
@@ -2384,6 +2532,7 @@ const onTapClick = (event: MouseEvent) => {
                         <ChevronIcon direction="down" class="size-2.5 shrink-0" />
                     </button>
                     <button
+                        v-focus-rescue="() => root"
                         type="button"
                         class="ghost relative flex size-8 shrink-0 items-center justify-center rounded-full before:absolute before:-inset-x-0.5 before:-inset-y-1"
                         :aria-label="i18n.commands.timing.nextSection"
@@ -2534,6 +2683,7 @@ const onTapClick = (event: MouseEvent) => {
                         {{ i18n.commands.timing.tap }}
                     </button>
                     <button
+                        v-focus-rescue="() => root"
                         type="button"
                         class="btn btn-secondary focus-out relative h-7 min-w-0 flex-1 rounded-full px-2 text-xs before:absolute before:-inset-x-0.5 before:-inset-y-1"
                         :disabled="isDetecting"
@@ -2598,6 +2748,7 @@ const onTapClick = (event: MouseEvent) => {
                         </svg>
                     </button>
                     <button
+                        v-focus-rescue="() => root"
                         type="button"
                         class="btn btn-danger-quiet relative flex size-8 shrink-0 items-center justify-center rounded-full before:absolute before:-inset-x-0.5 before:-inset-y-1"
                         :aria-label="i18n.commands.timing.deleteSection"
@@ -2648,6 +2799,7 @@ const onTapClick = (event: MouseEvent) => {
                         {{ i18n.commands.timing.addSection }}
                     </button>
                     <button
+                        v-focus-rescue="() => root"
                         type="button"
                         class="btn btn-secondary relative h-8 min-w-0 flex-1 rounded-full px-2 text-xs before:absolute before:-inset-x-0.5 before:-inset-y-1"
                         :disabled="isDetecting"
@@ -2658,6 +2810,7 @@ const onTapClick = (event: MouseEvent) => {
                         {{ i18n.commands.timing.fitAction }}
                     </button>
                     <button
+                        v-focus-rescue="() => root"
                         type="button"
                         class="btn btn-danger-quiet relative flex size-8 shrink-0 items-center justify-center rounded-full before:absolute before:-inset-x-0.5 before:-inset-y-1"
                         :aria-label="i18n.commands.timing.deleteSection"
@@ -2725,13 +2878,7 @@ const onTapClick = (event: MouseEvent) => {
                 :label="i18n.commands.timing.moreActions"
                 :items="moreMenuItems"
                 @select="(key, kb) => onMoreMenuSelect(key, kb)"
-                @close="
-                    (restore) => {
-                        moreOpen = false
-                        if (restore) moreTrigger?.focus({ preventScroll: true })
-                        else restoreDialogFocus(() => root)
-                    }
-                "
+                @close="(restore, outsidePointer) => closeMoreMenu(restore, !!outsidePointer)"
             />
 
             <!-- Top-layer Compact Sections Popup (`land`, `one`, `short`) -->
@@ -2740,13 +2887,7 @@ const onTapClick = (event: MouseEvent) => {
                 :anchor="sectionsTrigger"
                 :label="i18n.commands.timing.sections"
                 panel-class="sm:w-72"
-                @close="
-                    (restore) => {
-                        sectionsPopupOpen = false
-                        if (restore) sectionsTrigger?.focus({ preventScroll: true })
-                        else restoreDialogFocus(() => root)
-                    }
-                "
+                @close="(restore, outsidePointer) => closeSectionsPopup(restore, !!outsidePointer)"
             >
                 <TimingSectionsSheet
                     mode="popup"
@@ -2773,7 +2914,7 @@ const onTapClick = (event: MouseEvent) => {
                 @close="
                     () => {
                         contextMenuReq = null
-                        restoreDialogFocus(() => root)
+                        root?.focus({ preventScroll: true })
                     }
                 "
             />

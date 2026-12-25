@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, useId, useTemplateRef, watch } from 'vue'
 import PopupPanel from '../../components/PopupPanel.vue'
+import { vFocusRescue } from '../../directives/focusRescue'
 import { i18n } from '../../i18n'
+import { focusAfterRemoval } from '../../utils/focusFallback'
 import SeverityIcon from '../SeverityIcon.vue'
 import WaitBar from '../workspace/WaitBar.vue'
 import type { TimingLayoutForm, TimingStatusState } from './types'
@@ -24,15 +26,19 @@ const emit = defineEmits<{
 
 const statusLabelId = `${useId()}-status`
 const isTwoCol = computed(() => props.form === 'two' || props.form === 'land')
+const statusEl = useTemplateRef<HTMLDivElement>('statusEl')
 const detailOpen = ref(false)
 const detailTrigger = useTemplateRef<HTMLButtonElement>('detailTrigger')
+let detailOpener: HTMLElement | null = null
+
+const dialogRoot = () =>
+    statusEl.value?.closest('dialog')?.querySelector<HTMLElement>('[data-timing-root]')
 
 watch(
     () => props.errorDetail,
     (detail) => {
         if (!detail && detailOpen.value) {
-            detailOpen.value = false
-            emit('update:popupOpen', false)
+            closeDetail(false)
         }
     },
 )
@@ -77,17 +83,30 @@ const waitBarValue = computed(() =>
     props.leftStatus?.kind === 'analyzing' ? props.leftStatus.progressPercent : undefined,
 )
 
-const openDetail = () => {
+const openDetail = (event: MouseEvent) => {
     if (!props.errorDetail) return
-    detailOpen.value = !detailOpen.value
-    emit('update:popupOpen', detailOpen.value)
+    if (detailOpen.value) {
+        closeDetail(true, event.detail !== 0)
+        return
+    }
+    detailOpener =
+        document.activeElement === detailTrigger.value
+            ? detailTrigger.value
+            : (dialogRoot() ?? null)
+    detailOpen.value = true
+    emit('update:popupOpen', true)
 }
 
-const closeDetail = (restoreFocus = false): boolean => {
+const closeDetail = (restoreFocus = false, forceRoot = false): boolean => {
     if (!detailOpen.value) return false
+    const opener = detailOpener
+    detailOpener = null
     detailOpen.value = false
     emit('update:popupOpen', false)
-    if (restoreFocus) detailTrigger.value?.focus({ preventScroll: true })
+    const rootEl = dialogRoot()
+    const target = forceRoot ? rootEl : (opener ?? rootEl)
+    if (restoreFocus) target?.focus({ preventScroll: true })
+    else void focusAfterRemoval(() => target)
     return true
 }
 
@@ -114,12 +133,20 @@ const gridStyle = computed(() => {
 })
 
 defineExpose({
-    closePopups: () => closeDetail(true),
+    closePopups: (restoreFocus = true) => {
+        if (!detailOpen.value) return false
+        if (restoreFocus) return closeDetail(true)
+        detailOpener = null
+        detailOpen.value = false
+        emit('update:popupOpen', false)
+        return true
+    },
 })
 </script>
 
 <template>
     <div
+        ref="statusEl"
         class="relative shrink-0 overflow-hidden border-t border-fg/15 bg-modal text-xs text-fg/80"
         :class="heightClass"
         data-timing-status-line
@@ -178,6 +205,7 @@ defineExpose({
 
                 <button
                     v-if="leftStatus?.actionLabel"
+                    v-focus-rescue="dialogRoot"
                     type="button"
                     class="btn btn-secondary focus-out relative h-6.5 shrink-0 rounded-full px-2.5 text-xs before:absolute before:-inset-x-1 before:-inset-y-1.5"
                     :data-timing-detect-cancel="leftStatus.kind === 'analyzing' ? '' : undefined"
@@ -271,6 +299,7 @@ defineExpose({
 
             <button
                 v-if="activeSingleStatus?.actionLabel"
+                v-focus-rescue="dialogRoot"
                 type="button"
                 class="btn btn-secondary focus-out relative h-6.5 shrink-0 rounded-full px-2.5 text-xs before:absolute before:-inset-x-1 before:-inset-y-1.5"
                 :data-timing-detect-cancel="
@@ -299,7 +328,7 @@ defineExpose({
             :anchor="detailTrigger"
             :label="i18n.preview.errorDetails"
             panel-class="sm:max-w-sm"
-            @close="closeDetail($event)"
+            @close="(restore, outsidePointer) => closeDetail(restore, !!outsidePointer)"
         >
             <div class="flex flex-col gap-1.5 p-2 text-xs">
                 <span class="font-bold text-fg">{{ i18n.preview.errorDetails }}</span>

@@ -38,6 +38,7 @@ import {
 } from './canvas'
 import {
     dragBarline,
+    findNearestSoundS,
     findSectionIndexAtAudioS,
     formatSectionTimeS,
     getBarlineTimeBounds,
@@ -45,6 +46,7 @@ import {
     MIN_LOOP_DURATION_S,
     setBeat,
     setTime,
+    SNAP_MAX_RADIUS_S,
     snapForBeatEdit,
     snapForLoopHandle,
     snapForTimeEdit,
@@ -383,6 +385,7 @@ type BarlineDragGesture = {
     readonly sectionIndex: number
     readonly beat: number
     readonly startTimeS: number
+    readonly trackPlayhead: boolean
     loupeSide?: LoupeSide
     moved: boolean
     latestDraft: TimingDraft
@@ -443,6 +446,39 @@ const clearLongPress = () => {
     longPressTimer = undefined
 }
 
+const scheduleTouchLongPress = (
+    kind: PointerKind,
+    event: { clientX: number; clientY: number },
+    pt: { x: number; y: number },
+) => {
+    if (kind !== 'touch' || !settings.touchLongPressContextMenu) return
+    clearLongPress()
+    const startClientX = event.clientX
+    const startClientY = event.clientY
+    const startPt = { ...pt }
+    longPressTimer = setTimeout(() => {
+        longPressTimer = undefined
+        const g = getActiveGesture()
+        if (
+            !g ||
+            (g.kind !== 'pan' &&
+                g.kind !== 'barline' &&
+                g.kind !== 'section-line' &&
+                g.kind !== 'section-label') ||
+            g.moved
+        ) {
+            return
+        }
+        activeGesture = undefined
+        isDragging.value = false
+        activePointers.clear()
+        emit(
+            'openContextMenu',
+            buildContextMenuRequest(startClientX, startClientY, startPt, 'touch'),
+        )
+    }, 500)
+}
+
 const localPoint = (el: HTMLElement, event: { clientX: number; clientY: number }) => {
     const rect = el.getBoundingClientRect()
     return { x: event.clientX - rect.left, y: event.clientY - rect.top }
@@ -486,6 +522,25 @@ const buildContextMenuRequest = (
 ): CanvasContextMenuRequest => {
     const hit = hitAt(pt, pointerType, 'tap')
     const rawTimeS = Math.max(0, Math.min(durationS.value, xToTime(pt.x, viewport.value)))
+    if (hit.kind === 'barline') {
+        const sound = findNearestSoundS({
+            timeS: hit.timeS,
+            radiusS: SNAP_MAX_RADIUS_S,
+            buffer: props.buffer,
+            model: props.model,
+        })
+        return {
+            clientX,
+            clientY,
+            target: hit,
+            rawTimeS,
+            snappedTimeS: hit.timeS,
+            snappedBeat: hit.beat,
+            snapKind: 'grid',
+            timeSnappedTimeS: sound?.timeS ?? hit.timeS,
+            timeSnapKind: sound?.kind ?? 'none',
+        }
+    }
     const beatSnap = snapForBeatEdit({
         draft: props.draft,
         timeS: rawTimeS,
@@ -539,6 +594,9 @@ const beginPinch = (el: HTMLElement) => {
         activeGesture.moved
     ) {
         emit('cancelDrag', activeGesture.baseDraft, activeGesture.baseSelection)
+        if (activeGesture.kind === 'barline' && activeGesture.trackPlayhead) {
+            emit('seek', Math.max(0, Math.min(durationS.value, activeGesture.startTimeS)))
+        }
     }
 
     const [p0Id, p1Id] = activePointers.keys()
@@ -643,6 +701,7 @@ const onMainPointerDown = (event: PointerEvent) => {
         const committed = props.beforeInteract()
         if (!committed) {
             activePointers.delete(event.pointerId)
+            event.preventDefault()
             return
         }
         currentDraft = committed
@@ -719,7 +778,7 @@ const onMainPointerDown = (event: PointerEvent) => {
             latestDraft: currentDraft,
         }
         isDragging.value = true
-        if (props.isPlaying) userPannedDuringPlay.value = true
+        scheduleTouchLongPress(kind, event, pt)
         event.preventDefault()
         return
     }
@@ -731,6 +790,11 @@ const onMainPointerDown = (event: PointerEvent) => {
             beat: hit.beat,
         }
         emit('select', nextSel)
+        const trackPlayhead =
+            !props.isPlaying &&
+            hit.timeS >= -1e-6 &&
+            hit.timeS <= durationS.value + 1e-6 &&
+            Math.abs(props.playheadS - hit.timeS) <= 1e-3
         activeGesture = {
             kind: 'barline',
             pointerId: event.pointerId,
@@ -742,11 +806,12 @@ const onMainPointerDown = (event: PointerEvent) => {
             sectionIndex: hit.sectionIndex,
             beat: hit.beat,
             startTimeS: hit.timeS,
+            trackPlayhead,
             moved: false,
             latestDraft: currentDraft,
         }
         isDragging.value = true
-        if (props.isPlaying) userPannedDuringPlay.value = true
+        scheduleTouchLongPress(kind, event, pt)
         event.preventDefault()
         return
     }
@@ -779,24 +844,7 @@ const onMainPointerDown = (event: PointerEvent) => {
     isDragging.value = true
 
     // 500 ms touch long-press (10 px slop) opens canvas context menu when enabled.
-    if (kind === 'touch' && settings.touchLongPressContextMenu) {
-        clearLongPress()
-        const startClientX = event.clientX
-        const startClientY = event.clientY
-        const startPt = { ...pt }
-        longPressTimer = setTimeout(() => {
-            longPressTimer = undefined
-            const g = getActiveGesture()
-            if (g?.kind !== 'pan' || g.moved) return
-            activeGesture = undefined
-            isDragging.value = false
-            activePointers.clear()
-            emit(
-                'openContextMenu',
-                buildContextMenuRequest(startClientX, startClientY, startPt, 'touch'),
-            )
-        }, 500)
-    }
+    scheduleTouchLongPress(kind, event, pt)
 
     event.preventDefault()
 }
@@ -897,8 +945,14 @@ const onMainPointerMove = (event: PointerEvent) => {
     }
 
     const dx = pt.x - activeGesture.startX
+    const dy = pt.y - activeGesture.startY
+    if (Math.hypot(dx, dy) > 10) clearLongPress()
     if (!activeGesture.moved && Math.abs(dx) < threshold) return
-    activeGesture.moved = true
+    if (!activeGesture.moved) {
+        activeGesture.moved = true
+        clearLongPress()
+        if (props.isPlaying) userPannedDuringPlay.value = true
+    }
     const rawT = activeGesture.startTimeS + dx / pxPerSecond.value
     const rounding = event.altKey || !props.snap.enabled ? 'exact' : 'clean'
 
@@ -1065,6 +1119,9 @@ const onMainPointerMove = (event: PointerEvent) => {
         gesture: activeGesture,
     })
     emit('previewDraft', res.draft, activeGesture.baseSelection)
+    if (activeGesture.trackPlayhead) {
+        emit('seek', Math.max(0, Math.min(durationS.value, nextBarT)))
+    }
 }
 
 const finishMainPointer = (event: PointerEvent, cancelled: boolean) => {
@@ -1122,9 +1179,16 @@ const finishMainPointer = (event: PointerEvent, cancelled: boolean) => {
         gesture.kind === 'barline'
     ) {
         if (cancelled) {
-            if (gesture.moved) emit('cancelDrag', gesture.baseDraft, gesture.baseSelection)
+            if (gesture.moved) {
+                emit('cancelDrag', gesture.baseDraft, gesture.baseSelection)
+                if (gesture.kind === 'barline' && gesture.trackPlayhead) {
+                    emit('seek', Math.max(0, Math.min(durationS.value, gesture.startTimeS)))
+                }
+            }
         } else if (gesture.moved) {
             emit('commitDrag', gesture.latestDraft, gesture.baseSelection)
+        } else if (gesture.kind === 'barline' || gesture.kind === 'section-line') {
+            emit('seek', Math.max(0, Math.min(durationS.value, gesture.startTimeS)))
         }
         return
     }
@@ -1138,6 +1202,9 @@ const finishMainPointer = (event: PointerEvent, cancelled: boolean) => {
         }
         if (tapHit.kind === 'flag') {
             emit('select', { kind: 'flag', anchorId: tapHit.anchorId })
+            if (tapHit.part === 'line') {
+                emit('seek', Math.max(0, Math.min(durationS.value, tapHit.timeS)))
+            }
             return
         }
         if (tapHit.kind === 'barline') {
@@ -1146,6 +1213,7 @@ const finishMainPointer = (event: PointerEvent, cancelled: boolean) => {
                 sectionIndex: tapHit.sectionIndex,
                 beat: tapHit.beat,
             })
+            emit('seek', Math.max(0, Math.min(durationS.value, tapHit.timeS)))
             return
         }
         emit('seek', Math.max(0, Math.min(durationS.value, tapHit.timeS)))
@@ -1174,6 +1242,10 @@ const onMainDoubleClick = (event: MouseEvent) => {
     if (pt.y < layout.audioTop) return
     const hit = hitAt(pt, 'mouse', 'tap')
     if (hit.kind === 'flag' || hit.kind === 'suggestion') return
+    if (hit.kind === 'barline' && !event.altKey) {
+        if (hit.beat > 0) emit('addSectionAtBeat', hit.beat)
+        return
+    }
     const rawT = Math.max(0, Math.min(durationS.value, xToTime(pt.x, viewport.value)))
     const snapped = snapForBeatEdit({
         draft: props.draft,
@@ -1314,6 +1386,9 @@ const cancelActiveDrag = (): boolean => {
         gesture.moved
     ) {
         emit('cancelDrag', gesture.baseDraft, gesture.baseSelection)
+        if (gesture.kind === 'barline' && gesture.trackPlayhead) {
+            emit('seek', Math.max(0, Math.min(durationS.value, gesture.startTimeS)))
+        }
     } else if (gesture.kind === 'scrub') {
         emit('scrubEnd', gesture.lastTimeS)
     } else if (gesture.kind === 'loop') {
@@ -1335,7 +1410,10 @@ let overviewDrag:
 
 const onOverviewPointerDown = (event: PointerEvent) => {
     if (event.button !== 0 && event.pointerType === 'mouse') return
-    if (props.beforeInteract && !props.beforeInteract()) return
+    if (props.beforeInteract && !props.beforeInteract()) {
+        event.preventDefault()
+        return
+    }
     const el = overviewCanvas.value
     if (!el || !(overviewWidthPx.value > 0)) return
     const pt = localPoint(el, event)

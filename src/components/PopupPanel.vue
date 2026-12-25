@@ -28,7 +28,7 @@ const props = withDefaults(
 )
 
 const emit = defineEmits<{
-    close: [restoreFocus: boolean]
+    close: [restoreFocus: boolean, outsidePointer?: boolean]
 }>()
 
 const panel = useTemplateRef<HTMLDivElement>('panel')
@@ -83,7 +83,7 @@ const onOutside = (event: PointerEvent) => {
         return
     }
     swallowPress(event)
-    emit('close', true)
+    emit('close', true, true)
 }
 
 const onScroll = (event: Event) => {

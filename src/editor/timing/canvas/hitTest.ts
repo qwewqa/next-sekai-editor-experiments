@@ -451,6 +451,41 @@ const isPointInRect = (
     yPx >= rect.y - padY &&
     yPx <= rect.y + rect.height + padY
 
+export type ResolvedSelectedBarline = {
+    readonly sectionIndex: number
+    readonly beat: number
+    readonly timeS: number
+    readonly barGapPx?: number
+}
+
+/**
+ * Validates that `selection` points to an existing interior barline of `draft`,
+ * returning its audio time and (when `viewport` is given) pixel bar spacing.
+ * Returns `null` when the selection is stale, out of bounds, or no longer on a bar boundary.
+ */
+export const resolveSelectedBarline = (
+    draft: TimingDraft,
+    selection: TimingSelection | undefined,
+    anchorTimes: readonly number[] = computeAnchorTimes(draft),
+    viewport?: Pick<TimingViewport, 'pxPerSecond'>,
+): ResolvedSelectedBarline | null => {
+    if (selection?.kind !== 'barline') return null
+    const sec = draft.anchors[selection.sectionIndex]
+    if (!sec || !(sec.bpm > 0)) return null
+    const meter = sec.meter > 0 ? sec.meter : 4
+    const relBeats = selection.beat - sec.beat
+    if (!(relBeats > 1e-6)) return null
+    const next = draft.anchors[selection.sectionIndex + 1]
+    if (next && selection.beat >= next.beat - 1e-6) return null
+    const barIdx = Math.round(relBeats / meter)
+    if (barIdx < 1 || Math.abs(relBeats - barIdx * meter) > 1e-5) return null
+    const secStartS = anchorTimes[selection.sectionIndex] ?? draft.offset
+    const barDurS = (meter * 60) / sec.bpm
+    const timeS = secStartS + barIdx * barDurS
+    const barGapPx = viewport ? barDurS * viewport.pxPerSecond : undefined
+    return { sectionIndex: selection.sectionIndex, beat: selection.beat, timeS, barGapPx }
+}
+
 /**
  * Conflict-free pointer/touch hit-testing across loop handles, selected grips,
  * full section label pills (Beat edit), suggestion pills, ruler scrub,
@@ -549,20 +584,22 @@ export const hitTestTimeline = (input: TimelineHitTestInput): TimelineHitResult 
                 }
             }
         } else if (selection.kind === 'barline') {
-            const barTime = draftBeatToAudioS(draft, selection.beat, anchorTimes)
-            const barX = timeToX(barTime, viewport)
-            const onTouchGrip =
-                isCoarse &&
-                Math.abs(xPx - barX) <= TOUCH_HIT_RADIUS_PX &&
-                Math.abs(yPx - gripY) <= TOUCH_GRIP_HALF_HEIGHT_PX
-            const onMouseGrip =
-                !isCoarse && Math.abs(xPx - barX) <= 8 && yPx >= gripY - 16 && yPx <= gripY + 16
-            if (onTouchGrip || onMouseGrip) {
-                return {
-                    kind: 'barline',
-                    sectionIndex: selection.sectionIndex,
-                    beat: selection.beat,
-                    timeS: barTime,
+            const resolved = resolveSelectedBarline(draft, selection, anchorTimes, viewport)
+            if (resolved && (resolved.barGapPx ?? 0) >= BARLINE_MIN_DRAG_GAP_PX) {
+                const barX = timeToX(resolved.timeS, viewport)
+                const onTouchGrip =
+                    isCoarse &&
+                    Math.abs(xPx - barX) <= TOUCH_HIT_RADIUS_PX &&
+                    Math.abs(yPx - gripY) <= TOUCH_GRIP_HALF_HEIGHT_PX
+                const onMouseGrip =
+                    !isCoarse && Math.abs(xPx - barX) <= 8 && yPx >= gripY - 16 && yPx <= gripY + 16
+                if (onTouchGrip || onMouseGrip) {
+                    return {
+                        kind: 'barline',
+                        sectionIndex: resolved.sectionIndex,
+                        beat: resolved.beat,
+                        timeS: resolved.timeS,
+                    }
                 }
             }
         }
@@ -635,7 +672,9 @@ export const hitTestTimeline = (input: TimelineHitTestInput): TimelineHitResult 
         return { kind: 'pan', timeS }
     }
 
-    // 7. Section vertical lines (Time edit; Offset on Section 1).
+    // 7 & 8. Section vertical lines (Time edit) and drawn barlines (BPM edit):
+    // clamp barline radius to `barGapPx / 4` for both mouse and touch, and pick the nearest line
+    // (ties break to currently selected target, then section line).
     const lineRadius = isCoarse ? TOUCH_HIT_RADIUS_PX : MOUSE_FLAG_HIT_RADIUS_PX
     let bestLine: { readonly index: number; readonly dist: number } | undefined
     for (let i = 0; i < draft.anchors.length; i++) {
@@ -658,7 +697,47 @@ export const hitTestTimeline = (input: TimelineHitTestInput): TimelineHitResult 
             bestLine = { index: i, dist }
         }
     }
-    if (bestLine) {
+
+    const baseBarRadius = isCoarse ? TOUCH_HIT_RADIUS_PX : MOUSE_BARLINE_HIT_RADIUS_PX
+    let bestBar: { readonly bar: VisibleBarline; readonly dist: number } | undefined
+    for (const bar of drawn.bars) {
+        if (bar.barGapPx < BARLINE_MIN_DRAG_GAP_PX) continue
+        const barRadius = Math.min(baseBarRadius, bar.barGapPx / 4)
+        const dist = Math.abs(xPx - bar.xPx)
+        if (dist <= barRadius && (!bestBar || dist < bestBar.dist)) {
+            bestBar = { bar, dist }
+        }
+    }
+
+    if (bestLine && bestBar) {
+        const lineAnchor = draft.anchors[bestLine.index]
+        const lineSelected = selection?.kind === 'flag' && selection.anchorId === lineAnchor?.id
+        const barSelected =
+            selection?.kind === 'barline' &&
+            selection.sectionIndex === bestBar.bar.sectionIndex &&
+            Math.abs(selection.beat - bestBar.bar.beat) <= 1e-6
+        const pickBar =
+            Math.abs(bestLine.dist - bestBar.dist) <= 0.5
+                ? barSelected && !lineSelected
+                : bestBar.dist < bestLine.dist
+        if (pickBar) {
+            return {
+                kind: 'barline',
+                sectionIndex: bestBar.bar.sectionIndex,
+                beat: bestBar.bar.beat,
+                timeS: bestBar.bar.timeS,
+            }
+        }
+        if (lineAnchor) {
+            return {
+                kind: 'flag',
+                anchorId: lineAnchor.id,
+                index: bestLine.index,
+                timeS: anchorTimes[bestLine.index] ?? draft.offset,
+                part: 'line',
+            }
+        }
+    } else if (bestLine) {
         const anchor = draft.anchors[bestLine.index]
         if (anchor) {
             return {
@@ -669,21 +748,7 @@ export const hitTestTimeline = (input: TimelineHitTestInput): TimelineHitResult 
                 part: 'line',
             }
         }
-    }
-
-    // 8. Drawn barlines only (BPM edit), guarded by minimum 24 px bar spacing.
-    let bestBar: { readonly bar: VisibleBarline; readonly dist: number } | undefined
-    for (const bar of drawn.bars) {
-        if (bar.barGapPx < BARLINE_MIN_DRAG_GAP_PX) continue
-        const barRadius = isCoarse
-            ? TOUCH_HIT_RADIUS_PX
-            : Math.min(MOUSE_BARLINE_HIT_RADIUS_PX, bar.barGapPx / 3)
-        const dist = Math.abs(xPx - bar.xPx)
-        if (dist <= barRadius && (!bestBar || dist < bestBar.dist)) {
-            bestBar = { bar, dist }
-        }
-    }
-    if (bestBar) {
+    } else if (bestBar) {
         return {
             kind: 'barline',
             sectionIndex: bestBar.bar.sectionIndex,

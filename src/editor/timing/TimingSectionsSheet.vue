@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, useTemplateRef, watch } from 'vue'
+import { vFocusRescue } from '../../directives/focusRescue'
 import { i18n } from '../../i18n'
 import { formatBpm } from '../../utils/format'
 import { formatCount } from '../../utils/size'
@@ -26,16 +27,28 @@ const emit = defineEmits<{
 
 const listEl = useTemplateRef<HTMLDivElement>('listEl')
 const anchorTimes = computed(() => getAnchorTimesS(props.draft))
+const dialogRoot = () =>
+    listEl.value?.closest('dialog')?.querySelector<HTMLElement>('[data-timing-root]')
 
 const formatCompactBpm = (bpm: number) => formatBpm(Number(bpm.toFixed(3)))
 
-// Keep the selected row scrolled into view when selection changes via canvas or keyboard.
+// Keep the selected row scrolled into view when selection changes via canvas or keyboard,
+// and move DOM focus with it when a keyboard user had focus on a section row button.
 watch(
     () => props.selectedAnchorId,
     async () => {
+        const active = document.activeElement
+        const hadRowFocus =
+            active instanceof HTMLButtonElement &&
+            !!listEl.value?.contains(active) &&
+            !!active.closest('[data-timing-section-row]') &&
+            !active.hasAttribute('data-timing-section-delete')
         await nextTick()
         const activeRow = listEl.value?.querySelector<HTMLElement>('[data-selected="true"]')
         activeRow?.scrollIntoView({ block: 'nearest' })
+        if (hadRowFocus) {
+            activeRow?.querySelector<HTMLButtonElement>('button')?.focus({ preventScroll: true })
+        }
     },
 )
 </script>
@@ -68,6 +81,7 @@ watch(
         <!-- Always-scrolling section list (overflow-y: scroll prevents scrollbar width jumps on Safari 16+) -->
         <div
             ref="listEl"
+            v-focus-rescue="dialogRoot"
             class="flex min-h-0 flex-1 flex-col gap-1 px-2 py-1.5 text-xs"
             :class="mode === 'inline' ? 'overflow-y-scroll' : 'max-h-60 overflow-y-auto'"
         >

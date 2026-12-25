@@ -60,7 +60,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
     select: [key: string, keyboard: boolean, touch: boolean]
-    close: [restoreFocus: boolean]
+    close: [restoreFocus: boolean, outsidePointer?: boolean]
 }>()
 
 const menu = useTemplateRef<HTMLDivElement>('menu')
@@ -171,7 +171,7 @@ const onOutside = (event: PointerEvent) => {
     ) {
         // A press that only closes moves no focus: focus goes back to the opener.
         swallowPress(event)
-        emit('close', true)
+        emit('close', true, true)
         return
     }
     // A right press that opens no menu and takes no focus of its own gives it back too.

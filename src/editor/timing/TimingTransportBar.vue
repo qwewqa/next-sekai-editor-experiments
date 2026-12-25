@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, useId, useTemplateRef } from 'vue'
 import PopupPanel from '../../components/PopupPanel.vue'
+import { vFocusRescue } from '../../directives/focusRescue'
 import { i18n } from '../../i18n'
 import { focusAfterRemoval } from '../../utils/focusFallback'
 import { formatTime } from '../../utils/format'
@@ -43,7 +44,7 @@ const emit = defineEmits<{
     setSnapDivision: [division: SnapDivision]
     toggleLockLater: []
     updateVolumes: [bgmPct: number, clickPct: number]
-    tap: []
+    tap: [pointerType?: string]
     addSection: []
     zoomIn: []
     zoomOut: []
@@ -68,59 +69,100 @@ const formattedBeatBar = computed(() => {
 })
 
 // --- Volume Mixer Popup (`Clicks ⌄`) ---
+const transportEl = useTemplateRef<HTMLDivElement>('transportEl')
 const volumeOpen = ref(false)
 const volumeTrigger = useTemplateRef<HTMLButtonElement>('volumeTrigger')
+let volumeOpener: HTMLElement | null = null
 
 // --- Snap Options Menu (`Snap ⌄`) ---
 const snapOpen = ref(false)
 const snapTrigger = useTemplateRef<HTMLButtonElement>('snapTrigger')
+let snapOpener: HTMLElement | null = null
 
 const syncPopupState = () => {
     emit('update:popupOpen', volumeOpen.value || snapOpen.value)
 }
 
-const toggleVolumePopup = () => {
-    snapOpen.value = false
-    volumeOpen.value = !volumeOpen.value
-    syncPopupState()
-}
-
 const fallbackFocusInsideDialog = (trigger: HTMLElement | null | undefined) =>
     trigger?.closest('dialog')?.querySelector<HTMLElement>('[data-timing-root]') ?? trigger
 
-const closeVolumePopup = (restoreFocus: boolean) => {
+const closeVolumePopup = (restoreFocus: boolean, forceRoot = false) => {
+    const opener = volumeOpener
+    volumeOpener = null
     volumeOpen.value = false
     syncPopupState()
+    const rootEl = fallbackFocusInsideDialog(volumeTrigger.value ?? transportEl.value)
+    const target = forceRoot ? rootEl : (opener ?? rootEl)
     if (restoreFocus) {
-        volumeTrigger.value?.focus({ preventScroll: true })
+        target?.focus({ preventScroll: true })
     } else {
-        void focusAfterRemoval(() => fallbackFocusInsideDialog(volumeTrigger.value))
+        void focusAfterRemoval(() => target)
     }
 }
 
-const toggleSnapMenu = () => {
-    volumeOpen.value = false
-    snapOpen.value = !snapOpen.value
+const toggleVolumePopup = (event: MouseEvent) => {
+    if (volumeOpen.value) {
+        closeVolumePopup(true, event.detail !== 0)
+        return
+    }
+    snapOpen.value = false
+    snapOpener = null
+    volumeOpener =
+        document.activeElement === volumeTrigger.value
+            ? volumeTrigger.value
+            : (fallbackFocusInsideDialog(volumeTrigger.value ?? transportEl.value) ?? null)
+    volumeOpen.value = true
     syncPopupState()
 }
 
-const closeSnapMenu = (restoreFocus: boolean) => {
+const closeSnapMenu = (restoreFocus: boolean, forceRoot = false) => {
+    const opener = snapOpener
+    snapOpener = null
     snapOpen.value = false
     syncPopupState()
+    const rootEl = fallbackFocusInsideDialog(snapTrigger.value ?? transportEl.value)
+    const target = forceRoot ? rootEl : (opener ?? rootEl)
     if (restoreFocus) {
-        snapTrigger.value?.focus({ preventScroll: true })
+        target?.focus({ preventScroll: true })
     } else {
-        void focusAfterRemoval(() => fallbackFocusInsideDialog(snapTrigger.value))
+        void focusAfterRemoval(() => target)
     }
 }
 
-const closePopups = (): boolean => {
+const toggleSnapMenu = (event: MouseEvent) => {
+    if (snapOpen.value) {
+        closeSnapMenu(true, event.detail !== 0)
+        return
+    }
+    volumeOpen.value = false
+    volumeOpener = null
+    snapOpener =
+        document.activeElement === snapTrigger.value
+            ? snapTrigger.value
+            : (fallbackFocusInsideDialog(snapTrigger.value ?? transportEl.value) ?? null)
+    snapOpen.value = true
+    syncPopupState()
+}
+
+const closePopups = (restoreFocus = true): boolean => {
     if (volumeOpen.value) {
-        closeVolumePopup(true)
+        if (restoreFocus) {
+            closeVolumePopup(true)
+        } else {
+            volumeOpener = null
+            volumeOpen.value = false
+            syncPopupState()
+        }
         return true
     }
     if (snapOpen.value) {
-        closeSnapMenu(true)
+        if (restoreFocus) {
+            closeSnapMenu(true)
+        } else {
+            snapOpener = null
+            snapOpen.value = false
+            syncPopupState()
+        }
         return true
     }
     return false
@@ -155,7 +197,7 @@ const onSnapMenuSelect = (key: string, keyboard: boolean) => {
         const div = Number(key.slice(4)) as SnapDivision
         if (SNAP_DIVISIONS.includes(div)) emit('setSnapDivision', div)
     }
-    closeSnapMenu(keyboard)
+    closeSnapMenu(true, !keyboard)
 }
 
 const onBgmInput = (event: Event) => {
@@ -170,7 +212,7 @@ const onClickVolInput = (event: Event) => {
 
 const onTapPointerDown = (event: PointerEvent) => {
     if (event.pointerType === 'mouse' && event.button !== 0) return
-    emit('tap')
+    emit('tap', event.pointerType)
 }
 
 const onTapClick = (event: MouseEvent) => {
@@ -184,6 +226,7 @@ defineExpose({
 
 <template>
     <div
+        ref="transportEl"
         class="timing-transport surface-chrome flex h-full shrink-0 items-center justify-between gap-1 bg-preview px-2 text-sm text-white/80"
         :class="isCompact ? 'border-y border-white/10' : 'border-b border-white/10'"
         data-timing-transport
@@ -278,6 +321,7 @@ defineExpose({
 
             <!-- Loop toggle -->
             <button
+                v-focus-rescue="() => fallbackFocusInsideDialog(transportEl)"
                 type="button"
                 class="btn btn-secondary btn-toggle relative flex h-8 shrink-0 items-center justify-center gap-1 rounded-full before:absolute before:-inset-x-0.5 before:-inset-y-1.5"
                 :class="form === 'two' ? 'timing-pill-wide px-2.5 text-sm' : 'size-8 px-0'"
@@ -470,7 +514,7 @@ defineExpose({
         :label="i18n.commands.timing.volumeMixer"
         align="start"
         panel-class="sm:w-64"
-        @close="closeVolumePopup($event)"
+        @close="(restore, outsidePointer) => closeVolumePopup(restore, !!outsidePointer)"
     >
         <div class="flex flex-col gap-2.5 p-2.5 text-sm" data-timing-volume-popup>
             <div class="flex flex-col gap-0.5">
@@ -530,7 +574,7 @@ defineExpose({
         :label="i18n.commands.timing.snapOptions"
         :items="snapMenuItems"
         @select="(key, kb) => onSnapMenuSelect(key, kb)"
-        @close="closeSnapMenu($event)"
+        @close="(restore, outsidePointer) => closeSnapMenu(restore, !!outsidePointer)"
     />
 </template>
 

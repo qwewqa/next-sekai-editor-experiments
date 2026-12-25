@@ -14,6 +14,7 @@ import type {
     TimingViewport,
 } from '../types'
 import {
+    BARLINE_MIN_DRAG_GAP_PX,
     collectDrawnLines,
     computeAnchorTimes,
     computeReadoutPosition,
@@ -22,6 +23,7 @@ import {
     draftBeatToAudioS,
     layoutLabels,
     layoutSuggestionLabels,
+    resolveSelectedBarline,
     timeToX,
     xToTime,
     type PointerKind,
@@ -943,36 +945,7 @@ export const renderTimeline = (ctx: CanvasRenderingContext2D, state: TimelineRen
         }
     }
 
-    // 12. Selected or hovered line/barline stretch grip handle.
-    let gripX: number | undefined
-    if (selection) {
-        if (selection.kind === 'flag') {
-            const idx = draft.anchors.findIndex((a) => a.id === selection.anchorId)
-            if (idx >= 0) gripX = timeToX(anchorTimes[idx] ?? draft.offset, viewport)
-        } else if (selection.kind === 'barline') {
-            gripX = timeToX(draftBeatToAudioS(draft, selection.beat, anchorTimes), viewport)
-        }
-    }
-    if (gripX !== undefined && gripX >= -24 && gripX <= viewport.widthPx + 24) {
-        drawStretchGrip(ctx, gripX, layout.audioTop, layout.audioHeight, palette)
-    }
-
-    if (
-        hoveredTarget &&
-        ((hoveredTarget.kind === 'flag' && hoveredTarget.part === 'line') ||
-            hoveredTarget.kind === 'barline')
-    ) {
-        const hoverX = timeToX(hoveredTarget.timeS, viewport)
-        if (
-            hoverX >= -24 &&
-            hoverX <= viewport.widthPx + 24 &&
-            (gripX === undefined || Math.abs(hoverX - gripX) > 2)
-        ) {
-            drawStretchGrip(ctx, hoverX, layout.audioTop, layout.audioHeight, palette)
-        }
-    }
-
-    // 13. Permanently reserved chart note ticks strip & detected-beats lane.
+    // 12. Permanently reserved chart note ticks strip & detected-beats lane.
     drawNoteStrip(
         ctx,
         viewport,
@@ -993,7 +966,7 @@ export const renderTimeline = (ctx: CanvasRenderingContext2D, state: TimelineRen
         palette,
     )
 
-    // 14. Top Loop handle bar + Ruler & section pills.
+    // 13. Top Loop handle bar + Ruler & section pills.
     drawLoopBar(ctx, viewport, loopRange, layout.loopBarTop, layout.loopBarHeight, palette)
 
     const playheadX = timeToX(playheadS, viewport)
@@ -1012,9 +985,42 @@ export const renderTimeline = (ctx: CanvasRenderingContext2D, state: TimelineRen
         fontFamily,
     )
 
-    // 15. Playhead.
+    // 14. Playhead.
     if (playheadX >= -8 && playheadX <= viewport.widthPx + 8) {
         drawPlayhead(ctx, playheadX, layout.rulerTop, viewport.heightPx, palette)
+    }
+
+    // 15. Selected or hovered line/barline stretch grip handle (drawn after playhead so an
+    // aligned playhead never slices vertically through the stretch chevrons).
+    let gripX: number | undefined
+    if (selection) {
+        if (selection.kind === 'flag') {
+            const idx = draft.anchors.findIndex((a) => a.id === selection.anchorId)
+            if (idx >= 0) gripX = timeToX(anchorTimes[idx] ?? draft.offset, viewport)
+        } else if (selection.kind === 'barline') {
+            const resolved = resolveSelectedBarline(draft, selection, anchorTimes, viewport)
+            if (resolved && (resolved.barGapPx ?? 0) >= BARLINE_MIN_DRAG_GAP_PX) {
+                gripX = timeToX(resolved.timeS, viewport)
+            }
+        }
+    }
+    if (gripX !== undefined && gripX >= -24 && gripX <= viewport.widthPx + 24) {
+        drawStretchGrip(ctx, gripX, layout.audioTop, layout.audioHeight, palette)
+    }
+
+    if (
+        hoveredTarget &&
+        ((hoveredTarget.kind === 'flag' && hoveredTarget.part === 'line') ||
+            hoveredTarget.kind === 'barline')
+    ) {
+        const hoverX = timeToX(hoveredTarget.timeS, viewport)
+        if (
+            hoverX >= -24 &&
+            hoverX <= viewport.widthPx + 24 &&
+            (gripX === undefined || Math.abs(hoverX - gripX) > 2)
+        ) {
+            drawStretchGrip(ctx, hoverX, layout.audioTop, layout.audioHeight, palette)
+        }
     }
 
     // 16. Touch magnified loupe (takes precedence over floating readout on touch drags).

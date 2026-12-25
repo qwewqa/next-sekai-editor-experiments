@@ -714,6 +714,235 @@ test.describe('Timing Editor @smoke', () => {
         expect(await readChartTempoState(page)).toEqual(applied)
     })
 
+    test('barline click seeks & splits cleanly across mouse, touch, Snap OFF, zoomed-out, dblclick, context menu, and Delete guard', async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 1280, height: 800 })
+        await openEditor(page)
+        await seedBgm(page, makeClickTrackWav(20, 120), 0)
+        await openTimingEditor(page)
+
+        const dialog = page.getByRole('dialog', { name: 'Timing Editor' })
+        const timeline = dialog.locator('[data-timing-timeline]')
+        const readout = dialog.locator('[data-timing-readout]')
+        const bpmInput = dialog.locator('[data-timing-bpm-input]')
+        const beatInput = dialog.locator('[data-timing-beat-input]')
+        await expect(timeline).toBeVisible()
+
+        await bpmInput.fill('120')
+        await bpmInput.press('Enter')
+
+        const timeToCanvasPt = async (timeS: number) => {
+            const box = (await timeline.boundingBox())!
+            const startS = Number(await timeline.getAttribute('data-timing-start-s'))
+            const pxPerS = Number(await timeline.getAttribute('data-timing-px-per-s'))
+            return {
+                x: box.x + (timeS - startS) * pxPerS,
+                y: box.y,
+                height: box.height,
+            }
+        }
+
+        // 1. Clicking Bar 2 (t = 2.0 s, beat 4 -> displayed Beat 5) moves playhead to Bar 2 & selects it;
+        //    pressing `A` immediately splits on exact Beat 5 (with Snap ON).
+        const bar2Pt = await timeToCanvasPt(2.0)
+        await page.mouse.click(bar2Pt.x, bar2Pt.y + bar2Pt.height * 0.6)
+        await expect(readout).toContainText('00:02.00')
+        await expect(readout).toContainText('Bar 2')
+        await page.keyboard.press('a')
+        await expect(dialog.locator('[data-timing-section-row]')).toHaveCount(2)
+        await expect(beatInput).toHaveValue('5')
+        await dialog.locator('[data-timing-undo]').click()
+        await expect(dialog.locator('[data-timing-section-row]')).toHaveCount(1)
+
+        // 2. With Snap OFF: clicking Bar 2 (slightly off-center inside 6 px hit radius) still seeks
+        //    to exact Bar 2 and `Add` splits on exact Beat 5 (no fractional drift).
+        await dialog.locator('[data-timing-snap]').click()
+        const bar2PtSnapOff = await timeToCanvasPt(2.0)
+        await page.mouse.click(bar2PtSnapOff.x + 3, bar2PtSnapOff.y + bar2PtSnapOff.height * 0.6)
+        await expect(readout).toContainText('00:02.00')
+        await dialog.locator('[data-timing-add-section]').click()
+        await expect(dialog.locator('[data-timing-section-row]')).toHaveCount(2)
+        await expect(beatInput).toHaveValue('5')
+        await dialog.locator('[data-timing-undo]').click()
+
+        // 3. Double-clicking Bar 2 with Snap OFF splits at exact Beat 5 (not raw pointer offset).
+        const bar2DblPt = await timeToCanvasPt(2.0)
+        await page.mouse.dblclick(bar2DblPt.x + 3, bar2DblPt.y + bar2DblPt.height * 0.6)
+        await expect(dialog.locator('[data-timing-section-row]')).toHaveCount(2)
+        await expect(beatInput).toHaveValue('5')
+        await dialog.locator('[data-timing-undo]').click()
+
+        // 4. Right-clicking Bar 2 with Snap OFF opens menu anchored at exact 00:02.000,
+        //    disables `Start Bar`, and `Add` splits at exact Beat 5.
+        const bar2CtxPt = await timeToCanvasPt(2.0)
+        await page.mouse.click(bar2CtxPt.x + 3, bar2CtxPt.y + bar2CtxPt.height * 0.6, {
+            button: 'right',
+        })
+        const ctxMenu = dialog.getByRole('menu', { name: 'Timing Editor' })
+        await expect(ctxMenu).toBeVisible()
+        await expect(ctxMenu).toContainText('00:02.000')
+        await expect(ctxMenu.getByRole('menuitem', { name: 'Start Bar' })).toBeDisabled()
+        await ctxMenu.getByRole('menuitem', { name: 'Add' }).click()
+        await expect(dialog.locator('[data-timing-section-row]')).toHaveCount(2)
+        await expect(beatInput).toHaveValue('5')
+
+        // 4b. With Snap OFF and Bar 2 shifted 20 ms off the 2.000 s click onset (at 1.980 s),
+        //     barline context menu `Set Offset` sets the exact barline time (1980 ms), not 2000 ms.
+        await dialog.locator('[data-timing-undo]').click()
+        const offsetInput = dialog.locator('[data-timing-time-input]')
+        await offsetInput.fill('-20')
+        await offsetInput.press('Enter')
+        const shiftedBar2Pt = await timeToCanvasPt(1.98)
+        await page.mouse.click(shiftedBar2Pt.x, shiftedBar2Pt.y + shiftedBar2Pt.height * 0.6, {
+            button: 'right',
+        })
+        await expect(ctxMenu).toBeVisible()
+        await expect(ctxMenu).toContainText('00:01.980')
+        await expect(ctxMenu.getByRole('menuitem', { name: 'Align Bar' })).toBeEnabled()
+        await ctxMenu.getByRole('menuitem', { name: 'Set Offset' }).click()
+        await expect(ctxMenu).toHaveCount(0)
+        await expect(offsetInput).toHaveValue('1980')
+        await dialog.locator('[data-timing-undo]').click()
+        await dialog.locator('[data-timing-undo]').click()
+        await expect(offsetInput).toHaveValue('0')
+
+        // 5. Clicking Bar 2 -> dragging barline while paused keeps playhead tracking the stretched
+        //    barline so immediately pressing `A` splits on exact Beat 5 at the new BPM.
+        const bar2DragPt = await timeToCanvasPt(2.0)
+        await page.mouse.click(bar2DragPt.x, bar2DragPt.y + bar2DragPt.height * 0.6)
+        await expect(readout).toContainText('00:02.00')
+        await page.mouse.move(bar2DragPt.x, bar2DragPt.y + bar2DragPt.height * 0.6)
+        await page.mouse.down()
+        await page.mouse.move(bar2DragPt.x + 40, bar2DragPt.y + bar2DragPt.height * 0.6, {
+            steps: 6,
+        })
+        await page.mouse.up()
+        await expect(readout).not.toContainText('00:02.00')
+        await page.keyboard.press('a')
+        await expect(dialog.locator('[data-timing-section-row]')).toHaveCount(2)
+        await expect(beatInput).toHaveValue('5')
+        await dialog.locator('[data-timing-undo]').click()
+        await dialog.locator('[data-timing-undo]').click()
+        await expect(bpmInput).toHaveValue('120')
+
+        // 6. Clicking Section 2's ruler pill selects WITHOUT seeking (preserves lead-in playhead),
+        //    while selecting a barline in Section 2 and pressing `Delete` does NOT delete Section 2!
+        const bar2ForSec2 = await timeToCanvasPt(2.0)
+        await page.mouse.click(bar2ForSec2.x, bar2ForSec2.y + bar2ForSec2.height * 0.6)
+        await page.keyboard.press('a')
+        await expect(dialog.locator('[data-timing-section-row]')).toHaveCount(2)
+
+        // Move playhead to t = 1.0 s (lead-in), then click Section 2's ruler pill -> playhead stays at 1.0 s!
+        const leadInPt = await timeToCanvasPt(1.0)
+        await page.mouse.click(leadInPt.x, leadInPt.y + 20)
+        await expect(readout).toContainText('00:01.00')
+        const sec2PillPt = await timeToCanvasPt(2.0)
+        await page.mouse.click(sec2PillPt.x + 24, sec2PillPt.y + 38)
+        await expect(readout).toContainText('00:01.00')
+        await expect(beatInput).toHaveValue('5')
+
+        // Click Bar 2 of Section 2 (t = 4.0 s, beat 8), then press Delete -> Section 2 must survive!
+        const sec2Bar2Pt = await timeToCanvasPt(4.0)
+        await page.mouse.click(sec2Bar2Pt.x, sec2Bar2Pt.y + sec2Bar2Pt.height * 0.6)
+        await expect(readout).toContainText('00:04.00')
+        await page.keyboard.press('Delete')
+        await expect(dialog.locator('[data-timing-section-row]')).toHaveCount(2)
+
+        // 7. Re-enable Snap, select Bar 2 of Section 2, zoom way out so barGapPx < 24 px, then:
+        //    (a) swipe directly over the barline grip -> pans safely without changing BPM;
+        //    (b) press `A` while playhead is still on exact Bar 2 of Section 2 -> splits on Beat 9!
+        await dialog.locator('[data-timing-snap]').click()
+        await bpmInput.fill('600') // 0.4 s/bar -> at whole-song zoom (~40 px/s), barGapPx ≈ 16 px < 24 px
+        await bpmInput.press('Enter')
+        // Jump to Section 2 (2.0 s) before zooming in so Bar 2 of Section 2 (beat 8, t = 2.4 s)
+        // stays centered on screen, select it, then zoom all the way out so barGapPx < 24 px.
+        await dialog.locator('[data-timing-section-row="1"] button').first().click()
+        for (let i = 0; i < 4; i++) await page.keyboard.press('=')
+        const sec2FastBarPt = await timeToCanvasPt(2.4)
+        await page.mouse.click(sec2FastBarPt.x, sec2FastBarPt.y + sec2FastBarPt.height * 0.6)
+        await expect(readout).toContainText('00:02.400')
+
+        await page.keyboard.press('0')
+        for (let i = 0; i < 6; i++) await page.keyboard.press('-')
+        const pxZoomedOut = Number(await timeline.getAttribute('data-timing-px-per-s'))
+        expect(pxZoomedOut * 0.4).toBeLessThan(24)
+        const zoomedOutBarPt = await timeToCanvasPt(2.4)
+        const gripY = zoomedOutBarPt.y + 86
+        await page.mouse.move(zoomedOutBarPt.x, gripY)
+        await page.mouse.down()
+        await page.mouse.move(zoomedOutBarPt.x + 40, gripY, { steps: 6 })
+        await page.mouse.up()
+        await expect(bpmInput).toHaveValue('600')
+
+        await page.keyboard.press('a')
+        await expect(dialog.locator('[data-timing-section-row]')).toHaveCount(3)
+        await expect(beatInput).toHaveValue('9')
+
+        // 8. Touch tap on barline selects + seeks cleanly, and touch tap midway between bars
+        //    at tight spacing (24..44 px/bar) seeks freely to the midpoint.
+        await dialog.locator('[data-timing-undo]').click() // remove Section 3
+        await dialog.locator('[data-timing-undo]').click() // undo BPM 600 -> 120
+        await dialog.locator('[data-timing-undo]').click() // remove Section 2
+        await expect(dialog.locator('[data-timing-section-row]')).toHaveCount(1)
+        await bpmInput.fill('300') // 0.8 s/bar -> at whole-song zoom (~40 px/s), barGapPx ≈ 32 px
+        await bpmInput.press('Enter')
+        await page.keyboard.press('0')
+        for (let i = 0; i < 4; i++) await page.keyboard.press('-')
+        const pxTight = Number(await timeline.getAttribute('data-timing-px-per-s'))
+        const barGapTight = pxTight * 0.8
+        expect(barGapTight).toBeGreaterThanOrEqual(24)
+        expect(barGapTight).toBeLessThanOrEqual(44)
+
+        const touchMidPt = await timeToCanvasPt(1.2) // midpoint between Bar 2 (0.8 s) and Bar 3 (1.6 s)
+        await timeline.evaluate(
+            (el, pt) => {
+                const fire = (type: string, x: number, y: number) =>
+                    el.dispatchEvent(
+                        new PointerEvent(type, {
+                            bubbles: true,
+                            cancelable: true,
+                            pointerId: 77,
+                            pointerType: 'touch',
+                            isPrimary: true,
+                            button: 0,
+                            buttons: type === 'pointerup' ? 0 : 1,
+                            clientX: x,
+                            clientY: y,
+                        }),
+                    )
+                fire('pointerdown', pt.x, pt.y)
+                fire('pointerup', pt.x, pt.y)
+            },
+            { x: touchMidPt.x, y: touchMidPt.y + touchMidPt.height * 0.6 },
+        )
+        await expect(readout).toContainText('00:01.2')
+
+        const touchBarPt = await timeToCanvasPt(1.6)
+        await timeline.evaluate(
+            (el, pt) => {
+                const fire = (type: string, x: number, y: number) =>
+                    el.dispatchEvent(
+                        new PointerEvent(type, {
+                            bubbles: true,
+                            cancelable: true,
+                            pointerId: 78,
+                            pointerType: 'touch',
+                            isPrimary: true,
+                            button: 0,
+                            buttons: type === 'pointerup' ? 0 : 1,
+                            clientX: x,
+                            clientY: y,
+                        }),
+                    )
+                fire('pointerdown', pt.x, pt.y)
+                fire('pointerup', pt.x, pt.y)
+            },
+            { x: touchBarPt.x, y: touchBarPt.y + touchBarPt.height * 0.6 },
+        )
+        await expect(readout).toContainText('00:01.600')
+    })
+
     test('Tap Tempo uses deterministic clock, restores cleanly on Escape without redo leak, and collapses no-ops', async ({
         page,
     }) => {
@@ -1069,5 +1298,344 @@ test.describe('Timing Editor @smoke', () => {
                 ).toEqual({})
             }
         }
+    })
+
+    test('preserves Space/Arrow/Loop behavior and WCAG keyboard focus across section rows, canvas clicks, radios, popups, inputs, close×, and disabled buttons', async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 1280, height: 800 })
+        await openEditor(page)
+        await seedBgm(page, makeClickTrackWav(10, 120), 0)
+
+        // 1. Open via keyboard (no preceding pointerdown) -> initial focus lands on root,
+        //    NOT the 0.5× speed radio, so Space immediately plays at 1×!
+        await page.keyboard.press('Shift')
+        await openTimingEditor(page)
+        const dialog = page.getByRole('dialog', { name: 'Timing Editor' })
+        const root = dialog.locator('[data-timing-root]')
+        const timeline = dialog.locator('[data-timing-timeline]')
+        const playBtn = dialog.locator('[data-timing-play]')
+        const readout = dialog.locator('[data-timing-readout]')
+        const bpmInput = dialog.locator('[data-timing-bpm-input]')
+        await expect(timeline).toBeVisible()
+        await expect(root).toBeFocused()
+
+        await page.keyboard.press('Space')
+        await expect(playBtn).toHaveAttribute('aria-label', 'Pause')
+        await expect(dialog.locator('[data-timing-speed="1"]')).toBeChecked()
+        await page.keyboard.press('Space')
+        await expect(playBtn).toHaveAttribute('aria-label', 'Play')
+
+        const timeToCanvasPt = async (timeS: number) => {
+            const box = (await timeline.boundingBox())!
+            const startS = Number(await timeline.getAttribute('data-timing-start-s'))
+            const pxPerS = Number(await timeline.getAttribute('data-timing-px-per-s'))
+            return {
+                x: box.x + (timeS - startS) * pxPerS,
+                y: box.y,
+                height: box.height,
+            }
+        }
+
+        const readPlayheadS = async () => {
+            const text = (await readout.textContent()) ?? ''
+            const match = /(\d+):(\d+(?:\.\d+)?)/.exec(text)
+            expect(match, `readout "${text}" should contain mm:ss`).not.toBeNull()
+            return Number(match![1]) * 60 + Number(match![2])
+        }
+
+        // Seed 120 BPM and create Section 2 at Bar 3 (t = 4.0 s, displayed Beat 9).
+        await bpmInput.fill('120')
+        await bpmInput.press('Enter')
+        const bar3Pt = await timeToCanvasPt(4.0)
+        await page.mouse.click(bar3Pt.x, bar3Pt.y + bar3Pt.height * 0.6)
+        await page.keyboard.press('a')
+        await expect(dialog.locator('[data-timing-section-row]')).toHaveCount(2)
+
+        // 2. Reported bug: click Section 2 row on the right -> click canvas at t = 5.5 s ->
+        //    Space starts playback from ~5.5 s (NOT restarting at Section 2 start 4.0 s!),
+        //    and Space again pauses near >= 5.4 s.
+        const row0Btn = dialog.locator('[data-timing-section-row="0"] button').first()
+        const row1Btn = dialog.locator('[data-timing-section-row="1"] button').first()
+        await row1Btn.click()
+        await expect(root).toBeFocused()
+        expect(await readPlayheadS()).toBeCloseTo(4.0, 1)
+
+        const midPt = await timeToCanvasPt(5.5)
+        await page.mouse.click(midPt.x, midPt.y + midPt.height * 0.65)
+        await expect(root).toBeFocused()
+        expect(await readPlayheadS()).toBeCloseTo(5.5, 1)
+
+        await page.keyboard.press('Space')
+        await expect(playBtn).toHaveAttribute('aria-label', 'Pause')
+        expect(await readPlayheadS()).toBeGreaterThanOrEqual(5.4)
+
+        // While playing: click Section 2 row -> click canvas at t = 6.5 s -> Space pauses near >= 6.4 s.
+        await row1Btn.click()
+        const midPt2 = await timeToCanvasPt(6.5)
+        await page.mouse.click(midPt2.x, midPt2.y + midPt2.height * 0.65)
+        await page.keyboard.press('Space')
+        await expect(playBtn).toHaveAttribute('aria-label', 'Play')
+        expect(await readPlayheadS()).toBeGreaterThanOrEqual(6.3)
+
+        // 3. Speed radio click returns focus to root: Space plays, ArrowRight seeks (doesn't change speed).
+        await dialog.locator('[data-timing-speed="0.75"]').click()
+        await expect(dialog.locator('[data-timing-speed="0.75"]')).toBeChecked()
+        await expect(root).toBeFocused()
+        const beforeSpeedArrow = await readPlayheadS()
+        await page.keyboard.press('ArrowRight')
+        expect(await readPlayheadS()).toBeGreaterThan(beforeSpeedArrow + 0.05)
+        await expect(dialog.locator('[data-timing-speed="0.75"]')).toBeChecked()
+        await page.keyboard.press('Space')
+        await expect(playBtn).toHaveAttribute('aria-label', 'Pause')
+        await page.keyboard.press('Space')
+        await expect(playBtn).toHaveAttribute('aria-label', 'Play')
+        await dialog.locator('[data-timing-speed="1"]').click()
+
+        // 4. Popup dismissed on canvas AND popup closed by its own trigger keep shortcuts on root
+        //    (Space plays instead of reopening the popup or dying on document.body).
+        await dialog.locator('[data-timing-more]').click()
+        await expect(dialog.getByRole('menu', { name: 'More Actions' })).toBeVisible()
+        const canvasDismissPt = await timeToCanvasPt(5.0)
+        await page.mouse.click(canvasDismissPt.x, canvasDismissPt.y + canvasDismissPt.height * 0.65)
+        await expect(dialog.getByRole('menu', { name: 'More Actions' })).toHaveCount(0)
+        await expect(root).toBeFocused()
+        await page.keyboard.press('Space')
+        await expect(playBtn).toHaveAttribute('aria-label', 'Pause')
+        await expect(dialog.getByRole('menu', { name: 'More Actions' })).toHaveCount(0)
+        await page.keyboard.press('Space')
+        await expect(playBtn).toHaveAttribute('aria-label', 'Play')
+
+        // Open `Clicks ⌄` and close by clicking its OWN trigger -> focus returns to root, Space plays.
+        await dialog.locator('[data-timing-volume-trigger]').click()
+        await expect(dialog.locator('[data-timing-volume-popup]')).toBeVisible()
+        await dialog.locator('[data-timing-volume-trigger]').click()
+        await expect(dialog.locator('[data-timing-volume-popup]')).toHaveCount(0)
+        await expect(root).toBeFocused()
+        await page.keyboard.press('Space')
+        await expect(playBtn).toHaveAttribute('aria-label', 'Pause')
+        await page.keyboard.press('Space')
+        await expect(playBtn).toHaveAttribute('aria-label', 'Play')
+
+        // Open `Snap ⌄` and close by clicking its OWN trigger -> focus returns to root, Space plays.
+        await dialog.locator('[data-timing-snap-trigger]').click()
+        await expect(dialog.getByRole('menu', { name: 'Snap Options' })).toBeVisible()
+        await dialog.locator('[data-timing-snap-trigger]').click()
+        await expect(dialog.getByRole('menu', { name: 'Snap Options' })).toHaveCount(0)
+        await expect(root).toBeFocused()
+        await page.keyboard.press('Space')
+        await expect(playBtn).toHaveAttribute('aria-label', 'Pause')
+        await page.keyboard.press('Space')
+        await expect(playBtn).toHaveAttribute('aria-label', 'Play')
+
+        // 5. Focused BPM input + canvas click commits & blurs so ArrowUp switches section (not BPM)
+        //    and Space plays (not typing a space into BPM). Same when clicking Play button.
+        await row1Btn.click()
+        await bpmInput.click()
+        await bpmInput.fill('130')
+        const blurCanvasPt = await timeToCanvasPt(5.5)
+        await page.mouse.click(blurCanvasPt.x, blurCanvasPt.y + blurCanvasPt.height * 0.65)
+        await expect(root).toBeFocused()
+        await expect(bpmInput).toHaveValue('130')
+        await page.keyboard.press('ArrowUp')
+        await expect(dialog.locator('[data-timing-section-row="0"]')).toHaveAttribute(
+            'data-selected',
+            'true',
+        )
+        await expect(bpmInput).toHaveValue('120')
+        await page.keyboard.press('Space')
+        await expect(playBtn).toHaveAttribute('aria-label', 'Pause')
+        await page.keyboard.press('Space')
+        await expect(playBtn).toHaveAttribute('aria-label', 'Play')
+
+        await bpmInput.click()
+        await bpmInput.fill('125')
+        await playBtn.click()
+        await expect(root).toBeFocused()
+        await expect(bpmInput).toHaveValue('125')
+        await expect(playBtn).toHaveAttribute('aria-label', 'Pause')
+        await page.keyboard.press('Space')
+        await expect(playBtn).toHaveAttribute('aria-label', 'Play')
+        await expect(bpmInput).toHaveValue('125')
+        await dialog.locator('[data-timing-undo]').click()
+        await expect(bpmInput).toHaveValue('130')
+        await dialog.locator('[data-timing-undo]').click()
+        await expect(bpmInput).toHaveValue('120')
+
+        // 6. Close `×` -> Cancel Discard returns focus to root (NOT `×`), so Space plays cleanly.
+        await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+        const discardDialog = page.getByRole('dialog', { name: 'Discard timing changes?' })
+        await expect(discardDialog).toBeVisible()
+        await confirmWhenReady(
+            discardDialog.getByRole('button', { name: 'Cancel', exact: true }),
+            discardDialog,
+        )
+        await expect(discardDialog).toHaveCount(0)
+        await expect(root).toBeFocused()
+        await page.keyboard.press('Space')
+        await expect(playBtn).toHaveAttribute('aria-label', 'Pause')
+        await expect(discardDialog).toHaveCount(0)
+        await page.keyboard.press('Space')
+        await expect(playBtn).toHaveAttribute('aria-label', 'Play')
+
+        // 7. Arming Loop (`L`) while playhead is in Section 2 (with Section 1 selected)
+        //    loops around the playhead in Section 2 instead of jumping back to Section 1!
+        await row0Btn.click()
+        await expect(dialog.locator('[data-timing-section-row="0"]')).toHaveAttribute(
+            'data-selected',
+            'true',
+        )
+        const sec2PlayPt = await timeToCanvasPt(5.5)
+        await page.mouse.click(sec2PlayPt.x, sec2PlayPt.y + sec2PlayPt.height * 0.65)
+        expect(await readPlayheadS()).toBeCloseTo(5.5, 1)
+        await page.keyboard.press('l')
+        await expect(dialog.locator('[data-timing-loop]')).toHaveAttribute('aria-pressed', 'true')
+        await page.keyboard.press('Space')
+        await expect(playBtn).toHaveAttribute('aria-label', 'Pause')
+        expect(await readPlayheadS()).toBeGreaterThanOrEqual(4.0)
+        await page.keyboard.press('Space')
+        await expect(playBtn).toHaveAttribute('aria-label', 'Play')
+        await page.keyboard.press('l')
+        await expect(dialog.locator('[data-timing-loop]')).toHaveAttribute('aria-pressed', 'false')
+
+        // 8. Keyboard WCAG: focus row 0 -> ArrowDown moves selection AND focus to row 1;
+        //    ArrowDown at last section does NOT snap playhead back to section start;
+        //    Space on focused row activates the row (not playback);
+        //    ArrowRight on a focused button still seeks;
+        //    Keyboard-opened popup returns focus to its trigger on Escape.
+        await row0Btn.focus()
+        await page.keyboard.press('ArrowDown')
+        await expect(dialog.locator('[data-timing-section-row="1"]')).toHaveAttribute(
+            'data-selected',
+            'true',
+        )
+        await expect(row1Btn).toBeFocused()
+
+        const sec2AwayPt = await timeToCanvasPt(5.5)
+        await page.mouse.click(sec2AwayPt.x, sec2AwayPt.y + sec2AwayPt.height * 0.65)
+        await row1Btn.focus()
+        await page.keyboard.press('ArrowDown')
+        expect(await readPlayheadS()).toBeCloseTo(5.5, 1)
+
+        await page.keyboard.press('Space')
+        await expect(playBtn).toHaveAttribute('aria-label', 'Play')
+        expect(await readPlayheadS()).toBeCloseTo(4.0, 1)
+
+        await playBtn.focus()
+        await page.keyboard.press('ArrowRight')
+        expect(await readPlayheadS()).toBeGreaterThan(4.05)
+
+        const moreBtn = dialog.locator('[data-timing-more]')
+        await moreBtn.focus()
+        await page.keyboard.press('Enter')
+        await expect(dialog.getByRole('menu', { name: 'More Actions' })).toBeVisible()
+        await page.keyboard.press('Escape')
+        await expect(dialog.getByRole('menu', { name: 'More Actions' })).toHaveCount(0)
+        await expect(moreBtn).toBeFocused()
+
+        // Keyboard-opened popup dismissed via pointer outside click returns focus to root
+        // (not trigger), so Space plays instead of reopening the popup.
+        await moreBtn.focus()
+        await page.keyboard.press('Enter')
+        await expect(dialog.getByRole('menu', { name: 'More Actions' })).toBeVisible()
+        const outsideDismissPt = await timeToCanvasPt(5.0)
+        await page.mouse.click(
+            outsideDismissPt.x,
+            outsideDismissPt.y + outsideDismissPt.height * 0.65,
+        )
+        await expect(dialog.getByRole('menu', { name: 'More Actions' })).toHaveCount(0)
+        await expect(root).toBeFocused()
+        await page.keyboard.press('Space')
+        await expect(playBtn).toHaveAttribute('aria-label', 'Pause')
+        await expect(dialog.getByRole('menu', { name: 'More Actions' })).toHaveCount(0)
+        await page.keyboard.press('Space')
+        await expect(playBtn).toHaveAttribute('aria-label', 'Play')
+
+        const volTrigger = dialog.locator('[data-timing-volume-trigger]')
+        await volTrigger.focus()
+        await page.keyboard.press('Enter')
+        await expect(dialog.locator('[data-timing-volume-popup]')).toBeVisible()
+        await page.mouse.click(
+            outsideDismissPt.x,
+            outsideDismissPt.y + outsideDismissPt.height * 0.65,
+        )
+        await expect(dialog.locator('[data-timing-volume-popup]')).toHaveCount(0)
+        await expect(root).toBeFocused()
+        await page.keyboard.press('Space')
+        await expect(playBtn).toHaveAttribute('aria-label', 'Pause')
+        await expect(dialog.locator('[data-timing-volume-popup]')).toHaveCount(0)
+        await page.keyboard.press('Space')
+        await expect(playBtn).toHaveAttribute('aria-label', 'Play')
+
+        // 8b. Invalid inspector text retains focus on canvas or button clicks instead of
+        //     stranding invalid text while moving focus to root.
+        await bpmInput.click()
+        await bpmInput.fill('99999')
+        const invalidCanvasPt = await timeToCanvasPt(5.0)
+        await page.mouse.click(invalidCanvasPt.x, invalidCanvasPt.y + invalidCanvasPt.height * 0.65)
+        await expect(bpmInput).toBeFocused()
+        await expect(bpmInput).toHaveAttribute('aria-invalid', 'true')
+        await expect(dialog.locator('[data-timing-error]')).toBeVisible()
+        const secCountBeforeInvalidAdd = await dialog.locator('[data-timing-section-row]').count()
+        await dialog.locator('[data-timing-add-section]').click()
+        await expect(bpmInput).toBeFocused()
+        await expect(dialog.locator('[data-timing-section-row]')).toHaveCount(
+            secCountBeforeInvalidAdd,
+        )
+        await bpmInput.press('Escape')
+        await expect(root).toBeFocused()
+        await expect(dialog.locator('[data-timing-error]')).toHaveCount(0)
+
+        // 8c. Portrait mobile virtual keyboard shrink holds `one` layout and touch gestures
+        //     on the timeline complete cleanly without blurring mid-touch into `short`.
+        await page.setViewportSize({ width: 390, height: 844 })
+        await expect(root).toHaveAttribute('data-timing-form', 'one')
+        await bpmInput.focus()
+        await page.setViewportSize({ width: 390, height: 420 })
+        await expect(root).toHaveAttribute('data-keyboard', 'true')
+        await expect(root).toHaveAttribute('data-timing-form', 'one')
+        const touchSeekPt = await timeToCanvasPt(3.0)
+        const midGestureState = await timeline.evaluate(
+            async (el, pt) => {
+                const fire = (type: string, x: number, y: number) =>
+                    el.dispatchEvent(
+                        new PointerEvent(type, {
+                            bubbles: true,
+                            cancelable: true,
+                            pointerId: 91,
+                            pointerType: 'touch',
+                            isPrimary: true,
+                            button: 0,
+                            buttons: type === 'pointerup' ? 0 : 1,
+                            clientX: x,
+                            clientY: y,
+                        }),
+                    )
+                fire('pointerdown', pt.x, pt.y)
+                await new Promise((r) => setTimeout(r, 20))
+                const rootEl = document.querySelector('[data-timing-root]')
+                const midForm = rootEl?.getAttribute('data-timing-form')
+                const midKeyboard = rootEl?.getAttribute('data-keyboard')
+                fire('pointerup', pt.x, pt.y)
+                return { midForm, midKeyboard }
+            },
+            { x: touchSeekPt.x, y: touchSeekPt.y + touchSeekPt.height * 0.6 },
+        )
+        expect(midGestureState).toEqual({ midForm: 'one', midKeyboard: 'true' })
+        expect(await readPlayheadS()).toBeCloseTo(3.0, 1)
+        await page.setViewportSize({ width: 1280, height: 800 })
+        await expect(root).toHaveAttribute('data-timing-form', 'two')
+
+        // 9. Focus rescue when a focused button disables itself (Undo down to clean state).
+        const undoBtn = dialog.locator('[data-timing-undo]')
+        while (await undoBtn.isEnabled()) {
+            await undoBtn.focus()
+            await page.keyboard.press('Enter')
+        }
+        await expect(undoBtn).toBeDisabled()
+        await expect(root).toBeFocused()
+        const afterRescueS = await readPlayheadS()
+        await page.keyboard.press('ArrowRight')
+        expect(await readPlayheadS()).toBeGreaterThan(afterRescueS + 0.05)
     })
 })

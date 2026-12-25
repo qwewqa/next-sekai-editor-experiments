@@ -26,6 +26,7 @@ import {
     rasterizeScalogramTile,
     renderOverview,
     renderTimeline,
+    resolveSelectedBarline,
     SCALOGRAM_BIN_COUNT,
     SCALOGRAM_BIN_START,
     TIMELINE_DETECTED_LANE_COMPACT_HEIGHT,
@@ -527,6 +528,131 @@ test('hitTest separates full label pill (Beat) from vertical line (Time) and gua
     const clampedPos = computeReadoutPosition(5, 10, 80, 24, viewport, 'touch')
     assert.ok(clampedPos.x >= 4 && clampedPos.y >= 4)
     assert.equal(TOUCH_HIT_RADIUS_PX, 22)
+})
+
+test('barline hit-testing clamps touch radius, picks nearest line, and guards zoomed-out/stale grips', () => {
+    const draft: TimingDraft = {
+        offset: 0,
+        anchors: [
+            { id: 'a0', beat: 0, bpm: 120, meter: 4 }, // bar = 2.0 s; bar 2 at beat 4 = 2.0 s
+            { id: 'a1', beat: 8, bpm: 120, meter: 4 }, // starts at 4.0 s
+        ],
+    }
+
+    // 1. resolveSelectedBarline validates interior bar boundaries and rejects stale selections.
+    const valid = resolveSelectedBarline(draft, { kind: 'barline', sectionIndex: 0, beat: 4 })
+    assert.ok(valid)
+    assert.equal(valid.timeS, 2.0)
+    assert.equal(resolveSelectedBarline(draft, { kind: 'barline', sectionIndex: 0, beat: 3 }), null)
+    assert.equal(resolveSelectedBarline(draft, { kind: 'barline', sectionIndex: 0, beat: 8 }), null)
+    assert.equal(resolveSelectedBarline(draft, { kind: 'barline', sectionIndex: 5, beat: 4 }), null)
+    const meterChangedDraft: TimingDraft = {
+        offset: 0,
+        anchors: [
+            { id: 'a0', beat: 0, bpm: 120, meter: 3 },
+            { id: 'a1', beat: 8, bpm: 120, meter: 4 },
+        ],
+    }
+    assert.equal(
+        resolveSelectedBarline(meterChangedDraft, { kind: 'barline', sectionIndex: 0, beat: 4 }),
+        null,
+    )
+
+    // 2. Zoomed-out (< 24 px bar gap) hides/disables an ALREADY-SELECTED barline grip so drag pans.
+    const zoomedOutVp: TimingViewport = {
+        startS: 0,
+        pxPerSecond: 6, // 2s bar = 12 px < 24 px
+        widthPx: 800,
+        heightPx: 280,
+    }
+    const zoomedOutLayout = computeTimelineLayout(zoomedOutVp, 'two')
+    const gripY = zoomedOutLayout.audioTop + 28
+    for (const pointerType of ['mouse', 'touch'] as const) {
+        const res = hitTestTimeline({
+            xPx: 12, // t = 2.0 s (selected barline at beat 4)
+            yPx: gripY,
+            pointerType,
+            mode: 'drag',
+            viewport: zoomedOutVp,
+            draft,
+            selection: { kind: 'barline', sectionIndex: 0, beat: 4 },
+        })
+        assert.equal(res.kind, 'pan')
+    }
+
+    // 3. Touch barline hit radius clamps to barGapPx / 4 so tight bar spacings (24..44 px) leave
+    //    the midpoint open for free seeking instead of blocking 100% of the audio lane.
+    const tightVp: TimingViewport = {
+        startS: 0,
+        pxPerSecond: 16, // 2s bar = 32 px -> clamped barRadius = 8 px
+        widthPx: 800,
+        heightPx: 280,
+    }
+    const tightLayout = computeTimelineLayout(tightVp, 'two')
+    // Bar 2 at t = 2.0 s (x = 32 px), Section 2 at t = 4.0 s (x = 64 px); Bar 2 of Sec 2 at t = 6.0 s (x = 96 px), Bar 3 at t = 8.0 s (x = 128 px).
+    const onBarTouchTap = hitTestTimeline({
+        xPx: 96 + 4,
+        yPx: tightLayout.audioTop + 80,
+        pointerType: 'touch',
+        mode: 'tap',
+        viewport: tightVp,
+        draft,
+    })
+    assert.equal(onBarTouchTap.kind, 'barline')
+    const midBarsTouchTap = hitTestTimeline({
+        xPx: 112, // midpoint between x=96 and x=128 (16 px from each > 8 px clamped radius)
+        yPx: tightLayout.audioTop + 80,
+        pointerType: 'touch',
+        mode: 'tap',
+        viewport: tightVp,
+        draft,
+    })
+    assert.equal(midBarsTouchTap.kind, 'playhead')
+
+    // 4. Nearest-line comparison: on touch, a closer barline beats a farther section line within 22 px.
+    const closeSecDraft: TimingDraft = {
+        offset: 0,
+        anchors: [
+            { id: 'a0', beat: 0, bpm: 120, meter: 4 }, // bar at beat 4 -> t = 2.0 s (x = 64 px at 32 px/s? wait: at 15 px/s -> 30 px)
+            { id: 'a1', beat: 5, bpm: 120, meter: 4 }, // section line at t = 2.5 s
+        ],
+    }
+    const closeVp: TimingViewport = {
+        startS: 0,
+        pxPerSecond: 16, // barGap = 32 px (barRadius = 8 px), bar at x=32, section line at x=40 (8 px apart)
+        widthPx: 800,
+        heightPx: 280,
+    }
+    const nearBarHit = hitTestTimeline({
+        xPx: 33, // 1 px from barline (32), 7 px from section line (40)
+        yPx: tightLayout.audioTop + 80,
+        pointerType: 'touch',
+        mode: 'tap',
+        viewport: closeVp,
+        draft: closeSecDraft,
+    })
+    assert.equal(nearBarHit.kind, 'barline')
+
+    // Exact midpoint tie (x = 36, 4 px from both): favors section line unless barline is selected.
+    const tieDefault = hitTestTimeline({
+        xPx: 36,
+        yPx: tightLayout.audioTop + 80,
+        pointerType: 'touch',
+        mode: 'tap',
+        viewport: closeVp,
+        draft: closeSecDraft,
+    })
+    assert.equal(tieDefault.kind, 'flag')
+    const tieSelectedBar = hitTestTimeline({
+        xPx: 36,
+        yPx: tightLayout.audioTop + 80,
+        pointerType: 'touch',
+        mode: 'tap',
+        viewport: closeVp,
+        draft: closeSecDraft,
+        selection: { kind: 'barline', sectionIndex: 0, beat: 4 },
+    })
+    assert.equal(tieSelectedBar.kind, 'barline')
 })
 
 test('touch magnified loupe places in opposite corner, evades finger within 24 px, and draws cleanly', () => {
