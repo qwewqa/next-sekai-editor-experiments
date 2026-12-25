@@ -1,5 +1,11 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import { createDisplayClock } from './displayClock'
+import {
+    MIN_LOOP_DURATION_S,
+    planBpmPreviewClicks,
+    type PreviewClickWatermark,
+} from './editor/timing/core/math'
+import type { TimingLoopRange } from './editor/timing/types'
 import { playbackBgm as bgm } from './history/bgm'
 import { bpms } from './history/bpms'
 import { store } from './history/store'
@@ -367,22 +373,45 @@ export const startClipPlayer = (options: {
     }
 }
 
-const bpmPreviewLookAhead = 0.25
+const bpmPreviewLookAhead = 0.12
+const bpmPreviewScheduleInterval = 30
 
-/**
- * Plays a BGM buffer from `startTimeS` with synthesized beat and downbeat clicks on Play's
- * managed audio context, for the Detect BPM dialog. Stops main playback and cleans up every
- * scheduled node on stop.
- */
-export const startBpmPreviewPlayer = (options: {
+export type BpmPreviewPlayerOptions = {
     buffer: AudioBuffer
     startTimeS: number
     beats: () => readonly { readonly timeS: number; readonly isDownbeat: boolean }[]
     clicksEnabled: () => boolean
     bgmVolume?: () => number
+    /** Playback speed multiplier (`0.5 | 0.75 | 1`), defaults to `1`. */
+    playbackRate?: number
+    /** Clamped audio loop range `{ startS, endS } | null`, frozen while armed. */
+    loopRange?: TimingLoopRange | null
+    /** Called when playback stops due to page hiding or AudioContext interruption. */
+    onInterrupted?: () => void
     onEnded?: () => void
     onFailure: () => void
-}) => {
+}
+
+const normalizeLoopRange = (
+    loop: TimingLoopRange | null | undefined,
+    duration: number,
+): TimingLoopRange | null => {
+    if (!loop || !Number.isFinite(duration) || duration < MIN_LOOP_DURATION_S) return null
+    if (!Number.isFinite(loop.startS) || !Number.isFinite(loop.endS)) return null
+    const startS = Math.max(0, Math.min(duration, loop.startS))
+    const endS = Math.max(startS, Math.min(duration, loop.endS))
+    return endS - startS >= MIN_LOOP_DURATION_S ? { startS, endS } : null
+}
+
+const normalizePlaybackRate = (rate: number | undefined): number =>
+    rate !== undefined && Number.isFinite(rate) && rate > 0 ? rate : 1
+
+/**
+ * Plays a BGM buffer from `startTimeS` with synthesized beat and downbeat clicks on Play's
+ * managed audio context. Supports varispeed (`0.5×`/`0.75×`/`1×`), clamped loop playback,
+ * and a 120 ms look-ahead beat-index click scheduler with clean WebKit lifecycle handling.
+ */
+export const startBpmPreviewPlayer = (options: BpmPreviewPlayerOptions) => {
     setAudioSession()
     const replace = needsNewContext()
     stopPlayback(replace)
@@ -390,13 +419,22 @@ export const startBpmPreviewPlayer = (options: {
     if (replace) replaceContext()
     const started = context
     const startTime = started.currentTime
-    const contextTime = startTime + startupDelay
-    const startOffset = Math.max(0, Math.min(options.buffer.duration, options.startTimeS))
+    const duration = options.buffer.duration
     const bgmVolume = options.bgmVolume?.() ?? settings.playBgmVolume
 
     let stopped = false
-    let scheduledUntil = contextTime
+    let hasRun = started.state === 'running'
+    let rate = normalizePlaybackRate(options.playbackRate)
+    let loop = normalizeLoopRange(options.loopRange, duration)
+    let epochToken = 0
+    let epochContextStart = startTime + startupDelay
+    let epochAudioStart = Math.max(0, Math.min(duration, options.startTimeS))
+    let unwrappedBase = 0
+    let bgmAudio: PlayerAudio | undefined
+    const watermark: PreviewClickWatermark = { lap: -1, beatIndex: -1 }
     const activeClicks = new Set<{ osc: OscillatorNode; gain: GainNode }>()
+    const clock = createDisplayClock()
+    let localClockReading: { time: number; at: number } | undefined
 
     const stopClicks = () => {
         for (const click of activeClicks) {
@@ -412,32 +450,72 @@ export const startBpmPreviewPlayer = (options: {
         activeClicks.clear()
     }
 
+    const readPositions = (smoothed: boolean) => {
+        const ctxT = smoothed
+            ? clock.read(started.currentTime, performance.now() / 1000, started.state === 'running')
+            : started.currentTime
+        const elapsedAudio = Math.max(0, ctxT - epochContextStart) * rate
+        const unwrapped = unwrappedBase + elapsedAudio
+        if (!loop) {
+            return {
+                wrapped: Math.min(duration, Math.max(0, epochAudioStart + elapsedAudio)),
+                unwrapped,
+            }
+        }
+        const loopLen = loop.endS - loop.startS
+        const inLoop = epochAudioStart - loop.startS + elapsedAudio
+        const lap = Math.floor(inLoop / loopLen)
+        const wrapped = loop.startS + (inLoop - lap * loopLen)
+        return {
+            wrapped: Math.min(loop.endS, Math.max(loop.startS, wrapped)),
+            unwrapped,
+        }
+    }
+
     const scheduleClicks = () => {
-        if (stopped || started.state !== 'running' || !options.clicksEnabled()) return
+        if (stopped || started.state !== 'running') return
         const now = started.currentTime
-        const from = Math.max(contextTime, scheduledUntil, now)
-        const to = Math.max(from, now + bpmPreviewLookAhead)
-        if (to <= from) return
-        const fromAudio = startOffset + (from - contextTime)
-        const toAudio = startOffset + (to - contextTime)
-        const sfxScale = Math.max(0, Math.min(1, settings.playSfxVolume / 100))
-        if (sfxScale <= 0) {
-            scheduledUntil = to
+        const at = performance.now()
+        if (localClockReading?.time !== now || document.visibilityState !== 'visible') {
+            localClockReading = { time: now, at }
+        } else if (at - localClockReading.at >= stallTime) {
+            stuckAt = now
+        }
+
+        if (!options.clicksEnabled()) {
+            if (activeClicks.size > 0) stopClicks()
+            watermark.lap = -1
+            watermark.beatIndex = -1
             return
         }
-        for (const beat of options.beats()) {
-            if (beat.timeS < fromAudio - 1e-6) continue
-            if (beat.timeS >= toAudio) break
-            const when = contextTime + (beat.timeS - startOffset)
-            if (when < started.currentTime) continue
+
+        const sfxScale = Math.max(0, Math.min(1, settings.playSfxVolume / 100))
+        if (sfxScale <= 0) return
+
+        const windowStartCtx = Math.max(epochContextStart, now)
+        const windowEndCtx = Math.max(windowStartCtx, now + bpmPreviewLookAhead)
+        const planned = planBpmPreviewClicks({
+            beats: options.beats(),
+            epochContextStart,
+            epochAudioStart,
+            rate,
+            loop,
+            windowStartCtx,
+            windowEndCtx,
+            watermark,
+        })
+
+        for (const click of planned) {
+            if (click.when < now - 0.005) continue
+            const when = Math.max(click.when, now)
             const osc = started.createOscillator()
             const gain = started.createGain()
-            const duration = beat.isDownbeat ? 0.025 : 0.018
-            const peak = (beat.isDownbeat ? 0.35 : 0.2) * sfxScale
+            const clickDur = click.isDownbeat ? 0.025 : 0.018
+            const peak = (click.isDownbeat ? 0.35 : 0.2) * sfxScale
             osc.type = 'triangle'
-            osc.frequency.setValueAtTime(beat.isDownbeat ? 1000 : 660, when)
+            osc.frequency.setValueAtTime(click.isDownbeat ? 1000 : 660, when)
             gain.gain.setValueAtTime(peak, when)
-            gain.gain.exponentialRampToValueAtTime(0.001, when + duration)
+            gain.gain.exponentialRampToValueAtTime(0.001, when + clickDur)
             osc.connect(gain)
             gain.connect(started.destination)
             const entry = { osc, gain }
@@ -448,21 +526,79 @@ export const startBpmPreviewPlayer = (options: {
                 gain.disconnect()
             }
             osc.start(when)
-            osc.stop(when + duration + 0.002)
+            osc.stop(when + clickDur + 0.002)
         }
-        scheduledUntil = to
     }
 
-    const bgmAudio = createPlayerAudio(started, { buffer: options.buffer }, bgmVolume, () => {
+    const startEpoch = (
+        desiredAudioOffset: number,
+        nextRate: number,
+        nextLoop: TimingLoopRange | null,
+        delay: number,
+    ) => {
         if (stopped) return
-        stop(true)
-        options.onEnded?.()
-    })
-    bgmAudio.fadeIn(contextTime)
-    bgmAudio.start(contextTime, startOffset)
+        const token = ++epochToken
+        if (bgmAudio) {
+            bgmAudio.stop()
+            bgmAudio = undefined
+        }
+        stopClicks()
+        watermark.lap = -1
+        watermark.beatIndex = -1
+        clock.reset()
 
-    const clock = createDisplayClock()
-    const interval = setInterval(scheduleClicks, scheduleInterval)
+        rate = nextRate
+        loop = nextLoop
+        if (loop) {
+            const clamped =
+                desiredAudioOffset >= loop.startS && desiredAudioOffset < loop.endS - 1e-4
+                    ? desiredAudioOffset
+                    : loop.startS
+            epochAudioStart = clamped
+        } else {
+            epochAudioStart = Math.max(0, Math.min(duration, desiredAudioOffset))
+        }
+        epochContextStart = started.currentTime + delay
+
+        const sourceOptions: AudioBufferSourceOptions = {
+            buffer: options.buffer,
+            playbackRate: rate,
+            ...(loop ? { loop: true, loopStart: loop.startS, loopEnd: loop.endS } : {}),
+        }
+        const audio = createPlayerAudio(started, sourceOptions, bgmVolume, () => {
+            if (stopped || token !== epochToken) return
+            stop(true)
+            options.onEnded?.()
+        })
+        bgmAudio = audio
+        audio.fadeIn(epochContextStart)
+        audio.start(epochContextStart, epochAudioStart)
+        scheduleClicks()
+    }
+
+    const onVisibilityChange = () => {
+        if (stopped || document.visibilityState !== 'hidden') return
+        stop(true)
+        options.onInterrupted?.()
+    }
+
+    const onStateChange = () => {
+        if (stopped) return
+        if (started.state === 'running') {
+            hasRun = true
+            scheduleClicks()
+            return
+        }
+        if (hasRun) {
+            stop(true)
+            options.onInterrupted?.()
+        }
+    }
+
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    started.addEventListener('statechange', onStateChange)
+
+    const interval = setInterval(scheduleClicks, bpmPreviewScheduleInterval)
     const check = setTimeout(() => {
         if (stopped || started.currentTime > startTime) return
         stuckAt = startTime
@@ -472,11 +608,17 @@ export const startBpmPreviewPlayer = (options: {
     const stop = (immediately = false) => {
         if (stopped) return
         stopped = true
+        epochToken++
         clearInterval(interval)
         clearTimeout(check)
+        document.removeEventListener('visibilitychange', onVisibilityChange)
+        started.removeEventListener('statechange', onStateChange)
         stopClicks()
-        if (immediately) bgmAudio.stop()
-        else bgmAudio.fadeOut()
+        if (bgmAudio) {
+            if (immediately) bgmAudio.stop()
+            else bgmAudio.fadeOut()
+            bgmAudio = undefined
+        }
     }
 
     const fail = () => {
@@ -487,28 +629,40 @@ export const startBpmPreviewPlayer = (options: {
     resumeContext(() => {
         if (!stopped) fail()
     })
-    scheduleClicks()
+    startEpoch(options.startTimeS, rate, loop, startupDelay)
 
     return {
-        /** Current audio time in seconds, smoothed for display. */
-        time: () =>
-            Math.min(
-                options.buffer.duration,
-                Math.max(
-                    0,
-                    clock.read(
-                        started.currentTime,
-                        performance.now() / 1000,
-                        started.state === 'running',
-                    ) - contextTime,
-                ) + startOffset,
-            ),
+        /** Current wrapped audio time in seconds, smoothed for display. */
+        time: () => readPositions(true).wrapped,
+        /** Monotonically unwrapped audio time in seconds across loop wraps and speed changes. */
+        unwrappedTime: () => readPositions(false).unwrapped,
+        /** Restarts audio cleanly from the current position at a new playback rate. */
+        setPlaybackRate(nextRate: number) {
+            if (stopped) return
+            const normalized = normalizePlaybackRate(nextRate)
+            if (normalized === rate) return
+            const pos = readPositions(false)
+            unwrappedBase = pos.unwrapped
+            startEpoch(pos.wrapped, normalized, loop, 0.015)
+        },
+        /** Updates loop range cleanly, restarting audio at the clamped current position. */
+        setLoopRange(nextLoop: TimingLoopRange | null) {
+            if (stopped) return
+            const normalized = normalizeLoopRange(nextLoop, duration)
+            if (normalized?.startS === loop?.startS && normalized?.endS === loop?.endS) {
+                return
+            }
+            const pos = readPositions(false)
+            unwrappedBase = pos.unwrapped
+            startEpoch(pos.wrapped, rate, normalized, 0.015)
+        },
         stop,
-        /** Clears queued clicks and reschedules from now after a grid or mute change. */
+        /** Resets click watermarks and reschedules from now after an external reset. */
         rescheduleClicks() {
             if (stopped) return
             stopClicks()
-            scheduledUntil = Math.max(started.currentTime, contextTime)
+            watermark.lap = -1
+            watermark.beatIndex = -1
             scheduleClicks()
         },
     }
