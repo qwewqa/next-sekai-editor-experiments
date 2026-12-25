@@ -9,7 +9,7 @@ export const WEB_MIGRATION_FLAGS: readonly string[] = [
     'toolbarMinimapMigrated',
     'toolbarStatisticsMigrated',
     'toolbarExportVideoMigrated',
-    'toolbarDetectBpmMigrated',
+    'toolbarTimingMigrated',
 ]
 
 /** Other keys the editor writes on its own, which a new visitor has too. */

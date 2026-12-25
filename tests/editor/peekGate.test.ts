@@ -140,7 +140,7 @@ const refused = [
     'slide4',
     'generateSlideNotes',
     'bpm',
-    'detectBpm',
+    'timing',
     'timeScale',
     'event',
     'cameraEvent',
@@ -346,12 +346,12 @@ const gateChecks: Record<string, (path: string, source: string) => void> = {
             const body = declaration(path, 'changeBgm') ?? ''
             assert.match(body, /if \(isPeeking\.value\) \{\s*refuseWhilePeeking\(\)[^]*showModal\(/)
             asyncModalGate(body)
-        } else if (path === 'src/editor/commands/detectBpm/index.ts') {
-            const body = declaration(path, 'openDetectBpm') ?? ''
+        } else if (path === 'src/editor/commands/timing/index.ts') {
+            const body = declaration(path, 'openTimingEditor') ?? ''
             assert.match(body, /if \(isPeeking\.value\) \{\s*refuseWhilePeeking\(\)[^]*showModal\(/)
             assert.match(
                 body,
-                /const guard = createDetectBpmEditGuard\(\)[^]*?await showModal\([^]*?if \(!guard\.isCurrent\(\)\)[^]*?\breturn\b[^]*?\bpushState\(/,
+                /const guard = createTimingEditGuard\(\)[^]*?await showModal\([^]*?if \(!guard\.isCurrent\(\)\)[^]*?\breturn\b[^]*?\bpushState\(/,
             )
             assert.match(body, /finally \{\s*guard\.dispose\(\)/)
         }

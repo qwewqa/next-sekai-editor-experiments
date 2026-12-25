@@ -3,13 +3,13 @@ import test from 'node:test'
 import { maxMeter } from '../../src/chart/limits'
 import type { NoteObject } from '../../src/chart/note'
 import {
-    buildDetectedTempoState,
+    buildTimingState,
     collectBpmEntities,
-    createDetectBpmEditGuard,
-    isValidDetectedBpm,
-    isValidDetectedMeter,
-    MAX_DETECTED_BPM,
-} from '../../src/editor/commands/detectBpm/applyTempoMap'
+    createTimingEditGuard,
+    isValidTimingBpm,
+    isValidTimingMeter,
+    MAX_TIMING_BPM,
+} from '../../src/editor/commands/timing/applyTiming'
 import {
     captureStep,
     createOperation,
@@ -70,43 +70,38 @@ const sampleMapped = (overrides: Partial<MappedTempoChart> = {}): MappedTempoCha
 })
 
 test('BPM and meter validation enforces documented bounds', () => {
-    assert.equal(isValidDetectedBpm(1), true)
-    assert.equal(isValidDetectedBpm(128.5), true)
-    assert.equal(isValidDetectedBpm(MAX_DETECTED_BPM), true)
-    assert.equal(isValidDetectedBpm(0.99), false)
-    assert.equal(isValidDetectedBpm(0), false)
-    assert.equal(isValidDetectedBpm(-120), false)
-    assert.equal(isValidDetectedBpm(MAX_DETECTED_BPM + 1), false)
-    assert.equal(isValidDetectedBpm(Number.NaN), false)
-    assert.equal(isValidDetectedBpm(Number.POSITIVE_INFINITY), false)
+    assert.equal(isValidTimingBpm(1), true)
+    assert.equal(isValidTimingBpm(128.5), true)
+    assert.equal(isValidTimingBpm(MAX_TIMING_BPM), true)
+    assert.equal(isValidTimingBpm(0.99), false)
+    assert.equal(isValidTimingBpm(0), false)
+    assert.equal(isValidTimingBpm(-120), false)
+    assert.equal(isValidTimingBpm(MAX_TIMING_BPM + 1), false)
+    assert.equal(isValidTimingBpm(Number.NaN), false)
+    assert.equal(isValidTimingBpm(Number.POSITIVE_INFINITY), false)
 
-    assert.equal(isValidDetectedMeter(4), true)
-    assert.equal(isValidDetectedMeter(0.5), true)
-    assert.equal(isValidDetectedMeter(maxMeter), true)
-    assert.equal(isValidDetectedMeter(0), false)
-    assert.equal(isValidDetectedMeter(-4), false)
-    assert.equal(isValidDetectedMeter(maxMeter + 1), false)
-    assert.equal(isValidDetectedMeter(Number.NaN), false)
+    assert.equal(isValidTimingMeter(4), true)
+    assert.equal(isValidTimingMeter(0.5), true)
+    assert.equal(isValidTimingMeter(maxMeter), true)
+    assert.equal(isValidTimingMeter(0), false)
+    assert.equal(isValidTimingMeter(-4), false)
+    assert.equal(isValidTimingMeter(maxMeter + 1), false)
+    assert.equal(isValidTimingMeter(Number.NaN), false)
 })
 
-test('buildDetectedTempoState rejects invalid maps before mutating state', () => {
+test('buildTimingState rejects invalid maps before mutating state', () => {
     const start = baseState()
     assert.throws(
-        () =>
-            buildDetectedTempoState(
-                start,
-                sampleMapped({ bpms: [{ beat: 4, bpm: 120, meter: 4 }] }),
-            ),
+        () => buildTimingState(start, sampleMapped({ bpms: [{ beat: 4, bpm: 120, meter: 4 }] })),
         /beat 0/,
     )
     assert.throws(
-        () =>
-            buildDetectedTempoState(start, sampleMapped({ bpms: [{ beat: 0, bpm: 0, meter: 4 }] })),
+        () => buildTimingState(start, sampleMapped({ bpms: [{ beat: 0, bpm: 0, meter: 4 }] })),
         RangeError,
     )
     assert.throws(
         () =>
-            buildDetectedTempoState(
+            buildTimingState(
                 start,
                 sampleMapped({ bpms: [{ beat: 0, bpm: 120, meter: maxMeter + 1 }] }),
             ),
@@ -132,7 +127,7 @@ const resetTestChart = () => {
     )
 }
 
-test('applying a detected tempo map updates BPMs, offset and attached slide ticks atomically with one-step Undo and Redo', () => {
+test('applying a timing map updates BPMs, offset and attached slide ticks atomically with one-step Undo and Redo', () => {
     resetTestChart()
     const initial = liveState.value
     const tx = createTransaction(initial)
@@ -162,9 +157,9 @@ test('applying a detected tempo map updates BPMs, offset and attached slide tick
         true,
     )
 
-    const { nextState, input } = buildDetectedTempoState(before, sampleMapped())
+    const { nextState, input } = buildTimingState(before, sampleMapped())
     assert.deepEqual(input, {
-        id: 'nse.bpm.detect',
+        id: 'nse.bpm.timing',
         data: {
             sections: 2,
             replaced: 2,
@@ -183,7 +178,6 @@ test('applying a detected tempo map updates BPMs, offset and attached slide tick
             { beat: 16, bpm: 160, meter: 3 },
         ],
     )
-    // Dangling removed BPM entities are cleaned from selection while notes stay selected.
     assert.equal(
         after.selectedEntities.some((entity) => entity.type === 'bpm'),
         false,
@@ -195,7 +189,6 @@ test('applying a detected tempo map updates BPMs, offset and attached slide tick
     assert.equal(after.store.slides.note.get(slideId)?.length, 3)
     assert.ok(tick[0] && tail[0])
 
-    // Single-step Undo restores both prior BPMs and exact prior bgm.offset.
     undoState()
     const undone = liveState.value
     assert.equal(undone.bgm.offset, 0.25)
@@ -208,7 +201,6 @@ test('applying a detected tempo map updates BPMs, offset and attached slide tick
         ],
     )
 
-    // Single-step Redo reapplies both detected BPMs and offset.
     redoState()
     const redone = liveState.value
     assert.equal(redone.bgm.offset, -0.375)
@@ -217,18 +209,16 @@ test('applying a detected tempo map updates BPMs, offset and attached slide tick
 
 test('scoped edit guard survives BGM audio attach and Choose Audio while refusing chart edits and peeks', () => {
     resetTestChart()
-    const guard = createDetectBpmEditGuard()
+    const guard = createTimingEditGuard()
     try {
         assert.equal(guard.isCurrent(), true)
 
-        // Simulates in-flight BGM audio attach (heldBgm replaceState).
         replaceState({
             ...liveState.value,
             bgm: { ...liveState.value.bgm, filename: 'song.mp3' },
         })
         assert.equal(guard.isCurrent(), true)
 
-        // Simulates Choose Audio pick (pushState changing bgm file, leaving store/bpms/offset untouched).
         pushState(
             makeOperation({
                 id: 'nse.bgm.change',
@@ -246,7 +236,6 @@ test('scoped edit guard survives BGM audio attach and Choose Audio while refusin
         )
         assert.equal(guard.isCurrent(), true)
 
-        // Entering peek immediately invalidates the guard.
         peek.value = { source: 'test', state: liveState.value }
         assert.equal(guard.isCurrent(), false)
         peek.value = undefined
@@ -255,8 +244,7 @@ test('scoped edit guard survives BGM audio attach and Choose Audio while refusin
         guard.dispose()
     }
 
-    // Separate guard invalidated by an intervening BPM edit.
-    const bpmGuard = createDetectBpmEditGuard()
+    const bpmGuard = createTimingEditGuard()
     try {
         const tx = createTransaction(liveState.value)
         addBpm(tx, { beat: 4, bpm: 150, meter: 4 })
@@ -269,8 +257,7 @@ test('scoped edit guard survives BGM audio attach and Choose Audio while refusin
         bpmGuard.dispose()
     }
 
-    // Separate guard invalidated by an intervening BGM offset edit.
-    const offsetGuard = createDetectBpmEditGuard()
+    const offsetGuard = createTimingEditGuard()
     try {
         pushState(
             makeOperation({
@@ -284,8 +271,7 @@ test('scoped edit guard survives BGM audio attach and Choose Audio while refusin
         offsetGuard.dispose()
     }
 
-    // Separate guard invalidated by a session reset.
-    const sessionGuard = createDetectBpmEditGuard()
+    const sessionGuard = createTimingEditGuard()
     try {
         resetTestChart()
         assert.equal(sessionGuard.isCurrent(), false)

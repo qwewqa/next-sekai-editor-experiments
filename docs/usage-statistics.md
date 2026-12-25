@@ -367,7 +367,7 @@ Counts by edit type, including Timeline restores and uses of Undo and Redo.
 | `undo`, `redo` | Uses of Undo and Redo | Count |
 | `note.add`, `note.generate`, `note.elevation`, `note.combine`, `note.split`, `note.vertical` | Notes added, generated, changed in elevation, combined, split or made vertical | Count |
 | `object.add`, `object.edit`, `object.move`, `object.replace`, `object.paste`, `object.brush`, `object.delete`, `object.cut`, `object.flip`, `object.scale` | Objects added, edited, moved, replaced, pasted, changed with Brush, deleted, cut, flipped or scaled | Count |
-| `property.set`, `header.set`, `levelInfo.set`, `bgm.change`, `bpm.detect`, `dynamicStages.enable` | Changes to properties, Initial Life, the music offset, level info or music, detected BPM maps, and uses of Enable Dynamic Stages | Count |
+| `property.set`, `header.set`, `levelInfo.set`, `bgm.change`, `bpm.timing`, `dynamicStages.enable` | Changes to properties, Initial Life, the music offset, level info or music, timing maps, and uses of Enable Dynamic Stages | Count |
 | `owner.create`, `owner.rename`, `owner.set`, `owner.move`, `owner.moveMany`, `owner.duplicate`, `owner.delete`, `owner.ungroup` | Stages, groups and their folders created, renamed, changed, moved, duplicated, deleted or ungrouped | Count |
 | `restore` | Timeline steps restored | Count |
 

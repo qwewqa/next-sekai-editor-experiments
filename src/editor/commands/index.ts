@@ -10,7 +10,6 @@ import { cut } from './cut'
 import { deleteSelection } from './deleteSelection'
 import { deleteSessions } from './deleteSessions'
 import { deselect } from './deselect'
-import { detectBpm } from './detectBpm'
 import { division } from './divisions'
 import { divisionCustom, laneDivisionCustom } from './divisions/custom'
 import { editorLayout } from './editorLayout'
@@ -77,6 +76,7 @@ import { stagePrev } from './stages/stagePrev'
 import { statistics } from './statistics'
 import { stop } from './stop'
 import { timeScale } from './timeScale'
+import { timing } from './timing'
 import { toggleBgmVolume } from './toggleVolume/bgm'
 import { toggleSfxVolume } from './toggleVolume/sfx'
 import { undo } from './undo'
@@ -175,7 +175,7 @@ const builtInCommands = {
     generateSlideNotes,
 
     bpm,
-    detectBpm,
+    timing,
     timeScale,
 
     manageGroups,

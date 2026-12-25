@@ -380,12 +380,12 @@ const nativeRecord = (
                 )
             break
         }
-        case 'nse.bpm.detect': {
+        case 'nse.bpm.timing': {
             const { sections, replaced, offset } = operation.data
             rows.push(
                 ...valueRow(
                     'sections',
-                    d.detectedSections,
+                    d.timingSections,
                     plain(message(context, d.counts.bpm, sections)),
                 ),
                 ...valueRow(

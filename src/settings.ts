@@ -29,13 +29,13 @@ import {
     type DefaultNoteSlideProperties,
 } from './settings/defaultProperties'
 import { exportVideoChoices, exportVideoStop } from './settings/exportVideo'
-import { insertDetectBpm } from './settings/toolbarDetectBpm'
 import { insertExportLevel } from './settings/toolbarExport'
 import { insertExportVideo } from './settings/toolbarExportVideo'
 import { insertMinimap } from './settings/toolbarMinimap'
 import { insertPreviewAssets } from './settings/toolbarPreviewAssets'
 import { insertSessionRestore } from './settings/toolbarSessionRestore'
 import { insertStatistics } from './settings/toolbarStatistics'
+import { insertTiming } from './settings/toolbarTiming'
 import { storedBindings, storedNames } from './settingsCodecs'
 import { storageGet, storageRemove, storageSet } from './storage'
 import { themes, type Theme } from './themes'
@@ -336,7 +336,7 @@ const settingsProperties = {
                 ],
                 ['note3', 'note2', 'note1', 'note0', 'note'],
                 ['generateSlideNotes', 'slide4', 'slide3', 'slide2', 'slide1', 'slide0', 'slide'],
-                ['detectBpm', 'timeScale', 'bpm'],
+                ['timing', 'timeScale', 'bpm'],
                 ['groupPrev', 'groupNext', 'groupAll', 'manageGroups'],
                 [
                     'stageTransformEvent',
@@ -639,7 +639,7 @@ const loadSetting = (key: string, defaultValue: unknown) => {
             ['toolbarMinimapMigrated', insertMinimap],
             ['toolbarStatisticsMigrated', insertStatistics],
             ['toolbarExportVideoMigrated', insertExportVideo],
-            ['toolbarDetectBpmMigrated', insertDetectBpm],
+            ['toolbarTimingMigrated', insertTiming],
         ] as const
         const pending = steps.filter(([flag]) => storageGet(flag, false) !== true)
         const loaded = storageGet(key, defaultValue)

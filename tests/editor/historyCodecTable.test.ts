@@ -558,7 +558,7 @@ const table: Record<OperationId, Row> = {
         ],
         invalid: [['no file', { offset: { before: 0, after: 1 } }]],
     },
-    'nse.bpm.detect': {
+    'nse.bpm.timing': {
         valid: [
             ['sections only', { sections: 1, replaced: 1 }],
             [

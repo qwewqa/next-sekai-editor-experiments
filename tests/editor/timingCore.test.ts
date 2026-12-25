@@ -718,3 +718,55 @@ test('planBpmPreviewClicks schedules 0.5x/1x cleanly with zero duplicate clicks 
         assert.equal(click.isDownbeat, i % 4 === 0)
     }
 })
+
+test('planBpmPreviewClicks resumes clicks immediately after watermark reset on mid-playback BPM halving', () => {
+    const fastDraft = makeDraft(0, [{ id: 'a0', beat: 0, bpm: 180, meter: 4 }])
+    const slowDraft = makeDraft(0, [{ id: 'a0', beat: 0, bpm: 90, meter: 4 }])
+    const fastBeats = generateDraftPreviewBeats(fastDraft, 70)
+    const slowBeats = generateDraftPreviewBeats(slowDraft, 70)
+
+    const watermark: PreviewClickWatermark = { lap: -1, beatIndex: -1 }
+    // Play at 180 BPM near 60 s -> beatIndex advances to ~180.
+    const fastClicks = planBpmPreviewClicks({
+        beats: fastBeats,
+        epochContextStart: 0,
+        epochAudioStart: 0,
+        rate: 1,
+        loop: null,
+        windowStartCtx: 59.95,
+        windowEndCtx: 60.5,
+        watermark,
+    })
+    assert.ok(fastClicks.length >= 1)
+    assert.ok(watermark.beatIndex >= 180)
+
+    // Without resetting watermark (the bug if rescheduleClicks isn't called), halving to 90 BPM
+    // yields beatIndex ~90 < watermark.beatIndex (~180), silencing clicks.
+    const silenced = planBpmPreviewClicks({
+        beats: slowBeats,
+        epochContextStart: 0,
+        epochAudioStart: 0,
+        rate: 1,
+        loop: null,
+        windowStartCtx: 60.5,
+        windowEndCtx: 62.0,
+        watermark,
+    })
+    assert.equal(silenced.length, 0)
+
+    // Resetting watermark (as previewPlayer.rescheduleClicks() does) immediately resumes clicks!
+    watermark.lap = -1
+    watermark.beatIndex = -1
+    const resumed = planBpmPreviewClicks({
+        beats: slowBeats,
+        epochContextStart: 0,
+        epochAudioStart: 0,
+        rate: 1,
+        loop: null,
+        windowStartCtx: 60.5,
+        windowEndCtx: 62.0,
+        watermark,
+    })
+    assert.ok(resumed.length >= 2)
+    assert.ok(resumed[0]!.when >= 60.5 && resumed[0]!.when < 61.5)
+})

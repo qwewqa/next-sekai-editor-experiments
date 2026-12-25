@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import type { NoteObject } from '../../src/chart/note'
-import { buildDetectedTempoState } from '../../src/editor/commands/detectBpm/applyTempoMap'
+import { buildTimingState } from '../../src/editor/commands/timing/applyTiming'
 import {
     bgmInput,
     bgmOffsetInput,
@@ -995,7 +995,7 @@ test('owner.duplicate: the copies of the objects are counted, and nothing copied
 })
 
 test('origin, continue, restore, recovery and the file events carry their own fields only', () => {
-    const detected = buildDetectedTempoState(baseState(), {
+    const detected = buildTimingState(baseState(), {
         offset: 0.125,
         bpms: [
             { beat: 0, bpm: 128, meter: 4 },
@@ -1005,7 +1005,7 @@ test('origin, continue, restore, recovery and the file events carry their own fi
         previewBeats: [],
     })
     accepted(detected.input)
-    const detectedNoOffset = buildDetectedTempoState(baseState(), {
+    const detectedNoOffset = buildTimingState(baseState(), {
         offset: 0,
         bpms: [{ beat: 0, bpm: 140, meter: 4 }],
         sections: [],

@@ -189,7 +189,7 @@ const fixture = [
         },
     },
     {
-        id: 'nse.bpm.detect',
+        id: 'nse.bpm.timing',
         data: { sections: 2, replaced: 1, offset: { before: 0, after: 0.125 } },
     },
 ] as const satisfies readonly NativeOperationInput[]

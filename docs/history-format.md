@@ -472,6 +472,7 @@ Guarded by `tests/editor/noOpSteps.test.ts`.
 | `nse.property.set` | `edit` | Properties panel, quick edits, Move to Group or Stage | property data |
 | `nse.header.set` | `edit` | Level Info (Initial Life alone), Offset tool, BGM dialog | `{field, before, after}` |
 | `nse.bgm.change` | `edit` | BGM dialog, audio open | `{file, offset?}` |
+| `nse.bpm.timing` | `edit` | Timing Editor (one Apply) | `{sections, replaced, offset?}` |
 | `nse.levelInfo.set` | `edit` | Level Info dialog (one Apply) | `{changes}` |
 | `nse.dynamicStages.enable` | `edit` | Enabling dynamic stages | `{created}` |
 | `nse.owner.create` | `edit` | Add Group, Add Stage, New Folder | `{target, destination, gathered}` |

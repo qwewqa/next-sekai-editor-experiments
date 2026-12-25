@@ -519,7 +519,7 @@ export const NO_ENTRY = [
     'reset',
     // Each opens a dialog whose fields name what they show or set.
     'properties',
-    'detectBpm',
+    'timing',
     // The label and the notice say it.
     'speedDown',
     'speedUp',

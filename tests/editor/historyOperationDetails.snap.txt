@@ -379,26 +379,26 @@ T: Changed BGM file
 R: File [file]: A very long name that keeps going and going A very long name that keeps going and going A very long name that keeps going and going A very long name that keeps going and going A very long name that keeps going and going A very long name that keeps going an > A very long name that keeps going and going A very long name that keeps going and going A very long name that keeps going and going A very long name that keeps going and going A very long name that keeps going and going A very long name that keeps going an… [shortened]
 F: Text shortened for display
 
-#bpm.detect.withOffset en
-T: Applied detected BPM
+#bpm.timing.withOffset en
+T: Updated timing
 R: BPM sections [sections]: 3 BPM changes
 R: Replaced BPM changes [replaced]: 2 BPM changes
 R: Offset (ms) [offset]: 0 > -250
 
-#bpm.detect.withOffset fr
-T: BPM détecté appliqué
+#bpm.timing.withOffset fr
+T: Timing mis à jour
 R: Sections BPM [sections]: 3 changements de BPM
 R: Changements de BPM remplacés [replaced]: 2 changements de BPM
 R: Décalage (ms) [offset]: 0 > -250
 
-#bpm.detect.withOffset ja
-T: 検出したBPMを適用しました
-R: 検出したBPM区間 [sections]: 3個のBPM
+#bpm.timing.withOffset ja
+T: タイミングを更新しました
+R: BPM区間 [sections]: 3個のBPM
 R: 置き換えたBPM [replaced]: 2個のBPM
 R: オフセット (ミリ秒) [offset]: 0 > -250
 
-#bpm.detect.noOffset en
-T: Applied detected BPM
+#bpm.timing.noOffset en
+T: Updated timing
 R: BPM sections [sections]: 1 BPM change
 R: Replaced BPM changes [replaced]: 1 BPM change
 

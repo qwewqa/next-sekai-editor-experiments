@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Added Detect BPM to analyze the loaded BGM, preview the detected beat grid with audio clicks and apply tempo changes and BGM offset in one undoable step.
+- Added Timing Editor to set BPM changes, meters and BGM offset against the audio waveform. You can align beats manually, tap tempo or detect BPM automatically, preview with beat clicks and loop playback, and apply the result in one undoable step.
 
 ## 0.6.1 (2026-11-25)
 

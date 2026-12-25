@@ -16,9 +16,9 @@ const utilities = {
     previewEditor: PreviewEditorModal,
 }
 
-const onDetectBpm = () => {
+const onTiming = () => {
     emit('close')
-    void runCommand(commands.detectBpm, 'button')
+    void runCommand(commands.timing, 'button')
 }
 </script>
 
@@ -36,9 +36,9 @@ const onDetectBpm = () => {
             <button
                 type="button"
                 class="btn btn-secondary h-9 max-w-full min-w-24 truncate rounded-full px-4"
-                @click="onDetectBpm"
+                @click="onTiming"
             >
-                {{ i18n.commands.detectBpm.title }}
+                {{ i18n.commands.timing.title }}
             </button>
         </div>
     </BaseModal>

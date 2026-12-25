@@ -340,7 +340,7 @@ export const operationCodecs = {
         after: finite,
     }),
     'nse.bgm.change': object({ file: fileChange }, { offset: scalarChange }),
-    'nse.bpm.detect': object({ sections: positive, replaced: positive }, { offset: scalarChange }),
+    'nse.bpm.timing': object({ sections: positive, replaced: positive }, { offset: scalarChange }),
     'nse.levelInfo.set': object({ changes: levelInfoChanges }),
     'nse.dynamicStages.enable': object({ created: nativeCounts }),
     'nse.owner.create': refine(

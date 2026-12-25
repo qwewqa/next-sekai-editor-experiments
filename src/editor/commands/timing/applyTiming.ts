@@ -8,15 +8,9 @@ import type { BpmEntity } from '../../../state/entities/bpm'
 import { addBpm, removeBpm } from '../../../state/mutations/bpm'
 import { createTransaction } from '../../../state/transaction'
 import type { MappedTempoChart } from '../../../tempoDetect/types'
+import { MAX_TIMING_BPM, isValidTimingBpm, isValidTimingMeter } from '../../timing/core'
 
-/** Upper bound accepted for a manually edited section BPM. */
-export const MAX_DETECTED_BPM = 10000
-
-export const isValidDetectedBpm = (value: number) =>
-    Number.isFinite(value) && value >= 1 && value <= MAX_DETECTED_BPM
-
-export const isValidDetectedMeter = (value: number) =>
-    Number.isFinite(value) && value > 0 && value <= maxMeter
+export { MAX_TIMING_BPM, isValidTimingBpm, isValidTimingMeter }
 
 export const collectBpmEntities = (state: Pick<State, 'store'>): BpmEntity[] => {
     const entities = new Set<BpmEntity>()
@@ -26,17 +20,17 @@ export const collectBpmEntities = (state: Pick<State, 'store'>): BpmEntity[] => 
     return [...entities]
 }
 
-export type DetectBpmEditGuard = {
+export type TimingEditGuard = {
     isCurrent(): boolean
     dispose(): void
 }
 
 /**
- * Guards an async Detect BPM modal against intervening chart edits, BPM or offset edits,
+ * Guards an async Timing Editor session against intervening chart edits, BPM or offset edits,
  * session switches and History peeks, while allowing BGM audio decoding or Choose Audio
- * inside the modal without self-invalidating.
+ * inside the dialog without self-invalidating.
  */
-export const createDetectBpmEditGuard = (): DetectBpmEditGuard => {
+export const createTimingEditGuard = (): TimingEditGuard => {
     let current = !isPeeking.value
     const invalidate = () => {
         current = false
@@ -58,15 +52,16 @@ export const createDetectBpmEditGuard = (): DetectBpmEditGuard => {
     }
 }
 
-export const buildDetectedTempoState = (
+export const buildTimingState = (
     live: State,
     mapped: MappedTempoChart,
 ): { nextState: State; input: NativeOperationInput } => {
     if (!mapped.bpms.some(({ beat }) => beat === 0))
-        throw new Error('Detected tempo map requires an initial BPM at beat 0')
+        throw new Error('Timing map requires an initial BPM at beat 0')
     for (const entry of mapped.bpms) {
-        if (!isValidDetectedBpm(entry.bpm)) throw new RangeError('Invalid BPM value')
-        if (!isValidDetectedMeter(entry.meter)) throw new RangeError('Invalid meter value')
+        if (!isValidTimingBpm(entry.bpm)) throw new RangeError('Invalid BPM value')
+        if (!isValidTimingMeter(entry.meter))
+            throw new RangeError(`Invalid meter value (max ${maxMeter})`)
     }
 
     const existingBpms = collectBpmEntities(live)
@@ -91,7 +86,7 @@ export const buildDetectedTempoState = (
     }
 
     const input: NativeOperationInput = {
-        id: 'nse.bpm.detect',
+        id: 'nse.bpm.timing',
         data: {
             sections: mapped.bpms.length,
             replaced: Math.max(1, existingBpms.length),

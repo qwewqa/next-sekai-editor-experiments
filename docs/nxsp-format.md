@@ -779,6 +779,7 @@ Each id below has `version` 1. "Kind" is the entry or step kind it is written as
 | --- | --- | --- | --- |
 | `nse.header.set` | `{field: initialLife \| bgmOffset, before: finite, after: finite}` | Level Info (Initial Life alone), the Offset tool, the BGM dialog when only the offset changed. `bgmOffset` in seconds. | "Set Initial Life to {after}", "Set BGM Offset to {after * 1000} ms" |
 | `nse.bgm.change` | `{file: {before, after: NameText \| null}, offset?: {before, after: finite}}` | The BGM dialog or opening an audio file: a new BGM (file name without extension; `null` for none); `offset` only when it changed. Re-picking a file the tab still holds decoded is a change only when it brings another kind of waveform. | "Changed BGM" (with `offset`), else "Changed BGM file" |
+| `nse.bpm.timing` | `{sections: positive, replaced: positive, offset?: {before, after: finite}}` | Timing Editor (one Apply): replaces the chart's BPM map with `sections` sections (replacing `replaced` existing BPM objects); `offset` only when the BGM offset changed. | "Updated timing" |
 | `nse.levelInfo.set` | `{changes: [...]}` | One Apply of the Level Info dialog. 1 to 9 changes in the order `title artists author rating tags description cover preview initialLife`, each field once, each a real change, and not `initialLife` alone. Shapes: `{field: title \| artists \| author \| description, before, after: NameText}`; `{field: rating, before, after: finite \| null}`; `{field: tags, added: count, removed: count, reordered?: true}` (at least one non-zero or `reordered`); `{field: cover \| preview, before, after: NameText \| null}`; `{field: initialLife, before, after: finite}`. A name pair is no change only when the texts are equal and neither is cut. | "Changed level info" |
 | `nse.dynamicStages.enable` | `{created: NC}` | Enabling dynamic stages: a mask, a pivot and a style event at beat 0 on the default stage (`{stageMaskEvent: 1, stagePivotEvent: 1, stageStyleEvent: 1}`). | "Enabled dynamic stages" |
 
@@ -833,6 +834,7 @@ Indexes are 0-based: for a group or stage, positions among the domain's entries 
 | Properties panel, property dialogs, note and slide presets, Move to Group, Move to Stage | edit | `nse.property.set` |
 | Level Info (Initial Life alone), Offset tool | edit | `nse.header.set` |
 | BGM dialog, opening an audio file | edit | `nse.bgm.change` (`nse.header.set` when only the offset changed) |
+| Timing Editor (one Apply) | edit | `nse.bpm.timing` |
 | Level Info dialog (one Apply) | edit | `nse.levelInfo.set` |
 | Enabling dynamic stages (event and stage commands, the Stages panel, pasting stage events) | edit | `nse.dynamicStages.enable` |
 | Add Group, Add Stage, New Folder | edit | `nse.owner.create` |

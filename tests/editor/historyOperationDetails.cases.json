@@ -1701,13 +1701,13 @@
         ]
     },
     {
-        "id": "bpm.detect.withOffset",
+        "id": "bpm.timing.withOffset",
         "cat": "header",
         "locales": true,
         "members": [
             {
                 "input": {
-                    "id": "nse.bpm.detect",
+                    "id": "nse.bpm.timing",
                     "data": {
                         "sections": 3,
                         "replaced": 2,
@@ -1721,12 +1721,12 @@
         ]
     },
     {
-        "id": "bpm.detect.noOffset",
+        "id": "bpm.timing.noOffset",
         "cat": "header",
         "members": [
             {
                 "input": {
-                    "id": "nse.bpm.detect",
+                    "id": "nse.bpm.timing",
                     "data": {
                         "sections": 1,
                         "replaced": 1

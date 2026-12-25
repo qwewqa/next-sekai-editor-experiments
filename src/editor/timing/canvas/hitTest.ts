@@ -1,5 +1,12 @@
 import type { ReaderV2ChangeCandidate } from '../../../tempoDetect/types'
+import {
+    getAnchorTimesS as computeAnchorTimes,
+    draftAudioSToBeat,
+    draftBeatToAudioS,
+} from '../core/math'
 import type { TimingDraft, TimingHitTarget, TimingSelection, TimingViewport } from '../types'
+
+export { computeAnchorTimes, draftAudioSToBeat, draftBeatToAudioS }
 
 export const TIMELINE_RULER_HEIGHT = 36
 export const TIMELINE_NOTE_STRIP_HEIGHT = 10
@@ -72,70 +79,6 @@ export const computeScrollBounds = (
         minS: Math.min(0, offsetS) - padS,
         maxS: Math.max(durationS, offsetS) + padS,
     }
-}
-
-/** Computes audio start timestamp in seconds for each anchor in `draft`. */
-export const computeAnchorTimes = (draft: TimingDraft): number[] => {
-    const times: number[] = []
-    let t = draft.offset
-    for (let i = 0; i < draft.anchors.length; i++) {
-        if (i > 0) {
-            const prev = draft.anchors[i - 1]
-            const cur = draft.anchors[i]
-            if (prev && cur && prev.bpm > 0) {
-                t += ((cur.beat - prev.beat) * 60) / prev.bpm
-            }
-        }
-        times.push(t)
-    }
-    return times
-}
-
-/** Converts a beat number to audio seconds using `draft`, extrapolating linearly before beat 0. */
-export const draftBeatToAudioS = (
-    draft: TimingDraft,
-    beat: number,
-    anchorTimes: readonly number[] = computeAnchorTimes(draft),
-): number => {
-    const first = draft.anchors[0]
-    if (!first) return draft.offset
-    if (beat <= first.beat) {
-        return draft.offset + ((beat - first.beat) * 60) / first.bpm
-    }
-    let lo = 0
-    let hi = draft.anchors.length - 1
-    while (lo < hi) {
-        const mid = (lo + hi + 1) >> 1
-        const midAnchor = draft.anchors[mid]
-        if (midAnchor && midAnchor.beat <= beat) lo = mid
-        else hi = mid - 1
-    }
-    const anchor = draft.anchors[lo] ?? first
-    const startT = anchorTimes[lo] ?? draft.offset
-    return startT + ((beat - anchor.beat) * 60) / anchor.bpm
-}
-
-/** Converts an audio timestamp in seconds to a beat number using `draft` (safe for `timeS < offset`). */
-export const draftAudioSToBeat = (
-    draft: TimingDraft,
-    timeS: number,
-    anchorTimes: readonly number[] = computeAnchorTimes(draft),
-): number => {
-    const first = draft.anchors[0]
-    if (!first) return 0
-    if (timeS <= draft.offset) {
-        return first.beat + ((timeS - draft.offset) * first.bpm) / 60
-    }
-    let lo = 0
-    let hi = draft.anchors.length - 1
-    while (lo < hi) {
-        const mid = (lo + hi + 1) >> 1
-        if ((anchorTimes[mid] ?? draft.offset) <= timeS) lo = mid
-        else hi = mid - 1
-    }
-    const anchor = draft.anchors[lo] ?? first
-    const startT = anchorTimes[lo] ?? draft.offset
-    return anchor.beat + ((timeS - startT) * anchor.bpm) / 60
 }
 
 export type VisibleBarline = {

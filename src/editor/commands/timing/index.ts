@@ -5,36 +5,40 @@ import { refuseWhilePeeking } from '../../../history/peek'
 import { i18n } from '../../../i18n'
 import { showModal } from '../../../modals'
 import { notify } from '../../notification'
-import { buildDetectedTempoState, createDetectBpmEditGuard } from './applyTempoMap'
-import DetectBpmIcon from './DetectBpmIcon.vue'
-import DetectBpmModal from './DetectBpmModal.vue'
+import { buildTimingState, createTimingEditGuard } from './applyTiming'
+import TimingIcon from './TimingIcon.vue'
 
-export const detectBpm: Command = {
-    title: () => i18n.value.commands.detectBpm.title,
+export const timing: Command = {
+    title: () => i18n.value.commands.timing.title,
     icon: {
-        is: DetectBpmIcon,
+        is: TimingIcon,
     },
     keepsFace: true,
 
     execute() {
-        void openDetectBpm()
+        void openTimingEditor()
     },
 }
 
-export const openDetectBpm = async () => {
+export const openTimingEditor = async () => {
     if (isPeeking.value) {
         refuseWhilePeeking()
         return
     }
-    const guard = createDetectBpmEditGuard()
+    const [{ stopPlayer }, { default: TimingEditorModal }] = await Promise.all([
+        import('../../player'),
+        import('../../timing/TimingEditorModal.vue'),
+    ])
+    stopPlayer(false)
+    const guard = createTimingEditGuard()
     try {
-        const mapped = await showModal(DetectBpmModal, {})
+        const mapped = await showModal(TimingEditorModal, {}, { size: 'large', wide: true })
         if (!mapped) return
         if (!guard.isCurrent()) {
-            notify(() => i18n.value.commands.detectBpm.chartChanged)
+            notify(() => i18n.value.commands.timing.chartChanged)
             return
         }
-        const { nextState, input } = buildDetectedTempoState(liveState.value, mapped)
+        const { nextState, input } = buildTimingState(liveState.value, mapped)
         const operation = createHistoryOperation(input)
         const pushed = pushState(operation, nextState)
         if (pushed) notify(() => operation.fallback.text)

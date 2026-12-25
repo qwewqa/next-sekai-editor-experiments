@@ -87,11 +87,50 @@ export const audioSToBeatSafe = (
     return timeToBeat(integrals as BpmIntegral[], chartTime)
 }
 
-export const draftBeatToAudioS = (draft: TimingDraft, beat: number): number =>
-    beatToAudioSSafe(draftToBpmIntegrals(draft), draft.offset, beat)
+export const draftBeatToAudioS = (
+    draft: TimingDraft,
+    beat: number,
+    anchorTimes: readonly number[] = getAnchorTimesS(draft),
+): number => {
+    const first = draft.anchors[0]
+    if (!first) return draft.offset
+    if (beat <= first.beat) {
+        return first.bpm > 0 ? draft.offset + ((beat - first.beat) * 60) / first.bpm : draft.offset
+    }
+    let lo = 0
+    let hi = draft.anchors.length - 1
+    while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1
+        const midAnchor = draft.anchors[mid]
+        if (midAnchor && midAnchor.beat <= beat) lo = mid
+        else hi = mid - 1
+    }
+    const anchor = draft.anchors[lo] ?? first
+    const startT = anchorTimes[lo] ?? draft.offset
+    return anchor.bpm > 0 ? startT + ((beat - anchor.beat) * 60) / anchor.bpm : startT
+}
 
-export const draftAudioSToBeat = (draft: TimingDraft, audioS: number): number =>
-    audioSToBeatSafe(draftToBpmIntegrals(draft), draft.offset, audioS)
+export const draftAudioSToBeat = (
+    draft: TimingDraft,
+    audioS: number,
+    anchorTimes: readonly number[] = getAnchorTimesS(draft),
+): number => {
+    const first = draft.anchors[0]
+    if (!first) return 0
+    if (audioS <= draft.offset) {
+        return first.beat + ((audioS - draft.offset) * first.bpm) / 60
+    }
+    let lo = 0
+    let hi = draft.anchors.length - 1
+    while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1
+        if ((anchorTimes[mid] ?? draft.offset) <= audioS) lo = mid
+        else hi = mid - 1
+    }
+    const anchor = draft.anchors[lo] ?? first
+    const startT = anchorTimes[lo] ?? draft.offset
+    return anchor.beat + ((audioS - startT) * anchor.bpm) / 60
+}
 
 /** Returns the audio timestamp (seconds) for each anchor in `draft.anchors`. */
 export const getAnchorTimesS = (draft: TimingDraft): number[] => {
@@ -104,7 +143,9 @@ export const getAnchorTimesS = (draft: TimingDraft): number[] => {
         const prev = anchors[i - 1]
         const cur = anchors[i]
         if (!prev || !cur) break
-        curTime += ((cur.beat - prev.beat) * 60) / prev.bpm
+        if (prev.bpm > 0) {
+            curTime += ((cur.beat - prev.beat) * 60) / prev.bpm
+        }
         times.push(curTime)
     }
     return times

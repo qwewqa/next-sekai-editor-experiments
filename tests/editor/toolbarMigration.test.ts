@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { insertDetectBpm } from '../../src/settings/toolbarDetectBpm'
 import { insertExportLevel } from '../../src/settings/toolbarExport'
 import { insertExportVideo } from '../../src/settings/toolbarExportVideo'
 import { insertMinimap } from '../../src/settings/toolbarMinimap'
 import { insertPreviewAssets } from '../../src/settings/toolbarPreviewAssets'
 import { insertSessionRestore } from '../../src/settings/toolbarSessionRestore'
 import { insertStatistics } from '../../src/settings/toolbarStatistics'
+import { insertTiming } from '../../src/settings/toolbarTiming'
 
 const playback = [
     'offset',
@@ -227,25 +227,25 @@ test('the Statistics and Export Video steps in order take the old first group to
 
 const formerBpm = ['timeScale', 'bpm']
 
-test('Detect BPM joins the exact default BPM group, leaving BPM as its visible face', () => {
-    assert.deepEqual(insertDetectBpm([['play'], formerBpm]), [
+test('Timing Editor joins the exact default BPM group, leaving BPM as its visible face', () => {
+    assert.deepEqual(insertTiming([['play'], formerBpm]), [
         ['play'],
-        ['detectBpm', 'timeScale', 'bpm'],
+        ['timing', 'timeScale', 'bpm'],
     ])
 })
 
-test('a customised BPM group, or a toolbar that has Detect BPM, is left as it is', () => {
+test('a customised BPM group, or a toolbar that has Timing Editor, is left as it is', () => {
     for (const groups of [
         [['bpm']],
         [['bpm', 'timeScale']],
         [[...formerBpm, 'offset']],
-        [['detectBpm'], formerBpm],
+        [['timing'], formerBpm],
     ]) {
-        assert.equal(insertDetectBpm(groups), groups)
+        assert.equal(insertTiming(groups), groups)
     }
 })
 
-test('the Detect BPM step is idempotent', () => {
-    const once = insertDetectBpm([formerBpm])
-    assert.equal(insertDetectBpm(once), once)
+test('the Timing Editor step is idempotent', () => {
+    const once = insertTiming([formerBpm])
+    assert.equal(insertTiming(once), once)
 })

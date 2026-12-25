@@ -398,6 +398,7 @@ const drawRulerAndFlags = (
     draft: TimingDraft,
     anchorTimes: readonly number[],
     rulerHeight: number,
+    playheadX: number,
     selection: TimingSelection | undefined,
     candidates: readonly ReaderV2ChangeCandidate[] | undefined,
     palette: TimingCanvasPalette,
@@ -431,7 +432,12 @@ const drawRulerAndFlags = (
     for (let t = firstTick; t <= maxS + 1e-9; t += stepS) {
         const x = Math.round(timeToX(t, viewport))
         if (x < -40 || x > viewport.widthPx - 24) continue
-        ctx.fillText(formatRulerSeconds(t, stepS), x + 4, 2)
+        const label = formatRulerSeconds(t, stepS)
+        const labelLeft = x + 4
+        const labelRight = labelLeft + ctx.measureText(label).width
+        // Hide labels that would collide with the playhead chevron at the top of the ruler.
+        if (labelRight >= playheadX - 8 && labelLeft <= playheadX + 8) continue
+        ctx.fillText(label, labelLeft, 2)
     }
 
     // Hollow-diamond unaccepted change candidates in ruler.
@@ -699,12 +705,14 @@ export const renderTimeline = (ctx: CanvasRenderingContext2D, state: TimelineRen
     }
 
     // 10. Top 36 px Ruler & Flag pills.
+    const playheadX = timeToX(playheadS, viewport)
     drawRulerAndFlags(
         ctx,
         viewport,
         draft,
         anchorTimes,
         layout.rulerHeight,
+        playheadX,
         selection,
         candidates,
         palette,
@@ -712,7 +720,6 @@ export const renderTimeline = (ctx: CanvasRenderingContext2D, state: TimelineRen
     )
 
     // 11. Playhead.
-    const playheadX = timeToX(playheadS, viewport)
     if (playheadX >= -8 && playheadX <= viewport.widthPx + 8) {
         drawPlayhead(ctx, playheadX, viewport.heightPx, palette)
     }
