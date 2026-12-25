@@ -5,10 +5,16 @@ import {
     createSpectrumSampler,
     FFT_BINS,
     FFT_CONTRAST,
+    FFT_CROSSOVER_HIGH_HZ,
+    FFT_CROSSOVER_LOW_HZ,
+    FFT_FREQUENCY_BINS,
     FFT_ONSET_BINS,
     FFT_OPACITY,
+    FFT_ROWS_PER_SECOND,
     FFT_SIZE,
+    FFT_TREBLE_SIZE,
 } from '../../src/waveform/fft'
+import { acquireSpectrumTiles } from '../../src/waveform/queue'
 import { getWaveformTilePixels } from '../../src/waveform/tiles'
 
 const sampleRate = 44100
@@ -139,22 +145,56 @@ test('opposite stereo phases retain the same spectral power as identical channel
 
 // Independent scalar DFT: each real channel is transformed separately without
 // complex packing, bit reversal, butterflies, or precomputed trigonometry.
-const directMeanPower = (channels: readonly Float32Array[], center: number, bin: number) => {
+const directMeanPower = (
+    channels: readonly Float32Array[],
+    center: number,
+    bin: number,
+    fftSize: number,
+) => {
     let total = 0
     for (const samples of channels) {
         let real = 0
         let imaginary = 0
-        for (let i = 0; i < FFT_SIZE; i++) {
+        for (let i = 0; i < fftSize; i++) {
             const value =
-                (samples[Math.round(center) - FFT_SIZE / 2 + i] ?? 0) *
-                (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / FFT_SIZE))
-            const angle = (2 * Math.PI * bin * i) / FFT_SIZE
+                (samples[Math.round(center) - fftSize / 2 + i] ?? 0) *
+                (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / fftSize))
+            const angle = (2 * Math.PI * bin * i) / fftSize
             real += value * Math.cos(angle)
             imaginary -= value * Math.sin(angle)
         }
         total += real * real + imaginary * imaginary
     }
-    return (total / channels.length) * (4 / FFT_SIZE) ** 2
+    return total / channels.length
+}
+
+const directBandPower = (
+    channels: readonly Float32Array[],
+    center: number,
+    low: number,
+    high: number,
+    frequency: number,
+    fftSize: number,
+) => {
+    const resolution = sampleRate / fftSize
+    let power = 0
+    if (high - low < resolution) {
+        const position = frequency / resolution
+        const first = Math.max(0, Math.min(fftSize / 2 - 1, Math.floor(position)))
+        const fraction = Math.max(0, Math.min(1, position - first))
+        power =
+            directMeanPower(channels, center, first, fftSize) * (1 - fraction) +
+            directMeanPower(channels, center, first + 1, fftSize) * fraction
+    } else {
+        for (let bin = 0; bin <= fftSize / 2; bin++) {
+            const overlap =
+                Math.min(high, (bin + 0.5) * resolution) - Math.max(low, (bin - 0.5) * resolution)
+            if (overlap > 0) {
+                power += (directMeanPower(channels, center, bin, fftSize) * overlap) / (high - low)
+            }
+        }
+    }
+    return power
 }
 
 const directBandByte = (channels: readonly Float32Array[], center: number, band: number) => {
@@ -162,26 +202,41 @@ const directBandByte = (channels: readonly Float32Array[], center: number, band:
     const frequency = 50 * Math.exp(interval * band)
     const low = frequency * Math.exp(-interval / 2)
     const high = frequency * Math.exp(interval / 2)
-    const resolution = sampleRate / FFT_SIZE
-    let power = 0
-    if (high - low < resolution) {
-        const position = frequency / resolution
-        const first = Math.floor(position)
-        const fraction = position - first
-        power =
-            directMeanPower(channels, center, first) * (1 - fraction) +
-            directMeanPower(channels, center, first + 1) * fraction
-    } else {
-        // Integrate the raw-bin power density over the display band's frequency
-        // interval; edge cells contribute only their intersecting width.
-        for (let bin = 0; bin <= FFT_SIZE / 2; bin++) {
-            const overlap =
-                Math.min(high, (bin + 0.5) * resolution) - Math.max(low, (bin - 0.5) * resolution)
-            if (overlap > 0) {
-                power += (directMeanPower(channels, center, bin) * overlap) / (high - low)
-            }
-        }
+    const lowNorm = (4 / FFT_SIZE) ** 2
+    const highNorm = lowNorm * (FFT_SIZE / FFT_TREBLE_SIZE) * 0.5
+    const trebleOffset = (sampleRate / FFT_ROWS_PER_SECOND) * 0.25
+
+    let highWeight = 0
+    if (frequency >= FFT_CROSSOVER_HIGH_HZ) highWeight = 1
+    else if (frequency > FFT_CROSSOVER_LOW_HZ) {
+        const u =
+            Math.log(frequency / FFT_CROSSOVER_LOW_HZ) /
+            Math.log(FFT_CROSSOVER_HIGH_HZ / FFT_CROSSOVER_LOW_HZ)
+        highWeight = 0.5 - 0.5 * Math.cos(Math.PI * u)
     }
+
+    const pLow = directBandPower(channels, center, low, high, frequency, FFT_SIZE) * lowNorm
+    const pHigh =
+        highWeight > 0
+            ? (directBandPower(
+                  channels,
+                  center - trebleOffset,
+                  low,
+                  high,
+                  frequency,
+                  FFT_TREBLE_SIZE,
+              ) +
+                  directBandPower(
+                      channels,
+                      center + trebleOffset,
+                      low,
+                      high,
+                      frequency,
+                      FFT_TREBLE_SIZE,
+                  )) *
+              highNorm
+            : 0
+    const power = (1 - highWeight) * pLow + highWeight * pHigh
     return Math.floor(Math.max(0, Math.min(255, ((10 * Math.log10(power) + 72) / 60) * 255)))
 }
 
@@ -303,6 +358,191 @@ test('FFT tiles store raw dB bytes and attach FFT_CONTRAST for main-chart raster
         }
         assert.ok(contrastChanged > 1000, 'contrast LUT meaningfully maps stored raw bytes')
     } finally {
+        cleanupWaveform()
+    }
+})
+
+const byteToLinearPower = (byte: number) => 10 ** (((byte / 255) * 60 - 72) / 10)
+
+const bandIndexForHz = (hz: number, rate: number) => {
+    const maximum = Math.min(16000, rate / 2)
+    const minimum = Math.min(50, maximum)
+    return Math.round(
+        (Math.log(hz / minimum) / Math.log(maximum / minimum)) * (FFT_FREQUENCY_BINS - 1),
+    )
+}
+
+test('2-band scalogram aligns clicks with 0 ms skew and keeps treble FWHM under 6 ms', () => {
+    for (const rate of [44_100, 48_000]) {
+        const rowStep = rate / FFT_ROWS_PER_SECOND
+        const targetRow = 40
+        const clickSample = Math.round((targetRow + 0.5) * rowStep)
+        const input = new Float32Array(rate)
+        input[clickSample] = 1
+
+        const sampler = createSpectrumSampler([input], rate)
+        const lowBand = bandIndexForHz(800, rate)
+        const trebleBand = bandIndexForHz(9000, rate)
+
+        let peakLowRow = -1
+        let peakLowVal = -1
+        let peakTrebleRow = -1
+        let peakTrebleVal = -1
+        const treblePowers: number[] = []
+        const startRow = targetRow - 10
+        const endRow = targetRow + 10
+        const row = new Uint8Array(FFT_BINS)
+
+        for (let r = startRow; r <= endRow; r++) {
+            sampler((r + 0.5) * rowStep, row)
+            const lv = row[FFT_ONSET_BINS + lowBand]!
+            const tv = row[FFT_ONSET_BINS + trebleBand]!
+            if (lv > peakLowVal) {
+                peakLowVal = lv
+                peakLowRow = r
+            }
+            if (tv > peakTrebleVal) {
+                peakTrebleVal = tv
+                peakTrebleRow = r
+            }
+            treblePowers.push(byteToLinearPower(tv))
+        }
+
+        // Click peaks at the exact same row in both low/mid and treble bands (0.0 ms skew).
+        assert.equal(peakLowRow, targetRow, `low band click peak at ${rate} Hz`)
+        assert.equal(peakTrebleRow, targetRow, `treble band click peak at ${rate} Hz`)
+
+        // Treble impulse FWHM stays crisp (< 6 ms: at most 1 row above half power).
+        const halfPeak = byteToLinearPower(peakTrebleVal) * 0.5
+        const aboveHalfRows = treblePowers.filter((p) => p >= halfPeak).length
+        assert.ok(
+            aboveHalfRows * (1000 / FFT_ROWS_PER_SECOND) <= 6,
+            `treble FWHM at ${rate} Hz was ${aboveHalfRows * 5} ms`,
+        )
+    }
+})
+
+test('400 fps pair-averaged treble avoids inter-frame Hann click dropout across sub-row phases', () => {
+    const rate = 48_000
+    const rowStep = rate / FFT_ROWS_PER_SECOND
+    const trebleBand = bandIndexForHz(8000, rate)
+    const baseRow = 40
+    const row = new Uint8Array(FFT_BINS)
+    const peakDbs: number[] = []
+
+    for (const phase of [0.0, 0.25, 0.5, 0.75]) {
+        const input = new Float32Array(rate)
+        input[Math.round((baseRow + phase) * rowStep)] = 1
+        const sampler = createSpectrumSampler([input], rate)
+        let bestByte = 0
+        for (let r = baseRow - 2; r <= baseRow + 2; r++) {
+            sampler((r + 0.5) * rowStep, row)
+            bestByte = Math.max(bestByte, row[FFT_ONSET_BINS + trebleBand]!)
+        }
+        assert.ok(bestByte > 0, `phase ${phase} impulse must remain visible`)
+        peakDbs.push((bestByte / 255) * 60 - 72)
+    }
+
+    const spreadDb = Math.max(...peakDbs) - Math.min(...peakDbs)
+    assert.ok(
+        spreadDb <= 6.5,
+        `sub-row treble impulse spread ${spreadDb.toFixed(2)} dB must be <= 6.5 dB`,
+    )
+})
+
+test('white-noise mean linear power stays within ±1 dB across the 3.5–5.0 kHz crossover', () => {
+    const rate = 48_000
+    const durationS = 10
+    const length = rate * durationS
+    const noise = new Float32Array(length)
+    let seed = 0x12345678
+    for (let i = 0; i < length; i++) {
+        seed = (seed * 1664525 + 1013904223) >>> 0
+        noise[i] = ((seed / 0xffffffff) * 2 - 1) * 0.25
+    }
+
+    const sampler = createSpectrumSampler([noise], rate)
+    const rowStep = rate / FFT_ROWS_PER_SECOND
+    const lowRefBand = bandIndexForHz(2500, rate)
+    const midCrossBand = bandIndexForHz(4200, rate)
+    const highRefBand = bandIndexForHz(7000, rate)
+    const row = new Uint8Array(FFT_BINS)
+
+    let sumLow = 0
+    let sumMid = 0
+    let sumHigh = 0
+    let count = 0
+    // Sample every 2nd row across the 10 s span (1,000 independent frames).
+    for (let r = 10; r < durationS * FFT_ROWS_PER_SECOND - 10; r += 2) {
+        sampler((r + 0.5) * rowStep, row)
+        sumLow += byteToLinearPower(row[FFT_ONSET_BINS + lowRefBand]!)
+        sumMid += byteToLinearPower(row[FFT_ONSET_BINS + midCrossBand]!)
+        sumHigh += byteToLinearPower(row[FFT_ONSET_BINS + highRefBand]!)
+        count++
+    }
+
+    const lowDb = 10 * Math.log10(sumLow / count)
+    const midDb = 10 * Math.log10(sumMid / count)
+    const highDb = 10 * Math.log10(sumHigh / count)
+    assert.ok(
+        Math.abs(highDb - lowDb) <= 1.0,
+        `white-noise crossover step ${highDb - lowDb} dB exceeds ±1 dB`,
+    )
+    assert.ok(
+        Math.abs(midDb - lowDb) <= 1.0,
+        `white-noise mid-crossover ${midDb - lowDb} dB exceeds ±1 dB`,
+    )
+})
+
+test('opposite stereo phases stay invariant in treble, low sample rates render cleanly, and tile parity holds', async () => {
+    // Opposite-phase stereo invariance above 5 kHz.
+    const trebleTone = tone(8000, 0.2, FFT_SIZE * 4)
+    const opposite = trebleTone.map((v) => -v)
+    assert.deepEqual(sample([trebleTone, opposite]), sample([trebleTone, trebleTone]))
+
+    // 22.05 kHz (with treble) and 6 kHz (no treble above 3.5 kHz) both render cleanly.
+    for (const rate of [22_050, 6_000]) {
+        const buf = Float32Array.from(
+            { length: FFT_SIZE * 4 },
+            (_, i) => 0.2 * Math.sin((2 * Math.PI * 1500 * i) / rate),
+        )
+        const out = sample([buf], FFT_SIZE * 2, rate)
+        assert.ok(energy(out) > 0, `rate ${rate} Hz renders cleanly`)
+    }
+
+    // Single prioritized tile matches full-song createWaveform byte-for-byte.
+    const rate = 22_050
+    const length = rate * 12 // 2 tiles (tile 0 and tile 1)
+    const mono = Float32Array.from(
+        { length },
+        (_, i) =>
+            0.2 * Math.sin((2 * Math.PI * 6000 * i) / rate) +
+            0.2 * Math.sin((2 * Math.PI * 400 * i) / rate),
+    )
+    const bufferA = {
+        length,
+        sampleRate: rate,
+        duration: 12,
+        numberOfChannels: 1,
+        getChannelData: () => mono,
+    } as unknown as AudioBuffer
+    const bufferB = {
+        length,
+        sampleRate: rate,
+        duration: 12,
+        numberOfChannels: 1,
+        getChannelData: () => mono,
+    } as unknown as AudioBuffer
+
+    const fullWaveform = (await createWaveform(bufferA, 'fft'))!
+    const singleConsumer = acquireSpectrumTiles(bufferB, { priority: 'high' })
+    try {
+        singleConsumer.prioritize([1])
+        const tile1Standalone = await singleConsumer.waitForTile(1)
+        const tile1Full = getWaveformTilePixels(fullWaveform.images[1]!)!
+        assert.deepEqual(tile1Standalone.alpha, tile1Full.alpha)
+    } finally {
+        singleConsumer.release()
         cleanupWaveform()
     }
 })
