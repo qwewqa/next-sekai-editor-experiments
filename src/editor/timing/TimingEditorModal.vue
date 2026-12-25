@@ -10,9 +10,11 @@ import {
     useTemplateRef,
     watch,
 } from 'vue'
+import { maxMeter } from '../../chart/limits'
 import PopupPanel from '../../components/PopupPanel.vue'
 import { liveState } from '../../history'
 import { i18n } from '../../i18n'
+import { pluralForm } from '../../i18n/plural'
 import BaseModal from '../../modals/BaseModal.vue'
 import { showChoice } from '../../modals/choice'
 import { startBpmPreviewPlayer } from '../../player'
@@ -29,6 +31,7 @@ import { formatBpm } from '../../utils/format'
 import { interpolateRaw } from '../../utils/interpolate'
 import { formatCount } from '../../utils/size'
 import { chooseAudio } from '../commands/bgm/chooseAudio'
+import { bgmStatus, knownRefusal, waitForCurrentBgm } from '../media/heldBgm'
 import ChevronIcon from '../workspace/ChevronIcon.vue'
 import ManagerMenu from '../workspace/manager/ManagerMenu.vue'
 import ResizeHandle from '../workspace/ResizeHandle.vue'
@@ -59,6 +62,7 @@ import {
     importMappedChartToTimingDraft,
     isSectionInWeakRegion,
     isTimingDraftEqual,
+    MAX_TIMING_BPM,
     MIN_LOOP_DURATION_S,
     nudgeSectionByMs,
     previewFitSectionWithModel,
@@ -144,8 +148,8 @@ const timelineRef = useTemplateRef<{
 const inspectorRef = useTemplateRef<{
     commitPendingField(): boolean
     revertPendingField(): boolean
+    settleStep(mode: 'commit' | 'cancel'): boolean
     hasUncommittedText(): boolean
-    focusField(field: 'time' | 'beat' | 'bpm' | 'meter'): void
 }>('inspectorRef')
 const transportRef = useTemplateRef<{ closePopups(): boolean }>('transportRef')
 const statusRef = useTemplateRef<{ closePopups(): boolean }>('statusRef')
@@ -156,7 +160,36 @@ const contextAnchor = useTemplateRef<HTMLDivElement>('contextAnchor')
 // --- Live BGM & Chart Notes ---
 const liveBgm = computed(() => liveState.value.bgm)
 const bgmBuffer = computed(() => liveBgm.value.buffer)
-const isDecodingBgm = computed(() => !!liveBgm.value.meta && !liveBgm.value.buffer)
+const bgmDecodePending = ref(false)
+let bgmDecodeCheckSeq = 0
+watch(
+    () => [liveBgm.value.meta?.hash, liveBgm.value.meta?.size, !!liveBgm.value.buffer] as const,
+    ([hash, size, hasBuffer]) => {
+        const seq = ++bgmDecodeCheckSeq
+        if (hasBuffer || !hash || knownRefusal()) {
+            bgmDecodePending.value = false
+            return
+        }
+        bgmDecodePending.value = true
+        void (async () => {
+            const status = await bgmStatus(hash, size)
+            if (seq !== bgmDecodeCheckSeq) return
+            if (status !== 'held' || knownRefusal()) {
+                bgmDecodePending.value = false
+                return
+            }
+            const settled = await waitForCurrentBgm(30_000)
+            if (seq !== bgmDecodeCheckSeq) return
+            if (settled && !liveBgm.value.buffer) {
+                bgmDecodePending.value = false
+            }
+        })()
+    },
+    { immediate: true },
+)
+const isDecodingBgm = computed(
+    () => !!liveBgm.value.meta && !liveBgm.value.buffer && bgmDecodePending.value,
+)
 const durationS = computed(() => bgmBuffer.value?.duration ?? 0)
 const noteBeats = computed(() => collectChartNoteBeats(liveState.value))
 const hasNotes = computed(() => noteBeats.value.length > 0)
@@ -189,8 +222,28 @@ const selectedAnchorId = computed(
 
 const isDirty = computed(() => !isTimingDraftEqual(draft.value, initialDraft.value))
 const draftError = computed(() => validateTimingDraft(draft.value))
+const draftErrorMessage = computed<string | null>(() => {
+    const err = draftError.value
+    if (!err) return null
+    const t = i18n.value.commands.timing
+    switch (err) {
+        case 'invalidOffset':
+            return t.invalidOffset
+        case 'invalidBeat':
+        case 'nonMonotonicBeat':
+            return t.invalidBeat
+        case 'invalidBpm':
+        case 'missingInitialBpm':
+            return interpolateRaw(t.invalidBpm, MAX_TIMING_BPM)
+        case 'invalidMeter':
+            return interpolateRaw(t.invalidMeter, maxMeter)
+        default:
+            return interpolateRaw(t.invalidBpm, MAX_TIMING_BPM)
+    }
+})
 
-// Throttled note-shift computation (<= 100 ms during drags; immediate on commit).
+// Throttled note-shift computation (<= 100 ms during drags; immediate on commit or fit preview).
+const activeNoteShiftDraft = () => fitPreview.value?.previewDraft ?? draft.value
 const noteShift = shallowRef<NoteShiftSummary>(
     computeNoteShiftSummary(liveState.value, draft.value),
 )
@@ -198,13 +251,13 @@ let noteShiftTimer: ReturnType<typeof setTimeout> | undefined
 const updateNoteShiftNow = () => {
     clearTimeout(noteShiftTimer)
     noteShiftTimer = undefined
-    noteShift.value = computeNoteShiftSummary(liveState.value, draft.value)
+    noteShift.value = computeNoteShiftSummary(liveState.value, activeNoteShiftDraft())
 }
 const scheduleNoteShift = () => {
     if (noteShiftTimer) return
     noteShiftTimer = setTimeout(() => {
         noteShiftTimer = undefined
-        noteShift.value = computeNoteShiftSummary(liveState.value, draft.value)
+        noteShift.value = computeNoteShiftSummary(liveState.value, activeNoteShiftDraft())
     }, 100)
 }
 
@@ -213,12 +266,16 @@ const playbackErrorMessage = ref<string | null>(null)
 const lastFeedbackMessage = ref<string | null>(null)
 const liveAnnouncement = ref('')
 
-const announce = (message: string) => {
-    lastFeedbackMessage.value = message
+const announceLive = (message: string) => {
     liveAnnouncement.value = ''
     void nextTick(() => {
         liveAnnouncement.value = message
     })
+}
+
+const showFeedback = (message: string) => {
+    lastFeedbackMessage.value = message
+    announceLive(message)
 }
 
 const failureReasonText = (reason: TimingEditFailureReason): string => {
@@ -231,7 +288,7 @@ const failureReasonText = (reason: TimingEditFailureReason): string => {
         case 'sameBeat':
             return t.alreadyBarStart
         case 'bpmRange':
-            return interpolateRaw(t.invalidBpm, 10000)
+            return interpolateRaw(t.invalidBpm, MAX_TIMING_BPM)
         case 'beatRange':
             return t.invalidBeat
         case 'firstSection':
@@ -250,8 +307,11 @@ const syncHistoryState = () => {
     updateNoteShiftNow()
 }
 
-const commitDraft = (next: TimingDraft, nextSelection?: TimingSelection, message?: string) => {
-    endTapSession(false)
+const commitDraftInternal = (
+    next: TimingDraft,
+    nextSelection?: TimingSelection,
+    message?: string,
+) => {
     lastFeedbackMessage.value = null
     const targetId =
         nextSelection?.kind === 'flag'
@@ -263,12 +323,17 @@ const commitDraft = (next: TimingDraft, nextSelection?: TimingSelection, message
     if (nextSelection) selection.value = nextSelection
     fitPreview.value = null
     refreshLoopAfterCommit()
-    if (message) announce(message)
+    if (message) showFeedback(message)
+}
+
+const commitDraft = (next: TimingDraft, nextSelection?: TimingSelection, message?: string) => {
+    settleActivePreview('commit')
+    commitDraftInternal(next, nextSelection, message)
 }
 
 const applyEditResult = (res: TimingEditResult, message?: string): boolean => {
     if (!res.ok) {
-        lastFeedbackMessage.value = failureReasonText(res.reason)
+        showFeedback(failureReasonText(res.reason))
         return false
     }
     commitDraft(res.draft, { kind: 'flag', anchorId: res.selectedId }, message)
@@ -290,10 +355,11 @@ const detectProgress = ref<InferenceProgress>({ phase: 'fetch' })
 const detectErrorKind = ref<'load' | 'analyze' | undefined>()
 const detectErrorDetail = ref<string>()
 const fitPreview = shallowRef<FitPreview | null>(null)
-const pendingFitAfterDetect = ref(false)
 const lastDetectWasForFit = ref(false)
 
 let detectController: AbortController | undefined
+
+watch(fitPreview, updateNoteShiftNow)
 
 watch(
     [lockLater, selectedAnchorId],
@@ -305,7 +371,8 @@ watch(
 
 watch(
     bgmBuffer,
-    (buffer) => {
+    (buffer, prevBuffer) => {
+        if (prevBuffer !== undefined) settleActivePreview('cancel')
         cachedModel.value = buffer ? getCachedTimingModel(buffer) : undefined
         lastDetectedDraft.value = null
         dismissedSuggestionIds.value = new Set()
@@ -360,37 +427,73 @@ const cancelDetect = () => {
     detectController?.abort()
     detectController = undefined
     isDetecting.value = false
-    pendingFitAfterDetect.value = false
 }
 
-const applyModelDetectResult = (model: CachedTimingModel, preserveDraft: boolean) => {
+const mapDetectedDraft = (model: CachedTimingModel): TimingDraft => {
     const mapped = mapReaderResultToChart(
         model.result,
         defaultTempoDetectAdjustments(),
         durationS.value,
     )
-    const detectedDraft = importMappedChartToTimingDraft(mapped)
+    return importMappedChartToTimingDraft(mapped)
+}
+
+const replaceWithDetected = (detectedDraft: TimingDraft) => {
+    lastDetectedDraft.value = detectedDraft
+    dismissedSuggestionIds.value = new Set()
+    const firstId = detectedDraft.anchors[0]?.id ?? 'anchor-0'
+    commitDraft(detectedDraft, { kind: 'flag', anchorId: firstId })
+    playheadS.value = Math.max(0, detectedDraft.offset)
+    timelineRef.value?.jumpToTime(playheadS.value)
+}
+
+const formatFitPreviewMessage = (fp: FitPreview): string => {
+    const t = i18n.value.commands.timing
+    const bpmStr = formatBpm(Number(fp.fittedBpm.toFixed(3)))
+    const hasOffsetDelta = fp.sectionIndex === 0 && Math.abs(fp.startDeltaMs) >= 0.05
+    const deltaStr = `${fp.startDeltaMs > 0 ? '+' : '−'}${Math.abs(fp.startDeltaMs).toFixed(1)}`
+    if (fp.medianErrorMs !== null) {
+        const errStr = fp.medianErrorMs.toFixed(1)
+        return hasOffsetDelta
+            ? interpolateRaw(t.fitPreviewOffsetStatus, bpmStr, deltaStr, errStr)
+            : interpolateRaw(t.fitPreviewStatus, bpmStr, errStr)
+    }
+    return hasOffsetDelta ? `${bpmStr} BPM · ${deltaStr} ms` : `${bpmStr} BPM`
+}
+
+const applyModelDetectResult = (model: CachedTimingModel) => {
+    settleActivePreview('commit')
+    const detectedDraft = mapDetectedDraft(model)
     dismissedSuggestionIds.value = new Set()
 
-    if (
-        !preserveDraft &&
-        canAutoReplaceDraftOnDetect(draft.value, hasNotes.value, lastDetectedDraft.value)
-    ) {
-        lastDetectedDraft.value = detectedDraft
-        const firstId = detectedDraft.anchors[0]?.id ?? 'anchor-0'
-        commitDraft(detectedDraft, { kind: 'flag', anchorId: firstId })
-        playheadS.value = Math.max(0, detectedDraft.offset)
-        timelineRef.value?.jumpToTime(playheadS.value)
+    if (canAutoReplaceDraftOnDetect(draft.value, hasNotes.value, lastDetectedDraft.value)) {
+        replaceWithDetected(detectedDraft)
+        const firstBpm = detectedDraft.anchors[0]?.bpm
+        if (model.result.fallback !== null) {
+            announceLive(i18n.value.commands.timing.fallbackWarning)
+        } else if (firstBpm !== undefined) {
+            announceLive(`${formatBpm(Number(firstBpm.toFixed(3)))} BPM`)
+        }
         return
     }
     lastDetectedDraft.value = detectedDraft
+    if (model.result.fallback !== null) {
+        announceLive(i18n.value.commands.timing.fallbackWarning)
+    } else if (suggestions.value.length > 0) {
+        const tpl = pluralForm(
+            settings.locale,
+            i18n.value.commands.timing.suggestionsReady,
+            suggestions.value.length,
+        )
+        announceLive(interpolateRaw(tpl, formatCount(suggestions.value.length)))
+    }
 }
 
 const runDetect = async (forFitOnly = false) => {
     const buffer = bgmBuffer.value
     if (!buffer || isDetecting.value) return
     if (!inspectorRef.value?.commitPendingField()) return
-    endTapSession(false)
+    settleActivePreview('commit')
     playbackErrorMessage.value = null
     lastFeedbackMessage.value = null
 
@@ -399,16 +502,14 @@ const runDetect = async (forFitOnly = false) => {
         if (forFitOnly) {
             triggerFitPreview(cachedModel.value)
         } else {
-            applyModelDetectResult(cachedModel.value, false)
+            applyModelDetectResult(cachedModel.value)
         }
         return
     }
 
-    cancelDetect()
     const controller = new AbortController()
     detectController = controller
     isDetecting.value = true
-    pendingFitAfterDetect.value = forFitOnly
     lastDetectWasForFit.value = forFitOnly
     detectProgress.value = { phase: 'fetch', fraction: 0 }
     detectErrorKind.value = undefined
@@ -432,10 +533,10 @@ const runDetect = async (forFitOnly = false) => {
         if (cached) {
             setCachedTimingModel(buffer, cached)
             cachedModel.value = cached
-            if (pendingFitAfterDetect.value) {
+            if (forFitOnly) {
                 triggerFitPreview(cached)
             } else {
-                applyModelDetectResult(cached, false)
+                applyModelDetectResult(cached)
             }
         }
     } catch (error) {
@@ -445,28 +546,31 @@ const runDetect = async (forFitOnly = false) => {
             (error instanceof DOMException && error.name === 'AbortError')
         )
             return
-        if (
+        const kind =
             error instanceof TempoDetectError &&
             (error.code === 'offline' ||
                 error.code === 'fetchFailed' ||
                 error.code === 'corruptAsset')
-        ) {
-            detectErrorKind.value = 'load'
-        } else {
-            detectErrorKind.value = 'analyze'
-        }
+                ? 'load'
+                : 'analyze'
+        detectErrorKind.value = kind
         detectErrorDetail.value = error instanceof Error ? error.message : String(error)
+        announceLive(
+            kind === 'load'
+                ? i18n.value.commands.timing.loadFailed
+                : i18n.value.commands.timing.analyzeFailed,
+        )
     } finally {
         client?.dispose()
         if (detectController === controller) {
             detectController = undefined
             isDetecting.value = false
-            pendingFitAfterDetect.value = false
         }
     }
 }
 
 const triggerFitPreview = (model: CachedTimingModel) => {
+    settleActivePreview('commit')
     const preview = previewFitSectionWithModel(
         draft.value,
         selectedIndex.value,
@@ -476,15 +580,16 @@ const triggerFitPreview = (model: CachedTimingModel) => {
     )
     if (!preview) {
         fitPreview.value = null
-        lastFeedbackMessage.value = i18n.value.commands.timing.fitNoPeaks
+        showFeedback(i18n.value.commands.timing.fitNoPeaks)
         return
     }
     fitPreview.value = preview
+    announceLive(formatFitPreviewMessage(preview))
 }
 
 const onFitAction = () => {
     if (!inspectorRef.value?.commitPendingField()) return
-    endTapSession(false)
+    settleActivePreview('commit')
     playbackErrorMessage.value = null
     lastFeedbackMessage.value = null
     if (cachedModel.value) {
@@ -505,18 +610,7 @@ const onUseFit = () => {
 const onReplaceAllSuggestions = () => {
     const model = cachedModel.value
     if (!model) return
-    const mapped = mapReaderResultToChart(
-        model.result,
-        defaultTempoDetectAdjustments(),
-        durationS.value,
-    )
-    const detectedDraft = importMappedChartToTimingDraft(mapped)
-    lastDetectedDraft.value = detectedDraft
-    dismissedSuggestionIds.value = new Set()
-    const firstId = detectedDraft.anchors[0]?.id ?? 'anchor-0'
-    commitDraft(detectedDraft, { kind: 'flag', anchorId: firstId })
-    playheadS.value = Math.max(0, detectedDraft.offset)
-    timelineRef.value?.jumpToTime(playheadS.value)
+    replaceWithDetected(mapDetectedDraft(model))
 }
 
 const onUseSuggestion = (sug: TimingSuggestion) => {
@@ -590,6 +684,7 @@ watch(previewBeats, () => {
 const stopPreview = (immediately = false) => {
     cancelAnimationFrame(previewFrame)
     previewFrame = 0
+    clearArrowSeek()
     isScrubbing = false
     if (previewPlayer) {
         previewPlayer.stop(immediately)
@@ -600,7 +695,7 @@ const stopPreview = (immediately = false) => {
 
 const syncPreviewClock = () => {
     if (!previewPlayer || !isPlaying.value) return
-    if (!isScrubbing) {
+    if (!isScrubbing && pendingArrowSeekS === undefined) {
         playheadS.value = previewPlayer.time()
     }
     previewFrame = requestAnimationFrame(syncPreviewClock)
@@ -629,6 +724,7 @@ const startPreviewAt = (timeS: number) => {
             if (previewPlayer) playheadS.value = previewPlayer.time()
             stopPreview(true)
             playbackErrorMessage.value = i18n.value.commands.timing.playbackStopped
+            announceLive(playbackErrorMessage.value)
         },
         onEnded: () => {
             stopPreview(true)
@@ -637,6 +733,7 @@ const startPreviewAt = (timeS: number) => {
         onFailure: () => {
             stopPreview(true)
             playbackErrorMessage.value = i18n.value.player.startFailed
+            announceLive(playbackErrorMessage.value)
         },
     })
     if (tapReturnTimer !== undefined) previewPlayer.setTapMuted(true)
@@ -759,19 +856,34 @@ const onScrubEnd = (timeS: number) => {
 }
 
 let arrowSeekTimer: ReturnType<typeof setTimeout> | undefined
+let pendingArrowSeekS: number | undefined
+
+const clearArrowSeek = () => {
+    clearTimeout(arrowSeekTimer)
+    arrowSeekTimer = undefined
+    pendingArrowSeekS = undefined
+}
+
 const onSeek = (timeS: number, throttleDuringPlay = false) => {
     endTapSession(false)
     const clamped = Math.max(0, Math.min(durationS.value, timeS))
     playheadS.value = clamped
     if (previewPlayer && isPlaying.value) {
         if (throttleDuringPlay) {
+            pendingArrowSeekS = clamped
             if (!arrowSeekTimer) {
                 previewPlayer.seek(clamped)
                 arrowSeekTimer = setTimeout(() => {
                     arrowSeekTimer = undefined
+                    const target = pendingArrowSeekS
+                    pendingArrowSeekS = undefined
+                    if (target !== undefined && previewPlayer && isPlaying.value) {
+                        previewPlayer.seek(target)
+                    }
                 }, 120)
             }
         } else {
+            clearArrowSeek()
             previewPlayer.seek(clamped)
         }
     }
@@ -801,7 +913,7 @@ const endTapSession = (restoreOriginal: boolean): boolean => {
 
     if (restoreOriginal && tapBaseDraft) {
         if (tapHasCommitted) {
-            history.undo()
+            history.dropTop()
             syncHistoryState()
         } else {
             draft.value = tapBaseDraft
@@ -816,7 +928,7 @@ const endTapSession = (restoreOriginal: boolean): boolean => {
         const currentEntry = history.current()
         const curBpm = currentEntry.draft.anchors[selectedIndex.value]?.bpm
         if (curBpm !== undefined && Math.abs(curBpm - originalBpm) < 1e-9) {
-            history.undo()
+            history.dropTop()
             syncHistoryState()
         }
     }
@@ -882,6 +994,7 @@ const onSelectIndex = (index: number, shouldJump = true) => {
     const target = draft.value.anchors[clamped]
     if (!target) return
     endTapSession(false)
+    lastFeedbackMessage.value = null
     selection.value = { kind: 'flag', anchorId: target.id }
     if (shouldJump) {
         const times = getAnchorTimesS(draft.value)
@@ -895,19 +1008,21 @@ const restoreDialogFocus = (opener?: () => HTMLElement | null | undefined) => {
 
 const onSelectSectionFromList = (anchorId: string, timeS: number) => {
     endTapSession(false)
+    lastFeedbackMessage.value = null
     selection.value = { kind: 'flag', anchorId }
     sectionsPopupOpen.value = false
-    syncOverlayState()
     timelineRef.value?.jumpToTime(Math.max(0, timeS))
     restoreDialogFocus(() => root.value)
 }
 
 const onCanvasSelect = (nextSel: TimingSelection) => {
     endTapSession(false)
+    lastFeedbackMessage.value = null
     selection.value = nextSel
 }
 
 const commitBeforeCanvasInteract = (): TimingDraft | null => {
+    settleActivePreview('commit', { skipCanvas: true })
     if (inspectorRef.value && !inspectorRef.value.commitPendingField()) return null
     return draft.value
 }
@@ -924,19 +1039,32 @@ const onCommitBpm = (bpm: number): string | null =>
 const onCommitMeter = (meter: number): string | null =>
     applyFieldEditResult(setMeter(draft.value, selectedIndex.value, meter))
 
-// Arrow-up/down live stepping inside fields (commits 1 undo step on keyup/blur).
+// Arrow-up/down live stepping inside fields (commits 1 undo step on keyup/blur; Escape reverts).
 let stepBaseDraft: TimingDraft | undefined
 const onPreviewStep = (res: TimingEditResult) => {
     if (!res.ok) return
-    stepBaseDraft ??= draft.value
+    if (!stepBaseDraft) {
+        endTapSession(false)
+        stopNudgeHold('commit')
+        stepBaseDraft = draft.value
+    }
     draft.value = res.draft
     scheduleNoteShift()
 }
 const onCommitStep = () => {
     const base = stepBaseDraft
     stepBaseDraft = undefined
+    if (!base || draft.value === base) return
+    const next = draft.value
+    endTapSession(false)
+    commitDraftInternal(next)
+}
+const onCancelStep = () => {
+    const base = stepBaseDraft
+    stepBaseDraft = undefined
     if (!base) return
-    commitDraft(draft.value)
+    draft.value = base
+    updateNoteShiftNow()
 }
 
 // Hold-to-repeat ms nudge buttons (preview live during hold, 1 undo snapshot on release).
@@ -947,13 +1075,16 @@ let activeNudgePointerId: number | undefined
 const activeNudgeDelta = ref<number | undefined>()
 
 const stepNudge = (deltaMs: number) => {
-    nudgeBaseDraft ??= draft.value
+    if (!nudgeBaseDraft) {
+        endTapSession(false)
+        nudgeBaseDraft = draft.value
+    }
     const res = nudgeSectionByMs(draft.value, selectedIndex.value, deltaMs, lockLater.value)
     if (res.ok) {
         draft.value = res.draft
         scheduleNoteShift()
     } else {
-        lastFeedbackMessage.value = failureReasonText(res.reason)
+        showFeedback(failureReasonText(res.reason))
     }
 }
 
@@ -969,12 +1100,30 @@ const stopNudgeHold = (outcome: 'commit' | 'cancel' | 'none'): boolean => {
     if (!wasActive) return false
     const base = nudgeBaseDraft
     nudgeBaseDraft = undefined
-    if (outcome === 'commit' && base && draft.value !== base) commitDraft(draft.value)
-    else if (outcome === 'cancel' && base) {
+    if (outcome === 'commit' && base && draft.value !== base) {
+        const next = draft.value
+        endTapSession(false)
+        commitDraftInternal(next)
+    } else if (outcome === 'cancel' && base) {
         draft.value = base
         updateNoteShiftNow()
     }
     return true
+}
+
+// Single owner for settling or reverting any active preview draft before external commits,
+// undo/redo, Detect updates, BGM switches, or layout form changes.
+const settleActivePreview = (
+    mode: 'commit' | 'cancel',
+    options?: { readonly skipCanvas?: boolean },
+) => {
+    if (!options?.skipCanvas) timelineRef.value?.cancelActiveDrag()
+    if (!inspectorRef.value?.settleStep(mode)) {
+        if (mode === 'commit') onCommitStep()
+        else onCancelStep()
+    }
+    stopNudgeHold(mode)
+    endTapSession(mode === 'cancel')
 }
 
 const onNudgePointerDown = (deltaMs: number, event: PointerEvent) => {
@@ -1027,7 +1176,7 @@ const onAddSectionAtPlayhead = () => {
     })
     const beat = snapped.beat ?? draftAudioSToBeat(draft.value, playheadS.value)
     if (!(beat > 0)) {
-        lastFeedbackMessage.value = i18n.value.commands.timing.invalidBeat
+        showFeedback(i18n.value.commands.timing.invalidBeat)
         return
     }
     const res = addSection(draft.value, beat)
@@ -1060,7 +1209,7 @@ const onSnapToSound = (index = selectedIndex.value) => {
         model: cachedModel.value,
     })
     if (!sound) {
-        lastFeedbackMessage.value = i18n.value.commands.timing.noSoundFound
+        showFeedback(i18n.value.commands.timing.noSoundFound)
         return
     }
     const res = setTime(draft.value, index, sound.timeS, lockLater.value, 'clean')
@@ -1131,8 +1280,9 @@ const onCancelDrag = (baseDraft: TimingDraft, baseSel: TimingSelection) => {
 
 // --- Draft Undo / Redo ---
 const onUndo = () => {
+    settleActivePreview('commit')
     if (!inspectorRef.value?.commitPendingField()) return
-    endTapSession(false)
+    lastFeedbackMessage.value = null
     const snapEntry = history.undo()
     if (!snapEntry) return
     fitPreview.value = null
@@ -1141,8 +1291,9 @@ const onUndo = () => {
 }
 
 const onRedo = () => {
+    settleActivePreview('commit')
     if (!inspectorRef.value?.commitPendingField()) return
-    endTapSession(false)
+    lastFeedbackMessage.value = null
     const snapEntry = history.redo()
     if (!snapEntry) return
     fitPreview.value = null
@@ -1173,11 +1324,34 @@ const anyPopupOpen = computed(
         contextMenuReq.value !== null,
 )
 
-const syncOverlayState = () => {
-    if (sectionsPopupOpen.value) {
-        moreOpen.value = false
-        contextMenuReq.value = null
-    }
+const closeOtherPopups = (except?: 'more' | 'sections' | 'context' | 'transport' | 'status') => {
+    if (except !== 'more') moreOpen.value = false
+    if (except !== 'sections') sectionsPopupOpen.value = false
+    if (except !== 'context') contextMenuReq.value = null
+    if (except !== 'transport') transportRef.value?.closePopups()
+    if (except !== 'status') statusRef.value?.closePopups()
+}
+
+const toggleMoreMenu = () => {
+    const next = !moreOpen.value
+    closeOtherPopups('more')
+    moreOpen.value = next
+}
+
+const toggleSectionsPopup = () => {
+    const next = !sectionsPopupOpen.value
+    closeOtherPopups('sections')
+    sectionsPopupOpen.value = next
+}
+
+const onTransportPopupOpen = (open: boolean) => {
+    if (open) closeOtherPopups('transport')
+    transportPopupOpen.value = open
+}
+
+const onStatusPopupOpen = (open: boolean) => {
+    if (open) closeOtherPopups('status')
+    statusPopupOpen.value = open
 }
 
 const closeAllPopups = (): boolean => {
@@ -1210,6 +1384,40 @@ const sectionHasFollowingNotes = (index = selectedIndex.value) => {
     return hasNonBpmEntitiesAfterBeat(liveState.value, beat)
 }
 
+type SectionMenuAction = 'snap' | 'half' | 'double' | 'fit' | 'loop' | 'delete'
+
+const sectionMenuKey = (action: SectionMenuAction, index: number) => `sec:${action}:${index}`
+
+const dispatchSectionMenuKey = (key: string): boolean => {
+    if (!key.startsWith('sec:')) return false
+    const [, action, rawIndex] = key.split(':')
+    const index = Number(rawIndex)
+    if (!Number.isInteger(index) || index < 0) return false
+    switch (action as SectionMenuAction) {
+        case 'snap':
+            onSnapToSound(index)
+            return true
+        case 'half':
+            onScaleSection(0.5, index)
+            return true
+        case 'double':
+            onScaleSection(2, index)
+            return true
+        case 'fit':
+            onSelectIndex(index, false)
+            onFitAction()
+            return true
+        case 'loop':
+            onLoopSection(index)
+            return true
+        case 'delete':
+            onDeleteSection(index)
+            return true
+        default:
+            return false
+    }
+}
+
 const buildSectionMenuItems = (index: number): TimingMenuItem[] => {
     const t = i18n.value.commands.timing
     const group = interpolateRaw(t.sectionHeading, String(index + 1))
@@ -1217,25 +1425,30 @@ const buildSectionMenuItems = (index: number): TimingMenuItem[] => {
     const halfOk = sectionScaleCheck(0.5, index)
     const doubleOk = sectionScaleCheck(2, index)
     return [
-        { key: `sec-snap-${index}`, group, label: t.snapToSound },
+        { key: sectionMenuKey('snap', index), group, label: t.snapToSound },
         {
-            key: `sec-half-${index}`,
+            key: sectionMenuKey('half', index),
             group,
             label: t.sectionHalf,
             disabled: !halfOk,
             description: !halfOk ? t.scaleLimitHint : notesFollow ? t.scaleNotesHint : undefined,
         },
         {
-            key: `sec-double-${index}`,
+            key: sectionMenuKey('double', index),
             group,
             label: t.sectionDouble,
             disabled: !doubleOk,
             description: !doubleOk ? t.scaleLimitHint : notesFollow ? t.scaleNotesHint : undefined,
         },
-        { key: `sec-fit-${index}`, group, label: t.fitAction, disabled: isDetecting.value },
-        { key: `sec-loop-${index}`, group, label: t.loopSection },
         {
-            key: `sec-delete-${index}`,
+            key: sectionMenuKey('fit', index),
+            group,
+            label: t.fitAction,
+            disabled: isDetecting.value,
+        },
+        { key: sectionMenuKey('loop', index), group, label: t.loopSection },
+        {
+            key: sectionMenuKey('delete', index),
             group,
             label: t.deleteSection,
             destructive: true,
@@ -1277,6 +1490,12 @@ const moreMenuItems = computed((): TimingMenuItem[] => {
                   : undefined,
         },
         {
+            key: 'whole-replace-all',
+            group: t.wholeSong,
+            label: t.replaceAll,
+            disabled: suggestions.value.length === 0,
+        },
+        {
             key: 'whole-dismiss',
             group: t.wholeSong,
             label: t.dismissSuggestions,
@@ -1289,15 +1508,9 @@ const moreMenuItems = computed((): TimingMenuItem[] => {
 
 const onMoreMenuSelect = (key: string, keyboard: boolean) => {
     moreOpen.value = false
-    if (key.startsWith('sec-snap-')) onSnapToSound(Number(key.slice(9)))
-    else if (key.startsWith('sec-half-')) onScaleSection(0.5, Number(key.slice(9)))
-    else if (key.startsWith('sec-double-')) onScaleSection(2, Number(key.slice(11)))
-    else if (key.startsWith('sec-fit-')) {
-        onSelectIndex(Number(key.slice(8)), false)
-        onFitAction()
-    } else if (key.startsWith('sec-loop-')) onLoopSection(Number(key.slice(9)))
-    else if (key.startsWith('sec-delete-')) onDeleteSection(Number(key.slice(11)))
-    else if (key === 'playhead-add') onAddSectionAtPlayhead()
+    if (dispatchSectionMenuKey(key)) {
+        // Handled by section dispatcher.
+    } else if (key === 'playhead-add') onAddSectionAtPlayhead()
     else if (key === 'playhead-start-bar') onStartBarAt(playheadS.value)
     else if (key === 'playhead-align-bar') {
         const snapped = snapForTimeEdit({
@@ -1312,6 +1525,7 @@ const onMoreMenuSelect = (key: string, keyboard: boolean) => {
         onAlignBarAt(snapped.timeS)
     } else if (key === 'whole-half') onScaleWholeSong(0.5)
     else if (key === 'whole-double') onScaleWholeSong(2)
+    else if (key === 'whole-replace-all') onReplaceAllSuggestions()
     else if (key === 'whole-dismiss') onDismissAllSuggestions()
     else if (key === 'view-zoom-section') onZoomToSection()
     else if (key === 'view-whole-song') timelineRef.value?.showWholeSong()
@@ -1349,12 +1563,9 @@ const contextMenuItems = computed((): TimingMenuItem[] => {
     ]
 })
 
-const onOpenCanvasContextMenu = async (req: CanvasContextMenuRequest) => {
-    moreOpen.value = false
-    sectionsPopupOpen.value = false
-    transportRef.value?.closePopups()
+const onOpenCanvasContextMenu = (req: CanvasContextMenuRequest) => {
+    closeOtherPopups('context')
     contextMenuReq.value = req
-    await nextTick()
 }
 
 const onContextMenuSelect = (key: string) => {
@@ -1362,15 +1573,9 @@ const onContextMenuSelect = (key: string) => {
     contextMenuReq.value = null
     if (!req) return
 
-    if (key.startsWith('sec-snap-')) onSnapToSound(Number(key.slice(9)))
-    else if (key.startsWith('sec-half-')) onScaleSection(0.5, Number(key.slice(9)))
-    else if (key.startsWith('sec-double-')) onScaleSection(2, Number(key.slice(11)))
-    else if (key.startsWith('sec-fit-')) {
-        onSelectIndex(Number(key.slice(8)), false)
-        onFitAction()
-    } else if (key.startsWith('sec-loop-')) onLoopSection(Number(key.slice(9)))
-    else if (key.startsWith('sec-delete-')) onDeleteSection(Number(key.slice(11)))
-    else if (key === 'ctx-sug-use' && req.target.kind === 'suggestion') {
+    if (dispatchSectionMenuKey(key)) {
+        // Handled by section dispatcher.
+    } else if (key === 'ctx-sug-use' && req.target.kind === 'suggestion') {
         const sugId = req.target.suggestionId
         const sug = suggestions.value.find((s) => s.id === sugId)
         if (sug) onUseSuggestion(sug)
@@ -1394,10 +1599,11 @@ const onContextMenuSelect = (key: string) => {
 const noteShiftWarning = computed(() => {
     const summary = noteShift.value
     if (summary.affectedCount <= 0) return null
-    const template = i18n.value.commands.timing.noteShiftWarning
-    const parts = template.split('|')
-    const chosen =
-        summary.affectedCount === 1 ? (parts[0] ?? template) : (parts[1] ?? parts[0] ?? template)
+    const chosen = pluralForm(
+        settings.locale,
+        i18n.value.commands.timing.noteShiftWarning,
+        summary.affectedCount,
+    )
     return interpolateRaw(
         chosen,
         formatCount(summary.affectedCount),
@@ -1408,6 +1614,9 @@ const noteShiftWarning = computed(() => {
 const rightStatus = computed<TimingStatusState | null>(() => {
     if (fieldErrorMessage.value) {
         return { kind: 'fieldError', message: fieldErrorMessage.value }
+    }
+    if (draftErrorMessage.value) {
+        return { kind: 'fieldError', message: draftErrorMessage.value }
     }
     if (noteShiftWarning.value) {
         return { kind: 'noteShift', message: noteShiftWarning.value, severity: 'warning' }
@@ -1448,26 +1657,20 @@ const leftStatus = computed<TimingStatusState | null>(() => {
         return { kind: 'tapping', message: msg }
     }
     if (fitPreview.value) {
-        const fp = fitPreview.value
-        const bpmStr = formatBpm(Number(fp.fittedBpm.toFixed(3)))
-        const errStr = fp.medianErrorMs !== null ? fp.medianErrorMs.toFixed(1) : '0.0'
-        const msg =
-            fp.sectionIndex === 0 && Math.abs(fp.startDeltaMs) >= 0.05
-                ? interpolateRaw(
-                      t.fitPreviewOffsetStatus,
-                      bpmStr,
-                      `${fp.startDeltaMs > 0 ? '+' : '−'}${Math.abs(fp.startDeltaMs).toFixed(1)}`,
-                      errStr,
-                  )
-                : interpolateRaw(t.fitPreviewStatus, bpmStr, errStr)
-        return { kind: 'fitPreview', message: msg, actionLabel: t.useFit }
+        return {
+            kind: 'fitPreview',
+            message: formatFitPreviewMessage(fitPreview.value),
+            actionLabel: t.useFit,
+        }
+    }
+    if (lastFeedbackMessage.value) {
+        return { kind: 'hint', message: lastFeedbackMessage.value }
+    }
+    if (cachedModel.value && cachedModel.value.result.fallback !== null) {
+        return { kind: 'weakRegion', message: t.fallbackWarning, severity: 'warning' }
     }
     if (suggestions.value.length > 0) {
-        const parts = t.suggestionsReady.split('|')
-        const tpl =
-            suggestions.value.length === 1
-                ? (parts[0] ?? t.suggestionsReady)
-                : (parts[1] ?? parts[0] ?? t.suggestionsReady)
+        const tpl = pluralForm(settings.locale, t.suggestionsReady, suggestions.value.length)
         return {
             kind: 'suggestions',
             message: interpolateRaw(tpl, formatCount(suggestions.value.length)),
@@ -1477,10 +1680,7 @@ const leftStatus = computed<TimingStatusState | null>(() => {
     if (selectedSectionInWeakRegion.value) {
         return { kind: 'weakRegion', message: t.weakSectionWarning, severity: 'warning' }
     }
-    if (cachedModel.value?.result.fallback !== null && cachedModel.value) {
-        return { kind: 'weakRegion', message: t.fallbackWarning, severity: 'warning' }
-    }
-    return { kind: 'hint', message: lastFeedbackMessage.value ?? t.hintDefault }
+    return { kind: 'hint', message: t.hintDefault }
 })
 
 const onStatusAction = (kind: TimingStatusState['kind']) => {
@@ -1544,6 +1744,7 @@ const measureForm = () => {
 }
 
 watch(form, () => {
+    settleActivePreview('commit')
     restoreDialogFocus(() => root.value)
 })
 
@@ -1599,8 +1800,9 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+    bgmDecodeCheckSeq++
     clearTimeout(noteShiftTimer)
-    clearTimeout(arrowSeekTimer)
+    clearArrowSeek()
     clearTapReturnTimer()
     keyboardNudgeActive = false
     stopNudgeHold('cancel')
@@ -1650,6 +1852,7 @@ const onRequestClose = async () => {
         cancelDetect()
         return
     }
+    settleActivePreview('commit')
     stopPreview(true)
     if (!(await confirmDiscard())) return
     emit('close')
@@ -1727,23 +1930,38 @@ const onKeydown = (event: KeyboardEvent) => {
     }
 
     if (event.key === ' ') {
-        if (target?.matches('button, summary, [role="switch"], [role="menuitem"]')) return
+        if (
+            target?.matches(
+                'button, summary, [role="switch"], [role="menuitem"], input[type="radio"], input[type="checkbox"], input[type="range"]',
+            )
+        ) {
+            return
+        }
         event.preventDefault()
         togglePlay()
         return
     }
 
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-        if (target?.matches('button, [role="separator"], [role="menuitem"]')) return
+        if (
+            target?.matches(
+                'button, [role="separator"], [role="menuitem"], input[type="radio"], input[type="range"]',
+            )
+        ) {
+            return
+        }
         event.preventDefault()
+        const baseTimeS = pendingArrowSeekS ?? playheadS.value
         const step = event.shiftKey ? 1 : 0.1
-        onSeek(playheadS.value + (event.key === 'ArrowLeft' ? -step : step), event.repeat)
+        onSeek(baseTimeS + (event.key === 'ArrowLeft' ? -step : step), event.repeat)
         return
     }
 
     if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
         if (
-            target?.matches('[role="separator"], [role="menuitem"]') ||
+            target?.matches(
+                '[role="separator"], [role="menuitem"], input[type="radio"], input[type="range"]',
+            ) ||
             (target?.matches('button') && !target.closest('[data-timing-sections]'))
         ) {
             return
@@ -1809,7 +2027,7 @@ const onKeydown = (event: KeyboardEvent) => {
 }
 
 const onApply = async () => {
-    endTapSession(false)
+    settleActivePreview('commit')
     if (!inspectorRef.value?.commitPendingField()) return
     if (draftError.value || !isDirty.value) return
     stopPreview(true)
@@ -1915,7 +2133,7 @@ const onTapClick = (event: MouseEvent) => {
                         :title="i18n.commands.timing.moreActions"
                         data-timing-more
                         @mousedown.prevent
-                        @click="moreOpen = !moreOpen"
+                        @click="toggleMoreMenu"
                     >
                         ⋯
                     </button>
@@ -2022,7 +2240,7 @@ const onTapClick = (event: MouseEvent) => {
                         @add-section="onAddSectionAtPlayhead"
                         @zoom-in="timelineRef?.zoomBy(1.35)"
                         @zoom-out="timelineRef?.zoomBy(1 / 1.35)"
-                        @update:popup-open="transportPopupOpen = $event"
+                        @update:popup-open="onTransportPopupOpen"
                     />
                 </div>
 
@@ -2111,7 +2329,7 @@ const onTapClick = (event: MouseEvent) => {
                 >
                     <button
                         type="button"
-                        class="btn btn-secondary btn-toggle flex h-7 w-full items-center justify-center gap-1.5 rounded-full px-2.5 text-xs"
+                        class="btn btn-secondary btn-toggle focus-out relative flex h-7 w-full items-center justify-center gap-1.5 rounded-full px-2.5 text-xs before:absolute before:inset-x-0 before:-inset-y-1"
                         :aria-pressed="lockLater"
                         data-timing-lock-later
                         @mousedown.prevent
@@ -2138,7 +2356,7 @@ const onTapClick = (event: MouseEvent) => {
                 >
                     <button
                         type="button"
-                        class="ghost flex size-8 shrink-0 items-center justify-center rounded-full"
+                        class="ghost relative flex size-8 shrink-0 items-center justify-center rounded-full before:absolute before:-inset-x-0.5 before:-inset-y-1"
                         :aria-label="i18n.commands.timing.previousSection"
                         :title="i18n.commands.timing.previousSection"
                         :disabled="selectedIndex <= 0"
@@ -2153,12 +2371,12 @@ const onTapClick = (event: MouseEvent) => {
                     <button
                         ref="sectionsTrigger"
                         type="button"
-                        class="btn btn-secondary flex h-8 min-w-0 flex-1 items-center justify-center gap-1 rounded-full px-2 text-xs tabular-nums"
+                        class="btn btn-secondary relative flex h-8 min-w-0 flex-1 items-center justify-center gap-1 rounded-full px-2 text-xs tabular-nums before:absolute before:inset-x-0 before:-inset-y-1"
                         aria-haspopup="dialog"
                         :aria-expanded="sectionsPopupOpen"
                         data-timing-sections-toggle
                         @mousedown.prevent
-                        @click="sectionsPopupOpen = !sectionsPopupOpen"
+                        @click="toggleSectionsPopup"
                     >
                         <span class="truncate">{{
                             form === 'short' ? shortSectionPillText : sectionPillText
@@ -2167,7 +2385,7 @@ const onTapClick = (event: MouseEvent) => {
                     </button>
                     <button
                         type="button"
-                        class="ghost flex size-8 shrink-0 items-center justify-center rounded-full"
+                        class="ghost relative flex size-8 shrink-0 items-center justify-center rounded-full before:absolute before:-inset-x-0.5 before:-inset-y-1"
                         :aria-label="i18n.commands.timing.nextSection"
                         :title="i18n.commands.timing.nextSection"
                         :disabled="selectedIndex >= draft.anchors.length - 1"
@@ -2186,7 +2404,7 @@ const onTapClick = (event: MouseEvent) => {
                             v-for="delta in [-1, 1] as const"
                             :key="delta"
                             type="button"
-                            class="btn btn-secondary h-8 shrink-0 touch-manipulation rounded-full px-2 text-xs tabular-nums"
+                            class="btn btn-secondary relative h-8 shrink-0 touch-manipulation rounded-full px-2 text-xs tabular-nums before:absolute before:-inset-x-0.5 before:-inset-y-1"
                             :class="{ 'is-pressed': activeNudgeDelta === delta }"
                             :data-timing-nudge="delta"
                             @mousedown.prevent
@@ -2204,7 +2422,7 @@ const onTapClick = (event: MouseEvent) => {
                     <template v-if="form === 'short'">
                         <button
                             type="button"
-                            class="btn btn-secondary h-8 shrink-0 rounded-full px-2.5 text-xs"
+                            class="btn btn-secondary relative h-8 shrink-0 rounded-full px-2.5 text-xs before:absolute before:-inset-x-0.5 before:-inset-y-1"
                             data-timing-tap
                             @mousedown.prevent
                             @pointerdown="onTapPointerDown"
@@ -2214,7 +2432,7 @@ const onTapClick = (event: MouseEvent) => {
                         </button>
                         <button
                             type="button"
-                            class="btn btn-secondary h-8 shrink-0 rounded-full px-2.5 text-xs"
+                            class="btn btn-secondary relative h-8 shrink-0 rounded-full px-2.5 text-xs before:absolute before:-inset-x-0.5 before:-inset-y-1"
                             data-timing-add-section
                             @mousedown.prevent
                             @click="onAddSectionAtPlayhead"
@@ -2223,7 +2441,7 @@ const onTapClick = (event: MouseEvent) => {
                         </button>
                         <button
                             type="button"
-                            class="btn btn-secondary btn-toggle flex size-8 shrink-0 items-center justify-center rounded-full"
+                            class="btn btn-secondary btn-toggle relative flex size-8 shrink-0 items-center justify-center rounded-full before:absolute before:-inset-x-0.5 before:-inset-y-1"
                             :aria-pressed="lockLater"
                             :aria-label="i18n.commands.timing.lockLater"
                             :title="i18n.commands.timing.lockLater"
@@ -2270,6 +2488,7 @@ const onTapClick = (event: MouseEvent) => {
                         "
                         @preview-step-meter="onPreviewStep(setMeter(draft, selectedIndex, $event))"
                         @commit-step="onCommitStep"
+                        @cancel-step="onCancelStep"
                         @validation-error="fieldErrorMessage = $event"
                         @update:has-uncommitted="hasUncommittedInput = $event"
                     />
@@ -2284,7 +2503,7 @@ const onTapClick = (event: MouseEvent) => {
                         v-for="delta in nudgeStepsDesktop"
                         :key="delta"
                         type="button"
-                        class="btn btn-secondary h-7 min-w-0 flex-1 touch-manipulation rounded-full px-1 text-xs whitespace-nowrap tabular-nums"
+                        class="btn btn-secondary focus-out relative h-7 min-w-0 flex-1 touch-manipulation rounded-full px-1 text-xs whitespace-nowrap tabular-nums before:absolute before:-inset-x-0.5 before:-inset-y-1"
                         :class="{ 'is-pressed': activeNudgeDelta === delta }"
                         :data-timing-nudge="delta"
                         @mousedown.prevent
@@ -2296,7 +2515,7 @@ const onTapClick = (event: MouseEvent) => {
                     >
                         {{ formatNudgeBtn(delta) }}
                     </button>
-                    <span class="shrink-0 pl-0.5 text-xs text-fg/70">ms</span>
+                    <span class="shrink-0 pl-0.5 text-xs text-fg/80">ms</span>
                 </div>
 
                 <!-- `two` Quick Actions Row: [Tap] [Fit…] [Snap to Sound] -->
@@ -2306,7 +2525,7 @@ const onTapClick = (event: MouseEvent) => {
                 >
                     <button
                         type="button"
-                        class="btn btn-secondary h-7 min-w-0 flex-1 rounded-full px-2 text-xs"
+                        class="btn btn-secondary focus-out relative h-7 min-w-0 flex-1 rounded-full px-2 text-xs before:absolute before:-inset-x-0.5 before:-inset-y-1"
                         data-timing-tap
                         @mousedown.prevent
                         @pointerdown="onTapPointerDown"
@@ -2316,7 +2535,7 @@ const onTapClick = (event: MouseEvent) => {
                     </button>
                     <button
                         type="button"
-                        class="btn btn-secondary h-7 min-w-0 flex-1 rounded-full px-2 text-xs"
+                        class="btn btn-secondary focus-out relative h-7 min-w-0 flex-1 rounded-full px-2 text-xs before:absolute before:-inset-x-0.5 before:-inset-y-1"
                         :disabled="isDetecting"
                         data-timing-fit
                         @mousedown.prevent
@@ -2326,7 +2545,7 @@ const onTapClick = (event: MouseEvent) => {
                     </button>
                     <button
                         type="button"
-                        class="btn btn-secondary flex size-7 shrink-0 items-center justify-center rounded-full"
+                        class="btn btn-secondary focus-out relative flex size-7 shrink-0 items-center justify-center rounded-full before:absolute before:-inset-1"
                         :aria-label="i18n.commands.timing.snapToSound"
                         :title="i18n.commands.timing.snapToSound"
                         data-timing-snap-sound
@@ -2350,7 +2569,7 @@ const onTapClick = (event: MouseEvent) => {
                         v-for="delta in [-1, 1] as const"
                         :key="delta"
                         type="button"
-                        class="btn btn-secondary h-8 min-w-0 flex-1 touch-manipulation rounded-full px-1 text-xs tabular-nums"
+                        class="btn btn-secondary relative h-8 min-w-0 flex-1 touch-manipulation rounded-full px-1 text-xs tabular-nums before:absolute before:-inset-x-0.5 before:-inset-y-1"
                         :class="{ 'is-pressed': activeNudgeDelta === delta }"
                         :data-timing-nudge="delta"
                         @mousedown.prevent
@@ -2364,7 +2583,7 @@ const onTapClick = (event: MouseEvent) => {
                     </button>
                     <button
                         type="button"
-                        class="btn btn-secondary btn-toggle flex size-8 shrink-0 items-center justify-center rounded-full"
+                        class="btn btn-secondary btn-toggle relative flex size-8 shrink-0 items-center justify-center rounded-full before:absolute before:-inset-x-0.5 before:-inset-y-1"
                         :aria-pressed="lockLater"
                         :aria-label="i18n.commands.timing.lockLater"
                         :title="i18n.commands.timing.lockLater"
@@ -2380,7 +2599,7 @@ const onTapClick = (event: MouseEvent) => {
                     </button>
                     <button
                         type="button"
-                        class="btn btn-danger-quiet flex size-8 shrink-0 items-center justify-center rounded-full"
+                        class="btn btn-danger-quiet relative flex size-8 shrink-0 items-center justify-center rounded-full before:absolute before:-inset-x-0.5 before:-inset-y-1"
                         :aria-label="i18n.commands.timing.deleteSection"
                         :title="i18n.commands.timing.deleteSection"
                         :disabled="selectedIndex <= 0"
@@ -2411,7 +2630,7 @@ const onTapClick = (event: MouseEvent) => {
                 >
                     <button
                         type="button"
-                        class="btn btn-secondary h-8 min-w-0 flex-1 rounded-full px-2 text-xs"
+                        class="btn btn-secondary relative h-8 min-w-0 flex-1 rounded-full px-2 text-xs before:absolute before:-inset-x-0.5 before:-inset-y-1"
                         data-timing-tap
                         @mousedown.prevent
                         @pointerdown="onTapPointerDown"
@@ -2421,7 +2640,7 @@ const onTapClick = (event: MouseEvent) => {
                     </button>
                     <button
                         type="button"
-                        class="btn btn-secondary h-8 min-w-0 flex-1 rounded-full px-2 text-xs"
+                        class="btn btn-secondary relative h-8 min-w-0 flex-1 rounded-full px-2 text-xs before:absolute before:-inset-x-0.5 before:-inset-y-1"
                         data-timing-add-section
                         @mousedown.prevent
                         @click="onAddSectionAtPlayhead"
@@ -2430,7 +2649,7 @@ const onTapClick = (event: MouseEvent) => {
                     </button>
                     <button
                         type="button"
-                        class="btn btn-secondary h-8 min-w-0 flex-1 rounded-full px-2 text-xs"
+                        class="btn btn-secondary relative h-8 min-w-0 flex-1 rounded-full px-2 text-xs before:absolute before:-inset-x-0.5 before:-inset-y-1"
                         :disabled="isDetecting"
                         data-timing-fit
                         @mousedown.prevent
@@ -2440,7 +2659,7 @@ const onTapClick = (event: MouseEvent) => {
                     </button>
                     <button
                         type="button"
-                        class="btn btn-danger-quiet flex size-8 shrink-0 items-center justify-center rounded-full"
+                        class="btn btn-danger-quiet relative flex size-8 shrink-0 items-center justify-center rounded-full before:absolute before:-inset-x-0.5 before:-inset-y-1"
                         :aria-label="i18n.commands.timing.deleteSection"
                         :title="i18n.commands.timing.deleteSection"
                         :disabled="selectedIndex <= 0"
@@ -2456,7 +2675,7 @@ const onTapClick = (event: MouseEvent) => {
                     </button>
                     <button
                         type="button"
-                        class="btn btn-secondary btn-toggle flex size-8 shrink-0 items-center justify-center rounded-full"
+                        class="btn btn-secondary btn-toggle relative flex size-8 shrink-0 items-center justify-center rounded-full before:absolute before:-inset-x-0.5 before:-inset-y-1"
                         :aria-pressed="lockLater"
                         :aria-label="i18n.commands.timing.lockLater"
                         :title="i18n.commands.timing.lockLater"
@@ -2479,12 +2698,13 @@ const onTapClick = (event: MouseEvent) => {
                         :form="form"
                         :left-status="leftStatus"
                         :right-status="rightStatus"
+                        :feedback-active="lastFeedbackMessage !== null"
                         :error-id="errorId"
                         :error-detail="detectErrorDetail"
                         :live-announcement="liveAnnouncement"
                         :side-width-px="effectiveSideWidthPx"
                         @action="onStatusAction"
-                        @update:popup-open="statusPopupOpen = $event"
+                        @update:popup-open="onStatusPopupOpen"
                     />
                 </div>
             </div>

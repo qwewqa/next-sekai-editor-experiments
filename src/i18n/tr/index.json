@@ -652,7 +652,7 @@
       "sections": "Bölümler",
       "time": "Zaman",
       "offsetShort": "Kayma",
-      "offsetMs": "Kayma (ms)",
+      "offsetMs": "Kayma (ms)",
       "meter": "Ölçü",
       "beatShort": "Vuruş {0}",
       "beatBarReadout": "Vuruş {0} · Ölçü {1}",
@@ -712,7 +712,7 @@
       "laterShiftBeats": "{0} sonraki bölüm {1} vuruş",
       "laterStay": "Sonraki bölümler sabit",
       "hintDefault": "Vuruşu taşımak için etiketi, zaman için çizgiyi, BPM için ölçü çizgisini sürükleyin.",
-      "errorDetailsHint": "Ayrıntılar için tıklayın.",
+      "errorDetailsHint": "Ayrıntıları göster.",
       "noSoundFound": "Yakında ses tepesi bulunamadı."
     }
   },
@@ -904,8 +904,8 @@
       "fillSelection": "Yalnızca aralarındaki kısmı doldurmak için aynı kaydırmanın iki veya daha fazla notasını sürükleyerek bir çerçeve içine alın."
     },
     "timing": {
-      "open": "Ses dalga formu ve spektrum üzerinde BGM kaymasını, BPM değişikliklerini ve ölçüleri ayarlayın.",
-      "edit": "Vuruşta taşımak için bölüm etiketine, zamanı ayarlamak için bölüm çizgisine, BPM için ölçü çizgisine dokunun.",
+      "open": "Ses dalga formu ve spektrum üzerinde Arka Plan Müziği kaymasını, BPM değişikliklerini ve ölçüleri ayarlar.",
+      "edit": "Seçmek için bir bölüme veya ölçü çizgisine dokunun, ardından vuruşta taşımak için etiketini, zamanı ayarlamak için çizgisini veya BPM için ölçü çizgisini sürükleyin.",
       "editClick": "Vuruşta taşımak için bölüm etiketini, zamanı ayarlamak için bölüm çizgisini, BPM için ölçü çizgisini sürükleyin. Diğer işlemler için zaman çizelgesine sağ tıklayın.",
       "assist": "Tempoyu tahmin etmek için Vur, Algıla veya Uydur kullanın; sonraki bölümlerin zamanını korumak için Sonrakileri Kilitle’yi açın."
     },

@@ -652,7 +652,7 @@
             "sections": "Sections",
             "time": "Time",
             "offsetShort": "Offset",
-            "offsetMs": "Offset (ms)",
+            "offsetMs": "Offset\u00a0(ms)",
             "meter": "Meter",
             "beatShort": "Beat {0}",
             "beatBarReadout": "Beat {0} · Bar {1}",
@@ -711,8 +711,8 @@
             "laterShiftTime": "{0} later section {1} ms|{0} later sections {1} ms",
             "laterShiftBeats": "{0} later section {1} beats|{0} later sections {1} beats",
             "laterStay": "Later sections stay",
-            "hintDefault": "Drag a label to move beats, a line to adjust time, or a barline to adjust BPM.",
-            "errorDetailsHint": "Click for details.",
+            "hintDefault": "Drag a label to move beats, a line to adjust time or a barline to adjust BPM.",
+            "errorDetailsHint": "Show details.",
             "noSoundFound": "No sound peak found nearby."
         }
     },
@@ -904,10 +904,10 @@
             "fillSelection": "Drag a box over two or more notes of a slide to fill only the part between them."
         },
         "timing": {
-            "open": "Adjust BGM offset, BPM changes and meters against the audio waveform and spectrum.",
-            "edit": "Tap a section label to move it in beats, tap a section line to adjust its time, or tap a barline to adjust BPM.",
-            "editClick": "Drag a section label to move it in beats, a section line to adjust its time, or a barline to adjust BPM. Right-click the timeline for more actions.",
-            "assist": "Use Tap, Detect, or Fit to estimate tempo, and turn on Lock Later Sections to keep later sections at their audio times."
+            "open": "Adjusts BGM offset, BPM changes and meters against the audio waveform and spectrum.",
+            "edit": "Tap a section or barline to select it, then drag its label to move it in beats, its line to adjust its time or a barline to adjust BPM.",
+            "editClick": "Drag a section label to move it in beats, a section line to adjust its time or a barline to adjust BPM. Right-click the timeline for more actions.",
+            "assist": "Use Tap, Detect or Fit to estimate tempo, and turn on Lock Later Sections to keep later sections at their audio times."
         },
         "bpm": {
             "tempo": "Adds BPM changes to set the chart’s tempo."
@@ -1764,8 +1764,8 @@
             "pasteLocation": "Paste Location",
             "pointer": "Pointer",
             "position": "Chosen Position",
-            "timingSections": "BPM sections",
-            "replacedBpms": "Replaced BPM changes"
+            "timingSections": "BPM Sections",
+            "replacedBpms": "Replaced BPM Changes"
         },
         "operation": {
             "changedHeader": "Changed {0}",

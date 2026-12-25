@@ -125,6 +125,19 @@ export type ScalogramTileCache = {
         readonly lastTile: number
         readonly mipLevel: number
     }
+    /**
+     * Resolves and marks `[startS, endS]` as visible without clearing existing frame visibility
+     * or altering queue priority (used by secondary overlays such as the touch loupe).
+     */
+    retainRange(
+        startS: number,
+        endS: number,
+        pxPerSecond: number,
+    ): {
+        readonly firstTile: number
+        readonly lastTile: number
+        readonly mipLevel: number
+    }
     /** Returns the rasterized `<canvas>` for `tileIndex` at `mipLevel`, or `undefined` if pending. */
     getTileCanvas(tileIndex: number, mipLevel: number): HTMLCanvasElement | undefined
     /** Evicts oldest non-visible tiles until cache stays within `maxBytes`. */
@@ -231,6 +244,22 @@ export const createScalogramTileCache = (
         return { firstTile, lastTile, mipLevel }
     }
 
+    const retainRange = (startS: number, endS: number, pxPerSecond: number) => {
+        const mipLevel = pickScalogramMipLevel(pxPerSecond)
+        if (disposed || consumer.tileCount === 0) {
+            return { firstTile: 0, lastTile: -1, mipLevel }
+        }
+        const firstTile = Math.max(0, Math.floor(startS / SPECTRUM_TILE_DURATION))
+        const lastTile = Math.min(
+            consumer.tileCount - 1,
+            Math.floor(Math.max(0, endS) / SPECTRUM_TILE_DURATION),
+        )
+        for (let i = firstTile; i <= lastTile; i++) {
+            visibleKeys.add(`${i}:${mipLevel}`)
+        }
+        return { firstTile, lastTile, mipLevel }
+    }
+
     const getTileCanvas = (tileIndex: number, mipLevel: number): HTMLCanvasElement | undefined => {
         if (disposed) return undefined
         const key = `${tileIndex}:${mipLevel}`
@@ -266,6 +295,7 @@ export const createScalogramTileCache = (
         getCacheBytes: () => cacheBytes,
         getCacheSize: () => rasterCache.size,
         beginFrame,
+        retainRange,
         getTileCanvas,
         endFrame: prune,
         dispose() {

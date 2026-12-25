@@ -652,7 +652,7 @@
       "sections": "Sections",
       "time": "Position",
       "offsetShort": "Décalage",
-      "offsetMs": "Décalage (ms)",
+      "offsetMs": "Décalage (ms)",
       "meter": "Mesure",
       "beatShort": "Temps {0}",
       "beatBarReadout": "Temps {0} · Mes. {1}",
@@ -712,7 +712,7 @@
       "laterShiftBeats": "{0} section suivante {1} temps|{0} sections suivantes {1} temps",
       "laterStay": "Les sections suivantes restent",
       "hintDefault": "Glissez une étiquette pour déplacer les temps, une ligne pour la position, ou une barre pour le BPM.",
-      "errorDetailsHint": "Cliquez pour les détails.",
+      "errorDetailsHint": "Afficher les détails.",
       "noSoundFound": "Aucun pic sonore détecté à proximité."
     }
   },
@@ -904,9 +904,9 @@
       "fillSelection": "Tracez un cadre en faisant glisser autour d’au moins deux notes d’un même slide pour remplir uniquement la partie entre elles."
     },
     "timing": {
-      "open": "Réglez le décalage de la musique, les changements de BPM et les mesures sur la forme d’onde et le spectre audio.",
-      "edit": "Appuyez sur une étiquette de section pour la déplacer en temps, sur sa ligne pour sa position, ou sur une barre pour le BPM.",
-      "editClick": "Glissez une étiquette de section pour la déplacer en temps, une ligne pour sa position, ou une barre pour le BPM. Faites un clic droit sur la chronologie pour plus d’actions.",
+      "open": "Règle le décalage de la musique, les changements de BPM et les mesures sur la forme d’onde et le spectre audio.",
+      "edit": "Appuyez sur une section ou une barre pour la sélectionner, puis glissez son étiquette pour la déplacer en temps, sa ligne pour sa position ou une barre pour le BPM.",
+      "editClick": "Glissez une étiquette de section pour la déplacer en temps, une ligne pour sa position ou une barre pour le BPM. Faites un clic droit sur la chronologie pour plus d’actions.",
       "assist": "Utilisez Taper, Détecter ou Ajuster pour estimer le tempo, et activez Verrouiller la suite pour garder les positions des sections suivantes."
     },
     "bpm": {

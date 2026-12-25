@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useId, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, reactive, useId, useTemplateRef, watch } from 'vue'
 import { maxBeat, maxMeter } from '../../chart/limits'
 import { i18n } from '../../i18n'
 import { stepNumber } from '../../modals/form/numberStep'
@@ -23,7 +23,6 @@ const props = defineProps<{
     draft: TimingDraft
     selectedIndex: number
     errorId: string
-    disabled?: boolean
     applyTimeS: (timeS: number) => string | null
     applyBeat: (beat: number) => string | null
     applyBpm: (bpm: number) => string | null
@@ -36,6 +35,7 @@ const emit = defineEmits<{
     previewStepBpm: [bpm: number]
     previewStepMeter: [meter: number]
     commitStep: []
+    cancelStep: []
     validationError: [message: string | null]
     'update:hasUncommitted': [value: boolean]
 }>()
@@ -67,39 +67,49 @@ const beatInput = useTemplateRef<HTMLInputElement>('beatInput')
 const bpmInput = useTemplateRef<HTMLInputElement>('bpmInput')
 const meterInput = useTemplateRef<HTMLInputElement>('meterInput')
 
-const timeText = ref('')
-const beatText = ref('')
-const bpmText = ref('')
-const meterText = ref('')
+type InspectorField = 'time' | 'beat' | 'bpm' | 'meter'
+type FieldError =
+    { readonly kind: 'invalid' } | { readonly kind: 'rejected'; readonly message: string }
+type FieldState = {
+    text: string
+    edited: boolean
+    error: FieldError | null
+}
 
-// Track explicit user edits so blurring an unedited input never truncates full-precision values.
-const timeEdited = ref(false)
-const beatEdited = ref(false)
-const bpmEdited = ref(false)
-const meterEdited = ref(false)
+const fieldOrder: readonly InspectorField[] = ['time', 'beat', 'bpm', 'meter']
 
-const timeInvalid = ref(false)
-const beatInvalid = ref(false)
-const bpmInvalid = ref(false)
-const meterInvalid = ref(false)
-const rejectionError = ref<{
-    field: 'time' | 'beat' | 'bpm' | 'meter'
-    message: string
-} | null>(null)
+// Track explicit user edits and errors per field so blurring an unedited input never truncates
+// full-precision values and an error in one field never clears another field's error.
+const fields = reactive<Record<InspectorField, FieldState>>({
+    time: { text: '', edited: false, error: null },
+    beat: { text: '', edited: false, error: null },
+    bpm: { text: '', edited: false, error: null },
+    meter: { text: '', edited: false, error: null },
+})
 
 let steppingActive = false
 
-const validationMessage = computed<string | null>(() => {
-    if (rejectionError.value) return rejectionError.value.message
-    if (timeInvalid.value) {
-        return isFirstSection.value
-            ? i18n.value.commands.timing.invalidOffset
-            : i18n.value.commands.timing.invalidTime
+const formatFieldError = (field: InspectorField, error: FieldError): string => {
+    if (error.kind === 'rejected') return error.message
+    switch (field) {
+        case 'time':
+            return isFirstSection.value
+                ? i18n.value.commands.timing.invalidOffset
+                : i18n.value.commands.timing.invalidTime
+        case 'beat':
+            return i18n.value.commands.timing.invalidBeat
+        case 'bpm':
+            return interpolateRaw(i18n.value.commands.timing.invalidBpm, MAX_TIMING_BPM)
+        case 'meter':
+            return interpolateRaw(i18n.value.commands.timing.invalidMeter, maxMeter)
     }
-    if (beatInvalid.value) return i18n.value.commands.timing.invalidBeat
-    if (bpmInvalid.value)
-        return interpolateRaw(i18n.value.commands.timing.invalidBpm, MAX_TIMING_BPM)
-    if (meterInvalid.value) return interpolateRaw(i18n.value.commands.timing.invalidMeter, maxMeter)
+}
+
+const validationMessage = computed<string | null>(() => {
+    for (const field of fieldOrder) {
+        const err = fields[field].error
+        if (err) return formatFieldError(field, err)
+    }
     return null
 })
 
@@ -113,59 +123,53 @@ watch(
 
 const syncFromDraft = () => {
     const cur = anchor.value
-    if (!timeEdited.value) {
-        timeText.value = isFirstSection.value
+    if (!fields.time.edited) {
+        fields.time.text = isFirstSection.value
             ? formatOffsetDisplay(props.draft.offset)
             : formatSectionTimeS(sectionTimeS.value)
-        timeInvalid.value = false
-        if (rejectionError.value?.field === 'time') rejectionError.value = null
+        fields.time.error = null
     }
-    if (cur && !beatEdited.value) {
-        beatText.value = isFirstSection.value ? '1' : formatBeatDisplay(cur.beat)
-        beatInvalid.value = false
-        if (rejectionError.value?.field === 'beat') rejectionError.value = null
+    if (cur && !fields.beat.edited) {
+        fields.beat.text = isFirstSection.value ? '1' : formatBeatDisplay(cur.beat)
+        fields.beat.error = null
     }
-    if (cur && !bpmEdited.value) {
-        bpmText.value = formatBpmDisplay(cur.bpm)
-        bpmInvalid.value = false
-        if (rejectionError.value?.field === 'bpm') rejectionError.value = null
+    if (cur && !fields.bpm.edited) {
+        fields.bpm.text = formatBpmDisplay(cur.bpm)
+        fields.bpm.error = null
     }
-    if (cur && !meterEdited.value) {
-        meterText.value = formatBpm(cur.meter)
-        meterInvalid.value = false
-        if (rejectionError.value?.field === 'meter') rejectionError.value = null
+    if (cur && !fields.meter.edited) {
+        fields.meter.text = formatBpm(cur.meter)
+        fields.meter.error = null
     }
 }
 
 watch([() => props.draft, () => props.selectedIndex], syncFromDraft, { immediate: true })
 
 const resetEditFlags = () => {
-    timeEdited.value = false
-    beatEdited.value = false
-    bpmEdited.value = false
-    meterEdited.value = false
-    timeInvalid.value = false
-    beatInvalid.value = false
-    bpmInvalid.value = false
-    meterInvalid.value = false
-    rejectionError.value = null
+    for (const field of fieldOrder) {
+        fields[field].edited = false
+        fields[field].error = null
+    }
     syncFromDraft()
+}
+
+const settleStep = (mode: 'commit' | 'cancel'): boolean => {
+    if (!steppingActive) return false
+    steppingActive = false
+    if (mode === 'commit') emit('commitStep')
+    else emit('cancelStep')
+    return true
 }
 
 watch(
     () => props.selectedIndex,
     () => {
-        if (steppingActive) {
-            steppingActive = false
-            emit('commitStep')
-        }
+        settleStep('commit')
         resetEditFlags()
     },
 )
 
-const hasUncommitted = computed(
-    () => timeEdited.value || beatEdited.value || bpmEdited.value || meterEdited.value,
-)
+const hasUncommitted = computed(() => fieldOrder.some((field) => fields[field].edited))
 
 watch(
     hasUncommitted,
@@ -180,144 +184,103 @@ const onFocusSelect = (event: FocusEvent) => {
     if (input && !input.readOnly) input.select()
 }
 
-const onTimeInput = (event: Event) => {
-    timeText.value = (event.target as HTMLInputElement).value
-    timeEdited.value = true
-    timeInvalid.value = false
-    if (rejectionError.value?.field === 'time') rejectionError.value = null
-}
-
-const onBeatInput = (event: Event) => {
-    if (isFirstSection.value) return
-    beatText.value = (event.target as HTMLInputElement).value
-    beatEdited.value = true
-    beatInvalid.value = false
-    if (rejectionError.value?.field === 'beat') rejectionError.value = null
-}
-
-const onBpmInput = (event: Event) => {
-    bpmText.value = (event.target as HTMLInputElement).value
-    bpmEdited.value = true
-    bpmInvalid.value = false
-    if (rejectionError.value?.field === 'bpm') rejectionError.value = null
-}
-
-const onMeterInput = (event: Event) => {
-    meterText.value = (event.target as HTMLInputElement).value
-    meterEdited.value = true
-    meterInvalid.value = false
-    if (rejectionError.value?.field === 'meter') rejectionError.value = null
+const onFieldInput = (field: InspectorField, event: Event) => {
+    if (field === 'beat' && isFirstSection.value) return
+    fields[field].text = (event.target as HTMLInputElement).value
+    fields[field].edited = true
+    fields[field].error = null
 }
 
 const commitTime = (): boolean => {
-    if (!timeEdited.value) return true
+    if (!fields.time.edited) return true
     if (isFirstSection.value) {
-        const parsedMs = parseDecimalInput(timeText.value)
+        const parsedMs = parseDecimalInput(fields.time.text)
         if (parsedMs === null) {
-            timeInvalid.value = true
-            rejectionError.value = null
+            fields.time.error = { kind: 'invalid' }
             return false
         }
         const err = props.applyTimeS(Number((parsedMs / 1000).toPrecision(15)))
         if (err) {
-            timeInvalid.value = true
-            rejectionError.value = { field: 'time', message: err }
+            fields.time.error = { kind: 'rejected', message: err }
             return false
         }
-        timeInvalid.value = false
-        timeEdited.value = false
-        if (rejectionError.value?.field === 'time') rejectionError.value = null
+        fields.time.error = null
+        fields.time.edited = false
         return true
     }
-    const parsedS = parseTimeInput(timeText.value)
+    const parsedS = parseTimeInput(fields.time.text)
     if (parsedS === null) {
-        timeInvalid.value = true
-        rejectionError.value = null
+        fields.time.error = { kind: 'invalid' }
         return false
     }
     const err = props.applyTimeS(parsedS)
     if (err) {
-        timeInvalid.value = true
-        rejectionError.value = { field: 'time', message: err }
+        fields.time.error = { kind: 'rejected', message: err }
         return false
     }
-    timeInvalid.value = false
-    timeEdited.value = false
-    if (rejectionError.value?.field === 'time') rejectionError.value = null
+    fields.time.error = null
+    fields.time.edited = false
     return true
 }
 
 const commitBeat = (): boolean => {
-    if (!beatEdited.value || isFirstSection.value) return true
-    const parsedDisplayed = parseDecimalInput(beatText.value)
+    if (!fields.beat.edited || isFirstSection.value) return true
+    const parsedDisplayed = parseDecimalInput(fields.beat.text)
     if (parsedDisplayed === null) {
-        beatInvalid.value = true
-        rejectionError.value = null
+        fields.beat.error = { kind: 'invalid' }
         return false
     }
     const chartBeat = fromDisplayedBeat(parsedDisplayed)
     if (!Number.isFinite(chartBeat) || chartBeat <= 0 || chartBeat > maxBeat) {
-        beatInvalid.value = true
-        rejectionError.value = null
+        fields.beat.error = { kind: 'invalid' }
         return false
     }
     const err = props.applyBeat(chartBeat)
     if (err) {
-        beatInvalid.value = true
-        rejectionError.value = { field: 'beat', message: err }
+        fields.beat.error = { kind: 'rejected', message: err }
         return false
     }
-    beatInvalid.value = false
-    beatEdited.value = false
-    if (rejectionError.value?.field === 'beat') rejectionError.value = null
+    fields.beat.error = null
+    fields.beat.edited = false
     return true
 }
 
 const commitBpm = (): boolean => {
-    if (!bpmEdited.value) return true
-    const parsed = parseDecimalInput(bpmText.value)
+    if (!fields.bpm.edited) return true
+    const parsed = parseDecimalInput(fields.bpm.text)
     if (parsed === null || !isValidTimingBpm(parsed)) {
-        bpmInvalid.value = true
-        rejectionError.value = null
+        fields.bpm.error = { kind: 'invalid' }
         return false
     }
     const err = props.applyBpm(parsed)
     if (err) {
-        bpmInvalid.value = true
-        rejectionError.value = { field: 'bpm', message: err }
+        fields.bpm.error = { kind: 'rejected', message: err }
         return false
     }
-    bpmInvalid.value = false
-    bpmEdited.value = false
-    if (rejectionError.value?.field === 'bpm') rejectionError.value = null
+    fields.bpm.error = null
+    fields.bpm.edited = false
     return true
 }
 
 const commitMeter = (): boolean => {
-    if (!meterEdited.value) return true
-    const parsed = parseDecimalInput(meterText.value)
+    if (!fields.meter.edited) return true
+    const parsed = parseDecimalInput(fields.meter.text)
     if (parsed === null || !isValidTimingMeter(parsed)) {
-        meterInvalid.value = true
-        rejectionError.value = null
+        fields.meter.error = { kind: 'invalid' }
         return false
     }
     const err = props.applyMeter(parsed)
     if (err) {
-        meterInvalid.value = true
-        rejectionError.value = { field: 'meter', message: err }
+        fields.meter.error = { kind: 'rejected', message: err }
         return false
     }
-    meterInvalid.value = false
-    meterEdited.value = false
-    if (rejectionError.value?.field === 'meter') rejectionError.value = null
+    fields.meter.error = null
+    fields.meter.edited = false
     return true
 }
 
 const commitPendingField = (): boolean => {
-    if (steppingActive) {
-        steppingActive = false
-        emit('commitStep')
-    }
+    settleStep('commit')
     const okTime = commitTime()
     const okBeat = commitBeat()
     const okBpm = commitBpm()
@@ -336,13 +299,11 @@ const focusDialogRoot = (el: EventTarget | null) => {
 
 const revertPendingField = (): boolean => {
     const active = document.activeElement
+    const wasStepping = settleStep('cancel')
     const hasPending =
+        wasStepping ||
         hasUncommitted.value ||
-        timeInvalid.value ||
-        beatInvalid.value ||
-        bpmInvalid.value ||
-        meterInvalid.value ||
-        rejectionError.value !== null
+        fieldOrder.some((field) => fields[field].error !== null)
     if (!hasPending) {
         if (
             active === timeInput.value ||
@@ -360,9 +321,10 @@ const revertPendingField = (): boolean => {
     return true
 }
 
-const onFieldKeydown = (field: 'time' | 'beat' | 'bpm' | 'meter', event: KeyboardEvent) => {
+const onFieldKeydown = (field: InspectorField, event: KeyboardEvent) => {
     if (event.key === 'Enter') {
         event.preventDefault()
+        settleStep('commit')
         const ok =
             field === 'time'
                 ? commitTime()
@@ -389,19 +351,18 @@ const onFieldKeydown = (field: 'time' | 'beat' | 'bpm' | 'meter', event: Keyboar
 
         if (field === 'time') {
             const baseMs = isFirstSection.value
-                ? (parseDecimalInput(timeText.value) ?? props.draft.offset * 1000)
-                : (parseTimeInput(timeText.value) ?? sectionTimeS.value) * 1000
+                ? (parseDecimalInput(fields.time.text) ?? props.draft.offset * 1000)
+                : (parseTimeInput(fields.time.text) ?? sectionTimeS.value) * 1000
             const nextMs = stepNumber(baseMs, dir, { step: 1 })
-            timeEdited.value = false
-            timeInvalid.value = false
-            if (rejectionError.value?.field === 'time') rejectionError.value = null
+            fields.time.edited = false
+            fields.time.error = null
             steppingActive = true
             emit('previewStepTimeS', Number((nextMs / 1000).toPrecision(15)))
             void nextTick(syncFromDraft)
             return
         }
         if (field === 'beat') {
-            const baseDisp = parseDecimalInput(beatText.value) ?? toDisplayedBeat(cur.beat)
+            const baseDisp = parseDecimalInput(fields.beat.text) ?? toDisplayedBeat(cur.beat)
             const nextDisp = stepNumber(baseDisp, dir, {
                 min: 1,
                 max: toDisplayedBeat(maxBeat),
@@ -409,9 +370,8 @@ const onFieldKeydown = (field: 'time' | 'beat' | 'bpm' | 'meter', event: Keyboar
             })
             const nextBeat = fromDisplayedBeat(nextDisp)
             if (nextBeat > 0) {
-                beatEdited.value = false
-                beatInvalid.value = false
-                if (rejectionError.value?.field === 'beat') rejectionError.value = null
+                fields.beat.edited = false
+                fields.beat.error = null
                 steppingActive = true
                 emit('previewStepBeat', nextBeat)
                 void nextTick(syncFromDraft)
@@ -419,21 +379,20 @@ const onFieldKeydown = (field: 'time' | 'beat' | 'bpm' | 'meter', event: Keyboar
             return
         }
         if (field === 'bpm') {
-            const base = parseDecimalInput(bpmText.value) ?? cur.bpm
+            const base = parseDecimalInput(fields.bpm.text) ?? cur.bpm
             const next = stepNumber(base, dir, {
                 min: MIN_TIMING_BPM,
                 max: MAX_TIMING_BPM,
                 step: 1,
             })
-            bpmEdited.value = false
-            bpmInvalid.value = false
-            if (rejectionError.value?.field === 'bpm') rejectionError.value = null
+            fields.bpm.edited = false
+            fields.bpm.error = null
             steppingActive = true
             emit('previewStepBpm', next)
             void nextTick(syncFromDraft)
             return
         }
-        const base = parseDecimalInput(meterText.value) ?? cur.meter
+        const base = parseDecimalInput(fields.meter.text) ?? cur.meter
         const next = stepNumber(base, dir, {
             min: 0,
             exclusiveMin: true,
@@ -441,9 +400,8 @@ const onFieldKeydown = (field: 'time' | 'beat' | 'bpm' | 'meter', event: Keyboar
             step: 1,
         })
         if (isValidTimingMeter(next)) {
-            meterEdited.value = false
-            meterInvalid.value = false
-            if (rejectionError.value?.field === 'meter') rejectionError.value = null
+            fields.meter.edited = false
+            fields.meter.error = null
             steppingActive = true
             emit('previewStepMeter', next)
             void nextTick(syncFromDraft)
@@ -452,17 +410,13 @@ const onFieldKeydown = (field: 'time' | 'beat' | 'bpm' | 'meter', event: Keyboar
 }
 
 const onFieldKeyup = (event: KeyboardEvent) => {
-    if (steppingActive && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
-        steppingActive = false
-        emit('commitStep')
+    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+        settleStep('commit')
     }
 }
 
-const onFieldBlur = (field: 'time' | 'beat' | 'bpm' | 'meter') => {
-    if (steppingActive) {
-        steppingActive = false
-        emit('commitStep')
-    }
+const onFieldBlur = (field: InspectorField) => {
+    settleStep('commit')
     if (field === 'time') commitTime()
     else if (field === 'beat') commitBeat()
     else if (field === 'bpm') commitBpm()
@@ -471,54 +425,38 @@ const onFieldBlur = (field: 'time' | 'beat' | 'bpm' | 'meter') => {
 
 // Inline ± button inside Offset field for iOS decimal keypads (which lack a minus key).
 const toggleOffsetSign = () => {
-    if (props.disabled || !isFirstSection.value) return
-    if (timeEdited.value) {
-        const parsed = parseDecimalInput(timeText.value)
+    if (!isFirstSection.value) return
+    if (fields.time.edited) {
+        const parsed = parseDecimalInput(fields.time.text)
         if (parsed !== null) {
             const flipped = parsed === 0 ? 0 : -parsed
             const err = props.applyTimeS(Number((flipped / 1000).toPrecision(15)))
             if (err) {
-                timeInvalid.value = true
-                rejectionError.value = { field: 'time', message: err }
+                fields.time.error = { kind: 'rejected', message: err }
                 return
             }
-            timeText.value = formatOffsetDisplay(flipped / 1000)
-            timeEdited.value = false
-            timeInvalid.value = false
-            if (rejectionError.value?.field === 'time') rejectionError.value = null
+            fields.time.text = formatOffsetDisplay(flipped / 1000)
+            fields.time.edited = false
+            fields.time.error = null
             return
         }
-        timeText.value = timeText.value.startsWith('-')
-            ? timeText.value.slice(1)
-            : `-${timeText.value}`
+        fields.time.text = fields.time.text.startsWith('-')
+            ? fields.time.text.slice(1)
+            : `-${fields.time.text}`
         return
     }
     const currentS = props.draft.offset
     const err = props.applyTimeS(currentS === 0 ? 0 : -currentS)
     if (err) {
-        timeInvalid.value = true
-        rejectionError.value = { field: 'time', message: err }
+        fields.time.error = { kind: 'rejected', message: err }
     }
-}
-
-const focusField = (field: 'time' | 'beat' | 'bpm' | 'meter') => {
-    const target =
-        field === 'time'
-            ? timeInput.value
-            : field === 'beat'
-              ? beatInput.value
-              : field === 'bpm'
-                ? bpmInput.value
-                : meterInput.value
-    target?.focus()
-    target?.select()
 }
 
 defineExpose({
     commitPendingField,
     revertPendingField,
+    settleStep,
     hasUncommittedText: () => hasUncommitted.value,
-    focusField,
 })
 </script>
 
@@ -559,27 +497,26 @@ defineExpose({
                     spellcheck="false"
                     class="field h-8 w-full min-w-0 rounded-full pl-2.5 text-base tabular-nums sm:text-sm"
                     :class="isFirstSection ? 'pr-7' : 'pr-2.5'"
-                    :value="timeText"
-                    :aria-invalid="timeInvalid || undefined"
-                    :aria-describedby="timeInvalid ? errorId : undefined"
-                    :disabled="disabled"
+                    :value="fields.time.text"
+                    :aria-invalid="fields.time.error !== null || undefined"
+                    :aria-describedby="fields.time.error !== null ? errorId : undefined"
                     data-timing-time-input
                     :data-timing-offset-input="isFirstSection ? '' : undefined"
                     @focus="onFocusSelect"
-                    @input="onTimeInput"
+                    @input="onFieldInput('time', $event)"
                     @blur="onFieldBlur('time')"
                     @keydown="onFieldKeydown('time', $event)"
                     @keyup="onFieldKeyup"
                 />
                 <button
                     type="button"
-                    class="ghost focus-out absolute right-0.5 flex size-6.5 items-center justify-center rounded-full text-xs font-bold"
+                    class="ghost focus-out absolute right-0.5 flex size-6.5 items-center justify-center rounded-full text-xs font-bold before:absolute before:-inset-2"
                     :class="isFirstSection ? '' : 'pointer-events-none invisible'"
                     :tabindex="isFirstSection ? 0 : -1"
                     :aria-hidden="!isFirstSection || undefined"
                     :aria-label="i18n.commands.timing.toggleSign"
                     :title="i18n.commands.timing.toggleSign"
-                    :disabled="disabled || !isFirstSection"
+                    :disabled="!isFirstSection"
                     data-timing-offset-sign
                     @mousedown.prevent
                     @pointerdown.prevent
@@ -606,16 +543,15 @@ defineExpose({
                 autocomplete="off"
                 spellcheck="false"
                 class="field h-8 w-full min-w-0 rounded-full px-2.5 text-base tabular-nums sm:text-sm"
-                :class="isFirstSection ? 'opacity-60' : ''"
-                :value="beatText"
+                :class="isFirstSection ? 'bg-recess text-fg/80 shadow-none' : ''"
+                :value="fields.beat.text"
                 :readonly="isFirstSection"
                 :aria-readonly="isFirstSection || undefined"
-                :aria-invalid="beatInvalid || undefined"
-                :aria-describedby="beatInvalid ? errorId : undefined"
-                :disabled="disabled"
+                :aria-invalid="fields.beat.error !== null || undefined"
+                :aria-describedby="fields.beat.error !== null ? errorId : undefined"
                 data-timing-beat-input
                 @focus="onFocusSelect"
-                @input="onBeatInput"
+                @input="onFieldInput('beat', $event)"
                 @blur="onFieldBlur('beat')"
                 @keydown="onFieldKeydown('beat', $event)"
                 @keyup="onFieldKeyup"
@@ -638,13 +574,12 @@ defineExpose({
                 autocomplete="off"
                 spellcheck="false"
                 class="field h-8 w-full min-w-0 rounded-full px-2.5 text-base tabular-nums sm:text-sm"
-                :value="bpmText"
-                :aria-invalid="bpmInvalid || undefined"
-                :aria-describedby="bpmInvalid ? errorId : undefined"
-                :disabled="disabled"
+                :value="fields.bpm.text"
+                :aria-invalid="fields.bpm.error !== null || undefined"
+                :aria-describedby="fields.bpm.error !== null ? errorId : undefined"
                 data-timing-bpm-input
                 @focus="onFocusSelect"
-                @input="onBpmInput"
+                @input="onFieldInput('bpm', $event)"
                 @blur="onFieldBlur('bpm')"
                 @keydown="onFieldKeydown('bpm', $event)"
                 @keyup="onFieldKeyup"
@@ -667,13 +602,12 @@ defineExpose({
                 autocomplete="off"
                 spellcheck="false"
                 class="field h-8 w-full min-w-0 rounded-full px-2 text-base tabular-nums sm:text-sm"
-                :value="meterText"
-                :aria-invalid="meterInvalid || undefined"
-                :aria-describedby="meterInvalid ? errorId : undefined"
-                :disabled="disabled"
+                :value="fields.meter.text"
+                :aria-invalid="fields.meter.error !== null || undefined"
+                :aria-describedby="fields.meter.error !== null ? errorId : undefined"
                 data-timing-meter-input
                 @focus="onFocusSelect"
-                @input="onMeterInput"
+                @input="onFieldInput('meter', $event)"
                 @blur="onFieldBlur('meter')"
                 @keydown="onFieldKeydown('meter', $event)"
                 @keyup="onFieldKeyup"

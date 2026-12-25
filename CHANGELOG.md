@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Added Timing Editor to align BGM offset, BPM changes and meters against the audio waveform and spectrum. You can drag section labels to move in beats, drag section lines or barlines to adjust time and BPM, choose whether later sections stay locked, snap to beats or sounds, mix BGM and beat-click volumes live, tap tempo, or detect and preview model fits before applying in one undoable step.
+- Added Timing Editor to align BGM offset, BPM changes and meters against the audio waveform and spectrum. You can drag section labels to move in beats, drag section lines or barlines to adjust time and BPM, choose whether later sections stay locked, snap to beats or sounds, mix BGM and beat-click volumes live, tap tempo or detect and preview model fits before applying in one undoable step.
 
 ## 0.6.1 (2026-11-25)
 

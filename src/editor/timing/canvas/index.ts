@@ -20,7 +20,6 @@ export {
     TOUCH_READOUT_OFFSET_Y_PX,
     WAVEFORM_RATIO,
     collectDrawnLines,
-    collectVisibleBarlines,
     computeAnchorTimes,
     computeReadoutPosition,
     computeScrollBounds,

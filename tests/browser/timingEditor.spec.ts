@@ -256,7 +256,8 @@ test.describe('Timing Editor @smoke', () => {
         await expect(moreMenu).toHaveCount(0)
         await expect(dialog).toBeVisible()
 
-        // 3. `Clicks ⌄` volume mixer popup renders unclipped over the spectrogram and updates settings live.
+        // 3. `Clicks ⌄` volume mixer popup renders unclipped over the spectrogram, updates both
+        //    BGM and click settings live, closes on Tab past the last slider, and dismisses on outside click.
         await dialog.locator('[data-timing-volume-trigger]').click()
         const volPopup = dialog.locator('[data-timing-volume-popup]')
         await expect(volPopup).toBeVisible()
@@ -271,18 +272,90 @@ test.describe('Timing Editor @smoke', () => {
         await dialog.locator('[data-timing-bgm-volume]').fill('55')
         await dialog.locator('[data-timing-bgm-volume]').dispatchEvent('input')
         await expect(dialog.locator('[data-timing-bgm-vol-readout]')).toHaveText('55')
-        await page.keyboard.press('Escape')
+        await dialog.locator('[data-timing-click-volume]').fill('35')
+        await dialog.locator('[data-timing-click-volume]').dispatchEvent('input')
+        await expect(dialog.locator('[data-timing-click-vol-readout]')).toHaveText('35')
+        const volumeSettings = await page.evaluate(async () => {
+            const { settings } =
+                await window.editorTest.appImport<typeof import('../../src/settings')>(
+                    '/src/settings.ts',
+                )
+            return { bgm: settings.timingBgmVolume, click: settings.timingClickVolume }
+        })
+        expect(volumeSettings).toEqual({ bgm: 55, click: 35 })
+
+        // Tab past the last slider closes PopupPanel so focus cannot escape behind it.
+        await dialog.locator('[data-timing-click-volume]').focus()
+        await page.keyboard.press('Tab')
         await expect(volPopup).toHaveCount(0)
 
-        // 4. `Snap ⌄` menu renders cleanly, switches beat division, and keeps keyboard shortcuts working!
+        // Outside click dismisses PopupPanel cleanly.
+        await dialog.locator('[data-timing-volume-trigger]').click()
+        await expect(volPopup).toBeVisible()
+        const timelineBox = (await dialog.locator('[data-timing-timeline]').boundingBox())!
+        await page.mouse.click(
+            timelineBox.x + timelineBox.width * 0.85,
+            timelineBox.y + timelineBox.height * 0.75,
+        )
+        await expect(volPopup).toHaveCount(0)
+
+        // 4. `Snap ⌄` menu renders cleanly, applies `1/4 Beat` division, and keeps shortcuts working!
         await dialog.locator('[data-timing-snap-trigger]').click()
         await expect(dialog.getByRole('menu', { name: 'Snap Options' })).toBeVisible()
         await dialog.getByRole('menuitemradio', { name: '1/4 Beat' }).click()
         await expect(dialog.getByRole('menu', { name: 'Snap Options' })).toHaveCount(0)
 
+        // Shortcuts stay active immediately after closing menu; zoom in so 1/4-beat lines are
+        // visible (>= 16 px), seek to 0.4 s (0.8 beats at 120 BPM), and add a section -> lands
+        // on 1/4 beat (0.75 -> displayed beat 1.75).
         const readoutAfterMenu = await readout.textContent()
+        await page.keyboard.press('=')
+        await page.keyboard.press('=')
         await page.keyboard.press('ArrowRight')
         await expect(readout).not.toHaveText(readoutAfterMenu ?? '')
+        await page.keyboard.press('ArrowRight')
+        await page.keyboard.press('ArrowRight')
+        await page.keyboard.press('a')
+        await expect(dialog.locator('[data-timing-section-row]')).toHaveCount(2)
+        await expect(dialog.locator('[data-timing-beat-input]')).toHaveValue('1.75')
+        await dialog.locator('[data-timing-undo]').click()
+        await expect(dialog.locator('[data-timing-section-row]')).toHaveCount(1)
+
+        // Confirm `1/4 Beat` remains checked when reopening `Snap ⌄`.
+        await dialog.locator('[data-timing-snap-trigger]').click()
+        await expect(dialog.getByRole('menuitemradio', { name: '1/4 Beat' })).toHaveAttribute(
+            'aria-checked',
+            'true',
+        )
+        await page.keyboard.press('Escape')
+        await expect(dialog.getByRole('menu', { name: 'Snap Options' })).toHaveCount(0)
+
+        // 4b. Speed radiogroup supports native keyboard Arrow navigation without seeking or switching sections.
+        const speed1 = dialog.locator('[data-timing-speed="1"]')
+        const speed075 = dialog.locator('[data-timing-speed="0.75"]')
+        const readoutBeforeSpeed = await readout.textContent()
+        await speed1.focus()
+        await page.keyboard.press('ArrowLeft')
+        await expect(speed075).toBeChecked()
+        await expect(readout).toHaveText(readoutBeforeSpeed ?? '')
+        await page.keyboard.press('ArrowRight')
+        await expect(speed1).toBeChecked()
+
+        // 4c. Compact layout `Sections` popup opens with Lock Later toggle and closes when selecting a row.
+        await page.setViewportSize({ width: 390, height: 844 })
+        await expect(dialog.locator('[data-timing-form]')).toHaveAttribute(
+            'data-timing-form',
+            'one',
+        )
+        await dialog.locator('[data-timing-sections-toggle]').click()
+        await expect(dialog.locator('[data-timing-lock-later-popup]')).toBeVisible()
+        await dialog.locator('[data-timing-section-row="0"] button').first().click()
+        await expect(dialog.locator('[data-timing-lock-later-popup]')).toHaveCount(0)
+        await page.setViewportSize({ width: 1280, height: 800 })
+        await expect(dialog.locator('[data-timing-form]')).toHaveAttribute(
+            'data-timing-form',
+            'two',
+        )
 
         // Picking from `⋯` menu via mouse also keeps modal keyboard shortcuts active!
         await dialog.locator('[data-timing-more]').click()
@@ -525,6 +598,41 @@ test.describe('Timing Editor @smoke', () => {
         )
         await dialog.locator('[data-timing-undo]').click()
 
+        // 5d. Two-finger pinch-zoom on the canvas zooms px/s without triggering 1-finger edits.
+        const pxBeforePinch = Number(await timeline.getAttribute('data-timing-px-per-s'))
+        const bpmBeforePinch = await bpmInput.inputValue()
+        const pinchBox = (await timeline.boundingBox())!
+        await timeline.evaluate(
+            (el, box) => {
+                const fire = (type: string, id: number, x: number, y: number) =>
+                    el.dispatchEvent(
+                        new PointerEvent(type, {
+                            bubbles: true,
+                            cancelable: true,
+                            pointerId: id,
+                            pointerType: 'touch',
+                            isPrimary: id === 51,
+                            button: 0,
+                            buttons: type === 'pointerup' ? 0 : 1,
+                            clientX: x,
+                            clientY: y,
+                        }),
+                    )
+                const cy = box.y + box.height * 0.65
+                const cx = box.x + box.width * 0.5
+                fire('pointerdown', 51, cx - 30, cy)
+                fire('pointerdown', 52, cx + 30, cy)
+                fire('pointermove', 51, cx - 90, cy)
+                fire('pointermove', 52, cx + 90, cy)
+                fire('pointerup', 52, cx + 90, cy)
+                fire('pointerup', 51, cx - 90, cy)
+            },
+            { x: pinchBox.x, y: pinchBox.y, width: pinchBox.width, height: pinchBox.height },
+        )
+        const pxAfterPinch = Number(await timeline.getAttribute('data-timing-px-per-s'))
+        expect(pxAfterPinch).toBeGreaterThan(pxBeforePinch * 1.5)
+        await expect(bpmInput).toHaveValue(bpmBeforePinch)
+
         // Delete Section 3 via row `×` button (keeps modal shortcuts alive) and Section 2 via Delete key.
         await dialog.locator('[data-timing-section-row="2"] button').first().click()
         await dialog.locator('[data-timing-section-delete="2"]').click()
@@ -562,66 +670,22 @@ test.describe('Timing Editor @smoke', () => {
         await dialog.locator('[data-timing-undo]').click()
         await expect(bpmInput).toHaveValue('120')
 
-        // 9. Right-click canvas near a transient opens top-layer context menu snapped to sound.
-        //    Re-enable snap and right-click slightly off the 2.0 s click peak -> heading shows Sound.
+        // 9. Right-click canvas near a transient opens top-layer context menu snapped to sound
+        //    and executes a context action (`Add`) cleanly.
         await dialog.locator('[data-timing-snap]').click()
         const ctxPt = await timeToCanvasX(2.015)
         await page.mouse.click(ctxPt.x, ctxPt.y + 120, { button: 'right' })
         const ctxMenu = dialog.getByRole('menu', { name: 'Timing Editor' })
         await expect(ctxMenu).toBeVisible()
         await expect(ctxMenu).toContainText('Sound')
-        await page.keyboard.press('Escape')
+        await ctxMenu.getByRole('menuitem', { name: 'Add' }).click()
         await expect(ctxMenu).toHaveCount(0)
+        await expect(dialog.locator('[data-timing-section-row]')).toHaveCount(2)
+        await dialog.locator('[data-timing-undo]').click()
+        await expect(dialog.locator('[data-timing-section-row]')).toHaveCount(1)
         await dialog.locator('[data-timing-snap]').click()
 
-        // 10. Tap Tempo + Escape restores pre-tap BPM cleanly, AND editing back to pre-tap BPM after
-        //     tapping is NEVER silently undone!
-        const tapBtn = dialog.locator('[data-timing-tap]')
-        for (let i = 0; i < 4; i++) {
-            await tapBtn.click()
-            if (i < 3) {
-                await page.evaluate(() => new Promise<void>((r) => setTimeout(r, 240)))
-            }
-        }
-        await expect(dialog.locator('[data-timing-tap-status]')).toContainText('4 taps')
-        expect(Number(await bpmInput.inputValue())).not.toBe(120)
-        await page.keyboard.press('Escape')
-        await expect(bpmInput).toHaveValue('120')
-
-        // Tap 3 times then edit BPM back to 120 via field -> must stay 120 (not undo back to tapped BPM).
-        for (let i = 0; i < 3; i++) {
-            await tapBtn.click()
-            if (i < 2) {
-                await page.evaluate(() => new Promise<void>((r) => setTimeout(r, 260)))
-            }
-        }
-        expect(Number(await bpmInput.inputValue())).not.toBe(120)
-        await bpmInput.fill('120')
-        await bpmInput.press('Enter')
-        await expect(bpmInput).toHaveValue('120')
-
-        // Enter in BPM field keeps focus inside dialog so ArrowRight works immediately.
-        const readoutAfterEnter = await dialog.locator('[data-timing-readout]').textContent()
-        await page.keyboard.press('ArrowRight')
-        await expect(dialog.locator('[data-timing-readout]')).not.toHaveText(
-            readoutAfterEnter ?? '',
-        )
-
-        // Set BPM 125 -> Tap 3 times -> Undo ONCE returns to 125 (does not undo two edits).
-        await bpmInput.fill('125')
-        await bpmInput.press('Enter')
-        await expect(bpmInput).toHaveValue('125')
-        for (let i = 0; i < 3; i++) {
-            await tapBtn.click()
-            if (i < 2) {
-                await page.evaluate(() => new Promise<void>((r) => setTimeout(r, 260)))
-            }
-        }
-        expect(Number(await bpmInput.inputValue())).not.toBe(125)
-        await dialog.locator('[data-timing-undo]').click()
-        await expect(bpmInput).toHaveValue('125')
-
-        // 11. Set exact BPM 135, Apply atomically, verify Chart Undo/Redo.
+        // 10. Set exact BPM 135, Apply atomically, verify Chart Undo/Redo.
         await bpmInput.fill('135')
         await bpmInput.press('Enter')
         await dialog.locator('[data-timing-apply]').click()
@@ -648,6 +712,181 @@ test.describe('Timing Editor @smoke', () => {
             redoState()
         })
         expect(await readChartTempoState(page)).toEqual(applied)
+    })
+
+    test('Tap Tempo uses deterministic clock, restores cleanly on Escape without redo leak, and collapses no-ops', async ({
+        page,
+    }) => {
+        await page.clock.install()
+        await page.setViewportSize({ width: 1280, height: 800 })
+        await openEditor(page)
+        await seedBgm(page, makeClickTrackWav(8, 120), 0)
+        // Seed a cached timing model so Fit… runs synchronously without network/WASM.
+        await page.evaluate(async () => {
+            const { liveState } =
+                await window.editorTest.appImport<typeof import('../../src/history/stack')>(
+                    '/src/history/stack.ts',
+                )
+            const { setCachedTimingModel } = await window.editorTest.appImport<
+                typeof import('../../src/editor/timing/core/modelCache')
+            >('/src/editor/timing/core/modelCache.ts')
+            const buffer = liveState.value.bgm.buffer
+            if (!buffer) return
+            const beatTimes = Float64Array.from({ length: 16 }, (_, i) => i * 0.5)
+            const barTimes = Float64Array.from({ length: 4 }, (_, i) => i * 2)
+            setCachedTimingModel(buffer, {
+                result: {
+                    schema: 'reader-v2/1',
+                    reader: {
+                        name: 'reader_v2',
+                        version: '1',
+                        code_sha256: 'test',
+                        model: 'test',
+                        calibration_sha256: 'test',
+                        mode: 'full',
+                    },
+                    refused: false,
+                    reason: null,
+                    fallback: null,
+                    confidence: 0.95,
+                    tempo_alternatives: [],
+                    sections: [
+                        {
+                            start_s: 0,
+                            end_s: 8,
+                            bpm: 120,
+                            beats_per_bar: '4',
+                            bar_starts_s: [0, 2, 4, 6],
+                            join_from_previous: null,
+                            join_to_next: null,
+                            bar_alt: null,
+                            bar_margin: 1,
+                            change_kind: null,
+                            pickup_beats: 0,
+                            first_bar_s: 0,
+                            confidence: 0.95,
+                            bar_confidence: 0.95,
+                            bar_phase_candidates: [],
+                            tempo_alternatives: [],
+                        },
+                    ],
+                    beats: [...beatTimes],
+                    downbeats: [...barTimes],
+                    warnings: [],
+                    change_candidates: [],
+                    weak_regions: [],
+                },
+                backend: 'wasm',
+                elapsedMs: 10,
+                beat: new Float32Array(400),
+                bar: new Float32Array(400),
+                tempo: new Float32Array(100 * 24),
+                frames: 400,
+                tempoFrames: 100,
+                beatPeakTimes: beatTimes,
+                beatPeakProbs: Float64Array.from(beatTimes, () => 0.9),
+                barPeakTimes: barTimes,
+                barPeakProbs: Float64Array.from(barTimes, () => 0.9),
+            })
+        })
+        await openTimingEditor(page)
+
+        const dialog = page.getByRole('dialog', { name: 'Timing Editor' })
+        await expect(dialog.locator('[data-timing-timeline]')).toBeVisible()
+
+        const bpmInput = dialog.locator('[data-timing-bpm-input]')
+        const tapBtn = dialog.locator('[data-timing-tap]')
+        await bpmInput.fill('120')
+        await bpmInput.press('Enter')
+
+        await page.clock.pauseAt(Date.now() + 60_000)
+
+        // 4 taps at exact 400 ms intervals -> 150 BPM; Escape restores 120 and leaves Redo disabled.
+        for (let i = 0; i < 4; i++) {
+            await tapBtn.click()
+            if (i < 3) await page.clock.runFor(400)
+        }
+        await expect(dialog.locator('[data-timing-tap-status]')).toContainText('4 taps')
+        await expect(bpmInput).toHaveValue('150')
+        await page.keyboard.press('Escape')
+        await expect(bpmInput).toHaveValue('120')
+        await expect(dialog.locator('[data-timing-redo]')).toBeDisabled()
+
+        // Tap 3 times at 400 ms -> 150 BPM, then edit back to 120 via field -> must stay 120.
+        await page.clock.runFor(3_000)
+        for (let i = 0; i < 3; i++) {
+            await tapBtn.click()
+            if (i < 2) await page.clock.runFor(400)
+        }
+        await expect(bpmInput).toHaveValue('150')
+        await bpmInput.fill('120')
+        await bpmInput.press('Enter')
+        await expect(bpmInput).toHaveValue('120')
+
+        // Enter in BPM field keeps focus inside dialog so ArrowRight works immediately.
+        const readoutAfterEnter = await dialog.locator('[data-timing-readout]').textContent()
+        await page.keyboard.press('ArrowRight')
+        await expect(dialog.locator('[data-timing-readout]')).not.toHaveText(
+            readoutAfterEnter ?? '',
+        )
+
+        // Set BPM 125 -> Tap 3 times at 400 ms (150 BPM) -> Undo ONCE returns to 125.
+        await bpmInput.fill('125')
+        await bpmInput.press('Enter')
+        await expect(bpmInput).toHaveValue('125')
+        await page.clock.runFor(3_000)
+        for (let i = 0; i < 3; i++) {
+            await tapBtn.click()
+            if (i < 2) await page.clock.runFor(400)
+        }
+        await expect(bpmInput).toHaveValue('150')
+        await dialog.locator('[data-timing-undo]').click()
+        await expect(bpmInput).toHaveValue('125')
+
+        // Tap -> Nudge (+10 ms) closes the tap session before committing nudge so subsequent
+        // Tap / Arrow-step / Escape never drop or overwrite the nudge.
+        const timeInput = dialog.locator('[data-timing-time-input]')
+        await page.clock.runFor(3_000)
+        for (let i = 0; i < 3; i++) {
+            await tapBtn.click()
+            if (i < 2) await page.clock.runFor(400)
+        }
+        await expect(bpmInput).toHaveValue('150')
+        await dialog.locator('[data-timing-nudge="10"]').click()
+        await expect(timeInput).toHaveValue('10')
+        await expect(dialog.locator('[data-timing-tap-status]')).toHaveCount(0)
+
+        // Tap 3 times at 500 ms (120 BPM) then ArrowUp step (121 BPM) -> tap closes cleanly,
+        // offset remains 10, and Undo returns to 120 (keeping both nudge and tap intact).
+        await page.clock.runFor(3_000)
+        for (let i = 0; i < 3; i++) {
+            await tapBtn.click()
+            if (i < 2) await page.clock.runFor(500)
+        }
+        await expect(bpmInput).toHaveValue('120')
+        await bpmInput.focus()
+        await bpmInput.press('ArrowUp')
+        await expect(bpmInput).toHaveValue('121')
+        await expect(dialog.locator('[data-timing-tap-status]')).toHaveCount(0)
+        await expect(timeInput).toHaveValue('10')
+        await bpmInput.press('Escape')
+        await dialog.locator('[data-timing-undo]').click()
+        await expect(bpmInput).toHaveValue('120')
+        await expect(timeInput).toHaveValue('10')
+
+        // Cached Fit preview settles an active tap session via commit (not cancel), so dismissing
+        // Fit preview preserves the tapped BPM instead of dropping it.
+        await page.clock.runFor(3_000)
+        for (let i = 0; i < 3; i++) {
+            await tapBtn.click()
+            if (i < 2) await page.clock.runFor(400)
+        }
+        await expect(bpmInput).toHaveValue('150')
+        await dialog.locator('[data-timing-fit]').click()
+        await expect(dialog.locator('[data-timing-fit-summary]')).toBeVisible()
+        await page.keyboard.press('Escape')
+        await expect(dialog.locator('[data-timing-fit-summary]')).toHaveCount(0)
+        await expect(bpmInput).toHaveValue('150')
     })
 
     test('maintains strictly 0 px zero-pop layout across all 4 forms and every state transition', async ({
@@ -724,11 +963,11 @@ test.describe('Timing Editor @smoke', () => {
                 await speedCycle.click()
                 await speedCycle.click()
             } else {
-                await dialog.locator('[data-timing-speed="0.75"]').click({ force: true })
+                await dialog.locator('[data-timing-speed="0.75"]').click()
                 expect(await snapshotBoxes(page), `${vp.width}x${vp.height} speed075`).toEqual(
                     baseline,
                 )
-                await dialog.locator('[data-timing-speed="1"]').click({ force: true })
+                await dialog.locator('[data-timing-speed="1"]').click()
             }
 
             await dialog.locator('[data-timing-clicks]').click()
@@ -786,10 +1025,10 @@ test.describe('Timing Editor @smoke', () => {
 
         const locales = ['en', 'fr', 'ja', 'ko', 'tr', 'zhs', 'zht'] as const
         const sizes = [
-            { width: 360, height: 640 },
-            { width: 390, height: 844 },
-            { width: 844, height: 390 },
-            { width: 1024, height: 540 },
+            { width: 360, height: 640, form: 'one' },
+            { width: 390, height: 844, form: 'one' },
+            { width: 844, height: 390, form: 'land' },
+            { width: 1024, height: 540, form: 'two' },
         ] as const
 
         for (const locale of locales) {
@@ -803,13 +1042,31 @@ test.describe('Timing Editor @smoke', () => {
             }, locale)
 
             for (const sz of sizes) {
-                await page.setViewportSize(sz)
+                await page.setViewportSize({ width: sz.width, height: sz.height })
+                await expect(dialog.locator('[data-timing-form]')).toHaveAttribute(
+                    'data-timing-form',
+                    sz.form,
+                )
                 await page.evaluate(() => window.editorTest.nextTick())
-                const overflow = await dialog.evaluate((el) => el.scrollWidth - el.clientWidth)
+                const overflow = await dialog.evaluate((el) => {
+                    const outer = el.scrollWidth - el.clientWidth
+                    const cells: Record<string, number> = {}
+                    for (const cell of el.querySelectorAll<HTMLElement>(
+                        '.timing-area-transport, .timing-area-stepper, .timing-area-fields, .timing-area-nudges, .timing-area-actions',
+                    )) {
+                        const diff = cell.scrollWidth - cell.clientWidth
+                        if (diff > 1) cells[cell.className.split(' ')[0] ?? 'cell'] = diff
+                    }
+                    return { outer, cells }
+                })
                 expect(
-                    overflow,
-                    `${locale} overflow at ${sz.width}x${sz.height}`,
+                    overflow.outer,
+                    `${locale} outer overflow at ${sz.width}x${sz.height}`,
                 ).toBeLessThanOrEqual(1)
+                expect(
+                    overflow.cells,
+                    `${locale} inner cell overflow at ${sz.width}x${sz.height}`,
+                ).toEqual({})
             }
         }
     })

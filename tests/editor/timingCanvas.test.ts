@@ -45,7 +45,7 @@ import type {
     TimingSuggestion,
     TimingViewport,
 } from '../../src/editor/timing/types'
-import type { ReaderV2ChangeCandidate, ReaderV2WeakRegion } from '../../src/tempoDetect/types'
+import type { ReaderV2WeakRegion } from '../../src/tempoDetect/types'
 import { FFT_BINS, FFT_ONSET_BINS } from '../../src/waveform/fft'
 import { SPECTRUM_TILE_DURATION, type SpectrumTileConsumer } from '../../src/waveform/queue'
 import type { WaveformTilePixels } from '../../src/waveform/tiles'
@@ -517,29 +517,6 @@ test('hitTest separates full label pill (Beat) from vertical line (Time) and gua
         assert.equal(selectedLabelTouchDrag.part, 'label')
     }
 
-    // Legacy candidate hit still works when suggestions are omitted.
-    const candidates: ReaderV2ChangeCandidate[] = [
-        {
-            t_s: 3.0,
-            old_bpm: 120,
-            new_bpm: 140,
-            score: 12,
-            accepted: false,
-            kind: 'tempo',
-            window_s: [2, 4],
-        },
-    ]
-    const candHit = hitTestTimeline({
-        xPx: 300,
-        yPx: layout.rulerTop + 24,
-        pointerType: 'mouse',
-        mode: 'tap',
-        viewport,
-        draft,
-        candidates,
-    })
-    assert.equal(candHit.kind, 'candidate')
-
     // Overview hit-test distinguishes viewport box vs track outside box.
     assert.equal(hitTestOverview(20, 400, 100, viewport).kind, 'overview-viewport')
     assert.equal(hitTestOverview(350, 400, 100, viewport).kind, 'overview-track')
@@ -606,6 +583,71 @@ test('touch magnified loupe places in opposite corner, evades finger within 24 p
     assert.equal(drawnBox.side, 'right')
     assert.ok(mock.calls.includes('roundRect'))
     assert.ok(mock.calls.includes('fillText'))
+
+    // Non-destructive loupe tile read must neither re-prioritize the queue nor evict main viewport tiles.
+    const tiles: WaveformTilePixels[] = Array.from({ length: 4 }, () => ({
+        width: FFT_BINS,
+        height: 16,
+        alpha: new Uint8Array(FFT_BINS * 16),
+    }))
+    let prioritizeCount = 0
+    let disposedCount = 0
+    const mockConsumer: SpectrumTileConsumer = {
+        tileCount: tiles.length,
+        tileDuration: SPECTRUM_TILE_DURATION,
+        width: FFT_BINS,
+        height: 16,
+        getTile: (i) => tiles[i],
+        prioritize: () => {
+            prioritizeCount++
+        },
+        waitForTile: (i) => Promise.resolve(tiles[i]!),
+        onTile: () => () => {},
+        release: () => {},
+    }
+    const oneTileBytes = 16 * SCALOGRAM_BIN_COUNT * 4
+    const tileCache = createScalogramTileCache(makeMockAudioBuffer([new Float32Array(100)]), {
+        theme: 'dark',
+        maxBytes: oneTileBytes * 2,
+        consumer: mockConsumer,
+        createSurface: (w, h): RasterSurface => {
+            const fake = { width: w, height: h } as HTMLCanvasElement
+            return {
+                width: w,
+                height: h,
+                canvas: fake,
+                putPixels: () => {},
+                dispose: () => {
+                    disposedCount++
+                },
+            }
+        },
+    })
+    const mainFrame = tileCache.beginFrame(0, 15, 200)
+    assert.ok(tileCache.getTileCanvas(0, mainFrame.mipLevel))
+    assert.ok(tileCache.getTileCanvas(1, mainFrame.mipLevel))
+    tileCache.endFrame()
+    const prioritizeBeforeLoupe = prioritizeCount
+    const loupeMock = makeMockCanvasContext()
+    drawTouchLoupe(loupeMock.ctx, {
+        loupe: {
+            targetTimeS: 22.0,
+            fingerX: 80,
+            fingerY: 160,
+            primaryText: '120 BPM',
+        },
+        viewport: { startS: 0, pxPerSecond: 100, ...vp },
+        audioTop,
+        theme: 'dark',
+        palette: getTimingCanvasPalette('dark'),
+        pyramid,
+        tileCache,
+        fontFamily: 'sans-serif',
+    })
+    assert.equal(prioritizeCount, prioritizeBeforeLoupe)
+    assert.equal(disposedCount, 0)
+    assert.ok(loupeMock.calls.includes('drawImage'))
+    tileCache.dispose()
 })
 
 test('renderTimeline and renderOverview draw all v2 lanes, Fit preview, suggestions, snap magnet, and loupe', () => {
@@ -685,7 +727,6 @@ test('renderTimeline and renderOverview draw all v2 lanes, Fit preview, suggesti
             snapIndicator: { timeS: 1.5, kind: 'detectedBeat', badge: 'Sound' },
             contextGuideTimeS: 2.0,
             readout: {
-                text: '120.00 BPM',
                 lines: ['Beat 5', '00:02.500 · +5.0 ms', 'Later sections stay'],
                 badge: 'Sound',
                 xPx: 200,

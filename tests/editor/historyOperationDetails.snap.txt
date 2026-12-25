@@ -381,8 +381,8 @@ F: Text shortened for display
 
 #bpm.timing.withOffset en
 T: Updated timing
-R: BPM sections [sections]: 3 BPM changes
-R: Replaced BPM changes [replaced]: 2 BPM changes
+R: BPM Sections [sections]: 3 BPM changes
+R: Replaced BPM Changes [replaced]: 2 BPM changes
 R: Offset (ms) [offset]: 0 > -250
 
 #bpm.timing.withOffset fr
@@ -399,8 +399,8 @@ R: オフセット (ミリ秒) [offset]: 0 > -250
 
 #bpm.timing.noOffset en
 T: Updated timing
-R: BPM sections [sections]: 1 BPM change
-R: Replaced BPM changes [replaced]: 1 BPM change
+R: BPM Sections [sections]: 1 BPM change
+R: Replaced BPM Changes [replaced]: 1 BPM change
 
 #dynamicStages.enable en
 T: Enabled dynamic stages

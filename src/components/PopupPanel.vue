@@ -57,14 +57,17 @@ const place = () => {
 const focusableSelector =
     'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
 
-const firstFocusable = (): HTMLElement | undefined => {
+const focusables = (): HTMLElement[] => {
     const root = panel.value
-    if (!root) return undefined
+    if (!root) return []
+    const out: HTMLElement[] = []
     for (const el of root.querySelectorAll<HTMLElement>(focusableSelector)) {
-        if (el.getClientRects().length > 0 && !el.closest('[inert]')) return el
+        if (el.getClientRects().length > 0 && !el.closest('[inert]')) out.push(el)
     }
-    return undefined
+    return out
 }
+
+const firstFocusable = (): HTMLElement | undefined => focusables()[0]
 
 const onDismiss = () => {
     emit('close', !!panel.value?.contains(document.activeElement))
@@ -104,6 +107,15 @@ const onKeydown = (event: KeyboardEvent) => {
     if (event.key === 'Escape') {
         event.preventDefault()
         emit('close', true)
+    } else if (event.key === 'Tab') {
+        // Close once Tab leaves the popup's focusable edges so focus returns to the anchor first
+        // instead of escaping behind the open popup.
+        const list = focusables()
+        const current = list.findIndex((el) => el === document.activeElement)
+        const leaving =
+            list.length === 0 ||
+            (event.shiftKey ? current <= 0 : current === -1 || current === list.length - 1)
+        if (leaving) emit('close', true)
     }
 }
 

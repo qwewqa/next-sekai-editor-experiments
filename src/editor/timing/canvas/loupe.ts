@@ -147,11 +147,11 @@ export const drawTouchLoupe = (
     ctx.roundRect(box.x, box.y, box.width, box.height, 8)
     ctx.clip()
 
-    // Zoomed scalogram (if tiles are ready).
+    // Zoomed scalogram (if tiles are ready); non-destructive so main viewport visibility stays intact.
     if (tileCache && specH > 0) {
         if (tileCache.getTheme() !== theme) tileCache.setTheme(theme)
         const endS = xToTime(box.width, localVp)
-        const { firstTile, lastTile, mipLevel } = tileCache.beginFrame(
+        const { firstTile, lastTile, mipLevel } = tileCache.retainRange(
             localVp.startS,
             endS,
             localVp.pxPerSecond,
@@ -165,7 +165,6 @@ export const drawTouchLoupe = (
             const x1 = box.x + timeToX((i + 1) * tileDuration, localVp)
             ctx.drawImage(tileCanvas, x0, box.y + waveH, x1 - x0, specH)
         }
-        tileCache.endFrame()
     }
 
     // Zoomed waveform (top portion of loupe).

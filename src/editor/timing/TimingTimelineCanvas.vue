@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { i18n } from '../../i18n'
+import { pluralForm } from '../../i18n/plural'
 import { settings } from '../../settings'
 import type { ReaderV2WeakRegion } from '../../tempoDetect/types'
 import { theme } from '../../theme'
@@ -28,6 +29,7 @@ import {
     type LoupeSide,
     type PointerKind,
     type ScalogramTileCache,
+    type TimelineHitMode,
     type TimelineHitResult,
     type TimelineLoupeState,
     type TimelineReadout,
@@ -36,6 +38,7 @@ import {
 } from './canvas'
 import {
     dragBarline,
+    findSectionIndexAtAudioS,
     formatSectionTimeS,
     getBarlineTimeBounds,
     getSectionTimeBounds,
@@ -89,7 +92,6 @@ const props = defineProps<{
     noteBeats: readonly number[]
     fitPreview?: FitPreview | null
     contextGuideTimeS?: number | null
-    disabled?: boolean
     beforeInteract?: () => TimingDraft | null
 }>()
 
@@ -317,21 +319,13 @@ const formatLaterLine = (later: TimingLaterImpact): string => {
     const t = i18n.value.commands.timing
     if (later.count <= 0) return ''
     if (Math.abs(later.deltaS) * 1000 >= 0.05) {
-        const parts = t.laterShiftTime.split('|')
-        const tpl =
-            later.count === 1
-                ? (parts[0] ?? t.laterShiftTime)
-                : (parts[1] ?? parts[0] ?? t.laterShiftTime)
+        const tpl = pluralForm(settings.locale, t.laterShiftTime, later.count)
         const ms = later.deltaS * 1000
         const signed = `${ms > 0 ? '+' : '−'}${Math.abs(ms).toFixed(1)}`
         return interpolateRaw(tpl, formatCount(later.count), signed)
     }
     if (Math.abs(later.deltaBeats) >= 1e-4) {
-        const parts = t.laterShiftBeats.split('|')
-        const tpl =
-            later.count === 1
-                ? (parts[0] ?? t.laterShiftBeats)
-                : (parts[1] ?? parts[0] ?? t.laterShiftBeats)
+        const tpl = pluralForm(settings.locale, t.laterShiftBeats, later.count)
         const signed = `${later.deltaBeats > 0 ? '+' : '−'}${Math.abs(later.deltaBeats).toFixed(2)}`
         return interpolateRaw(tpl, formatCount(later.count), signed)
     }
@@ -409,8 +403,6 @@ type PanGesture = {
     readonly pointerType: PointerKind
     readonly startX: number
     readonly startY: number
-    readonly clientX: number
-    readonly clientY: number
     readonly initialStartS: number
     readonly allowTap: boolean
     moved: boolean
@@ -429,7 +421,6 @@ type PinchGesture = {
     readonly startDist: number
     readonly startScale: number
     readonly anchorTimeS: number
-    readonly startMidX: number
 }
 
 type ActiveGesture =
@@ -457,19 +448,19 @@ const localPoint = (el: HTMLElement, event: { clientX: number; clientY: number }
     return { x: event.clientX - rect.left, y: event.clientY - rect.top }
 }
 
-const buildContextMenuRequest = (
-    clientX: number,
-    clientY: number,
+const hitAt = (
     pt: { x: number; y: number },
     pointerType: PointerKind,
-): CanvasContextMenuRequest => {
-    const hit = hitTestTimeline({
+    mode: TimelineHitMode,
+    targetDraft: TimingDraft = props.draft,
+): TimelineHitResult =>
+    hitTestTimeline({
         xPx: pt.x,
         yPx: pt.y,
         pointerType,
-        mode: 'tap',
+        mode,
         viewport: viewport.value,
-        draft: props.draft,
+        draft: targetDraft,
         form: props.form,
         selection: props.selection,
         loopRange: props.loopRange,
@@ -477,6 +468,23 @@ const buildContextMenuRequest = (
         measureText: measureLabelText,
         offsetLabel: i18n.value.commands.timing.offsetShort,
     })
+
+const selectSuggestion = (sug: TimingSuggestion, targetDraft: TimingDraft = props.draft) => {
+    emit('select', {
+        kind: 'suggestion',
+        suggestionId: sug.id,
+        sectionIndex: sug.updatesSectionIndex ?? findSectionIndexAtAudioS(targetDraft, sug.timeS),
+        beat: 0,
+    })
+}
+
+const buildContextMenuRequest = (
+    clientX: number,
+    clientY: number,
+    pt: { x: number; y: number },
+    pointerType: PointerKind,
+): CanvasContextMenuRequest => {
+    const hit = hitAt(pt, pointerType, 'tap')
     const rawTimeS = Math.max(0, Math.min(durationS.value, xToTime(pt.x, viewport.value)))
     const beatSnap = snapForBeatEdit({
         draft: props.draft,
@@ -546,7 +554,6 @@ const beginPinch = (el: HTMLElement) => {
         startDist: dist,
         startScale: pxPerSecond.value,
         anchorTimeS: xToTime(midX, viewport.value),
-        startMidX: midX,
     }
     isDragging.value = true
     readout.value = undefined
@@ -607,7 +614,6 @@ const updateDragVisuals = (params: {
     } else {
         loupeState.value = null
         readout.value = {
-            text: params.lines[0] ?? '',
             lines: params.lines,
             badge,
             xPx: timeToX(params.targetTimeS, viewport.value),
@@ -618,52 +624,35 @@ const updateDragVisuals = (params: {
 }
 
 const onMainPointerDown = (event: PointerEvent) => {
-    if (props.disabled) return
     if (event.button !== 0 && event.pointerType === 'mouse') return
     const el = mainCanvas.value
     if (!el) return
-    let currentDraft = props.draft
-    if (props.beforeInteract) {
-        const committed = props.beforeInteract()
-        if (!committed) return
-        currentDraft = committed
-    }
     const pt = localPoint(el, event)
     const kind = toPointerKind(event.pointerType)
     activePointers.set(event.pointerId, pt)
 
-    // 2nd finger always cancels any handle drag and enters pinch-zoom + pan.
+    // 2nd finger always cancels any handle drag and enters pinch-zoom + pan before any settle hook.
     if (activePointers.size >= 2) {
         beginPinch(el)
         event.preventDefault()
         return
     }
 
-    const hit = hitTestTimeline({
-        xPx: pt.x,
-        yPx: pt.y,
-        pointerType: kind,
-        mode: 'drag',
-        viewport: viewport.value,
-        draft: currentDraft,
-        form: props.form,
-        selection: props.selection,
-        loopRange: props.loopRange,
-        suggestions: props.suggestions,
-        measureText: measureLabelText,
-        offsetLabel: i18n.value.commands.timing.offsetShort,
-    })
+    let currentDraft = props.draft
+    if (props.beforeInteract) {
+        const committed = props.beforeInteract()
+        if (!committed) {
+            activePointers.delete(event.pointerId)
+            return
+        }
+        currentDraft = committed
+    }
+
+    const hit = hitAt(pt, kind, 'drag', currentDraft)
 
     if (hit.kind === 'suggestion') {
         const sug = props.suggestions.find((s) => s.id === hit.suggestionId)
-        if (sug) {
-            emit('select', {
-                kind: 'suggestion',
-                suggestionId: sug.id,
-                sectionIndex: sug.updatesSectionIndex ?? 0,
-                beat: 0,
-            })
-        }
+        if (sug) selectSuggestion(sug, currentDraft)
         activePointers.delete(event.pointerId)
         event.preventDefault()
         return
@@ -783,8 +772,6 @@ const onMainPointerDown = (event: PointerEvent) => {
         pointerType: kind,
         startX: pt.x,
         startY: pt.y,
-        clientX: event.clientX,
-        clientY: event.clientY,
         initialStartS: startS.value,
         allowTap: true,
         moved: false,
@@ -824,20 +811,7 @@ const onMainPointerMove = (event: PointerEvent) => {
 
     if (!activeGesture) {
         if (event.pointerType === 'mouse') {
-            const hoverHit = hitTestTimeline({
-                xPx: pt.x,
-                yPx: pt.y,
-                pointerType: 'mouse',
-                mode: 'drag',
-                viewport: viewport.value,
-                draft: props.draft,
-                form: props.form,
-                selection: props.selection,
-                loopRange: props.loopRange,
-                suggestions: props.suggestions,
-                measureText: measureLabelText,
-                offsetLabel: i18n.value.commands.timing.offsetShort,
-            })
+            const hoverHit = hitAt(pt, 'mouse', 'drag')
             hoveredTarget.value = hoverHit.kind === 'pan' ? null : hoverHit
             if (hoverHit.kind === 'flag') {
                 cursorClass.value =
@@ -928,50 +902,9 @@ const onMainPointerMove = (event: PointerEvent) => {
     const rawT = activeGesture.startTimeS + dx / pxPerSecond.value
     const rounding = event.altKey || !props.snap.enabled ? 'exact' : 'clean'
 
-    // Section Label drag: Beat edit on Section 2+, Offset edit on Section 1.
-    if (activeGesture.kind === 'section-label') {
+    // Section 2+ Label drag: Beat edit keeping previous BPM fixed.
+    if (activeGesture.kind === 'section-label' && activeGesture.index > 0) {
         cursorClass.value = 'cursor-grabbing'
-        if (activeGesture.index === 0) {
-            const snapped = snapForTimeEdit({
-                timeS: rawT,
-                config: props.snap,
-                pxPerSecond: pxPerSecond.value,
-                pointerType: activeGesture.pointerType,
-                bypass: event.altKey,
-                buffer: props.buffer,
-                model: props.model,
-            })
-            const bounds = getSectionTimeBounds(activeGesture.baseDraft, 0, props.lockLater)
-            const targetT = bounds
-                ? Math.max(bounds.minTimeS, Math.min(bounds.maxTimeS, snapped.timeS))
-                : snapped.timeS
-            const res = setTime(activeGesture.baseDraft, 0, targetT, props.lockLater, rounding)
-            if (!res.ok) return
-            activeGesture.latestDraft = res.draft
-            const offsetMs = res.draft.offset * 1000
-            const deltaMs = (res.draft.offset - activeGesture.baseDraft.offset) * 1000
-            const lines = [
-                `${i18n.value.commands.timing.offsetShort} ${offsetMs.toFixed(1)} ms`,
-                formatSignedMs(deltaMs),
-            ]
-            const laterLine = formatLaterLine(res.later)
-            if (laterLine) lines.push(laterLine)
-            updateDragVisuals({
-                pointerType: activeGesture.pointerType,
-                targetTimeS: res.draft.offset,
-                originTimeS: activeGesture.startTimeS,
-                snapTimeS: snapped.timeS,
-                snapKind: snapped.kind,
-                offBeat: false,
-                fingerX: pt.x,
-                fingerY: pt.y,
-                lines,
-                gesture: activeGesture,
-            })
-            emit('previewDraft', res.draft, activeGesture.baseSelection)
-            return
-        }
-
         const snapped = snapForBeatEdit({
             draft: activeGesture.baseDraft,
             timeS: rawT,
@@ -1020,8 +953,9 @@ const onMainPointerMove = (event: PointerEvent) => {
         return
     }
 
-    // Section Line drag: Time edit keeping all beats fixed.
-    if (activeGesture.kind === 'section-line') {
+    // Section Line drag (and Section 1 Label drag): Time / Offset edit keeping all beats fixed.
+    if (activeGesture.kind === 'section-line' || activeGesture.kind === 'section-label') {
+        if (activeGesture.kind === 'section-label') cursorClass.value = 'cursor-grabbing'
         const snapped = snapForTimeEdit({
             timeS: rawT,
             config: props.snap,
@@ -1151,8 +1085,6 @@ const finishMainPointer = (event: PointerEvent, cancelled: boolean) => {
                 pointerType: 'touch',
                 startX: remPt.x,
                 startY: remPt.y,
-                clientX: event.clientX,
-                clientY: event.clientY,
                 initialStartS: startS.value,
                 allowTap: false,
                 moved: true,
@@ -1198,30 +1130,10 @@ const finishMainPointer = (event: PointerEvent, cancelled: boolean) => {
     }
 
     if (!cancelled && !gesture.moved && gesture.allowTap) {
-        const tapHit = hitTestTimeline({
-            xPx: pt.x,
-            yPx: pt.y,
-            pointerType: gesture.pointerType,
-            mode: 'tap',
-            viewport: viewport.value,
-            draft: props.draft,
-            form: props.form,
-            selection: props.selection,
-            loopRange: props.loopRange,
-            suggestions: props.suggestions,
-            measureText: measureLabelText,
-            offsetLabel: i18n.value.commands.timing.offsetShort,
-        })
+        const tapHit = hitAt(pt, gesture.pointerType, 'tap')
         if (tapHit.kind === 'suggestion') {
             const sug = props.suggestions.find((s) => s.id === tapHit.suggestionId)
-            if (sug) {
-                emit('select', {
-                    kind: 'suggestion',
-                    suggestionId: sug.id,
-                    sectionIndex: sug.updatesSectionIndex ?? 0,
-                    beat: 0,
-                })
-            }
+            if (sug) selectSuggestion(sug)
             return
         }
         if (tapHit.kind === 'flag') {
@@ -1254,27 +1166,13 @@ const onMainPointerLeave = () => {
 }
 
 const onMainDoubleClick = (event: MouseEvent) => {
-    if (props.disabled) return
     const el = mainCanvas.value
     if (!el) return
     if (props.beforeInteract && !props.beforeInteract()) return
     const pt = localPoint(el, event)
     const layout = computeTimelineLayout(viewport.value, props.form)
     if (pt.y < layout.audioTop) return
-    const hit = hitTestTimeline({
-        xPx: pt.x,
-        yPx: pt.y,
-        pointerType: 'mouse',
-        mode: 'tap',
-        viewport: viewport.value,
-        draft: props.draft,
-        form: props.form,
-        selection: props.selection,
-        loopRange: props.loopRange,
-        suggestions: props.suggestions,
-        measureText: measureLabelText,
-        offsetLabel: i18n.value.commands.timing.offsetShort,
-    })
+    const hit = hitAt(pt, 'mouse', 'tap')
     if (hit.kind === 'flag' || hit.kind === 'suggestion') return
     const rawT = Math.max(0, Math.min(durationS.value, xToTime(pt.x, viewport.value)))
     const snapped = snapForBeatEdit({
@@ -1294,7 +1192,6 @@ const onMainDoubleClick = (event: MouseEvent) => {
 
 const onMainContextMenu = (event: MouseEvent) => {
     event.preventDefault()
-    if (props.disabled) return
     const el = mainCanvas.value
     if (!el) return
     if (props.beforeInteract && !props.beforeInteract()) return
@@ -1303,7 +1200,6 @@ const onMainContextMenu = (event: MouseEvent) => {
 }
 
 const onWheel = (event: WheelEvent) => {
-    if (props.disabled) return
     const el = mainCanvas.value
     if (!el || !(widthPx.value > 0)) return
     event.preventDefault()
@@ -1331,7 +1227,7 @@ let safariGestureAnchorX = 0
 type SafariGestureEvent = Event & { scale?: number; clientX?: number }
 
 const onSafariGestureStart = (event: Event) => {
-    if (activePointers.size > 0 || props.disabled) return
+    if (activePointers.size > 0) return
     const el = mainCanvas.value
     if (!el) return
     event.preventDefault()
@@ -1343,7 +1239,7 @@ const onSafariGestureStart = (event: Event) => {
 }
 
 const onSafariGestureChange = (event: Event) => {
-    if (activePointers.size > 0 || safariGestureStartScale === undefined || props.disabled) return
+    if (activePointers.size > 0 || safariGestureStartScale === undefined) return
     event.preventDefault()
     const ge = event as SafariGestureEvent
     const scale = ge.scale ?? 1
@@ -1438,7 +1334,6 @@ let overviewDrag:
     | undefined
 
 const onOverviewPointerDown = (event: PointerEvent) => {
-    if (props.disabled) return
     if (event.button !== 0 && event.pointerType === 'mouse') return
     if (props.beforeInteract && !props.beforeInteract()) return
     const el = overviewCanvas.value
@@ -1552,9 +1447,20 @@ onBeforeUnmount(() => {
     resizeObserver?.disconnect()
     dprQuery?.removeEventListener('change', updateDpr)
     const el = mainCanvas.value
-    el?.removeEventListener('gesturestart', onSafariGestureStart)
-    el?.removeEventListener('gesturechange', onSafariGestureChange)
-    el?.removeEventListener('gestureend', onSafariGestureEnd)
+    if (el) {
+        el.removeEventListener('gesturestart', onSafariGestureStart)
+        el.removeEventListener('gesturechange', onSafariGestureChange)
+        el.removeEventListener('gestureend', onSafariGestureEnd)
+        // Zero visible backing stores on unmount to release iOS Safari canvas memory immediately.
+        el.width = 0
+        el.height = 0
+    }
+    const ov = overviewCanvas.value
+    if (ov) {
+        ov.width = 0
+        ov.height = 0
+    }
+    measureCtx = null
     tileCache?.dispose()
     tileCache = undefined
 })

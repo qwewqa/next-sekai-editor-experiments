@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, useTemplateRef } from 'vue'
+import { computed, ref, useId, useTemplateRef, watch } from 'vue'
 import PopupPanel from '../../components/PopupPanel.vue'
 import { i18n } from '../../i18n'
 import SeverityIcon from '../SeverityIcon.vue'
@@ -10,6 +10,7 @@ const props = defineProps<{
     form: TimingLayoutForm
     leftStatus: TimingStatusState | null
     rightStatus: TimingStatusState | null
+    feedbackActive?: boolean
     errorId: string
     errorDetail?: string
     liveAnnouncement: string
@@ -21,16 +22,49 @@ const emit = defineEmits<{
     'update:popupOpen': [open: boolean]
 }>()
 
+const statusLabelId = `${useId()}-status`
 const isTwoCol = computed(() => props.form === 'two' || props.form === 'land')
 const detailOpen = ref(false)
 const detailTrigger = useTemplateRef<HTMLButtonElement>('detailTrigger')
+
+watch(
+    () => props.errorDetail,
+    (detail) => {
+        if (!detail && detailOpen.value) {
+            detailOpen.value = false
+            emit('update:popupOpen', false)
+        }
+    },
+)
 
 const activeSingleStatus = computed<TimingStatusState | null>(() => {
     const right = props.rightStatus
     const left = props.leftStatus
     if (right?.kind === 'fieldError') return right
-    if (left && left.kind !== 'weakRegion' && left.kind !== 'hint') return left
-    return right ?? left
+    if (
+        left &&
+        (left.kind === 'analyzing' ||
+            left.kind === 'analysisError' ||
+            left.kind === 'playbackError' ||
+            left.kind === 'tapping' ||
+            left.kind === 'fitPreview')
+    ) {
+        return left
+    }
+    if (props.feedbackActive && left) return left
+    if (right?.kind === 'noteShift') return right
+    return left ?? right
+})
+
+const activeFieldError = computed(() =>
+    props.rightStatus?.kind === 'fieldError' ? props.rightStatus.message : '',
+)
+
+const errorWithHint = computed(() => {
+    const msg = props.leftStatus?.message ?? ''
+    const hint = i18n.value.commands.timing.errorDetailsHint
+    if (!msg) return hint
+    return msg.endsWith('。') ? `${msg}${hint}` : `${msg} ${hint}`
 })
 
 const showWaitBar = computed(
@@ -95,7 +129,7 @@ defineExpose({
             class="pointer-events-none absolute inset-x-0 top-0 h-0.75 overflow-hidden"
             data-timing-detect-progress
         >
-            <WaitBar :value="waitBarValue" />
+            <WaitBar :value="waitBarValue" :labelledby="statusLabelId" />
         </div>
 
         <!-- Two-column status row (`two` & `land`): canvas status left, field error / note shift right -->
@@ -117,10 +151,11 @@ defineExpose({
                         data-timing-detect-error
                         @click="openDetail"
                     >
-                        {{ leftStatus.message }} · {{ i18n.commands.timing.errorDetailsHint }}
+                        {{ errorWithHint }}
                     </button>
                     <span
                         v-else
+                        :id="leftStatus?.kind === 'analyzing' ? statusLabelId : undefined"
                         class="min-w-0 truncate tabular-nums"
                         :class="
                             leftStatus?.kind === 'fitPreview' ||
@@ -144,12 +179,7 @@ defineExpose({
                 <button
                     v-if="leftStatus?.actionLabel"
                     type="button"
-                    class="btn h-6.5 shrink-0 rounded-full px-2.5 text-xs"
-                    :class="
-                        leftStatus.kind === 'analysisError' || leftStatus.kind === 'fitPreview'
-                            ? 'btn-primary'
-                            : 'btn-secondary'
-                    "
+                    class="btn btn-secondary focus-out relative h-6.5 shrink-0 rounded-full px-2.5 text-xs before:absolute before:-inset-x-1 before:-inset-y-1.5"
                     :data-timing-detect-cancel="leftStatus.kind === 'analyzing' ? '' : undefined"
                     :data-timing-try-again="leftStatus.kind === 'analysisError' ? '' : undefined"
                     :data-timing-use-fit="leftStatus.kind === 'fitPreview' ? '' : undefined"
@@ -174,7 +204,6 @@ defineExpose({
                 />
                 <span
                     :id="rightStatus?.kind === 'fieldError' ? errorId : undefined"
-                    :role="rightStatus?.kind === 'fieldError' ? 'alert' : undefined"
                     class="min-w-0 truncate tabular-nums"
                     :class="rightStatus?.kind === 'fieldError' ? 'text-danger' : 'text-fg/80'"
                     :data-timing-error="rightStatus?.kind === 'fieldError' ? '' : undefined"
@@ -207,8 +236,13 @@ defineExpose({
                 </button>
                 <span
                     v-else
-                    :id="activeSingleStatus?.kind === 'fieldError' ? errorId : undefined"
-                    :role="activeSingleStatus?.kind === 'fieldError' ? 'alert' : undefined"
+                    :id="
+                        activeSingleStatus?.kind === 'fieldError'
+                            ? errorId
+                            : activeSingleStatus?.kind === 'analyzing'
+                              ? statusLabelId
+                              : undefined
+                    "
                     class="min-w-0 flex-1 tabular-nums"
                     :class="[
                         form === 'one' ? 'line-clamp-2 leading-tight' : 'truncate',
@@ -238,13 +272,7 @@ defineExpose({
             <button
                 v-if="activeSingleStatus?.actionLabel"
                 type="button"
-                class="btn h-6.5 shrink-0 rounded-full px-2.5 text-xs"
-                :class="
-                    activeSingleStatus.kind === 'analysisError' ||
-                    activeSingleStatus.kind === 'fitPreview'
-                        ? 'btn-primary'
-                        : 'btn-secondary'
-                "
+                class="btn btn-secondary focus-out relative h-6.5 shrink-0 rounded-full px-2.5 text-xs before:absolute before:-inset-x-1 before:-inset-y-1.5"
                 :data-timing-detect-cancel="
                     activeSingleStatus.kind === 'analyzing' ? '' : undefined
                 "
@@ -262,8 +290,9 @@ defineExpose({
             </button>
         </div>
 
-        <!-- Permanently mounted polite live region for commit summaries -->
+        <!-- Permanently mounted live regions so screen readers announce updates reliably -->
         <span class="sr-only" role="status" aria-live="polite">{{ liveAnnouncement }}</span>
+        <span class="sr-only" role="alert">{{ activeFieldError }}</span>
 
         <PopupPanel
             v-if="detailOpen && detailTrigger && errorDetail"

@@ -1,4 +1,4 @@
-import type { ReaderV2ChangeCandidate, ReaderV2WeakRegion } from '../../../tempoDetect/types'
+import type { ReaderV2WeakRegion } from '../../../tempoDetect/types'
 import type { Theme } from '../../../themes'
 import { formatIntegerTime } from '../../../utils/format'
 import type {
@@ -32,10 +32,8 @@ import type { WaveformPyramid } from './pyramid'
 import type { ScalogramTileCache } from './tileCache'
 
 export type TimelineReadout = {
-    /** Legacy single-line text; used when `lines` is omitted. */
-    readonly text: string
-    /** Optional compact multi-line readout (up to 3 lines). */
-    readonly lines?: readonly string[]
+    /** Compact multi-line readout (up to 3 lines). */
+    readonly lines: readonly string[]
     /** Optional snap status badge shown beside the first line (e.g. "Sound", "Off Beat"). */
     readonly badge?: string
     readonly xPx: number
@@ -63,10 +61,8 @@ export type TimelineRenderState = {
     readonly selection?: TimingSelection
     readonly hoveredTarget?: TimingHitTarget | null
     readonly loopRange?: TimingLoopRange | null
-    /** Unified v2 suggestions rendered as dashed outlines & pills. */
+    /** Model suggestions rendered as dashed outlines & pills. */
     readonly suggestions?: readonly TimingSuggestion[]
-    /** Legacy unaccepted candidates rendered as hollow diamonds when `suggestions` is omitted. */
-    readonly candidates?: readonly ReaderV2ChangeCandidate[]
     /** Model weak regions rendered with diagonal hatch in the audio lane. */
     readonly weakRegions?: readonly ReaderV2WeakRegion[]
     /** Sorted ascending chart note beats rendered in the reserved note strip. */
@@ -586,7 +582,6 @@ const drawRulerAndFlags = (
     playheadX: number,
     selection: TimingSelection | undefined,
     suggestions: readonly TimingSuggestion[] | undefined,
-    candidates: readonly ReaderV2ChangeCandidate[] | undefined,
     palette: TimingCanvasPalette,
     offsetLabel: string,
     fontFamily: string,
@@ -630,7 +625,7 @@ const drawRulerAndFlags = (
     ctx.textBaseline = 'middle'
     const measure = (text: string) => ctx.measureText(text).width
 
-    // Dashed suggestion pills (v2) or hollow diamonds (legacy candidates).
+    // Dashed suggestion pills.
     if (suggestions && suggestions.length > 0) {
         const sugLabels = layoutSuggestionLabels(suggestions, viewport, measure, {
             rulerTop,
@@ -652,27 +647,6 @@ const drawRulerAndFlags = (
             ctx.fillText(sug.text, sug.x + 6, sug.y + sug.height * 0.5 + 0.5)
             ctx.restore()
         }
-    } else if (candidates && candidates.length > 0) {
-        ctx.save()
-        ctx.strokeStyle = palette.candidate
-        ctx.lineWidth = 1.5
-        const cy = rulerTop + rulerHeight - 10
-        const r = 5
-        for (const cand of candidates) {
-            if (cand.accepted) continue
-            const cx = Math.round(timeToX(cand.t_s, viewport))
-            if (cx < -10 || cx > viewport.widthPx + 10) continue
-            ctx.beginPath()
-            ctx.moveTo(cx, cy - r)
-            ctx.lineTo(cx + r, cy)
-            ctx.lineTo(cx, cy + r)
-            ctx.lineTo(cx - r, cy)
-            ctx.closePath()
-            ctx.fillStyle = palette.rulerBg
-            ctx.fill()
-            ctx.stroke()
-        }
-        ctx.restore()
     }
 
     // Draggable section label pills (Beat drag on Section 2+; Offset drag on Section 1).
@@ -744,7 +718,7 @@ const drawReadout = (
     palette: TimingCanvasPalette,
     fontFamily: string,
 ) => {
-    const lines = readout.lines && readout.lines.length > 0 ? readout.lines : [readout.text]
+    const lines = readout.lines
     if (lines.length === 0) return
 
     ctx.save()
@@ -819,7 +793,6 @@ export const renderTimeline = (ctx: CanvasRenderingContext2D, state: TimelineRen
         hoveredTarget,
         loopRange,
         suggestions,
-        candidates,
         weakRegions,
         noteBeats,
         beatPeakTimes,
@@ -895,7 +868,7 @@ export const renderTimeline = (ctx: CanvasRenderingContext2D, state: TimelineRen
         palette,
     )
 
-    // 8. Unaccepted suggestions (v2) or legacy change candidates vertical dashed lines.
+    // 8. Unaccepted suggestions vertical dashed lines.
     if (suggestions && suggestions.length > 0) {
         ctx.save()
         ctx.strokeStyle = palette.candidate
@@ -904,21 +877,6 @@ export const renderTimeline = (ctx: CanvasRenderingContext2D, state: TimelineRen
         ctx.beginPath()
         for (const sug of suggestions) {
             const cx = Math.round(timeToX(sug.timeS, viewport)) + 0.5
-            if (cx < -2 || cx > viewport.widthPx + 2) continue
-            ctx.moveTo(cx, layout.audioTop)
-            ctx.lineTo(cx, layout.audioTop + layout.audioHeight)
-        }
-        ctx.stroke()
-        ctx.restore()
-    } else if (candidates && candidates.length > 0) {
-        ctx.save()
-        ctx.strokeStyle = palette.candidate
-        ctx.lineWidth = 1.5
-        ctx.setLineDash([4, 4])
-        ctx.beginPath()
-        for (const cand of candidates) {
-            if (cand.accepted) continue
-            const cx = Math.round(timeToX(cand.t_s, viewport)) + 0.5
             if (cx < -2 || cx > viewport.widthPx + 2) continue
             ctx.moveTo(cx, layout.audioTop)
             ctx.lineTo(cx, layout.audioTop + layout.audioHeight)
@@ -1049,7 +1007,6 @@ export const renderTimeline = (ctx: CanvasRenderingContext2D, state: TimelineRen
         playheadX,
         selection,
         suggestions,
-        candidates,
         palette,
         offsetLabel,
         fontFamily,

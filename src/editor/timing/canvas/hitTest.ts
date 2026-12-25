@@ -1,10 +1,10 @@
-import type { ReaderV2ChangeCandidate } from '../../../tempoDetect/types'
 import { formatBpm } from '../../../utils/format'
 import {
     getAnchorTimesS as computeAnchorTimes,
     draftAudioSToBeat,
     draftBeatToAudioS,
 } from '../core/math'
+import { GRID_MIN_BAR_PX, GRID_MIN_BEAT_PX, GRID_MIN_DIVISION_PX } from '../core/snap'
 import type {
     SnapDivision,
     TimingDraft,
@@ -324,10 +324,13 @@ export const collectDrawnLines = (
         const barPx = barDur * viewport.pxPerSecond
 
         if (endT >= minS && startT <= maxS && barDur > 1e-6) {
-            const showBeats = beatPx >= 8
-            const subStep = division > 1 ? division : beatPx >= 48 ? 2 : 1
-            const showSubs = subStep > 1 && beatPx / subStep >= 16
-            const barStride = barPx >= 10 ? 1 : Math.max(1, Math.ceil(10 / Math.max(1e-3, barPx)))
+            const showBeats = beatPx >= GRID_MIN_BEAT_PX
+            const subStep = division
+            const showSubs = subStep > 1 && beatPx / subStep >= GRID_MIN_DIVISION_PX
+            const barStride =
+                barPx >= GRID_MIN_BAR_PX
+                    ? 1
+                    : Math.max(1, Math.ceil(GRID_MIN_BAR_PX / Math.max(1e-3, barPx)))
 
             const sectionEndBeat = nextAnchor
                 ? nextAnchor.beat
@@ -410,26 +413,6 @@ export const collectDrawnLines = (
     return { bars, beats, subdivisions }
 }
 
-/** Enumerates non-flag interior barlines visible inside `[minS, maxS]`. */
-export const collectVisibleBarlines = (
-    draft: TimingDraft,
-    minS: number,
-    maxS: number,
-    anchorTimes: readonly number[] = computeAnchorTimes(draft),
-): VisibleBarline[] => {
-    const span = Math.max(1e-6, maxS - minS)
-    const widthPx = 1000
-    const pxPerSecond = widthPx / span
-    return [
-        ...collectDrawnLines(draft, anchorTimes, {
-            startS: minS,
-            pxPerSecond,
-            widthPx,
-            heightPx: 200,
-        }).bars,
-    ]
-}
-
 export type PointerKind = 'mouse' | 'touch' | 'pen'
 
 export type TimelineHitMode = 'tap' | 'drag'
@@ -444,12 +427,9 @@ export type TimelineHitTestInput = {
     readonly viewport: TimingViewport
     readonly draft: TimingDraft
     readonly form?: TimingLayoutForm
-    /** Accepted for backward compatibility; note lane is always reserved. */
-    readonly hasNotes?: boolean
     readonly selection?: TimingSelection
     readonly loopRange?: TimingLoopRange | null
     readonly suggestions?: readonly TimingSuggestion[]
-    readonly candidates?: readonly ReaderV2ChangeCandidate[]
     readonly measureText?: TextMeasurer
     readonly offsetLabel?: string
 }
@@ -488,7 +468,6 @@ export const hitTestTimeline = (input: TimelineHitTestInput): TimelineHitResult 
         selection,
         loopRange,
         suggestions,
-        candidates,
         measureText = defaultMeasureText,
         offsetLabel,
     } = input
@@ -589,8 +568,6 @@ export const hitTestTimeline = (input: TimelineHitTestInput): TimelineHitResult 
         }
     }
 
-    const inRulerArea = yPx >= layout.loopBarHeight && yPx < layout.rulerTop + layout.rulerHeight
-
     // 3. Section label pills (Beat edit; Offset on Section 1).
     // Overlap breaks to selected, then later index.
     let bestLabel: LaidOutSectionLabel | undefined
@@ -626,7 +603,7 @@ export const hitTestTimeline = (input: TimelineHitTestInput): TimelineHitResult 
         }
     }
 
-    // 4. Suggestions (new v2 model) & legacy candidates in ruler.
+    // 4. Model suggestions in ruler.
     if (suggestions && suggestions.length > 0) {
         const sugLabels = layoutSuggestionLabels(suggestions, viewport, measureText, {
             rulerTop: layout.rulerTop,
@@ -644,31 +621,6 @@ export const hitTestTimeline = (input: TimelineHitTestInput): TimelineHitResult 
                 suggestionId: bestSug.id,
                 timeS: bestSug.timeS,
                 bpm: bestSug.bpm,
-            }
-        }
-    }
-
-    if (inRulerArea && candidates && candidates.length > 0) {
-        const candRadius = isCoarse ? TOUCH_HIT_RADIUS_PX : 10
-        let bestCand: { readonly index: number; readonly dist: number } | undefined
-        for (let i = 0; i < candidates.length; i++) {
-            const cand = candidates[i]
-            if (!cand || cand.accepted) continue
-            const cx = timeToX(cand.t_s, viewport)
-            const dist = Math.abs(xPx - cx)
-            if (dist <= candRadius && (!bestCand || dist < bestCand.dist)) {
-                bestCand = { index: i, dist }
-            }
-        }
-        if (bestCand) {
-            const cand = candidates[bestCand.index]
-            if (cand) {
-                return {
-                    kind: 'candidate',
-                    index: bestCand.index,
-                    timeS: cand.t_s,
-                    newBpm: cand.new_bpm,
-                }
             }
         }
     }

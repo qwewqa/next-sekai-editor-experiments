@@ -381,6 +381,35 @@
         @apply bg-press;
     }
 
+    /* Segmented control on dark chrome (.surface-chrome): unchecked options follow ghost-chrome
+       so hover and press keep white ink at 4.5:1+ on both light and dark chromes, while the
+       checked pill stays a raised button face with fg ink. */
+    .segment-face-chrome {
+        @apply text-white/80;
+    }
+
+    .peer:checked + .segment-face-chrome {
+        @apply bg-button text-fg shadow-md;
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+        .peer:hover + .segment-face-chrome {
+            @apply bg-white/10 text-white;
+        }
+
+        .peer:checked:hover + .segment-face-chrome {
+            @apply bg-button text-fg;
+        }
+    }
+
+    .peer:active + .segment-face-chrome {
+        @apply bg-chrome-press text-white;
+    }
+
+    .peer:checked:active + .segment-face-chrome {
+        @apply bg-press text-fg-strong;
+    }
+
     .peer:focus-visible + .segment-face {
         outline: 2px solid currentColor;
         outline-offset: -4px;

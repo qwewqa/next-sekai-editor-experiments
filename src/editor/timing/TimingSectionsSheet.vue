@@ -13,7 +13,6 @@ const props = defineProps<{
     selectedAnchorId: string
     suggestions: readonly TimingSuggestion[]
     lockLater: boolean
-    disabled?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -57,8 +56,7 @@ watch(
             </span>
             <button
                 type="button"
-                class="btn btn-secondary h-7 shrink-0 rounded-full px-2.5 text-xs"
-                :disabled="disabled"
+                class="btn btn-secondary focus-out relative h-7 shrink-0 rounded-full px-2.5 text-xs before:absolute before:-inset-x-1 before:-inset-y-1.5"
                 data-timing-add-section
                 @mousedown.prevent
                 @click="emit('addSection')"
@@ -84,10 +82,9 @@ watch(
                 <button
                     type="button"
                     class="ghost focus-edge flex h-8 min-w-0 flex-1 items-center gap-2 rounded-full px-2 text-left tabular-nums"
-                    :disabled="disabled"
                     @click="emit('selectSection', anchor.id, anchorTimes[index] ?? draft.offset)"
                 >
-                    <span class="w-4 shrink-0 text-right text-fg/70">{{ index + 1 }}</span>
+                    <span class="w-4 shrink-0 text-right text-fg/80">{{ index + 1 }}</span>
                     <span class="shrink-0 text-fg/80">{{
                         formatSectionTimeS(anchorTimes[index] ?? draft.offset)
                     }}</span>
@@ -107,7 +104,6 @@ watch(
                         "
                         :aria-label="i18n.commands.timing.deleteSection"
                         :title="i18n.commands.timing.deleteSection"
-                        :disabled="disabled"
                         :data-timing-section-delete="index"
                         @click="emit('deleteSection', index)"
                     >
@@ -132,8 +128,7 @@ watch(
                     </span>
                     <button
                         type="button"
-                        class="btn btn-secondary h-6.5 shrink-0 rounded-full px-2 text-xs"
-                        :disabled="disabled"
+                        class="btn btn-secondary focus-out relative h-6.5 shrink-0 rounded-full px-2 text-xs before:absolute before:-inset-x-1 before:-inset-y-1.5"
                         :data-timing-suggestion-use="idx"
                         @click="emit('useSuggestion', sug)"
                     >
@@ -141,10 +136,9 @@ watch(
                     </button>
                     <button
                         type="button"
-                        class="ghost focus-out flex size-6.5 shrink-0 items-center justify-center rounded-full"
+                        class="ghost focus-out relative flex size-6.5 shrink-0 items-center justify-center rounded-full before:absolute before:-inset-1.5"
                         :aria-label="i18n.commands.timing.dismissSuggestion"
                         :title="i18n.commands.timing.dismissSuggestion"
-                        :disabled="disabled"
                         :data-timing-suggestion-dismiss="idx"
                         @click="emit('dismissSuggestion', sug.id)"
                     >
@@ -160,7 +154,6 @@ watch(
                 type="button"
                 class="btn btn-secondary btn-toggle flex h-8 w-full items-center justify-center gap-1.5 rounded-full px-3 text-xs"
                 :aria-pressed="lockLater"
-                :disabled="disabled"
                 data-timing-lock-later-popup
                 @mousedown.prevent
                 @click="emit('toggleLockLater')"

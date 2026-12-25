@@ -31,7 +31,6 @@ const props = defineProps<{
     playheadBeat: number
     playheadBar: number
     durationS: number
-    disabled?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -170,13 +169,11 @@ const onClickVolInput = (event: Event) => {
 }
 
 const onTapPointerDown = (event: PointerEvent) => {
-    if (props.disabled) return
     if (event.pointerType === 'mouse' && event.button !== 0) return
     emit('tap')
 }
 
 const onTapClick = (event: MouseEvent) => {
-    if (props.disabled) return
     if (event.detail === 0) emit('tap')
 }
 
@@ -196,9 +193,8 @@ defineExpose({
             <!-- Play / Pause (stacked dual label keeps exact fixed width across states) -->
             <button
                 type="button"
-                class="btn btn-secondary flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full text-sm"
+                class="btn btn-secondary relative flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full text-sm before:absolute before:-inset-x-0.5 before:-inset-y-1.5"
                 :class="form === 'two' ? 'timing-play-wide px-2.5' : 'size-8 px-0'"
-                :disabled="disabled"
                 :aria-label="isPlaying ? i18n.commands.timing.pause : i18n.commands.timing.play"
                 :title="isPlaying ? i18n.commands.timing.pause : i18n.commands.timing.play"
                 data-timing-play
@@ -242,12 +238,11 @@ defineExpose({
             <div class="flex shrink-0 items-center">
                 <button
                     type="button"
-                    class="btn btn-secondary btn-toggle flex h-8 shrink-0 items-center justify-center gap-1 rounded-l-full rounded-r-none"
+                    class="btn btn-secondary btn-toggle relative flex h-8 shrink-0 items-center justify-center gap-1 rounded-l-full rounded-r-none before:absolute before:-inset-y-1.5 before:right-0 before:-left-0.5"
                     :class="form === 'two' ? 'timing-pill-wide px-2.5 text-sm' : 'w-8 px-0'"
                     :aria-pressed="clicksEnabled"
                     :aria-label="i18n.commands.timing.clicks"
                     :title="i18n.commands.timing.clicks"
-                    :disabled="disabled"
                     data-timing-clicks
                     @mousedown.prevent
                     @click="emit('toggleClicks')"
@@ -268,12 +263,11 @@ defineExpose({
                 <button
                     ref="volumeTrigger"
                     type="button"
-                    class="btn btn-secondary flex h-8 w-6 shrink-0 items-center justify-center rounded-l-none rounded-r-full border-l border-fg/15 px-0"
+                    class="btn btn-secondary focus-out relative flex h-8 w-6 shrink-0 items-center justify-center rounded-l-none rounded-r-full border-l border-fg/15 px-0 before:absolute before:-inset-y-1.5 before:-right-1.5 before:left-0"
                     aria-haspopup="dialog"
                     :aria-expanded="volumeOpen"
                     :aria-label="i18n.commands.timing.volumeMixer"
                     :title="i18n.commands.timing.volumeMixer"
-                    :disabled="disabled"
                     data-timing-volume-trigger
                     @mousedown.prevent
                     @click="toggleVolumePopup"
@@ -285,12 +279,12 @@ defineExpose({
             <!-- Loop toggle -->
             <button
                 type="button"
-                class="btn btn-secondary btn-toggle flex h-8 shrink-0 items-center justify-center gap-1 rounded-full"
+                class="btn btn-secondary btn-toggle relative flex h-8 shrink-0 items-center justify-center gap-1 rounded-full before:absolute before:-inset-x-0.5 before:-inset-y-1.5"
                 :class="form === 'two' ? 'timing-pill-wide px-2.5 text-sm' : 'size-8 px-0'"
                 :aria-pressed="loopEnabled"
                 :aria-label="i18n.commands.timing.loop"
                 :title="i18n.commands.timing.loop"
-                :disabled="disabled || !canLoop"
+                :disabled="!canLoop"
                 data-timing-loop
                 @mousedown.prevent
                 @click="emit('toggleLoop')"
@@ -308,7 +302,7 @@ defineExpose({
             <!-- Speed: raised segmented control in `two`, fixed-width cycle pill in compact/`land` -->
             <div
                 v-if="form === 'two'"
-                class="flex shrink-0 items-center rounded-full bg-recess p-0.5 text-white/85 shadow-track"
+                class="flex shrink-0 items-center rounded-full bg-recess p-0.5 shadow-track"
                 role="radiogroup"
                 :aria-label="i18n.commands.timing.speed"
             >
@@ -318,16 +312,15 @@ defineExpose({
                     class="segment-choice relative shrink-0"
                 >
                     <input
-                        class="peer absolute inset-0 size-full cursor-pointer opacity-0"
+                        class="peer absolute inset-0 z-10 size-full cursor-pointer opacity-0"
                         type="radio"
                         :name="`${ids}-speed`"
                         :value
                         :checked="speed === value"
-                        :disabled="disabled"
                         :data-timing-speed="value"
                         @change="emit('setSpeed', value)"
                     />
-                    <span class="segment-face h-7 px-2 text-xs tabular-nums peer-checked:text-fg">
+                    <span class="segment-face segment-face-chrome h-7 px-2 text-xs tabular-nums">
                         {{ formatSpeed(value) }}
                     </span>
                 </label>
@@ -335,10 +328,9 @@ defineExpose({
             <button
                 v-else
                 type="button"
-                class="btn btn-secondary grid h-8 shrink-0 place-items-center rounded-full px-2 text-xs tabular-nums"
+                class="btn btn-secondary relative grid h-8 shrink-0 place-items-center rounded-full px-2 text-xs tabular-nums before:absolute before:-inset-x-0.5 before:-inset-y-1.5"
                 :aria-label="i18n.commands.timing.speed"
                 :title="i18n.commands.timing.speed"
-                :disabled="disabled"
                 data-timing-speed-cycle
                 @mousedown.prevent
                 @click="emit('cycleSpeed')"
@@ -351,12 +343,11 @@ defineExpose({
             <div class="flex shrink-0 items-center">
                 <button
                     type="button"
-                    class="btn btn-secondary btn-toggle flex h-8 shrink-0 items-center justify-center gap-1 rounded-l-full rounded-r-none"
+                    class="btn btn-secondary btn-toggle relative flex h-8 shrink-0 items-center justify-center gap-1 rounded-l-full rounded-r-none before:absolute before:-inset-y-1.5 before:right-0 before:-left-0.5"
                     :class="form === 'two' ? 'timing-pill-wide px-2.5 text-sm' : 'w-8 px-0'"
                     :aria-pressed="snap.enabled"
                     :aria-label="i18n.commands.timing.snap"
                     :title="i18n.commands.timing.snap"
-                    :disabled="disabled"
                     data-timing-snap
                     @mousedown.prevent
                     @click="emit('toggleSnap')"
@@ -377,12 +368,11 @@ defineExpose({
                 <button
                     ref="snapTrigger"
                     type="button"
-                    class="btn btn-secondary flex h-8 w-6 shrink-0 items-center justify-center rounded-l-none rounded-r-full border-l border-fg/15 px-0"
+                    class="btn btn-secondary focus-out relative flex h-8 w-6 shrink-0 items-center justify-center rounded-l-none rounded-r-full border-l border-fg/15 px-0 before:absolute before:-inset-y-1.5 before:-right-1.5 before:left-0"
                     aria-haspopup="menu"
                     :aria-expanded="snapOpen"
                     :aria-label="i18n.commands.timing.snapOptions"
                     :title="i18n.commands.timing.snapOptions"
-                    :disabled="disabled"
                     data-timing-snap-trigger
                     @mousedown.prevent
                     @click="toggleSnapMenu"
@@ -395,8 +385,7 @@ defineExpose({
             <template v-if="isLand">
                 <button
                     type="button"
-                    class="ghost ghost-chrome flex h-8 shrink-0 items-center rounded-full px-2 text-xs"
-                    :disabled="disabled"
+                    class="ghost ghost-chrome relative flex h-8 shrink-0 items-center rounded-full px-2 text-xs before:absolute before:-inset-x-0.5 before:-inset-y-1.5"
                     data-timing-tap-bar
                     @mousedown.prevent
                     @pointerdown="onTapPointerDown"
@@ -406,8 +395,7 @@ defineExpose({
                 </button>
                 <button
                     type="button"
-                    class="ghost ghost-chrome flex h-8 shrink-0 items-center rounded-full px-2 text-xs"
-                    :disabled="disabled"
+                    class="ghost ghost-chrome relative flex h-8 shrink-0 items-center rounded-full px-2 text-xs before:absolute before:-inset-x-0.5 before:-inset-y-1.5"
                     data-timing-add-bar
                     @mousedown.prevent
                     @click="emit('addSection')"
@@ -422,13 +410,13 @@ defineExpose({
             <!-- Two-line fixed-width readout in wide `two` -->
             <div
                 v-if="form === 'two'"
-                class="timing-readout-wide flex w-34 shrink-0 flex-col items-end overflow-hidden text-right leading-tight whitespace-nowrap text-white/85 tabular-nums"
+                class="flex w-34 shrink-0 flex-col items-end overflow-hidden text-right leading-tight whitespace-nowrap text-white/85 tabular-nums"
                 data-timing-readout
             >
                 <span class="w-full truncate text-[11px]">
                     {{ formatTime(playheadS) }} / {{ formatTime(durationS) }}
                 </span>
-                <span class="w-full truncate text-[11px] text-white/70">
+                <span class="w-full truncate text-[11px] text-white/80">
                     {{ formattedBeatBar }}
                 </span>
             </div>
@@ -448,7 +436,6 @@ defineExpose({
                     class="ghost ghost-chrome flex size-8 items-center justify-center rounded-full"
                     :aria-label="i18n.commands.timing.zoomOut"
                     :title="i18n.commands.timing.zoomOut"
-                    :disabled="disabled"
                     data-timing-zoom-out
                     @mousedown.prevent
                     @click="emit('zoomOut')"
@@ -462,7 +449,6 @@ defineExpose({
                     class="ghost ghost-chrome flex size-8 items-center justify-center rounded-full"
                     :aria-label="i18n.commands.timing.zoomIn"
                     :title="i18n.commands.timing.zoomIn"
-                    :disabled="disabled"
                     data-timing-zoom-in
                     @mousedown.prevent
                     @click="emit('zoomIn')"
