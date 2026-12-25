@@ -1,0 +1,45 @@
+Next SEKAI Editor Tempo Detection: GNU AGPL-3.0-or-later
+
+Copyright (C) 2026 Kyle Chang
+Source repository: https://github.com/qwewqa/next-sekai-editor-experiments
+
+The tempo-detection code under `src/tempoDetect/` (excluding the vendored MIT
+Brotli decoder at `src/tempoDetect/inference/vendor/brotliDecode.js`), together
+with the pretrained model weights
+(`public/tempo-detect/staged-17-f16.rten.onnx.bundle.br`) and model
+configuration (`public/tempo-detect/config.json`), is free software: you can
+redistribute it and/or modify it under the terms of the GNU Affero General
+Public License as published by the Free Software Foundation, either version 3
+of the License, or (at your option) any later version.
+
+The complete text of the GNU Affero General Public License version 3 is in
+`LICENSES/AGPL-3.0-or-later.txt` (distributed in releases as
+`notices/AGPL-3.0-or-later.txt`).
+
+Corresponding Source for Pretrained Model Files
+
+The Corresponding Source for
+`public/tempo-detect/staged-17-f16.rten.onnx.bundle.br` and
+`public/tempo-detect/config.json` is the bundled float16 weights, `config.json`
+and the code in `src/tempoDetect/` (available at
+https://github.com/qwewqa/next-sekai-editor-experiments). Private or third-party
+training audio is not included and is not required.
+
+Third-Party Components and Remaining Editor Code
+
+- `src/tempoDetect/inference/vendor/brotliDecode.js` is the vendored upstream
+  Brotli JavaScript decoder, licensed under the MIT License
+  (`deployment/notices/Brotli-MIT.txt`, distributed in releases as
+  `notices/Brotli-MIT.txt`).
+- `public/tempo-detect/rten.wasm` is a prebuilt WebAssembly module wrapping
+  RTen 0.27.0 with a custom ABI, licensed under MIT OR Apache-2.0
+  (`deployment/notices/rten-MIT-Apache-2.0.txt`, distributed in releases as
+  `notices/rten-MIT-Apache-2.0.txt`).
+- `tests/fixtures/tempoDetect/` contains synthetic test fixtures under CC0-1.0.
+- All remaining Next SEKAI Editor source code is licensed under the MIT License
+  (`LICENSE.txt` at the repository root).
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for more
+details.
