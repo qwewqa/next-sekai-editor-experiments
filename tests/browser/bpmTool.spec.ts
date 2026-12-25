@@ -83,32 +83,34 @@ for (const layout of ['basic', 'composed'] as const)
             await settle(page)
         })
 
-        test('a drag from empty space below beat 0 adds a change where it drops', async ({
-            page,
-        }) => {
-            const below = await point(page, -4, -1)
-            await page.mouse.move(below.x, below.y)
-            await settle(page)
-            expect(await cursor(page)).toBe('crosshair')
+        test(
+            'a drag from empty space below beat 0 adds a change where it drops',
+            { tag: layout === 'basic' ? '@smoke' : [] },
+            async ({ page }) => {
+                const below = await point(page, -4, -1)
+                await page.mouse.move(below.x, below.y)
+                await settle(page)
+                expect(await cursor(page)).toBe('crosshair')
 
-            await drag(page, below, await point(page, -4, 1))
-            await expect(notice(page)).toHaveText('Added 1 BPM change')
-            expect(await bpms(page)).toEqual([...initial, { beat: 1, bpm: 120, meter: 4 }])
-            expect(await selected(page)).toEqual([{ type: 'bpm', beat: 1 }])
-            // Its properties, as any add shows them.
-            const dialog = page.getByRole('dialog', { name: 'BPM Properties' })
-            await expect(dialog).toBeVisible()
-            await expect(dialog.getByRole('spinbutton', { name: 'Beat' })).toHaveValue('2')
-            await page.keyboard.press('Escape')
-            await expect(dialog).toHaveCount(0)
+                await drag(page, below, await point(page, -4, 1))
+                await expect(notice(page)).toHaveText('Added 1 BPM change')
+                expect(await bpms(page)).toEqual([...initial, { beat: 1, bpm: 120, meter: 4 }])
+                expect(await selected(page)).toEqual([{ type: 'bpm', beat: 1 }])
+                // Its properties, as any add shows them.
+                const dialog = page.getByRole('dialog', { name: 'BPM Properties' })
+                await expect(dialog).toBeVisible()
+                await expect(dialog.getByRole('spinbutton', { name: 'Beat' })).toHaveValue('2')
+                await page.keyboard.press('Escape')
+                await expect(dialog).toHaveCount(0)
 
-            await page.keyboard.press('Control+z')
-            await settle(page)
-            expect(await bpms(page)).toEqual(initial)
-            await page.keyboard.press('Control+y')
-            await settle(page)
-            expect(await bpms(page)).toEqual([...initial, { beat: 1, bpm: 120, meter: 4 }])
-        })
+                await page.keyboard.press('Control+z')
+                await settle(page)
+                expect(await bpms(page)).toEqual(initial)
+                await page.keyboard.press('Control+y')
+                await settle(page)
+                expect(await bpms(page)).toEqual([...initial, { beat: 1, bpm: 120, meter: 4 }])
+            },
+        )
 
         test('Escape cancels a drag from below beat 0', async ({ page }) => {
             const below = await point(page, -4, -1)

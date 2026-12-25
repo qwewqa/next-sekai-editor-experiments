@@ -1,3 +1,4 @@
+import { realClearTimeout, realSetTimeout, withFakeClock } from './clock'
 import { check, type Facts, type Violation } from './invariants'
 import { activation, bytesOf, createWorld, flow, settle, type Setup, type World } from './world'
 
@@ -890,7 +891,7 @@ const UNWRITTEN = new Set([
     'permission-denied',
 ])
 
-export const runCell = async (
+const runCellCore = async (
     path: PathDef,
     planned: PickPlan,
     fault: FaultDef,
@@ -912,16 +913,20 @@ export const runCell = async (
     const result = await Promise.race([
         flowRun,
         new Promise<symbol>((resolve) => {
-            timer = setTimeout(() => resolve(timeout), HANG_MS)
+            timer = realSetTimeout(() => resolve(timeout), HANG_MS)
         }),
     ])
-    clearTimeout(timer)
+    realClearTimeout(timer)
     if (result === timeout) {
         hung = true
         w.cancel()
         w.press()
     }
-    if (armed.driver) await Promise.race([armed.driver.catch(() => undefined), sleep(3000)])
+    if (armed.driver)
+        await Promise.race([
+            armed.driver.catch(() => undefined),
+            new Promise<void>((resolve) => realSetTimeout(resolve, 3000)),
+        ])
     await settle()
     const facts: Facts = {
         unwritten: UNWRITTEN.has(fault.id),
@@ -949,6 +954,16 @@ export const runCell = async (
         outcome,
         ...(armed.observed ? { observed: armed.observed() } : {}),
     }
+}
+
+export const runCell = async (
+    path: PathDef,
+    planned: PickPlan,
+    fault: FaultDef,
+    options: { realtime?: boolean } = {},
+): Promise<CellResult> => {
+    if (options.realtime) return runCellCore(path, planned, fault)
+    return withFakeClock((clock) => clock.driveUntil(runCellCore(path, planned, fault)))
 }
 
 /** Every applicable cell. */

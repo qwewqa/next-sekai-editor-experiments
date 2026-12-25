@@ -128,33 +128,39 @@ const openExport = async (page: Page) => {
     ).toHaveCount(1)
 }
 
-test('Export names a new chart LevelData, from an empty field with the placeholder', async ({
-    page,
-}) => {
-    await start(page, opfs)
-    await openExport(page)
-    await expect(dialog(page)).toHaveAccessibleName('Export Level Data')
-    const field = dialog(page).getByRole('textbox', { name: 'File Name' })
-    await expect(field).toHaveValue('')
-    await expect(field).toHaveAttribute('placeholder', 'LevelData')
-    await expect(field).toBeFocused()
-    await expect(dialog(page).getByText('.nsld', { exact: true })).toBeVisible()
-    await expect(dialog(page).getByText('To', { exact: true })).toHaveCount(0)
+test(
+    'Export names a new chart LevelData, from an empty field with the placeholder',
+    { tag: '@smoke' },
+    async ({ page }) => {
+        await start(page, opfs)
+        await openExport(page)
+        await expect(dialog(page)).toHaveAccessibleName('Export Level Data')
+        const field = dialog(page).getByRole('textbox', { name: 'File Name' })
+        await expect(field).toHaveValue('')
+        await expect(field).toHaveAttribute('placeholder', 'LevelData')
+        await expect(field).toBeFocused()
+        await expect(dialog(page).getByText('.nsld', { exact: true })).toBeVisible()
+        await expect(dialog(page).getByText('To', { exact: true })).toHaveCount(0)
 
-    await page.keyboard.press('Enter')
-    await expect(notice(page)).toHaveText('Exported to LevelData.nsld')
-    await expect(dialog(page)).toHaveCount(0)
-    const [call] = await pickerCalls(page)
-    expect(call).toMatchObject({ picker: 'save', id: 'levelData', suggestedName: 'LevelData.nsld' })
-    expect(call?.types?.[0]?.accept).toEqual({ 'application/octet-stream': ['.nsld'] })
-    expect(await readFile(page, 'LevelData.nsld')).toBe(0)
+        await page.keyboard.press('Enter')
+        await expect(notice(page)).toHaveText('Exported to LevelData.nsld')
+        await expect(dialog(page)).toHaveCount(0)
+        const [call] = await pickerCalls(page)
+        expect(call).toMatchObject({
+            picker: 'save',
+            id: 'levelData',
+            suggestedName: 'LevelData.nsld',
+        })
+        expect(call?.types?.[0]?.accept).toEqual({ 'application/octet-stream': ['.nsld'] })
+        expect(await readFile(page, 'LevelData.nsld')).toBe(0)
 
-    // The pick is the target now.
-    await openExport(page)
-    await expect(dialog(page).locator('[data-export-target-name]')).toHaveText(
-        'LevelData.nsld (your last export)',
-    )
-})
+        // The pick is the target now.
+        await openExport(page)
+        await expect(dialog(page).locator('[data-export-target-name]')).toHaveText(
+            'LevelData.nsld (your last export)',
+        )
+    },
+)
 
 /** Opens the Save dialog, which stays open, and says if its Export line leads the body. */
 const saveLineLeads = (page: Page) =>

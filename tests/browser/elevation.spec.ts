@@ -232,29 +232,31 @@ test.describe('phone elevation scale', () => {
     })
 })
 
-test('elevation mode replaces the chart and opens on Select, which closing keeps', async ({
-    page,
-}) => {
-    await page.keyboard.press('q')
-    await open(page)
-    await expect(page.locator('canvas.editor-chart')).toHaveCount(0)
-    await expect(page.locator('.preview')).toHaveCount(0)
-    expect(await notes(page)).toHaveLength(2)
-    const axis = await page.evaluate(() => {
-        const layout = window.elevationTest.scene.elevationLayout.value
-        return {
-            top: layout.yAt(5),
-            bottom: layout.yAt(0),
-        }
-    })
-    const box = await page.locator('.elevation-canvas').boundingBox()
-    expect(axis.top).toBeGreaterThanOrEqual(0)
-    expect(axis.bottom).toBeLessThanOrEqual(box!.height)
-    await page.getByRole('button', { name: 'Close Elevation Editor', exact: true }).click()
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await expectTool(page, 'Select')
-    expect(await page.evaluate(() => window.editorTest.history.canUndo.value)).toBe(false)
-})
+test(
+    'elevation mode replaces the chart and opens on Select, which closing keeps',
+    { tag: '@smoke' },
+    async ({ page }) => {
+        await page.keyboard.press('q')
+        await open(page)
+        await expect(page.locator('canvas.editor-chart')).toHaveCount(0)
+        await expect(page.locator('.preview')).toHaveCount(0)
+        expect(await notes(page)).toHaveLength(2)
+        const axis = await page.evaluate(() => {
+            const layout = window.elevationTest.scene.elevationLayout.value
+            return {
+                top: layout.yAt(5),
+                bottom: layout.yAt(0),
+            }
+        })
+        const box = await page.locator('.elevation-canvas').boundingBox()
+        expect(axis.top).toBeGreaterThanOrEqual(0)
+        expect(axis.bottom).toBeLessThanOrEqual(box!.height)
+        await page.getByRole('button', { name: 'Close Elevation Editor', exact: true }).click()
+        await expect(page.locator('canvas.editor-chart')).toBeVisible()
+        await expectTool(page, 'Select')
+        expect(await page.evaluate(() => window.editorTest.history.canUndo.value)).toBe(false)
+    },
+)
 
 test('the elevation grid lines follow the elevation snap', async ({ page }) => {
     await open(page)

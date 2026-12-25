@@ -8,6 +8,13 @@ import type { FilePickerChoice } from '../../src/platform/filePicker'
 import type { Entity } from '../../src/state/entities'
 import { AGREED, AGREEMENT_KEY } from '../helpers/agreement'
 
+export const isMac = process.platform === 'darwin'
+export const modKey = isMac ? 'Meta' : 'Control'
+
+/** SwiftShader performance advisory noise (never suppresses real WebGL errors). */
+export const isSwiftShaderPerfNoise = (text: string) =>
+    /GL Driver Message\b.*\bPerformance\b/.test(text)
+
 type BriefEntity = { type: string; beat: number; left?: number; size?: number }
 
 declare global {

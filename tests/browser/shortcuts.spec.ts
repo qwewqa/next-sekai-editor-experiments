@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { installCanvasCounters, installEditorFixture, modKey } from './editorFixture'
 import { confirmReset } from './resetConfirm'
 
 test.beforeEach(async ({ page }) => {
@@ -71,7 +71,7 @@ test.describe('chords', () => {
         })
     }
 
-    test('Ctrl+C keeps copying selected page text', async ({ page }) => {
+    test('Ctrl+C keeps copying selected page text', { tag: '@smoke' }, async ({ page }) => {
         await page.evaluate(() => {
             const text = document.body.appendChild(document.createElement('p'))
             text.textContent = 'Note Speed'
@@ -81,12 +81,12 @@ test.describe('chords', () => {
                 text.dataset.copied = String(getSelection())
             })
         })
-        await page.keyboard.press('Control+c')
+        await page.keyboard.press(`${modKey}+c`)
         await expect(page.locator('p[data-copied]')).toHaveAttribute('data-copied', 'Note Speed')
 
         // Other editing chords still keep the browser's action out.
         await logDefaults(page)
-        await page.keyboard.press('Control+z')
+        await page.keyboard.press(`${modKey}+z`)
         expect(await lastDefault(page)).toBe(true)
     })
 

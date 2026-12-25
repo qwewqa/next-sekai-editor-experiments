@@ -165,65 +165,69 @@ const imported = (page: Page) =>
 
 const notice = (page: Page) => page.locator('.notification, .notification-pill')
 
-test('a .nxsp opens bound in a new session, with its history imported and Undo where it left off', async ({
-    page,
-}) => {
-    await start(page)
-    await writeFile(page, 'coconut.nxsp', await freshBytes())
-    await openFile(page, 'coconut.nxsp')
-    await expect(notice(page).filter({ hasText: 'Opened coconut.nxsp' })).toBeVisible()
-    // A confirmation: no severity glyph.
-    await expect(notice(page).locator('svg[data-severity]')).toHaveCount(0)
-    await imported(page)
+test(
+    'a .nxsp opens bound in a new session, with its history imported and Undo where it left off',
+    { tag: '@smoke' },
+    async ({ page }) => {
+        await start(page)
+        await writeFile(page, 'coconut.nxsp', await freshBytes())
+        await openFile(page, 'coconut.nxsp')
+        await expect(notice(page).filter({ hasText: 'Opened coconut.nxsp' })).toBeVisible()
+        // A confirmation: no severity glyph.
+        await expect(notice(page).locator('svg[data-severity]')).toHaveCount(0)
+        await imported(page)
 
-    const session = await sessionOf(page)
-    expect(session.file?.name).toBe('coconut.nxsp')
-    expect(session.copyOf).toBeUndefined()
-    expect(session.docId).toBe('doc')
-    const { chains, sessions, entries } = await rows(page, ['chains', 'sessions', 'entries'])
-    const chain = chains!.find((row) => row.value.head === session.sessionId)!.value
-    expect(chain.revision).toMatchObject({ n: 1 })
-    expect(chain.file).toMatchObject({
-        name: 'coconut.nxsp',
-        event: 'opened',
-        entry: { sessionId: session.sessionId, seq: 4, count: 4, notKept: 0 },
-    })
-    // The handle has its own store; a real OPFS handle never reaches IndexedDB under the
-    // override.
-    expect((chain.file as Row).handle).toBeUndefined()
-    const { handles } = await rows(page, ['handles'])
-    expect(handles!.map((row) => row.value)).toEqual([
-        {
-            chainId: chain.chainId,
-            role: 'file',
+        const session = await sessionOf(page)
+        expect(session.file?.name).toBe('coconut.nxsp')
+        expect(session.copyOf).toBeUndefined()
+        expect(session.docId).toBe('doc')
+        const { chains, sessions, entries } = await rows(page, ['chains', 'sessions', 'entries'])
+        const chain = chains!.find((row) => row.value.head === session.sessionId)!.value
+        expect(chain.revision).toMatchObject({ n: 1 })
+        expect(chain.file).toMatchObject({
             name: 'coconut.nxsp',
-            handle: { testHandle: 'coconut.nxsp' },
-        },
-    ])
-    expect(chain.edited).toBeUndefined()
-    expect(sessions!.find((row) => row.value.id === session.sessionId)!.value.origin).toBe('nxsp')
-    const own = entries!
-        .map((row) => row.value)
-        .filter((row) => row.sessionId === session.sessionId)
-    expect(own.map((row) => row.seq)).toEqual([1, 2, 3, 4, 5])
-    expect(own.slice(0, 4).map(captureEntryDescription)).toEqual(
-        fresh().input.history!.entries.map(captureEntryDescription),
-    )
-    expect(captureEntryDescription(own[4])).toMatchObject({
-        kind: 'continue',
-        operation: {
-            id: 'nse.origin',
-            version: 1,
-            data: { origin: 'import', source: { text: 'coconut.nxsp' } },
-        },
-    })
+            event: 'opened',
+            entry: { sessionId: session.sessionId, seq: 4, count: 4, notKept: 0 },
+        })
+        // The handle has its own store; a real OPFS handle never reaches IndexedDB under the
+        // override.
+        expect((chain.file as Row).handle).toBeUndefined()
+        const { handles } = await rows(page, ['handles'])
+        expect(handles!.map((row) => row.value)).toEqual([
+            {
+                chainId: chain.chainId,
+                role: 'file',
+                name: 'coconut.nxsp',
+                handle: { testHandle: 'coconut.nxsp' },
+            },
+        ])
+        expect(chain.edited).toBeUndefined()
+        expect(sessions!.find((row) => row.value.id === session.sessionId)!.value.origin).toBe(
+            'nxsp',
+        )
+        const own = entries!
+            .map((row) => row.value)
+            .filter((row) => row.sessionId === session.sessionId)
+        expect(own.map((row) => row.seq)).toEqual([1, 2, 3, 4, 5])
+        expect(own.slice(0, 4).map(captureEntryDescription)).toEqual(
+            fresh().input.history!.entries.map(captureEntryDescription),
+        )
+        expect(captureEntryDescription(own[4])).toMatchObject({
+            kind: 'continue',
+            operation: {
+                id: 'nse.origin',
+                version: 1,
+                data: { origin: 'import', source: { text: 'coconut.nxsp' } },
+            },
+        })
 
-    // Undo continues where the file left off: the first state has one note fewer.
-    const notes = await noteCount(page)
-    await page.keyboard.press('Control+z')
-    await page.keyboard.press('Control+z')
-    await expect.poll(() => noteCount(page)).toBe(notes - 1)
-})
+        // Undo continues where the file left off: the first state has one note fewer.
+        const notes = await noteCount(page)
+        await page.keyboard.press('Control+z')
+        await page.keyboard.press('Control+z')
+        await expect.poll(() => noteCount(page)).toBe(notes - 1)
+    },
+)
 
 test('a .nxsp renamed .scp is detected by its content and opens as a project file', async ({
     page,

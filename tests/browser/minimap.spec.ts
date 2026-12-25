@@ -279,49 +279,51 @@ const bindKey = (page: Page, key: string) =>
     }, key)
 
 test.describe('placement, command and setting', () => {
-    test('shown by default at 1280 and hidden at 390, and the toolbar tool, a key and Settings toggle it alike', async ({
-        page,
-    }) => {
-        await open(page, { size: { width: 1280, height: 800 }, minimap: null })
-        const { el } = minimapStrip(page)
-        await expect(el).toHaveCount(1)
+    test(
+        'shown by default at 1280 and hidden at 390, and the toolbar tool, a key and Settings toggle it alike',
+        { tag: '@smoke' },
+        async ({ page }) => {
+            await open(page, { size: { width: 1280, height: 800 }, minimap: null })
+            const { el } = minimapStrip(page)
+            await expect(el).toHaveCount(1)
 
-        // The toolbar tool, in the navigation group's flyout.
-        await toolbar(page).getByTitle('Jump to Start', { exact: true }).hover()
-        await toolbar(page).getByTitle('Minimap', { exact: true }).click()
-        await expect(el).toHaveCount(0)
-        // It keeps the group's face, and the tool has no pressed state.
-        await expect(toolbar(page).getByTitle('Jump to Start', { exact: true })).toHaveCount(1)
+            // The toolbar tool, in the navigation group's flyout.
+            await toolbar(page).getByTitle('Jump to Start', { exact: true }).hover()
+            await toolbar(page).getByTitle('Minimap', { exact: true }).click()
+            await expect(el).toHaveCount(0)
+            // It keeps the group's face, and the tool has no pressed state.
+            await expect(toolbar(page).getByTitle('Jump to Start', { exact: true })).toHaveCount(1)
 
-        // A bound key.
-        await bindKey(page, 'l')
-        await page.keyboard.press('l')
-        await expect(el).toHaveCount(1)
-        await page.keyboard.press('l')
-        await expect(el).toHaveCount(0)
+            // A bound key.
+            await bindKey(page, 'l')
+            await page.keyboard.press('l')
+            await expect(el).toHaveCount(1)
+            await page.keyboard.press('l')
+            await expect(el).toHaveCount(0)
 
-        // The Settings switch shows what is shown, and writes the same setting.
-        await page.keyboard.press(',')
-        const toggle = page.getByRole('switch', { name: 'Show Minimap' })
-        await expect(toggle).toHaveAttribute('aria-checked', 'false')
-        await toggle.click()
-        await expect(toggle).toHaveAttribute('aria-checked', 'true')
-        await expect(el).toHaveCount(1)
-        await page.keyboard.press('Escape')
+            // The Settings switch shows what is shown, and writes the same setting.
+            await page.keyboard.press(',')
+            const toggle = page.getByRole('switch', { name: 'Show Minimap' })
+            await expect(toggle).toHaveAttribute('aria-checked', 'false')
+            await toggle.click()
+            await expect(toggle).toHaveAttribute('aria-checked', 'true')
+            await expect(el).toHaveCount(1)
+            await page.keyboard.press('Escape')
 
-        // The choice survives a reload.
-        await page.reload()
-        await expect(page.locator('canvas.editor-chart')).toBeVisible()
-        await expect(el).toHaveCount(1)
-        await page.evaluate(installEditorFixture)
-        await page.evaluate(() => {
-            window.editorTest.settings.showMinimap = false
-        })
-        await expect(el).toHaveCount(0)
-        await page.reload()
-        await expect(page.locator('canvas.editor-chart')).toBeVisible()
-        await expect(el).toHaveCount(0)
-    })
+            // The choice survives a reload.
+            await page.reload()
+            await expect(page.locator('canvas.editor-chart')).toBeVisible()
+            await expect(el).toHaveCount(1)
+            await page.evaluate(installEditorFixture)
+            await page.evaluate(() => {
+                window.editorTest.settings.showMinimap = false
+            })
+            await expect(el).toHaveCount(0)
+            await page.reload()
+            await expect(page.locator('canvas.editor-chart')).toBeVisible()
+            await expect(el).toHaveCount(0)
+        },
+    )
 
     test('hidden by default at 390 wide, until turned on', async ({ page }) => {
         await open(page, { size: { width: 390, height: 844 }, minimap: null })

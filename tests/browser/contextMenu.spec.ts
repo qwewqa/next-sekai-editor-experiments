@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { installCanvasCounters, installEditorFixture, isMac, modKey } from './editorFixture'
 
 const click = async (
     page: Page,
@@ -363,41 +363,43 @@ test('visible command shortcuts act once while the menu has focus', async ({ pag
     expect(await page.evaluate(() => window.editorTest.history.canUndo.value)).toBe(false)
 })
 
-test('menu shortcuts answer with Ctrl and to chord bindings, showing the chord', async ({
-    page,
-}) => {
-    await page.evaluate(() => {
-        const { settings } = window.editorTest
-        settings.keyboardShortcuts = { ...settings.keyboardShortcuts, flip: 'Mod+Shift+h' }
-    })
-    await selectTwo(page)
-    await click(page, -3, 3)
-    const menu = page.getByRole('menu')
-    await expect(
-        menu.getByRole('menuitem', { name: 'Flip Horizontally', exact: true }),
-    ).toContainText('Ctrl+Shift+H')
-    // The bare key no longer flips; the chord does.
-    await page.keyboard.press('h')
-    await expect(menu).toBeVisible()
-    await page.keyboard.press('Control+Shift+H')
-    await expect(menu).toHaveCount(0)
-    const lefts = async () =>
-        (await snapshot(page)).selected.map((entity) => entity.left).sort((a, b) => a! - b!)
-    expect(await lefts()).toEqual([-2, 2])
+test(
+    'menu shortcuts answer with Ctrl and to chord bindings, showing the chord',
+    { tag: '@smoke' },
+    async ({ page }) => {
+        await page.evaluate(() => {
+            const { settings } = window.editorTest
+            settings.keyboardShortcuts = { ...settings.keyboardShortcuts, flip: 'Mod+Shift+h' }
+        })
+        await selectTwo(page)
+        await click(page, -3, 3)
+        const menu = page.getByRole('menu')
+        await expect(
+            menu.getByRole('menuitem', { name: 'Flip Horizontally', exact: true }),
+        ).toContainText(isMac ? '⇧⌘H' : 'Ctrl+Shift+H')
+        // The bare key no longer flips; the chord does.
+        await page.keyboard.press('h')
+        await expect(menu).toBeVisible()
+        await page.keyboard.press(`${modKey}+Shift+H`)
+        await expect(menu).toHaveCount(0)
+        const lefts = async () =>
+            (await snapshot(page)).selected.map((entity) => entity.left).sort((a, b) => a! - b!)
+        expect(await lefts()).toEqual([-2, 2])
 
-    // Plain keys still answer with Ctrl held, as Ctrl+Z does on the canvas.
-    await page.evaluate(() => {
-        const { settings } = window.editorTest
-        settings.keyboardShortcuts = { ...settings.keyboardShortcuts, flip: 'u' }
-    })
-    await page.keyboard.press('z')
-    await selectTwo(page)
-    await click(page, -3, 3)
-    await expect(menu).toBeVisible()
-    await page.keyboard.press('Control+u')
-    await expect(menu).toHaveCount(0)
-    expect(await lefts()).toEqual([-2, 2])
-})
+        // Plain keys still answer with Ctrl held, as Ctrl+Z does on the canvas.
+        await page.evaluate(() => {
+            const { settings } = window.editorTest
+            settings.keyboardShortcuts = { ...settings.keyboardShortcuts, flip: 'u' }
+        })
+        await page.keyboard.press('z')
+        await selectTwo(page)
+        await click(page, -3, 3)
+        await expect(menu).toBeVisible()
+        await page.keyboard.press(`${modKey}+u`)
+        await expect(menu).toHaveCount(0)
+        expect(await lefts()).toEqual([-2, 2])
+    },
+)
 
 test('browser chords stay held while the menu is open', async ({ page }) => {
     await selectTwo(page)

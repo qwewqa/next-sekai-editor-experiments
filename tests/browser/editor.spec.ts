@@ -54,47 +54,59 @@ test.afterEach(({ page }) => {
     expect(pageErrors.get(page), 'uncaught browser errors').toEqual([])
 })
 
-test('create, select and move notes with mouse input, then undo and redo', async ({ page }) => {
-    await command(page, 'note')
-    await move(page, 3, 11)
-    expect((await snapshot(page)).creating).toEqual([{ type: 'note', beat: 11, left: 3, size: 2 }])
-    await click(page, 3, 11)
-    expect((await snapshot(page)).notes).toHaveLength(5)
+test(
+    'create, select and move notes with mouse input, then undo and redo',
+    { tag: '@smoke' },
+    async ({ page }) => {
+        await command(page, 'note')
+        await move(page, 3, 11)
+        expect((await snapshot(page)).creating).toEqual([
+            { type: 'note', beat: 11, left: 3, size: 2 },
+        ])
+        await click(page, 3, 11)
+        expect((await snapshot(page)).notes).toHaveLength(5)
 
-    await command(page, 'select')
-    await click(page, 4, 11)
-    expect((await snapshot(page)).selected).toEqual([{ type: 'note', beat: 11, left: 3, size: 2 }])
-    const start = await point(page, 4, 11)
-    const end = await point(page, 5, 12)
-    await page.mouse.move(start.x, start.y)
-    await page.mouse.down()
-    await page.mouse.move(end.x, end.y, { steps: 12 })
-    await settle(page)
-    expect((await snapshot(page)).creating).toEqual([{ type: 'note', beat: 12, left: 4, size: 2 }])
-    await page.mouse.up()
-    await settle(page)
-    expect((await snapshot(page)).selected).toEqual([{ type: 'note', beat: 12, left: 4, size: 2 }])
-    expect((await snapshot(page)).creating).toEqual([])
+        await command(page, 'select')
+        await click(page, 4, 11)
+        expect((await snapshot(page)).selected).toEqual([
+            { type: 'note', beat: 11, left: 3, size: 2 },
+        ])
+        const start = await point(page, 4, 11)
+        const end = await point(page, 5, 12)
+        await page.mouse.move(start.x, start.y)
+        await page.mouse.down()
+        await page.mouse.move(end.x, end.y, { steps: 12 })
+        await settle(page)
+        expect((await snapshot(page)).creating).toEqual([
+            { type: 'note', beat: 12, left: 4, size: 2 },
+        ])
+        await page.mouse.up()
+        await settle(page)
+        expect((await snapshot(page)).selected).toEqual([
+            { type: 'note', beat: 12, left: 4, size: 2 },
+        ])
+        expect((await snapshot(page)).creating).toEqual([])
 
-    await command(page, 'undo')
-    expect((await snapshot(page)).notes).toContainEqual({
-        type: 'note',
-        beat: 11,
-        left: 3,
-        size: 2,
-    })
-    expect((await snapshot(page)).notes.map((note) => note.beat)).not.toContain(12)
-    await command(page, 'redo')
-    expect((await snapshot(page)).notes).toContainEqual({
-        type: 'note',
-        beat: 12,
-        left: 4,
-        size: 2,
-    })
-    await command(page, 'undo')
-    await command(page, 'undo')
-    expect((await snapshot(page)).notes.map((note) => note.beat)).toEqual([3, 5, 7, 9])
-})
+        await command(page, 'undo')
+        expect((await snapshot(page)).notes).toContainEqual({
+            type: 'note',
+            beat: 11,
+            left: 3,
+            size: 2,
+        })
+        expect((await snapshot(page)).notes.map((note) => note.beat)).not.toContain(12)
+        await command(page, 'redo')
+        expect((await snapshot(page)).notes).toContainEqual({
+            type: 'note',
+            beat: 12,
+            left: 4,
+            size: 2,
+        })
+        await command(page, 'undo')
+        await command(page, 'undo')
+        expect((await snapshot(page)).notes.map((note) => note.beat)).toEqual([3, 5, 7, 9])
+    },
+)
 
 test('idle canvases stay untouched and pointer movement redraws only the overlay', async ({
     page,

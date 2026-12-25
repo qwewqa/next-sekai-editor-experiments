@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { PreparingKind } from '../../../src/editor/save/dialogs'
+import { withFakeClock } from './clock'
 import { createWorld, type World } from './world'
 
 // A pending list that cannot be read counts as pending: `waitForChainImports`
@@ -37,34 +38,46 @@ const failList = (w: World, failures = Infinity) => {
 }
 
 test('the wait reads a failed pending list again, and goes on once it answers', async () => {
-    const w = await createWorld({ own: 'bound', held: true })
-    const reads = failList(w, 2)
-    const started = Date.now()
-    const outcome = await waitForChainImports(environment(w), slot())
-    assert.equal(outcome, 'done')
-    assert.equal(reads(), 3, 'read until it answered')
-    assert.ok(Date.now() - started < 2500, 'not held to the bound')
+    await withFakeClock((clock) =>
+        clock.driveUntil(
+            (async () => {
+                const w = await createWorld({ own: 'bound', held: true })
+                const reads = failList(w, 2)
+                const started = Date.now()
+                const outcome = await waitForChainImports(environment(w), slot())
+                assert.equal(outcome, 'done')
+                assert.equal(reads(), 3, 'read until it answered')
+                assert.ok(Date.now() - started < 2500, 'not held to the bound')
+            })(),
+        ),
+    )
 })
 
 test('Export whose pending list cannot be read goes on to its picker at the bound', async () => {
-    const w = await createWorld({ own: 'bound', held: true })
-    const reads = failList(w)
-    const started = Date.now()
-    w.pick('own.nxsp')
-    const controller = new AbortController()
-    await exportByPicker({
-        ui: w.exportUi,
-        build: () => w.exportBuild(),
-        suggestedName: 'LevelData.nsld',
-        types: [],
-        leave: () => undefined,
-        ready: () => w.exportReady(),
-        signal: controller.signal,
-        committed: () => undefined,
-    } as never)
-    // The list was read again for the bound before the picker opened.
-    const waited = Date.now() - started
-    assert.ok(waited >= 3500 && waited < 8000, `waited ${waited} ms`)
-    assert.ok(reads() > 8, `read ${reads()} times`)
-    assert.equal(w.openings.length, 1, 'the picker opened')
+    await withFakeClock((clock) =>
+        clock.driveUntil(
+            (async () => {
+                const w = await createWorld({ own: 'bound', held: true })
+                const reads = failList(w)
+                const started = Date.now()
+                w.pick('own.nxsp')
+                const controller = new AbortController()
+                await exportByPicker({
+                    ui: w.exportUi,
+                    build: () => w.exportBuild(),
+                    suggestedName: 'LevelData.nsld',
+                    types: [],
+                    leave: () => undefined,
+                    ready: () => w.exportReady(),
+                    signal: controller.signal,
+                    committed: () => undefined,
+                } as never)
+                // The list was read again for the bound before the picker opened.
+                const waited = Date.now() - started
+                assert.ok(waited >= 3500 && waited < 8000, `waited ${waited} ms`)
+                assert.ok(reads() > 8, `read ${reads()} times`)
+                assert.equal(w.openings.length, 1, 'the picker opened')
+            })(),
+        ),
+    )
 })

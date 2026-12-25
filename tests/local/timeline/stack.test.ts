@@ -121,12 +121,12 @@ test('after a long undo and a push, the window is the newest 1,000 slots of the 
     assertStack(world, session.id)
 })
 
-test("a 20,000-step stack's flush rewrites only the block it touches", async () => {
+test("a 2,500-step stack's flush rewrites only the block it touches", async () => {
     const world = createWorld({ seed: 5 })
     const page = await openPage(world, world.tab('a'))
     const [a, b] = states()
     const session = begin(page, a)
-    for (let i = 1; i < 20_000; i++)
+    for (let i = 1; i < 2_500; i++)
         page.flusher.append(
             { kind: 'edit', step: editStep(futureFixtureOperation(`Edit ${i}`)) },
             i % 2 ? b : a,

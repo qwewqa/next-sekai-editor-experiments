@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { confirmWhenReady } from './confirmWhenReady'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { installCanvasCounters, installEditorFixture, isMac } from './editorFixture'
 import { resource } from './previewResourceFixture'
 import { confirmReset } from './resetConfirm'
 
@@ -19,40 +19,48 @@ test.beforeEach(async ({ page }) => {
     await expect(page.getByRole('dialog').locator('select').first()).toBeFocused()
 })
 
-test('shortcut capture preserves the old binding until replaced or cleared', async ({ page }) => {
-    const dialog = page.getByRole('dialog')
-    const save = dialog
-        .locator('label')
-        .filter({ has: page.getByText('Save', { exact: true }) })
-        .getByRole('button')
-    await save.click()
-    await expect(save).toHaveText('Press a key or click again to clear')
-    expect(await page.evaluate(() => window.editorTest.settings.keyboardShortcuts.save)).toBe('p')
-    await dialog.getByRole('button', { name: 'Reset Settings…', exact: true }).focus()
-    await expect(save).toHaveText('P')
-    await save.click()
-    await save.press('l')
-    await expect(save).toHaveText('L')
-    await save.click()
-    await save.click()
-    await expect(save).toHaveText('Unassigned')
-    // Saved as '' rather than left out, which a later start reads as a new command.
-    expect(await page.evaluate(() => window.editorTest.settings.keyboardShortcuts.save)).toBe('')
-    expect(
-        await page.evaluate(
-            () =>
-                JSON.parse(
-                    localStorage.getItem('sonolus-next-sekai-editor.keyboardShortcuts') ?? '{}',
-                ).save,
-        ),
-    ).toBe('')
-    await save.click()
-    await save.press('Tab')
-    await expect(save).toHaveText('Unassigned')
-    await dialog.getByRole('button', { name: 'Reset Shortcuts…', exact: true }).click()
-    await confirmReset(page, 'Reset Shortcuts')
-    await expect(save).toHaveText('P')
-})
+test(
+    'shortcut capture preserves the old binding until replaced or cleared',
+    { tag: '@smoke' },
+    async ({ page }) => {
+        const dialog = page.getByRole('dialog')
+        const save = dialog
+            .locator('label')
+            .filter({ has: page.getByText('Save', { exact: true }) })
+            .getByRole('button')
+        await save.click()
+        await expect(save).toHaveText('Press a key or click again to clear')
+        expect(await page.evaluate(() => window.editorTest.settings.keyboardShortcuts.save)).toBe(
+            'p',
+        )
+        await dialog.getByRole('button', { name: 'Reset Settings…', exact: true }).focus()
+        await expect(save).toHaveText('P')
+        await save.click()
+        await save.press('l')
+        await expect(save).toHaveText('L')
+        await save.click()
+        await save.click()
+        await expect(save).toHaveText('Unassigned')
+        // Saved as '' rather than left out, which a later start reads as a new command.
+        expect(await page.evaluate(() => window.editorTest.settings.keyboardShortcuts.save)).toBe(
+            '',
+        )
+        expect(
+            await page.evaluate(
+                () =>
+                    JSON.parse(
+                        localStorage.getItem('sonolus-next-sekai-editor.keyboardShortcuts') ?? '{}',
+                    ).save,
+            ),
+        ).toBe('')
+        await save.click()
+        await save.press('Tab')
+        await expect(save).toHaveText('Unassigned')
+        await dialog.getByRole('button', { name: 'Reset Shortcuts…', exact: true }).click()
+        await confirmReset(page, 'Reset Shortcuts')
+        await expect(save).toHaveText('P')
+    },
+)
 
 test('settings and keybind resets are independent and remove saved overrides', async ({ page }) => {
     await page.evaluate(() => {
@@ -146,14 +154,17 @@ test('shortcut capture waits past modifiers and records the chord they make', as
     await page.keyboard.press('Control')
     await expect(save).toHaveText('Press a key or click again to clear')
     await page.keyboard.press('Control+s')
-    await expect(save).toHaveText('Ctrl+S')
+    await expect(save).toHaveText(isMac ? '⌘S' : 'Ctrl+S')
     expect(await savedShortcut(page, 'save')).toBe('Mod+s')
 
     for (const [key, saved, shown] of [
-        ['Meta+Shift+KeyS', 'Mod+Shift+s', 'Ctrl+Shift+S'],
-        ['Alt+KeyA', 'Alt+a', 'Alt+A'],
-        ['Shift+ArrowUp', 'Shift+ArrowUp', 'Shift+↑'],
-        ['Control+Space', 'Mod+ ', 'Ctrl+Space'],
+        ['Meta+Shift+KeyS', 'Mod+Shift+s', isMac ? '⇧⌘S' : 'Ctrl+Shift+S'],
+        // On macOS Option+letter types a composed character; test Option+ArrowDown on macOS.
+        ...(isMac
+            ? ([['Alt+ArrowDown', 'Alt+ArrowDown', '⌥↓']] as const)
+            : ([['Alt+KeyA', 'Alt+a', 'Alt+A']] as const)),
+        ['Shift+ArrowUp', 'Shift+ArrowUp', isMac ? '⇧↑' : 'Shift+↑'],
+        ['Control+Space', 'Mod+ ', isMac ? '⌘Space' : 'Ctrl+Space'],
         // Shift alone stays part of the character, as before.
         ['Shift+KeyU', 'U', 'Shift+U'],
         ['p', 'p', 'P'],
@@ -176,38 +187,45 @@ test('shortcut capture refuses chords the browser keeps and waits for another ke
 }) => {
     const save = shortcutButton(page, 'Save')
     await save.click()
-    await save.dispatchEvent('keydown', { key: 'w', ctrlKey: true, cancelable: true })
+    await save.dispatchEvent('keydown', {
+        key: 'w',
+        ...(isMac ? { metaKey: true } : { ctrlKey: true }),
+        cancelable: true,
+    })
     await expectRefused(
         page,
         'Save',
-        'Ctrl+W is reserved by the browser or system. Press another key.',
+        `${isMac ? '⌘W' : 'Ctrl+W'} is reserved by the browser or system. Press another key.`,
     )
     expect(await savedShortcut(page, 'save')).toBe('p')
-    // Ctrl+H reaches pages off Apple devices, so it can be bound.
-    await page.keyboard.press('Control+h')
-    await expect(save).toHaveText('Ctrl+H')
-    expect(await savedShortcut(page, 'save')).toBe('Mod+h')
+    // Ctrl+H reaches pages off Apple devices, so it can be bound there; macOS reserves ⌘H.
+    const nextKey = isMac ? 'Control+j' : 'Control+h'
+    await page.keyboard.press(nextKey)
+    await expect(save).toHaveText(isMac ? '⌘J' : 'Ctrl+H')
+    expect(await savedShortcut(page, 'save')).toBe(isMac ? 'Mod+j' : 'Mod+h')
     // The refusal goes once capture ends.
     await expect(shortcutField(page, 'Save')).not.toContainText('is reserved')
 
-    // Ctrl+Alt+letter reads as AltGr, so it would record the bare letter.
-    await save.click()
-    await save.dispatchEvent('keydown', { key: 'k', ctrlKey: true, altKey: true })
-    await expectRefused(
-        page,
-        'Save',
-        'Ctrl+Alt+K is used to type characters on many keyboard layouts. Press another key.',
-    )
-    expect(await savedShortcut(page, 'save')).toBe('Mod+h')
+    // Ctrl+Alt+letter/digit reads as AltGr on Windows/Linux, so it would record the bare character.
+    if (!isMac) {
+        await save.click()
+        await save.dispatchEvent('keydown', { key: 'k', ctrlKey: true, altKey: true })
+        await expectRefused(
+            page,
+            'Save',
+            'Ctrl+Alt+K is used to type characters on many keyboard layouts. Press another key.',
+        )
+        expect(await savedShortcut(page, 'save')).toBe('Mod+h')
 
-    // So does Ctrl+Alt+digit.
-    await save.dispatchEvent('keydown', { key: '1', ctrlKey: true, altKey: true })
-    await expectRefused(
-        page,
-        'Save',
-        'Ctrl+Alt+1 is used to type characters on many keyboard layouts. Press another key.',
-    )
-    expect(await savedShortcut(page, 'save')).toBe('Mod+h')
+        // So does Ctrl+Alt+digit.
+        await save.dispatchEvent('keydown', { key: '1', ctrlKey: true, altKey: true })
+        await expectRefused(
+            page,
+            'Save',
+            'Ctrl+Alt+1 is used to type characters on many keyboard layouts. Press another key.',
+        )
+        expect(await savedShortcut(page, 'save')).toBe('Mod+h')
+    }
 })
 
 test('shortcut capture waits past IME and dead keys and ignores Caps Lock', async ({ page }) => {

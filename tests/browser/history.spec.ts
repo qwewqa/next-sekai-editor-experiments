@@ -242,48 +242,50 @@ test('an old auto save this build cannot read stays, never loaded, and the load 
     ).toBe(future)
 })
 
-test("the session's source name survives speculative edits, committed edits, undo and redo", async ({
-    page,
-}) => {
-    const result = await page.evaluate(async () => {
-        const { history, fixtures, store } = window.editorTest
-        const { planEdit } = await import('/src/state/operations/properties/plan.ts')
-        const { editSelectedEditableEntities } =
-            await import('/src/editor/sidebars/default/index.ts')
-        const { filename } = await import('/src/history/filename.ts')
-        history.resetState(false, fixtures.interaction, 0, { sourceName: 'named-chart' })
-        const note = [...store.getAllEntities()].find((entity) => entity.type === 'note')!
-        history.replaceState({ ...history.state.value, selectedEntities: [note] })
-        const source = history.state.value
-        const speculative = planEdit(source, [note], { size: 3 }).state
-        const snapshot = () => ({
-            filename: filename.value,
-            size: [...store.getAllEntities()]
-                .filter((entity) => entity.type === 'note')
-                .find((entity) => entity.beat === 3)!.size,
+test(
+    "the session's source name survives speculative edits, committed edits, undo and redo",
+    { tag: '@smoke' },
+    async ({ page }) => {
+        const result = await page.evaluate(async () => {
+            const { history, fixtures, store } = window.editorTest
+            const { planEdit } = await import('/src/state/operations/properties/plan.ts')
+            const { editSelectedEditableEntities } =
+                await import('/src/editor/sidebars/default/index.ts')
+            const { filename } = await import('/src/history/filename.ts')
+            history.resetState(false, fixtures.interaction, 0, { sourceName: 'named-chart' })
+            const note = [...store.getAllEntities()].find((entity) => entity.type === 'note')!
+            history.replaceState({ ...history.state.value, selectedEntities: [note] })
+            const source = history.state.value
+            const speculative = planEdit(source, [note], { size: 3 }).state
+            const snapshot = () => ({
+                filename: filename.value,
+                size: [...store.getAllEntities()]
+                    .filter((entity) => entity.type === 'note')
+                    .find((entity) => entity.beat === 3)!.size,
+            })
+            editSelectedEditableEntities({ size: 3 })
+            const committed = snapshot()
+            history.undoState()
+            const undone = snapshot()
+            const sourceRestored = history.state.value === source
+            history.redoState()
+            return {
+                inState: 'filename' in speculative || 'filename' in source,
+                sourceRestored,
+                committed,
+                undone,
+                redone: snapshot(),
+            }
         })
-        editSelectedEditableEntities({ size: 3 })
-        const committed = snapshot()
-        history.undoState()
-        const undone = snapshot()
-        const sourceRestored = history.state.value === source
-        history.redoState()
-        return {
-            inState: 'filename' in speculative || 'filename' in source,
-            sourceRestored,
-            committed,
-            undone,
-            redone: snapshot(),
-        }
-    })
-    expect(result).toEqual({
-        inState: false,
-        sourceRestored: true,
-        committed: { filename: 'named-chart', size: 3 },
-        undone: { filename: 'named-chart', size: 2 },
-        redone: { filename: 'named-chart', size: 3 },
-    })
-})
+        expect(result).toEqual({
+            inState: false,
+            sourceRestored: true,
+            committed: { filename: 'named-chart', size: 3 },
+            undone: { filename: 'named-chart', size: 2 },
+            redone: { filename: 'named-chart', size: 3 },
+        })
+    },
+)
 
 test('closing before the flush keeps colored notes, connectors and chart metadata: a new visit continues them, and its reload too', async ({
     page,

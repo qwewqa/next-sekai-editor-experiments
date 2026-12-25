@@ -1601,19 +1601,22 @@ const scriptRun = async (seed: number, fx: boolean, script: string) => {
  * Defines the model tests of one power-loss model. `loseRelaxed` and `loseCommits` are
  * two files so that the runner runs them side by side, and each has seeds of its own.
  */
-export const defineModelTests = (fx: boolean) => {
+export const defineModelTests = (fx: boolean, tier: 'fast' | 'slow' = 'slow') => {
     const gate = process.env.NSE_MODEL_GATE === '1'
     const offset = fx ? 1000 : 0
     const seeds = process.env.NSE_MODEL_SEED
         ? [Number(process.env.NSE_MODEL_SEED)]
-        : gate
-          ? Array.from({ length: 16 }, (_, i) => 101 * (i + 1))
-          : [101, 202, 303, 404, 505, 606]
-    const runs = Number(process.env.NSE_MODEL_RUNS ?? (gate ? 25 : 5))
+        : tier === 'fast'
+          ? [101]
+          : gate
+            ? Array.from({ length: 16 }, (_, i) => 101 * (i + 1))
+            : [101, 202, 303, 404, 505, 606]
+    const runs = Number(process.env.NSE_MODEL_RUNS ?? (tier === 'fast' ? 1 : gate ? 25 : 5))
     const label = fx ? ', durability ignored' : ''
 
     const script = process.env.NSE_MODEL_SCRIPT
     if (script) {
+        if (tier === 'slow') return
         test('session model script', async () => {
             const run = new Run(Number(process.env.NSE_MODEL_SEED ?? 1) + offset, fx)
             try {
@@ -1630,12 +1633,14 @@ export const defineModelTests = (fx: boolean) => {
         return
     }
 
-    for (const regression of REGRESSIONS)
-        if (regression.fx === fx)
-            test(`session model regression: ${regression.name}${label}`, async () => {
-                const run = await scriptRun(regression.seed + offset, fx, regression.script)
-                regression.expect?.(run)
-            })
+    if (tier === 'fast') {
+        for (const regression of REGRESSIONS)
+            if (regression.fx === fx)
+                test(`session model regression: ${regression.name}${label}`, async () => {
+                    const run = await scriptRun(regression.seed + offset, fx, regression.script)
+                    regression.expect?.(run)
+                })
+    }
 
     for (const seed of seeds)
         test(`session model, seed ${seed + offset}${label}`, async () => {

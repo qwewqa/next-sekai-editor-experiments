@@ -12,6 +12,7 @@ import { confirmWhenReady } from './confirmWhenReady'
 import {
     installCanvasCounters,
     installEditorFixture,
+    isSwiftShaderPerfNoise,
     seedLongRpcTimeout,
     waitForStartup,
 } from './editorFixture'
@@ -74,8 +75,9 @@ const mock = async (context: BrowserContext, answer: Answer = 'ok') => {
 const watchConsole = (page: Page) => {
     const messages: string[] = []
     page.on('console', (message) => {
-        if (!/^(?:Failed to load resource|\[vite\])/.test(message.text()))
-            messages.push(message.text())
+        const text = message.text()
+        if (!/^(?:Failed to load resource|\[vite\])/.test(text) && !isSwiftShaderPerfNoise(text))
+            messages.push(text)
     })
     page.on('pageerror', (error) => messages.push(String(error)))
     return messages

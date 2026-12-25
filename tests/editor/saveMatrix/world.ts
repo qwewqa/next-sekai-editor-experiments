@@ -1,6 +1,7 @@
 import { gzip } from 'pako'
 import type { EndSaveResult, FlushSession, SaveReservation } from '../../../src/local/flush'
 import type { MockPlatform } from '../../../src/platform/mock'
+import { isFakeClockActive, nextTurn } from './clock'
 import './env'
 import { activation } from './env'
 
@@ -840,7 +841,7 @@ const createWorld = async (setup: Setup = {}) => {
             const start = Date.now()
             while (!condition()) {
                 if (Date.now() - start > 30_000) throw new Error(`Timed out waiting for ${label}`)
-                await new Promise((resolve) => setTimeout(resolve, 1))
+                await nextTurn()
             }
         },
         /** Runs `action` once the named save point is reached, then lets the Save go on. */
@@ -937,5 +938,9 @@ export { createWorld }
 
 /** Settles fire-and-forget work a flow leaves behind (refreshes, broadcasts, lock releases). */
 export const settle = async (ms = 20) => {
+    if (isFakeClockActive()) {
+        for (let i = 0; i < 5; i++) await nextTurn()
+        return
+    }
     for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, ms / 5))
 }

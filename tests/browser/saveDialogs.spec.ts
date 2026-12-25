@@ -146,28 +146,29 @@ test('flow estimates no-BGM rows with the fallback even when write options retai
 })
 
 test.describe('the Save dialog', () => {
-    test('opens on File Name with the prefill, and Enter saves with the extension', async ({
-        page,
-        context,
-    }) => {
-        await seed(context)
-        await visit(page)
-        await openSave(page)
-        await expect(dialog(page)).toHaveAccessibleName('Save Project File')
-        const field = dialog(page).getByRole('textbox', { name: 'File Name' })
-        await expect(field).toBeFocused()
-        await expect(field).toHaveValue('Coconut (Master)')
-        await expect(dialog(page).getByText('.nxsp', { exact: true })).toBeVisible()
-        await page.keyboard.press('Enter')
-        await expect
-            .poll(() => result(page))
-            .toEqual({
-                action: 'save',
-                fileName: 'Coconut (Master).nxsp',
-                history: true,
-                bgm: true,
-            })
-    })
+    test(
+        'opens on File Name with the prefill, and Enter saves with the extension',
+        { tag: '@smoke' },
+        async ({ page, context }) => {
+            await seed(context)
+            await visit(page)
+            await openSave(page)
+            await expect(dialog(page)).toHaveAccessibleName('Save Project File')
+            const field = dialog(page).getByRole('textbox', { name: 'File Name' })
+            await expect(field).toBeFocused()
+            await expect(field).toHaveValue('Coconut (Master)')
+            await expect(dialog(page).getByText('.nxsp', { exact: true })).toBeVisible()
+            await page.keyboard.press('Enter')
+            await expect
+                .poll(() => result(page))
+                .toEqual({
+                    action: 'save',
+                    fileName: 'Coconut (Master).nxsp',
+                    history: true,
+                    bgm: true,
+                })
+        },
+    )
 
     test('Save As is titled so, and an empty field saves Untitled.nxsp', async ({
         page,
