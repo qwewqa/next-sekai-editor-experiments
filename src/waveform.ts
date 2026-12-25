@@ -1,13 +1,12 @@
 import type { CSSProperties } from 'vue'
-import { timeout } from './utils/promise'
-import {
-    createSpectrumSampler,
-    FFT_BINS,
-    FFT_CONTRAST,
-    FFT_OPACITY,
-    FFT_ROWS_PER_SECOND,
-} from './waveform/fft'
+import { FFT_OPACITY } from './waveform/fft'
 import { createWaveformTileBlob } from './waveform/png'
+import {
+    acquireSpectrumTiles,
+    releaseSpectrumTileUrl,
+    retainSpectrumTileUrl,
+    SPECTRUM_TILE_DURATION,
+} from './waveform/queue'
 import {
     createWaveformTilePixels,
     releaseWaveformTilePixels,
@@ -23,7 +22,7 @@ export type Waveform = {
     opacity?: number
 }
 
-export const waveformDuration = 10
+export const waveformDuration = SPECTRUM_TILE_DURATION
 
 const createdUrls = new Set<string>()
 let generation = 0
@@ -42,11 +41,45 @@ export const createWaveform = async (
     checkCancelled()
     if (type === 'off') return
 
-    const { pps, w, h, pixels, style } =
-        type === 'fft' ? await createPixelsFFT(buffer, checkCancelled) : createPixelsVolume(buffer)
-    checkCancelled()
-
     const images: string[] = []
+    const style: CSSProperties = { imageRendering: 'pixelated' }
+
+    if (type === 'fft') {
+        const consumer = acquireSpectrumTiles(buffer, { priority: 'normal' })
+        try {
+            for (let i = 0; i < consumer.tileCount; i++) {
+                checkCancelled()
+                const tile = await consumer.waitForTile(i, signal)
+                checkCancelled()
+                const blob = await createWaveformTileBlob(tile, checkCancelled)
+                checkCancelled()
+                const url = URL.createObjectURL(blob)
+                images.push(url)
+                retainWaveformTilePixels(url, tile)
+                retainSpectrumTileUrl(buffer, url)
+            }
+        } catch (error) {
+            for (const url of images) {
+                URL.revokeObjectURL(url)
+                releaseWaveformTilePixels(url)
+                releaseSpectrumTileUrl(url)
+            }
+            throw error
+        } finally {
+            consumer.release()
+        }
+
+        for (const url of images) createdUrls.add(url)
+        return {
+            kind: 'fft',
+            images,
+            style,
+            opacity: FFT_OPACITY,
+        }
+    }
+
+    const { pps, w, h, pixels } = createPixelsVolume(buffer)
+    checkCancelled()
 
     const tileHeight = waveformDuration * pps
     const count = Math.ceil(h / tileHeight)
@@ -74,7 +107,6 @@ export const createWaveform = async (
         kind: type,
         images,
         style,
-        ...(type === 'fft' && { opacity: FFT_OPACITY }),
     }
 }
 
@@ -94,6 +126,7 @@ export const releaseWaveform = (waveform: Waveform | undefined) => {
         if (createdUrls.delete(url)) {
             URL.revokeObjectURL(url)
             releaseWaveformTilePixels(url)
+            releaseSpectrumTileUrl(url)
         }
     }
 }
@@ -103,47 +136,10 @@ export const cleanupWaveform = () => {
     for (const url of createdUrls) {
         URL.revokeObjectURL(url)
         releaseWaveformTilePixels(url)
+        releaseSpectrumTileUrl(url)
     }
 
     createdUrls.clear()
-}
-
-const createPixelsFFT = async (buffer: AudioBuffer, checkCancelled: () => void) => {
-    const pps = FFT_ROWS_PER_SECOND
-    const w = FFT_BINS
-    const h = Math.ceil((buffer.length * pps) / buffer.sampleRate)
-    const pixels = new Uint8Array(w * h)
-    const sample = createSpectrumSampler(
-        Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i)),
-        buffer.sampleRate,
-    )
-    const row = new Uint8Array(w)
-
-    let nextYield = performance.now() + 8
-    for (let y = 0; y < h; y++) {
-        // Pixel centers represent the centers of their 5 ms audio intervals.
-        // Overlapping windows also include transients between adjacent rows.
-        sample(((y + 0.5) * buffer.sampleRate) / pps, row)
-        for (let x = 0; x < w; x++) row[x] = FFT_CONTRAST[row[x] ?? 0] ?? 0
-        pixels.set(row, y * w)
-        // Bound foreground work by elapsed time, rather than a fixed number of
-        // transforms that can become expensive on slower machines.
-        if (y % 16 === 15 && performance.now() >= nextYield) {
-            await timeout(0)
-            checkCancelled()
-            nextYield = performance.now() + 8
-        }
-    }
-
-    return {
-        pps,
-        w,
-        h,
-        pixels,
-        style: {
-            imageRendering: 'pixelated',
-        } satisfies CSSProperties,
-    }
 }
 
 const createPixelsVolume = (buffer: AudioBuffer) => {

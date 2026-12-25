@@ -39,6 +39,33 @@ type PendingJob = {
     readonly onAbort: () => void
 }
 
+function copyDownmixToMono(buffer: AudioBuffer): Float32Array<ArrayBuffer> {
+    const length = buffer.length
+    const channelCount = buffer.numberOfChannels
+    const mono = new Float32Array(length)
+    if (length === 0 || channelCount === 0) return mono
+    if (channelCount === 1) {
+        mono.set(buffer.getChannelData(0))
+        return mono
+    }
+    if (channelCount === 2) {
+        const left = buffer.getChannelData(0)
+        const right = buffer.getChannelData(1)
+        for (let i = 0; i < length; i++) {
+            mono[i] = 0.5 * ((left[i] ?? 0) + (right[i] ?? 0))
+        }
+        return mono
+    }
+    const channels = Array.from({ length: channelCount }, (_, ch) => buffer.getChannelData(ch))
+    const inv = 1.0 / channelCount
+    for (let i = 0; i < length; i++) {
+        let sum = 0
+        for (const ch of channels) sum += ch[i] ?? 0
+        mono[i] = sum * inv
+    }
+    return mono
+}
+
 export function createTempoDetectClient(): TempoDetectClient {
     let worker: Worker | null = null
     let nextJobId = 1
@@ -78,9 +105,9 @@ export function createTempoDetectClient(): TempoDetectClient {
         instance.onmessage = (event: MessageEvent<FromDetectWorker>) => {
             const message = event.data
             if (pending?.id !== message.id) {
-                // Late answer from a canceled job: worker is now idle, keep it alive.
-                if (message.type === 'result' || message.type === 'error') {
-                    clearTerminateTimer()
+                // Late answer from a canceled job: terminate idle worker to free model memory.
+                if ((message.type === 'result' || message.type === 'error') && !pending) {
+                    teardownWorker()
                 }
                 return
             }
@@ -89,13 +116,13 @@ export function createTempoDetectClient(): TempoDetectClient {
                     pending.options.onProgress?.(message.progress)
                     return
                 case 'result':
-                    clearTerminateTimer()
+                    teardownWorker()
                     settlePending((job) => {
                         job.resolve(message.output)
                     })
                     return
                 case 'error':
-                    clearTerminateTimer()
+                    teardownWorker()
                     settlePending((job) => {
                         job.reject(new TempoDetectError(message.code, message.message))
                     })
@@ -152,17 +179,12 @@ export function createTempoDetectClient(): TempoDetectClient {
             clearTerminateTimer()
 
             const id = nextJobId++
-            // Copy channel views so AudioBuffer retains full ownership of its memory.
-            const channels: Float32Array[] = []
-            const transfer: Transferable[] = []
-            for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
-                const copy = new Float32Array(buffer.getChannelData(ch))
-                channels.push(copy)
-                transfer.push(copy.buffer)
-            }
+            // Downmix into a fresh mono buffer so live AudioBuffer memory is never detached.
+            const mono = copyDownmixToMono(buffer)
+            const transfer: Transferable[] = [mono.buffer]
 
             const backendMode = readTestBackendMode()
-            const includeLogits = testKeysOpen && Boolean(options.includeLogits)
+            const includeLogits = Boolean(options.includeLogits)
 
             return new Promise<InferenceOutput>((resolve, reject) => {
                 const onAbort = () => {
@@ -189,7 +211,7 @@ export function createTempoDetectClient(): TempoDetectClient {
                     type: 'detect',
                     id,
                     baseUrl: resolveBaseUrl(),
-                    channels,
+                    mono,
                     sampleRate: buffer.sampleRate,
                     backendMode,
                     includeLogits,

@@ -266,7 +266,7 @@ test('the FFT contrast table follows 0.25 b + 0.20 b^3 and never dims a level be
     assert.equal(FFT_CONTRAST[255], 255, 'full scale draws at the full FFT opacity')
 })
 
-test('FFT tiles store the sampled spectrum through the contrast table', async () => {
+test('FFT tiles store raw dB bytes and attach FFT_CONTRAST for main-chart rasterization', async () => {
     // A tone rising from silence to full scale covers quiet and loud levels.
     const length = sampleRate
     const left = Float32Array.from(
@@ -286,20 +286,22 @@ test('FFT tiles store the sampled spectrum through the contrast table', async ()
     try {
         assert.equal(waveform.opacity, FFT_OPACITY)
         const tile = getWaveformTilePixels(waveform.images[0]!)!
+        assert.equal(tile.contrast, FFT_CONTRAST)
         const sampler = createSpectrumSampler(channels, sampleRate)
         const spectrum = new Uint8Array(FFT_BINS)
-        let changed = 0
+        let contrastChanged = 0
         for (let y = 0; y < 200; y++) {
             sampler(((y + 0.5) * sampleRate) / 200, spectrum)
             const stored = tile.alpha.subarray(
                 (tile.height - 1 - y) * FFT_BINS,
                 (tile.height - y) * FFT_BINS,
             )
-            const expected = spectrum.map((value) => FFT_CONTRAST[value]!)
-            assert.deepEqual(stored, expected, `row ${y}`)
-            changed += expected.filter((value, x) => value !== spectrum[x]).length
+            assert.deepEqual(stored, spectrum, `row ${y}`)
+            for (let x = 0; x < FFT_BINS; x++) {
+                if (FFT_CONTRAST[spectrum[x]!] !== spectrum[x]) contrastChanged++
+            }
         }
-        assert.ok(changed > 1000, 'the table changes many stored bytes')
+        assert.ok(contrastChanged > 1000, 'contrast LUT meaningfully maps stored raw bytes')
     } finally {
         cleanupWaveform()
     }

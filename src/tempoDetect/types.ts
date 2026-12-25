@@ -146,8 +146,6 @@ export type MappedTempoChart = {
     readonly previewBeats: readonly PreviewBeat[]
 }
 
-export type ChartTempoPlan = MappedTempoChart
-
 export type InferenceBackend = 'webgl2' | 'wasm'
 export type InferencePhase = 'fetch' | 'decompress' | 'mel' | 'infer' | 'decode'
 export type InferenceErrorCode =
@@ -161,8 +159,11 @@ export type InferenceProgress = {
 }
 
 export type InferenceLogits = {
+    /** 50 fps beat logits (length = frames). */
     readonly beat: Float32Array
+    /** 50 fps bar (downbeat) logits (length = frames). */
     readonly bar: Float32Array
+    /** Flat row-major 12.5 Hz coarse tempo logits (tempoFrames * 24) or 50 fps (frames * 24). */
     readonly tempo: Float32Array
     readonly frames: number
     readonly tempoFrames: number
@@ -172,7 +173,7 @@ export type InferenceOutput = {
     readonly result: ReaderV2Result
     readonly backend: InferenceBackend
     readonly elapsedMs: number
-    /** Present only when requested by tests for numeric backend parity checks. */
+    /** Present when `includeLogits` is requested (for cached interactive fitting and parity tests). */
     readonly logits?: InferenceLogits
 }
 
@@ -190,7 +191,7 @@ export class TempoDetectError extends Error {
 export type DetectTempoOptions = {
     readonly signal: AbortSignal
     readonly onProgress?: (progress: InferenceProgress) => void
-    /** Test-only option to return raw model logits for backend parity checks. */
+    /** Return compact model logits (50 fps beat/bar + 12.5 Hz tempo) alongside decoded sections. */
     readonly includeLogits?: boolean
 }
 

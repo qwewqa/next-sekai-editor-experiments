@@ -39,8 +39,10 @@ const chunk = (type: string, data: Uint8Array) => {
 // Waveform PNGs contain only white and the already computed alpha samples.
 // Encode those bytes directly: uploading and reading them back through a
 // temporary renderer wastes work and acquires an unnecessary graphics context.
+// When a tile carries a contrast LUT, placing it in tRNS applies contrast at
+// decode time while keeping raw dB indices intact in the cached tile pixels.
 export const createWaveformTileBlob = async (
-    { width, height, alpha }: WaveformTilePixels,
+    { width, height, alpha, contrast }: WaveformTilePixels,
     checkCancelled: () => void,
 ) => {
     checkCancelled()
@@ -55,7 +57,7 @@ export const createWaveformTileBlob = async (
         chunk('IHDR', header),
         chunk('sRGB', Uint8Array.of(0)),
         chunk('PLTE', palette),
-        chunk('tRNS', transparency),
+        chunk('tRNS', contrast ?? transparency),
     ]
     const encoder = new Deflate({ level: 1 })
     encoder.onData = (data) => parts.push(chunk('IDAT', data))

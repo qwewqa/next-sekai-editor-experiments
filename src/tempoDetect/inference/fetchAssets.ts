@@ -35,7 +35,7 @@ async function readResponseWithProgress(
     expectedBytes: number,
     signal: AbortSignal,
     onProgress?: (fraction: number) => void,
-): Promise<Uint8Array> {
+): Promise<Uint8Array<ArrayBuffer>> {
     const headerLen = Number(response.headers.get('content-length') ?? 0)
     const total = Number.isFinite(headerLen) && headerLen > 0 ? headerLen : expectedBytes
 
@@ -81,13 +81,18 @@ async function readResponseWithProgress(
     return out
 }
 
+export type VerifiedAssetBytes = {
+    readonly bytes: Uint8Array<ArrayBuffer>
+    readonly sha256: string
+}
+
 async function fetchVerifiedBytes(
     url: string,
     acceptedSha256: readonly string[],
     expectedBytes: number,
     signal: AbortSignal,
     onProgress?: (fraction: number) => void,
-): Promise<Uint8Array> {
+): Promise<VerifiedAssetBytes> {
     if (isSignalAborted(signal)) {
         throw new TempoDetectError('aborted', 'Tempo detection was canceled.')
     }
@@ -99,9 +104,10 @@ async function fetchVerifiedBytes(
             const cached = await cache.match(url)
             if (cached?.ok) {
                 const bytes = new Uint8Array(await cached.arrayBuffer())
-                if (acceptedSha256.includes(await sha256Hex(bytes))) {
+                const sha256 = await sha256Hex(bytes)
+                if (acceptedSha256.includes(sha256)) {
                     onProgress?.(1)
-                    return bytes
+                    return { bytes, sha256 }
                 }
                 await cache.delete(url).catch(() => undefined)
             }
@@ -153,11 +159,9 @@ async function fetchVerifiedBytes(
 
     if (cache) {
         try {
-            const copy = new Uint8Array(bytes.byteLength)
-            copy.set(bytes)
             await cache.put(
                 url,
-                new Response(copy.buffer, {
+                new Response(bytes, {
                     status: 200,
                     headers: { 'content-type': 'application/octet-stream' },
                 }),
@@ -167,7 +171,7 @@ async function fetchVerifiedBytes(
         }
     }
 
-    return bytes
+    return { bytes, sha256: actualSha }
 }
 
 export function assetUrl(baseUrl: string, file: string): string {
@@ -177,7 +181,12 @@ export function assetUrl(baseUrl: string, file: string): string {
 
 export async function fetchModelConfig(baseUrl: string, signal: AbortSignal): Promise<ModelConfig> {
     const url = assetUrl(baseUrl, TEMPO_DETECT_MANIFEST.configFile)
-    const bytes = await fetchVerifiedBytes(url, [TEMPO_DETECT_MANIFEST.configSha256], 2048, signal)
+    const { bytes } = await fetchVerifiedBytes(
+        url,
+        [TEMPO_DETECT_MANIFEST.configSha256],
+        2048,
+        signal,
+    )
     try {
         const parsed: unknown = JSON.parse(new TextDecoder().decode(bytes))
         return parseModelConfig(parsed)
@@ -193,7 +202,7 @@ export async function fetchModelBundle(
     baseUrl: string,
     signal: AbortSignal,
     onProgress?: (fraction: number) => void,
-): Promise<Uint8Array> {
+): Promise<VerifiedAssetBytes> {
     const url = assetUrl(baseUrl, TEMPO_DETECT_MANIFEST.bundleFile)
     return fetchVerifiedBytes(
         url,
@@ -208,13 +217,14 @@ export async function fetchWasmBinary(
     baseUrl: string,
     signal: AbortSignal,
     onProgress?: (fraction: number) => void,
-): Promise<Uint8Array> {
+): Promise<Uint8Array<ArrayBuffer>> {
     const url = assetUrl(baseUrl, TEMPO_DETECT_MANIFEST.wasmFile)
-    return fetchVerifiedBytes(
+    const { bytes } = await fetchVerifiedBytes(
         url,
         [TEMPO_DETECT_MANIFEST.wasmSha256],
         TEMPO_DETECT_MANIFEST.wasmBytes,
         signal,
         onProgress,
     )
+    return bytes
 }

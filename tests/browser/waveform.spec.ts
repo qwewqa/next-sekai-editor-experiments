@@ -353,7 +353,10 @@ test('generated waveform zooms reuse CPU peaks without image decode, GPU readbac
         const target = surface.getContext()
         target.drawImage(image, 0, 0)
         const data = target.getImageData(0, 0, image.naturalWidth, image.naturalHeight).data
-        const matchesPng = pixels.alpha.every((alpha, index) => alpha === data[index * 4 + 3])
+        const matchesPng = pixels.alpha.every(
+            (alpha, index) =>
+                (pixels.contrast ? pixels.contrast[alpha] : alpha) === data[index * 4 + 3],
+        )
         surface.dispose()
         renderer.clear()
         releaseWaveform(waveform)

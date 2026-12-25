@@ -22,6 +22,7 @@ import {
     extractSlidingLayerWeights,
     extractUpWeights,
 } from '../../src/tempoDetect/inference/onnxWeights'
+import { downsampleTempoTo125Hz } from '../../src/tempoDetect/inference/protocol'
 import { WasmInferenceEngine } from '../../src/tempoDetect/inference/wasmEngine'
 import {
     MELS,
@@ -69,7 +70,9 @@ function loadBundledGraphs() {
         assert.equal(await sha256Hex(cfgBytes), TEMPO_DETECT_MANIFEST.configSha256)
         const cfg = parseModelConfig(JSON.parse(new TextDecoder().decode(cfgBytes)))
         const packed = new Uint8Array(readFileSync(assetPath(TEMPO_DETECT_MANIFEST.bundleFile)))
-        const graphs = await unpackModelBundle(packed, cfg)
+        const packedHash = await sha256Hex(packed)
+        assert.equal(packedHash, TEMPO_DETECT_MANIFEST.bundleSha256)
+        const graphs = await unpackModelBundle(packed, cfg, undefined, packedHash)
         return { cfg, graphs }
     })()
     return cachedUnpacked
@@ -300,4 +303,35 @@ test('fetchAssets reports fetchFailed, corruptAsset, and aborted errors cleanly'
     } finally {
         globalThis.fetch = originalFetch
     }
+})
+
+test('sha256Hex hashes sliced subarrays without reading outside the view', async () => {
+    const full = Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8])
+    const slice = full.subarray(2, 6)
+    const standalone = Uint8Array.from([3, 4, 5, 6])
+    assert.equal(await sha256Hex(slice), await sha256Hex(standalone))
+    assert.notEqual(await sha256Hex(slice), await sha256Hex(full))
+})
+
+test('downsampleTempoTo125Hz averages 4-frame stride blocks into compact 12.5 Hz rows', () => {
+    const tempoFrames = 3
+    const frames = tempoFrames * STRIDE + 2
+    const tempo50 = new Float32Array(frames * TEMPO_CLASSES)
+    for (let m = 0; m < tempoFrames; m++) {
+        for (let sub = 0; sub < STRIDE; sub++) {
+            const base = (m * STRIDE + sub) * TEMPO_CLASSES
+            for (let c = 0; c < TEMPO_CLASSES; c++) {
+                tempo50[base + c] = m * 10 + c + sub
+            }
+        }
+    }
+    const coarse = downsampleTempoTo125Hz(tempo50, tempoFrames)
+    assert.equal(coarse.length, tempoFrames * TEMPO_CLASSES)
+    for (let m = 0; m < tempoFrames; m++) {
+        for (let c = 0; c < TEMPO_CLASSES; c++) {
+            // Mean of sub in {0, 1, 2, 3} is 1.5.
+            assert.ok(Math.abs((coarse[m * TEMPO_CLASSES + c] ?? 0) - (m * 10 + c + 1.5)) < 1e-6)
+        }
+    }
+    assert.equal(downsampleTempoTo125Hz(tempo50, 0).length, 0)
 })

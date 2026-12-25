@@ -52,10 +52,8 @@ export const TEMPO_DETECT_MANIFEST = {
     } as Readonly<Record<string, string>>,
 } as const
 
-export async function sha256Hex(bytes: Uint8Array): Promise<string> {
-    const copy = new Uint8Array(bytes.byteLength)
-    copy.set(bytes)
-    const digest = await crypto.subtle.digest('SHA-256', copy.buffer)
+export async function sha256Hex(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
+    const digest = await crypto.subtle.digest('SHA-256', bytes)
     const view = new Uint8Array(digest)
     let hex = ''
     for (const byte of view) hex += byte.toString(16).padStart(2, '0')

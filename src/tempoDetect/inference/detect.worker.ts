@@ -10,7 +10,12 @@ import { unpackModelBundle } from './brotli'
 import { fetchModelBundle, fetchModelConfig, fetchWasmBinary } from './fetchAssets'
 import type { ModelConfig } from './manifest'
 import { computeLogMel } from './mel'
-import type { FromDetectWorker, TestBackendMode, ToDetectWorker } from './protocol'
+import {
+    downsampleTempoTo125Hz,
+    type FromDetectWorker,
+    type TestBackendMode,
+    type ToDetectWorker,
+} from './protocol'
 import { WasmInferenceEngine } from './wasmEngine'
 import { WebGL2FallbackError, WebGL2InferenceEngine } from './webgl2Engine'
 
@@ -24,7 +29,7 @@ let activeAbort: AbortController | null = null
 
 // Session-cached verified model artifacts and initialized engines.
 let cachedConfig: ModelConfig | null = null
-let cachedGraphs: Map<string, Uint8Array> | null = null
+let cachedGraphs: Map<string, Uint8Array<ArrayBuffer>> | null = null
 let cachedWebGL2: WebGL2InferenceEngine | null = null
 let webgl2Disabled = false
 let cachedWasm: WasmInferenceEngine | null = null
@@ -51,7 +56,7 @@ async function ensureModelLoaded(
     baseUrl: string,
     signal: AbortSignal,
     checkAborted: () => void,
-): Promise<{ cfg: ModelConfig; graphs: Map<string, Uint8Array> }> {
+): Promise<{ cfg: ModelConfig; graphs: Map<string, Uint8Array<ArrayBuffer>> }> {
     if (cachedConfig && cachedGraphs) {
         return { cfg: cachedConfig, graphs: cachedGraphs }
     }
@@ -63,7 +68,7 @@ async function ensureModelLoaded(
     })
     checkAborted()
     sendProgress(id, { phase: 'decompress' })
-    const graphs = await unpackModelBundle(packed, cfg, checkAborted)
+    const graphs = await unpackModelBundle(packed.bytes, cfg, checkAborted, packed.sha256)
     cachedConfig = cfg
     cachedGraphs = graphs
     return { cfg, graphs }
@@ -145,7 +150,7 @@ async function runInferenceWithFallback(
 }
 
 async function handleDetect(message: Extract<ToDetectWorker, { type: 'detect' }>): Promise<void> {
-    const { id, baseUrl, channels, sampleRate, backendMode, includeLogits } = message
+    const { id, baseUrl, mono, sampleRate, backendMode, includeLogits } = message
     activeAbort?.abort()
     const controller = new AbortController()
     activeId = id
@@ -163,7 +168,7 @@ async function handleDetect(message: Extract<ToDetectWorker, { type: 'detect' }>
         checkAborted()
 
         sendProgress(id, { phase: 'mel', fraction: 0 })
-        const { mel, frames } = computeLogMel(channels, sampleRate, {
+        const { mel, frames } = computeLogMel([mono], sampleRate, {
             roundF16: true,
             checkAborted,
             onProgress: (fraction) => {
@@ -194,19 +199,30 @@ async function handleDetect(message: Extract<ToDetectWorker, { type: 'detect' }>
         checkAborted()
 
         const elapsedMs = Math.round(performance.now() - startTime)
-        const transfer: Transferable[] = includeLogits
-            ? [logits.beat.buffer, logits.bar.buffer, logits.tempo.buffer]
-            : []
-        post(
-            {
+        if (includeLogits) {
+            const tempo125Hz = downsampleTempoTo125Hz(logits.tempo, logits.tempoFrames)
+            const compactLogits: InferenceLogits = {
+                beat: logits.beat,
+                bar: logits.bar,
+                tempo: tempo125Hz,
+                frames: logits.frames,
+                tempoFrames: logits.tempoFrames,
+            }
+            post(
+                {
+                    type: 'result',
+                    id,
+                    output: { result, backend, elapsedMs, logits: compactLogits },
+                },
+                [compactLogits.beat.buffer, compactLogits.bar.buffer, tempo125Hz.buffer],
+            )
+        } else {
+            post({
                 type: 'result',
                 id,
-                output: includeLogits
-                    ? { result, backend, elapsedMs, logits }
-                    : { result, backend, elapsedMs },
-            },
-            transfer,
-        )
+                output: { result, backend, elapsedMs },
+            })
+        }
     } catch (error) {
         if (id !== activeId && error instanceof TempoDetectError && error.code === 'aborted') {
             return
@@ -217,7 +233,11 @@ async function handleDetect(message: Extract<ToDetectWorker, { type: 'detect' }>
             error instanceof Error ? error.message : 'Unexpected error during tempo detection.'
         post({ type: 'error', id, code, message: detail })
     } finally {
-        if (activeId === id) activeAbort = null
+        if (activeId === id) {
+            activeAbort = null
+            cachedWebGL2?.dispose()
+            cachedWebGL2 = null
+        }
     }
 }
 

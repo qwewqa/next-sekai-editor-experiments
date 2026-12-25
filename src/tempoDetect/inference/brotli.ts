@@ -2,11 +2,16 @@ import { TempoDetectError } from '../types'
 import { TEMPO_DETECT_MANIFEST, sha256Hex, type ModelConfig } from './manifest'
 import { BrotliDecode } from './vendor/brotliDecode'
 
-export function decompressBrotli(packed: Uint8Array): Uint8Array {
+export function decompressBrotli(packed: Uint8Array): Uint8Array<ArrayBuffer> {
     try {
         const input = new Int8Array(packed.buffer, packed.byteOffset, packed.byteLength)
         const decoded = BrotliDecode(input)
-        return new Uint8Array(decoded.buffer, decoded.byteOffset, decoded.byteLength)
+        if (decoded.buffer instanceof ArrayBuffer) {
+            return new Uint8Array(decoded.buffer, decoded.byteOffset, decoded.byteLength)
+        }
+        const out = new Uint8Array(decoded.byteLength)
+        out.set(new Uint8Array(decoded.buffer, decoded.byteOffset, decoded.byteLength))
+        return out
     } catch (error) {
         throw new TempoDetectError('corruptAsset', 'Failed to decompress model bundle.', {
             cause: error,
@@ -15,12 +20,13 @@ export function decompressBrotli(packed: Uint8Array): Uint8Array {
 }
 
 export async function unpackModelBundle(
-    payload: Uint8Array,
+    payload: Uint8Array<ArrayBuffer>,
     cfg: ModelConfig,
     checkAborted?: () => void,
-): Promise<Map<string, Uint8Array>> {
-    const payloadHash = await sha256Hex(payload)
-    let all: Uint8Array
+    verifiedPayloadSha256?: string,
+): Promise<Map<string, Uint8Array<ArrayBuffer>>> {
+    const payloadHash = verifiedPayloadSha256 ?? (await sha256Hex(payload))
+    let all: Uint8Array<ArrayBuffer>
     if (payloadHash === TEMPO_DETECT_MANIFEST.bundleSha256) {
         checkAborted?.()
         all = decompressBrotli(payload)
@@ -58,7 +64,7 @@ export async function unpackModelBundle(
         )
     }
 
-    const graphs = new Map<string, Uint8Array>()
+    const graphs = new Map<string, Uint8Array<ArrayBuffer>>()
     let offset = 0
     for (const name of cfg.graphs) {
         checkAborted?.()
