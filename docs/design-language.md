@@ -256,7 +256,7 @@ Section 8 describes the notice card and the quick toast. This part says which on
 - **Card:** a failure of something the user asked for, such as reading or writing storage or a file, a network request, or loading a chunk. It is a card with the error glyph (color-system.md 5.6), even when the failure is rare. A quick toast fades within a second and is easy to miss. "Could not restore" is an example.
   - The exception is a button pressed on a card. Its outcome is a quick toast, so the card the user is acting on stays. Copy Link on the startup card does this ("Could not copy the link").
 - **Inline, in a dialog:**
-  - A problem with what the user typed is red text under the field (`text-sm text-danger`, `role="alert"`), with `aria-invalid` on the field. Save and Export do this.
+  - A problem with what the user typed is red text under the field (`text-sm text-danger`, `role="alert"`), with `aria-invalid` on the field. Save and Export do this. A panel whose status line is always mounted shows the problem there instead (`role="alert"`, in `danger` ink, linked to the field with `aria-describedby`), so no row appears under the field.
   - The outcome of an action inside a dialog, such as a file that could not be read, is a `text-sm` line in ink with a `SeverityIcon` in its leading slot, in a live region. The From a Server error in the Preview Assets chooser does this, in a region that stays mounted.
 
 ### Status glyphs

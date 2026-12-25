@@ -363,6 +363,7 @@ The recipes are CSS in `src/controls.css`, in `@layer components`. `src/tailwind
 | `field[aria-invalid='true']` | Adds a 2 px `danger` edge ring | | | Both rings | |
 | `row-current` / `row-checked` / `row-drop` | See 5.4 | | | | |
 | `switch-track` (+ `[data-on]`), `switch-knob` | See 5.5; the knob is `ButtonText` in high contrast | | | | |
+| `range` | Slider: recessed track (`bg-recess shadow-track`) with raised `knob` thumb | Thumb mint glow (`shadow-accent`) | Thumb `press` | Combine with `focus-edge` | 40 % |
 | `focus-ring` | Only the focus rule, for elements that are not buttons | | | | |
 | `focus-edge` | For rows and menu rows: a transparent 2 px edge outline that takes `fg` on `:focus-visible` (principle 10) | | | Ring at the edge, `fg` | |
 | `segment-choice` + `segment-face` | A segmented control: labels in a recessed track (`bg-recess shadow-track`), each holding a hidden `input.peer` radio and the `span.segment-face` that is its face. The checked face is the raised current pill (`button`, `shadow-md`); the checked label draws a transparent 1 px edge that high contrast paints. Size and padding are the call site's | `button/50`; a checked face keeps `button` | `ghost-press` with `fg-strong`; a checked face `press` | Ring inside, 2 px in the face's ink, while the input has `:focus-visible` (`Highlight` in high contrast) | Set at the call site (40 %) |
@@ -513,7 +514,8 @@ None of these can be undone. Remove deletes a stored preview asset whether or no
 | QuickNotice.vue | `colors.(on-)accent` | The quick notice |
 | PanelRail.vue | `panel-tab-marker … bg-accent` | The current marker on the dark chrome |
 | PeekBar.vue | `ring-accent` | Peek mode in force |
-| PreviewSettings.vue | `shadow-accent` | Range thumbs take the hover glow and cannot take a class |
+| ExportVideoStage.vue | `color-accent` | The peek ring on the frame view |
+| ClipStrip.vue | `border-accent-strong` | The clip range edges, so the range does not rely on the shade |
 
 Adding to either list needs a reason in the entry.
 

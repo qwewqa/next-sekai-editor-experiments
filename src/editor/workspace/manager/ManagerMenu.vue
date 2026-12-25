@@ -18,6 +18,7 @@ import { afterPress, returnFocus } from '../../../utils/focusFallback'
 import { swallowPress } from '../../../utils/swallowPress'
 import { createTypeAhead, isTypeAheadKey } from '../../../utils/typeAhead'
 import { isInWorkspaceDock, workspaceDockAttribute } from '..'
+import { placePopup, type PopupPlacement } from '../../../components/placePopup'
 
 export type ManagerMenuItem = {
     key: string
@@ -87,9 +88,7 @@ const scroller = useTemplateRef<HTMLDivElement>('scroller')
 // must render inside it too to appear above it.
 const container = computed(() => props.anchor.closest('dialog') ?? 'body')
 
-const margin = 8
-const gap = 4
-const placement = ref<{ left: number; top: number; maxHeight?: number }>()
+const placement = ref<PopupPlacement>()
 let anchorAt: { left: number; top: number } | undefined
 
 const place = () => {
@@ -100,53 +99,15 @@ const place = () => {
     const width = element.offsetWidth
     // The items scroll inside; measure their full height, not the clipped box.
     const height = scroller.value?.scrollHeight ?? element.scrollHeight
-    const viewportWidth = document.documentElement.clientWidth
-    const viewportHeight = window.innerHeight
-
-    const besideLeft =
-        props.beside === 'right'
-            ? anchor.right + gap
-            : props.beside === 'left'
-              ? anchor.left - gap - width
-              : undefined
-    if (
-        besideLeft !== undefined &&
-        besideLeft >= margin &&
-        besideLeft + width <= viewportWidth - margin
-    ) {
-        const room = viewportHeight - margin * 2
-        placement.value = {
-            left: besideLeft,
-            top: Math.max(margin, Math.min(anchor.top, viewportHeight - margin - height)),
-            maxHeight: height > room ? room : undefined,
-        }
-        return
-    }
-
-    const below = viewportHeight - anchor.bottom - gap - margin
-    const above = anchor.top - gap - margin
-
-    let top: number
-    let maxHeight: number | undefined
-    if (height <= below) {
-        top = anchor.bottom + gap
-    } else if (height <= above) {
-        top = anchor.top - gap - height
-    } else if (Math.max(below, above) >= Math.min(height, 160)) {
-        // Neither side fits the whole menu: use the roomier side and scroll.
-        maxHeight = Math.max(below, above)
-        top = below >= above ? anchor.bottom + gap : margin
-    } else {
-        // Very short screens: cover the anchor rather than squeeze the menu.
-        maxHeight = Math.max(0, viewportHeight - margin * 2)
-        top = Math.max(margin, Math.min(anchor.bottom + gap, viewportHeight - margin - height))
-    }
-
-    placement.value = {
-        left: Math.max(margin, Math.min(anchor.right - width, viewportWidth - margin - width)),
-        top,
-        maxHeight,
-    }
+    placement.value = placePopup(
+        anchor,
+        { width, height },
+        {
+            width: document.documentElement.clientWidth,
+            height: window.innerHeight,
+        },
+        { beside: props.beside },
+    )
 }
 
 const buttons = () =>

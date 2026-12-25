@@ -58,11 +58,6 @@ const allowed: [string, RegExp, string][] = [
         /border-accent-strong/,
         'the clip range edges, so the range does not rely on the shade',
     ],
-    [
-        'src/preview/PreviewSettings.vue',
-        /shadow-accent/,
-        'range thumbs take the hover glow and cannot take a class',
-    ],
 ]
 
 const utilityToken =

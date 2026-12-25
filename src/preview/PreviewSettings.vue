@@ -406,7 +406,7 @@ const onPlacementChange = () => {
                     <span class="preview-setting-control flex items-center gap-2">
                         <input
                             v-model.number="settings.previewNoteSpeed"
-                            class="preview-range focus-edge min-w-0 flex-1"
+                            class="range focus-edge min-w-0 flex-1"
                             type="range"
                             :aria-label="i18n.settings.preview.noteSpeed"
                             :title="i18n.settings.preview.noteSpeed"
@@ -494,7 +494,7 @@ const onPlacementChange = () => {
                     <span class="preview-setting-control flex items-center gap-2">
                         <input
                             v-model.number="settings.previewRenderScale"
-                            class="preview-range focus-edge min-w-0 flex-1"
+                            class="range focus-edge min-w-0 flex-1"
                             type="range"
                             :aria-label="i18n.settings.preview.renderScale"
                             :title="i18n.settings.preview.renderScale"
@@ -745,50 +745,6 @@ const onPlacementChange = () => {
 .preview-number::-webkit-inner-spin-button {
     margin: 0;
     appearance: none;
-}
-
-/* Sliders look alike in every browser: an inset track like the segmented
-   control's, with a raised white thumb that glows on hover and takes the press tone on press. */
-.preview-range {
-    appearance: none;
-    background: transparent;
-    height: 2rem;
-    @apply rounded-full;
-}
-
-.preview-range::-webkit-slider-runnable-track {
-    @apply h-1.5 rounded-full bg-recess shadow-track;
-}
-
-.preview-range::-moz-range-track {
-    @apply h-1.5 rounded-full bg-recess shadow-track;
-}
-
-.preview-range::-webkit-slider-thumb {
-    @apply -mt-1.25 size-4 rounded-full bg-knob shadow-md transition-ink;
-    appearance: none;
-}
-
-.preview-range::-moz-range-thumb {
-    @apply size-4 rounded-full border-0 bg-knob shadow-md transition-ink;
-}
-
-@media (hover: hover) and (pointer: fine) {
-    .preview-range:hover::-webkit-slider-thumb {
-        @apply shadow-accent;
-    }
-
-    .preview-range:hover::-moz-range-thumb {
-        @apply shadow-accent;
-    }
-}
-
-.preview-range:active::-webkit-slider-thumb {
-    @apply bg-press;
-}
-
-.preview-range:active::-moz-range-thumb {
-    @apply bg-press;
 }
 
 /* Narrow panels give labels a little more of the row, then stack them. */

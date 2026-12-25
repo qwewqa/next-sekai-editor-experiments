@@ -417,6 +417,50 @@
         }
     }
 
+    /* --- Sliders (.range): an inset track like the segmented control's, with a raised white thumb
+       that glows on hover and takes the press tone on press. */
+    .range {
+        appearance: none;
+        background: transparent;
+        height: 2rem;
+        @apply rounded-full disabled:pointer-events-none disabled:opacity-40;
+    }
+
+    .range::-webkit-slider-runnable-track {
+        @apply h-1.5 rounded-full bg-recess shadow-track;
+    }
+
+    .range::-moz-range-track {
+        @apply h-1.5 rounded-full bg-recess shadow-track;
+    }
+
+    .range::-webkit-slider-thumb {
+        @apply -mt-1.25 size-4 rounded-full bg-knob shadow-md transition-ink;
+        appearance: none;
+    }
+
+    .range::-moz-range-thumb {
+        @apply size-4 rounded-full border-0 bg-knob shadow-md transition-ink;
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+        .range:hover::-webkit-slider-thumb {
+            @apply shadow-accent;
+        }
+
+        .range:hover::-moz-range-thumb {
+            @apply shadow-accent;
+        }
+    }
+
+    .range:active::-webkit-slider-thumb {
+        @apply bg-press;
+    }
+
+    .range:active::-moz-range-thumb {
+        @apply bg-press;
+    }
+
     /* --- The dark chrome over the chart: the status bar, rail, toolbar row, elevation header and
        offscreen badges. It is mid-tone in light and dark in dark, so its status colours are set to
        pass on both. */

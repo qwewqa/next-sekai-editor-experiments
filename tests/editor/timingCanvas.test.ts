@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { placePopup } from '../../src/components/placePopup'
 import {
+    BARLINE_MIN_DRAG_GAP_PX,
+    collectDrawnLines,
     computeAnchorTimes,
+    computeLoupePlacement,
     computeReadoutPosition,
     computeScrollBounds,
     computeTimelineLayout,
@@ -9,10 +13,14 @@ import {
     createWaveformPyramid,
     draftAudioSToBeat,
     draftBeatToAudioS,
+    drawTouchLoupe,
     getScalogramLut,
     getTimingCanvasPalette,
     hitTestOverview,
     hitTestTimeline,
+    layoutLabels,
+    LOUPE_HEIGHT_PX,
+    LOUPE_WIDTH_PX,
     pickScalogramMipLevel,
     PYRAMID_BASE_BUCKET,
     rasterizeScalogramTile,
@@ -20,6 +28,10 @@ import {
     renderTimeline,
     SCALOGRAM_BIN_COUNT,
     SCALOGRAM_BIN_START,
+    TIMELINE_DETECTED_LANE_COMPACT_HEIGHT,
+    TIMELINE_DETECTED_LANE_HEIGHT,
+    TIMELINE_LOOP_BAR_HEIGHT,
+    TIMELINE_NOTE_STRIP_COMPACT_HEIGHT,
     TIMELINE_NOTE_STRIP_HEIGHT,
     TIMELINE_RULER_HEIGHT,
     TOUCH_HIT_RADIUS_PX,
@@ -27,7 +39,12 @@ import {
     unpackRgba,
     type RasterSurface,
 } from '../../src/editor/timing/canvas'
-import type { TimingDraft, TimingViewport } from '../../src/editor/timing/types'
+import type {
+    FitPreview,
+    TimingDraft,
+    TimingSuggestion,
+    TimingViewport,
+} from '../../src/editor/timing/types'
 import type { ReaderV2ChangeCandidate, ReaderV2WeakRegion } from '../../src/tempoDetect/types'
 import { FFT_BINS, FFT_ONSET_BINS } from '../../src/waveform/fft'
 import { SPECTRUM_TILE_DURATION, type SpectrumTileConsumer } from '../../src/waveform/queue'
@@ -83,6 +100,57 @@ const makeMockCanvasContext = () => {
     return { ctx: ctx as unknown as CanvasRenderingContext2D, calls }
 }
 
+test('placePopup clamps within viewport, flips above when tight below, and handles beside/scroll', () => {
+    const vp = { width: 800, height: 600 }
+
+    // Fits below, end-aligned to anchor.right.
+    const below = placePopup(
+        { left: 500, right: 540, top: 100, bottom: 136 },
+        { width: 200, height: 180 },
+        vp,
+    )
+    assert.equal(below.left, 340)
+    assert.equal(below.top, 140)
+    assert.equal(below.maxHeight, undefined)
+
+    // Flips above when room below is insufficient.
+    const above = placePopup(
+        { left: 500, right: 540, top: 500, bottom: 536 },
+        { width: 200, height: 180 },
+        vp,
+    )
+    assert.equal(above.top, 500 - 4 - 180)
+    assert.equal(above.maxHeight, undefined)
+
+    // Clamps horizontally inside 8px margins when start-aligned near right edge.
+    const clamped = placePopup(
+        { left: 720, right: 760, top: 100, bottom: 136 },
+        { width: 200, height: 120 },
+        vp,
+        { align: 'start' },
+    )
+    assert.equal(clamped.left, 800 - 8 - 200)
+
+    // Opens beside right when requested and room permits.
+    const beside = placePopup(
+        { left: 20, right: 60, top: 100, bottom: 136 },
+        { width: 200, height: 180 },
+        vp,
+        { beside: 'right' },
+    )
+    assert.equal(beside.left, 64)
+    assert.equal(beside.top, 100)
+
+    // Scrolls on roomier side when taller than both above and below.
+    const scroll = placePopup(
+        { left: 300, right: 340, top: 200, bottom: 236 },
+        { width: 200, height: 500 },
+        vp,
+    )
+    assert.equal(scroll.top, 240)
+    assert.equal(scroll.maxHeight, 600 - 8 - 236 - 4)
+})
+
 test('palette LUTs match theme backgrounds, cap luminance <= 0.56, and never use change orange', () => {
     for (const theme of ['dark', 'light'] as const) {
         const lut = getScalogramLut(theme)
@@ -117,7 +185,6 @@ test('waveform pyramid preserves stereo peaks, RMS, multi-level reduction, and s
     const length = PYRAMID_BASE_BUCKET * 200 // ~1.067 s, builds multiple pyramid levels
     const left = new Float32Array(length)
     const right = new Float32Array(length)
-    // Put a sharp +0.8 peak in bucket 10 and a -0.6 trough in bucket 100.
     left[PYRAMID_BASE_BUCKET * 10 + 17] = 1.0
     right[PYRAMID_BASE_BUCKET * 10 + 17] = 0.6 // mono mean = +0.8
     left[PYRAMID_BASE_BUCKET * 100 + 3] = -0.6
@@ -129,7 +196,6 @@ test('waveform pyramid preserves stereo peaks, RMS, multi-level reduction, and s
     assert.ok(Math.abs(pyramid.levels[0]!.max[10]! - 0.8) < 1e-6)
     assert.ok(Math.abs(pyramid.levels[0]!.min[100]! - -0.6) < 1e-6)
 
-    // Coarser columns over the entire duration preserve both peaks.
     const cols = pyramid.sampleColumns(0, pyramid.durationS, 50)
     assert.equal(cols.count, 50)
     let globalMax = -Infinity
@@ -141,7 +207,6 @@ test('waveform pyramid preserves stereo peaks, RMS, multi-level reduction, and s
     assert.ok(Math.abs(globalMax - 0.8) < 1e-6)
     assert.ok(Math.abs(globalMin - -0.6) < 1e-6)
 
-    // Sample-exact zoom threshold is < 2 samples/px (pxPerSecond > sampleRate / 2).
     assert.equal(pyramid.isSampleExactZoom(sampleRate / 2), false)
     assert.equal(pyramid.isSampleExactZoom(sampleRate / 2 + 1), true)
 
@@ -155,12 +220,9 @@ test('waveform pyramid preserves stereo peaks, RMS, multi-level reduction, and s
 test('scalogram rasterizer skips onset bins 0..3, maps bins 4..127 bottom-to-top, and caches with LRU', () => {
     const height = 8
     const alpha = new Uint8Array(FFT_BINS * height)
-    // Put bright bytes in onset bins 0..3 (must be ignored by scalogram!).
     for (let y = 0; y < height; y++) {
         for (let b = 0; b < FFT_ONSET_BINS; b++) alpha[y * FFT_BINS + b] = 255
     }
-    // Put 200 at earliest time (row = height - 1) and highest frequency bin (127),
-    // and 100 at latest time (row = 0) and lowest scalogram bin (4).
     alpha[(height - 1) * FFT_BINS + (FFT_BINS - 1)] = 200
     alpha[0 * FFT_BINS + SCALOGRAM_BIN_START] = 100
 
@@ -171,28 +233,22 @@ test('scalogram rasterizer skips onset bins 0..3, maps bins 4..127 bottom-to-top
     assert.equal(raster.height, SCALOGRAM_BIN_COUNT)
 
     const px32 = new Uint32Array(raster.rgba.buffer)
-    // x = 0 (earliest), y = 0 (highest freq bin 127) -> LUT[200]
     assert.equal(px32[0 * raster.width + 0], darkLut[200])
-    // x = height - 1 (latest), y = SCALOGRAM_BIN_COUNT - 1 (lowest freq bin 4) -> LUT[100]
     assert.equal(px32[(SCALOGRAM_BIN_COUNT - 1) * raster.width + (height - 1)], darkLut[100])
-    // Every other pixel must be LUT[0] (onset bins 0..3 with 255 never leak into scalogram!).
     assert.equal(px32[0 * raster.width + 1], darkLut[0])
     assert.equal(px32[(SCALOGRAM_BIN_COUNT - 1) * raster.width + 0], darkLut[0])
 
-    // Mip level selection picks coarser levels as zoom decreases.
     assert.equal(pickScalogramMipLevel(200), 0)
     assert.equal(pickScalogramMipLevel(100), 1)
     assert.equal(pickScalogramMipLevel(50), 2)
     assert.equal(pickScalogramMipLevel(25), 3)
     assert.equal(pickScalogramMipLevel(10), 4)
 
-    // Test LRU eviction, theme switch invalidation, and clean disposal using mock surfaces & consumer.
     const tiles: WaveformTilePixels[] = Array.from({ length: 4 }, () => ({
         width: FFT_BINS,
         height: 16,
         alpha: new Uint8Array(FFT_BINS * 16),
     }))
-    const prioritized: number[][] = []
     let disposedSurfaces = 0
     const mockConsumer: SpectrumTileConsumer = {
         tileCount: tiles.length,
@@ -200,7 +256,7 @@ test('scalogram rasterizer skips onset bins 0..3, maps bins 4..127 bottom-to-top
         width: FFT_BINS,
         height: 16,
         getTile: (i) => tiles[i],
-        prioritize: (indices) => prioritized.push([...indices]),
+        prioritize: () => {},
         waitForTile: (i) => Promise.resolve(tiles[i]!),
         onTile: () => () => {},
         release: () => {},
@@ -224,7 +280,6 @@ test('scalogram rasterizer skips onset bins 0..3, maps bins 4..127 bottom-to-top
         },
     })
 
-    // Frame 1: view tiles 0 and 1 (fills 2-tile LRU cap).
     let frame = cache.beginFrame(0, 15, 200)
     assert.equal(frame.firstTile, 0)
     assert.equal(frame.lastTile, 1)
@@ -234,7 +289,6 @@ test('scalogram rasterizer skips onset bins 0..3, maps bins 4..127 bottom-to-top
     assert.equal(cache.getCacheSize(), 2)
     assert.equal(cache.getCacheBytes(), oneTileBytes * 2)
 
-    // Frame 2: view tiles 2 and 3 -> tiles 0 and 1 are evicted; visible 2 & 3 stay retained.
     frame = cache.beginFrame(20, 35, 200)
     assert.ok(cache.getTileCanvas(2, frame.mipLevel))
     assert.ok(cache.getTileCanvas(3, frame.mipLevel))
@@ -242,7 +296,6 @@ test('scalogram rasterizer skips onset bins 0..3, maps bins 4..127 bottom-to-top
     assert.equal(cache.getCacheSize(), 2)
     assert.equal(disposedSurfaces, 2)
 
-    // Theme switch clears cached surfaces immediately without touching consumer tiles.
     cache.setTheme('light')
     assert.equal(cache.getTheme(), 'light')
     assert.equal(cache.getCacheSize(), 0)
@@ -253,7 +306,35 @@ test('scalogram rasterizer skips onset bins 0..3, maps bins 4..127 bottom-to-top
     assert.equal(cache.getTileCanvas(0, 0), undefined)
 })
 
-test('hitTest enforces 44px touch targets, touch body pan-only rule, and readout thumb clearance', () => {
+test('computeTimelineLayout reserves fixed lanes per form with zero geometry shift', () => {
+    const viewport = { widthPx: 800, heightPx: 300 }
+
+    const two = computeTimelineLayout(viewport, 'two')
+    assert.equal(two.loopBarHeight, TIMELINE_LOOP_BAR_HEIGHT)
+    assert.equal(two.rulerTop, TIMELINE_LOOP_BAR_HEIGHT)
+    assert.equal(two.rulerHeight, TIMELINE_RULER_HEIGHT)
+    assert.equal(two.noteStripHeight, TIMELINE_NOTE_STRIP_HEIGHT)
+    assert.equal(two.detectedLaneHeight, TIMELINE_DETECTED_LANE_HEIGHT)
+    assert.equal(
+        two.loopBarHeight +
+            two.rulerHeight +
+            two.noteStripHeight +
+            two.audioHeight +
+            two.detectedLaneHeight,
+        viewport.heightPx,
+    )
+    assert.equal(two.waveformHeight + two.scalogramHeight, two.audioHeight)
+    assert.equal(two.detectedLaneTop, two.audioTop + two.audioHeight)
+
+    for (const form of ['one', 'land', 'short'] as const) {
+        const compact = computeTimelineLayout(viewport, form)
+        assert.equal(compact.noteStripHeight, TIMELINE_NOTE_STRIP_COMPACT_HEIGHT)
+        assert.equal(compact.detectedLaneHeight, TIMELINE_DETECTED_LANE_COMPACT_HEIGHT)
+        assert.equal(compact.audioHeight, viewport.heightPx - 64)
+    }
+})
+
+test('hitTest separates full label pill (Beat) from vertical line (Time) and guards zoomed-out barlines', () => {
     const draft: TimingDraft = {
         offset: 1.0,
         anchors: [
@@ -265,8 +346,178 @@ test('hitTest enforces 44px touch targets, touch body pan-only rule, and readout
         startS: 0,
         pxPerSecond: 100,
         widthPx: 800,
-        heightPx: 260,
+        heightPx: 280,
     }
+    const layout = computeTimelineLayout(viewport, 'two')
+    const anchorTimes = computeAnchorTimes(draft)
+    assert.deepEqual(anchorTimes, [1.0, 5.0])
+    assert.ok(Math.abs(draftBeatToAudioS(draft, -2, anchorTimes) - 0.0) < 1e-9)
+    assert.ok(Math.abs(draftAudioSToBeat(draft, 0.0, anchorTimes) - -2) < 1e-9)
+
+    const bounds = computeScrollBounds(120, -3.5, 100)
+    assert.ok(bounds.minS <= -5.0)
+    assert.ok(bounds.maxS >= 121.5)
+
+    // Full drawn label pill hit-box: clicking near the right edge of Section 2's pill hits part='label'.
+    const labels = layoutLabels(draft, anchorTimes, viewport)
+    const sec2Label = labels[1]!
+    assert.ok(sec2Label.width >= 40)
+    const rightEndHit = hitTestTimeline({
+        xPx: sec2Label.x + sec2Label.width - 2,
+        yPx: sec2Label.y + sec2Label.height / 2,
+        pointerType: 'mouse',
+        mode: 'drag',
+        viewport,
+        draft,
+    })
+    assert.equal(rightEndHit.kind, 'flag')
+    if (rightEndHit.kind === 'flag') {
+        assert.equal(rightEndHit.anchorId, 'a1')
+        assert.equal(rightEndHit.part, 'label')
+    }
+
+    // Dragging the vertical marker line in the audio lane hits part='line' (Time edit).
+    const lineHit = hitTestTimeline({
+        xPx: 500,
+        yPx: layout.audioTop + 60,
+        pointerType: 'mouse',
+        mode: 'drag',
+        viewport,
+        draft,
+    })
+    assert.equal(lineHit.kind, 'flag')
+    if (lineHit.kind === 'flag') {
+        assert.equal(lineHit.anchorId, 'a1')
+        assert.equal(lineHit.part, 'line')
+    }
+
+    // Loop handles in top loop bar.
+    const loopHit = hitTestTimeline({
+        xPx: 202,
+        yPx: 6,
+        pointerType: 'mouse',
+        mode: 'drag',
+        viewport,
+        draft,
+        loopRange: { startS: 2.0, endS: 4.0 },
+    })
+    assert.equal(loopHit.kind, 'loop-handle')
+    if (loopHit.kind === 'loop-handle') assert.equal(loopHit.edge, 'start')
+
+    // Suggestion pill hit in ruler.
+    const suggestions: TimingSuggestion[] = [
+        {
+            id: 'sug-1',
+            source: 'candidate',
+            timeS: 3.0,
+            bpm: 140,
+            meter: 4,
+            previousBpm: 120,
+            confidence: 0.9,
+        },
+    ]
+    const sugHit = hitTestTimeline({
+        xPx: 315,
+        yPx: layout.rulerTop + 26,
+        pointerType: 'mouse',
+        mode: 'tap',
+        viewport,
+        draft,
+        suggestions,
+    })
+    assert.equal(sugHit.kind, 'suggestion')
+    if (sugHit.kind === 'suggestion') assert.equal(sugHit.suggestionId, 'sug-1')
+
+    // Zoomed-in barline (gap = 200 px >= 24 px) is hit-testable by mouse drag.
+    const mouseBarDrag = hitTestTimeline({
+        xPx: 300, // beat 4 -> t = 3.0 s
+        yPx: layout.audioTop + 80,
+        pointerType: 'mouse',
+        mode: 'drag',
+        viewport,
+        draft,
+    })
+    assert.equal(mouseBarDrag.kind, 'barline')
+
+    // Zoomed-out pan (bar gap < 24 px) NEVER hits a barline and always pans.
+    const zoomedOutVp: TimingViewport = {
+        startS: 0,
+        pxPerSecond: 6, // 120 BPM 4/4 bar = 2s -> 12 px (< 24 px minimum)
+        widthPx: 800,
+        heightPx: 280,
+    }
+    const drawnZoomedOut = collectDrawnLines(draft, anchorTimes, zoomedOutVp)
+    assert.ok(drawnZoomedOut.bars.every((b) => b.barGapPx < BARLINE_MIN_DRAG_GAP_PX))
+    const zoomedOutDrag = hitTestTimeline({
+        xPx: 18, // t = 3.0 s (barline at beat 4)
+        yPx: layout.audioTop + 80,
+        pointerType: 'mouse',
+        mode: 'drag',
+        viewport: zoomedOutVp,
+        draft,
+    })
+    assert.equal(zoomedOutDrag.kind, 'pan')
+
+    // Touch drag on unselected audio lane or unselected label ALWAYS pans.
+    const bodyTouchDrag = hitTestTimeline({
+        xPx: 300,
+        yPx: layout.audioTop + 80,
+        pointerType: 'touch',
+        mode: 'drag',
+        viewport,
+        draft,
+    })
+    assert.equal(bodyTouchDrag.kind, 'pan')
+
+    const unselectedLabelTouchDrag = hitTestTimeline({
+        xPx: sec2Label.x + 10,
+        yPx: sec2Label.y + 8,
+        pointerType: 'touch',
+        mode: 'drag',
+        viewport,
+        draft,
+    })
+    assert.equal(unselectedLabelTouchDrag.kind, 'pan')
+
+    // Touch tap on unselected label selects it (returns flag label).
+    const unselectedLabelTouchTap = hitTestTimeline({
+        xPx: sec2Label.x + 10,
+        yPx: sec2Label.y + 8,
+        pointerType: 'touch',
+        mode: 'tap',
+        viewport,
+        draft,
+    })
+    assert.equal(unselectedLabelTouchTap.kind, 'flag')
+    if (unselectedLabelTouchTap.kind === 'flag') assert.equal(unselectedLabelTouchTap.part, 'label')
+
+    // Touch drag on SELECTED barline grip or SELECTED flag label DOES grab it.
+    const gripTouchDrag = hitTestTimeline({
+        xPx: 300 + 12,
+        yPx: layout.audioTop + 28,
+        pointerType: 'touch',
+        mode: 'drag',
+        viewport,
+        draft,
+        selection: { kind: 'barline', sectionIndex: 0, beat: 4 },
+    })
+    assert.equal(gripTouchDrag.kind, 'barline')
+
+    const selectedLabelTouchDrag = hitTestTimeline({
+        xPx: sec2Label.x + 10,
+        yPx: sec2Label.y + 8,
+        pointerType: 'touch',
+        mode: 'drag',
+        viewport,
+        draft,
+        selection: { kind: 'flag', anchorId: 'a1' },
+    })
+    assert.equal(selectedLabelTouchDrag.kind, 'flag')
+    if (selectedLabelTouchDrag.kind === 'flag') {
+        assert.equal(selectedLabelTouchDrag.part, 'label')
+    }
+
+    // Legacy candidate hit still works when suggestions are omitted.
     const candidates: ReaderV2ChangeCandidate[] = [
         {
             t_s: 3.0,
@@ -278,88 +529,16 @@ test('hitTest enforces 44px touch targets, touch body pan-only rule, and readout
             window_s: [2, 4],
         },
     ]
-
-    // Layout geometry matches 36px ruler, 10px optional note strip, and 35/65 audio split.
-    const withNotes = computeTimelineLayout(viewport, true)
-    assert.equal(withNotes.rulerHeight, TIMELINE_RULER_HEIGHT)
-    assert.equal(withNotes.noteStripHeight, TIMELINE_NOTE_STRIP_HEIGHT)
-    assert.equal(withNotes.waveformHeight + withNotes.scalogramHeight, withNotes.audioHeight)
-    assert.equal(computeTimelineLayout(viewport, false).noteStripHeight, 0)
-
-    // Safe beat <-> audio conversion extrapolates cleanly before beat 0.
-    const anchorTimes = computeAnchorTimes(draft)
-    assert.deepEqual(anchorTimes, [1.0, 5.0])
-    assert.ok(Math.abs(draftBeatToAudioS(draft, -2, anchorTimes) - 0.0) < 1e-9)
-    assert.ok(Math.abs(draftAudioSToBeat(draft, 0.0, anchorTimes) - -2) < 1e-9)
-
-    // Pre-zero scroll bounds always include negative offset and left-edge clearance.
-    const bounds = computeScrollBounds(120, -3.5, 100)
-    assert.ok(bounds.minS <= -5.0)
-    assert.ok(bounds.maxS >= 121.5)
-
-    // Touch ruler hit succeeds at 20 px offset (within 44 px diameter = 22 px radius).
-    const flagTouch = hitTestTimeline({
-        xPx: 100 + (TOUCH_HIT_RADIUS_PX - 2),
-        yPx: 20,
-        pointerType: 'touch',
-        mode: 'drag',
-        viewport,
-        draft,
-        hasNotes: false,
-        candidates,
-    })
-    assert.equal(flagTouch.kind, 'flag')
-    if (flagTouch.kind === 'flag') assert.equal(flagTouch.anchorId, 'a0')
-
-    // Candidate hit in ruler at x = 300 px (t = 3.0 s).
     const candHit = hitTestTimeline({
         xPx: 300,
-        yPx: 24,
+        yPx: layout.rulerTop + 24,
         pointerType: 'mouse',
         mode: 'tap',
         viewport,
         draft,
-        hasNotes: false,
         candidates,
     })
     assert.equal(candHit.kind, 'candidate')
-
-    // Touch drag on main audio lane body ALWAYS pans (even right on top of a barline or unselected flag!).
-    const bodyTouchDrag = hitTestTimeline({
-        xPx: 300, // barline at beat 4 -> t = 3.0 s
-        yPx: 150,
-        pointerType: 'touch',
-        mode: 'drag',
-        viewport,
-        draft,
-        hasNotes: false,
-    })
-    assert.equal(bodyTouchDrag.kind, 'pan')
-
-    // Touch drag on the SELECTED barline's 44px grip DOES grab the barline.
-    const gripTouchDrag = hitTestTimeline({
-        xPx: 300 + 12,
-        yPx: TIMELINE_RULER_HEIGHT + 28,
-        pointerType: 'touch',
-        mode: 'drag',
-        viewport,
-        draft,
-        hasNotes: false,
-        selection: { kind: 'barline', sectionIndex: 0, beat: 4 },
-    })
-    assert.equal(gripTouchDrag.kind, 'barline')
-
-    // Mouse drag on unselected barline grabs barline directly.
-    const mouseBarDrag = hitTestTimeline({
-        xPx: 300,
-        yPx: 150,
-        pointerType: 'mouse',
-        mode: 'drag',
-        viewport,
-        draft,
-        hasNotes: false,
-    })
-    assert.equal(mouseBarDrag.kind, 'barline')
 
     // Overview hit-test distinguishes viewport box vs track outside box.
     assert.equal(hitTestOverview(20, 400, 100, viewport).kind, 'overview-viewport')
@@ -370,9 +549,66 @@ test('hitTest enforces 44px touch targets, touch body pan-only rule, and readout
     assert.equal(touchPos.y, 150 - TOUCH_READOUT_OFFSET_Y_PX - 24)
     const clampedPos = computeReadoutPosition(5, 10, 80, 24, viewport, 'touch')
     assert.ok(clampedPos.x >= 4 && clampedPos.y >= 4)
+    assert.equal(TOUCH_HIT_RADIUS_PX, 22)
 })
 
-test('renderTimeline and renderOverview draw cleanly across themes, note strips, and weak regions', () => {
+test('touch magnified loupe places in opposite corner, evades finger within 24 px, and draws cleanly', () => {
+    const vp = { widthPx: 374, heightPx: 260 }
+    const audioTop = 56
+
+    // Finger on left half -> loupe spawns in top-right corner.
+    const initial = computeLoupePlacement(80, 160, vp, audioTop)
+    assert.equal(initial.side, 'right')
+    assert.equal(initial.width, LOUPE_WIDTH_PX)
+    assert.equal(initial.height, LOUPE_HEIGHT_PX)
+    assert.equal(initial.x, vp.widthPx - LOUPE_WIDTH_PX - 8)
+    assert.equal(initial.y, audioTop + 8)
+
+    // Moving finger to right half (still far below loupe) keeps sticky right side.
+    const sticky = computeLoupePlacement(280, 230, vp, audioTop, initial.side)
+    assert.equal(sticky.side, 'right')
+
+    // Moving finger within 24 px of loupe flips it to the left corner.
+    const flipped = computeLoupePlacement(
+        initial.x - 10,
+        initial.y + 20,
+        vp,
+        audioTop,
+        initial.side,
+    )
+    assert.equal(flipped.side, 'left')
+    assert.equal(flipped.x, 8)
+
+    const pyramid = createWaveformPyramid(
+        makeMockAudioBuffer([
+            Float32Array.from({ length: 48_000 * 2 }, (_, i) => Math.sin(i * 0.04)),
+        ]),
+    )
+    const mock = makeMockCanvasContext()
+    const drawnBox = drawTouchLoupe(mock.ctx, {
+        loupe: {
+            targetTimeS: 1.0,
+            originTimeS: 0.98,
+            snapTimeS: 1.005,
+            fingerX: 80,
+            fingerY: 160,
+            primaryText: '140.00 BPM',
+            secondaryText: '+12.4 ms',
+            badge: 'Sound',
+        },
+        viewport: { startS: 0, pxPerSecond: 100, ...vp },
+        audioTop,
+        theme: 'dark',
+        palette: getTimingCanvasPalette('dark'),
+        pyramid,
+        fontFamily: 'sans-serif',
+    })
+    assert.equal(drawnBox.side, 'right')
+    assert.ok(mock.calls.includes('roundRect'))
+    assert.ok(mock.calls.includes('fillText'))
+})
+
+test('renderTimeline and renderOverview draw all v2 lanes, Fit preview, suggestions, snap magnet, and loupe', () => {
     const draft: TimingDraft = {
         offset: 0.5,
         anchors: [
@@ -384,7 +620,7 @@ test('renderTimeline and renderOverview draw cleanly across themes, note strips,
         startS: -0.5,
         pxPerSecond: 120,
         widthPx: 640,
-        heightPx: 280,
+        heightPx: 300,
     }
     const pyramid = createWaveformPyramid(
         makeMockAudioBuffer([
@@ -394,17 +630,36 @@ test('renderTimeline and renderOverview draw cleanly across themes, note strips,
     const weakRegions: ReaderV2WeakRegion[] = [
         { start_s: 1.0, end_s: 2.5, reason: 'quiet_passage', confidence: 0.3 },
     ]
-    const candidates: ReaderV2ChangeCandidate[] = [
+    const suggestions: TimingSuggestion[] = [
         {
-            t_s: 2.2,
-            old_bpm: 120,
-            new_bpm: 145,
-            score: 8,
-            accepted: false,
-            kind: 'tempo',
-            window_s: [1.5, 3.0],
+            id: 'sug-1',
+            source: 'candidate',
+            timeS: 2.2,
+            bpm: 145,
+            meter: 4,
+            previousBpm: 120,
+            confidence: 0.88,
         },
     ]
+    const fitPreview: FitPreview = {
+        kind: 'single',
+        sectionIndex: 0,
+        previewDraft: {
+            offset: 0.51,
+            anchors: [
+                { id: 'a0', beat: 0, bpm: 120.5, meter: 4 },
+                { id: 'a1', beat: 16, bpm: 160, meter: 3 },
+            ],
+        },
+        fittedBpm: 120.5,
+        fittedOffsetS: 0.51,
+        startDeltaMs: 10,
+        matchedBeats: 16,
+        medianErrorMs: 2.1,
+        worstErrorMs: 5.4,
+        worstErrorTimeS: 1.5,
+        showWorstError: false,
+    }
 
     for (const theme of ['dark', 'light'] as const) {
         const tl = makeMockCanvasContext()
@@ -415,21 +670,38 @@ test('renderTimeline and renderOverview draw cleanly across themes, note strips,
             draft,
             durationS: 4,
             playheadS: 1.25,
+            form: 'two',
+            snapDivision: 4,
             pyramid,
             selection: { kind: 'flag', anchorId: 'a0' },
+            hoveredTarget: { kind: 'barline', sectionIndex: 0, beat: 4, timeS: 2.5 },
             loopRange: { startS: 0.5, endS: 2.5 },
-            candidates,
+            suggestions,
+            weakRegions,
             noteBeats: [0, 1, 2, 4, 8],
-            readout: { text: '120.00 BPM', xPx: 200, yPx: 140, pointerType: 'touch' },
+            beatPeakTimes: new Float64Array([0.5, 1.0, 1.5, 2.0, 2.5]),
+            barPeakTimes: new Float64Array([0.5, 2.5]),
+            fitPreview,
+            snapIndicator: { timeS: 1.5, kind: 'detectedBeat', badge: 'Sound' },
+            contextGuideTimeS: 2.0,
+            readout: {
+                text: '120.00 BPM',
+                lines: ['Beat 5', '00:02.500 · +5.0 ms', 'Later sections stay'],
+                badge: 'Sound',
+                xPx: 200,
+                yPx: 140,
+                pointerType: 'mouse',
+            },
         })
         assert.ok(tl.calls.includes('fillRect'))
         assert.ok(tl.calls.includes('stroke'))
         assert.ok(tl.calls.includes('fillText'))
+        assert.ok(tl.calls.includes('setLineDash'))
 
         const ov = makeMockCanvasContext()
         renderOverview(ov.ctx, {
             widthPx: 640,
-            heightPx: 34,
+            heightPx: 32,
             dpr: 2,
             theme,
             durationS: 4,

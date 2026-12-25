@@ -2,12 +2,17 @@ import type { Theme } from '../../../themes'
 
 export type TimingCanvasPalette = {
     readonly bg: string
+    readonly loopBarBg: string
+    readonly loopHandleBg: string
     readonly rulerBg: string
     readonly rulerBorder: string
     readonly rulerText: string
     readonly rulerTick: string
     readonly noteStripBg: string
     readonly noteTick: string
+    readonly detectedLaneBg: string
+    readonly detectedBeatTick: string
+    readonly detectedBarTick: string
     readonly halo: string
     readonly playhead: string
     readonly barLine: string
@@ -20,6 +25,10 @@ export type TimingCanvasPalette = {
     readonly flagPillSelectedBg: string
     readonly flagPillSelectedText: string
     readonly candidate: string
+    readonly fitPreviewLine: string
+    readonly fitPreviewBarLine: string
+    readonly snapMagnetLine: string
+    readonly contextGuideLine: string
     readonly waveformPeak: string
     readonly waveformRms: string
     readonly waveformCenterLine: string
@@ -33,6 +42,9 @@ export type TimingCanvasPalette = {
     readonly readoutBg: string
     readonly readoutBorder: string
     readonly readoutText: string
+    readonly loupeBg: string
+    readonly loupeBorder: string
+    readonly loupeOriginLine: string
 }
 
 type RgbStop = readonly [number, number, number, number]
@@ -114,11 +126,18 @@ const SHARED_OVERLAYS = {
     flagPillSelectedBg: '#f472ff',
     flagPillSelectedText: '#1a0d24',
     candidate: '#c4b5fd',
+    fitPreviewLine: 'rgba(119, 239, 220, 0.55)',
+    fitPreviewBarLine: '#77efdc',
+    snapMagnetLine: '#77efdc',
+    contextGuideLine: 'rgba(255, 255, 255, 0.72)',
     waveformPeak: '#a5b4fc',
     waveformRms: 'rgba(165, 180, 252, 0.35)',
     waveformCenterLine: 'rgba(255, 255, 255, 0.14)',
     waveformDivider: 'rgba(255, 255, 255, 0.16)',
     noteTick: '#7fffd3',
+    detectedBeatTick: 'rgba(196, 181, 253, 0.6)',
+    detectedBarTick: '#e9d5ff',
+    loopHandleBg: '#67e8f9',
     loopFill: 'rgba(103, 232, 249, 0.12)',
     loopEdge: 'rgba(103, 232, 249, 0.78)',
     weakRegionFill: 'rgba(255, 218, 124, 0.14)',
@@ -128,6 +147,8 @@ const SHARED_OVERLAYS = {
     readoutBg: 'rgba(14, 15, 28, 0.92)',
     readoutBorder: 'rgba(255, 255, 255, 0.28)',
     readoutText: '#ffffff',
+    loupeBorder: 'rgba(255, 255, 255, 0.36)',
+    loupeOriginLine: 'rgba(255, 255, 255, 0.45)',
     rulerText: 'rgba(255, 255, 255, 0.86)',
     rulerTick: 'rgba(255, 255, 255, 0.35)',
 } as const
@@ -136,16 +157,22 @@ const PALETTES: Readonly<Record<Theme, TimingCanvasPalette>> = {
     dark: {
         ...SHARED_OVERLAYS,
         bg: '#232539',
+        loopBarBg: '#1e2033',
         rulerBg: '#292b42',
         rulerBorder: 'rgba(255, 255, 255, 0.12)',
         noteStripBg: '#1c1e30',
+        detectedLaneBg: '#1c1e30',
+        loupeBg: 'rgba(20, 22, 36, 0.96)',
     },
     light: {
         ...SHARED_OVERLAYS,
         bg: '#404464',
+        loopBarBg: '#4c5073',
         rulerBg: '#5b5c7c',
         rulerBorder: 'rgba(255, 255, 255, 0.18)',
         noteStripBg: '#363a58',
+        detectedLaneBg: '#363a58',
+        loupeBg: 'rgba(42, 46, 74, 0.96)',
     },
 }
 
