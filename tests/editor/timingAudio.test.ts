@@ -624,3 +624,32 @@ test('reaching EOF while scrubbing does not fire onEnded or prevent subsequent s
 
     handle.stop(true)
 })
+
+test('createPlayerAudio preserves future linear ramps on a suspended OfflineAudioContext', () => {
+    const prevCurrent = MockAudioContext.current
+    const offline = Object.assign(new MockAudioContext(), {
+        state: 'suspended' as AudioContextState,
+        currentTime: 0,
+        startRendering: () => Promise.resolve(playbackContext.createBuffer(1, 1, 48000)),
+    })
+    MockAudioContext.current = prevCurrent
+    const buffer = offline.createBuffer(1, 4800, 48000)
+    const audio = createPlayerAudio(
+        offline as unknown as BaseAudioContext,
+        { buffer },
+        20,
+        () => {},
+    )
+    const gain = audio.node.gain as unknown as MockParam
+    audio.setVolume(100, 0.01)
+    audio.setVolume(40, 0.012)
+
+    assert.deepEqual(gain.events, [
+        { method: 'cancel', time: 0.01 },
+        { method: 'set', value: 0.2, time: 0.01 },
+        { method: 'ramp', value: 1, time: 0.015 },
+        { method: 'cancel', time: 0.012 },
+        { method: 'ramp', value: 0.52, time: 0.012 },
+        { method: 'ramp', value: 0.4, time: 0.017 },
+    ])
+})

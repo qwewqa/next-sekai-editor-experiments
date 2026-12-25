@@ -141,12 +141,17 @@ export const createPlayerAudio = (
                     return
                 }
             }
-            if (context.state !== 'running') {
+            // Apply immediate live changes without a ramp while a real AudioContext is suspended.
+            // OfflineAudioContext starts suspended before startRendering() and still renders ramps.
+            if (
+                context.state !== 'running' &&
+                when === context.currentTime &&
+                !('startRendering' in context)
+            ) {
                 node.gain.cancelScheduledValues(when)
-                points = points.filter((point) => point.time < when)
                 const point = { time: when, value: targetGain, linear: false }
+                points = []
                 addPoint(point)
-                if (when === context.currentTime) points = [point]
                 return
             }
             holdGain(when)
