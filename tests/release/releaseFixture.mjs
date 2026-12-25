@@ -14,6 +14,7 @@ import {
     noticeFiles,
     sha256,
     staticFiles,
+    tempoDetectFiles,
     writeReleaseManifest,
 } from '../../scripts/release-utils.mjs'
 
@@ -94,7 +95,7 @@ export async function releaseFixture(t) {
             asset.file,
             `test ${asset.file.slice('resource/'.length, -'.scp'.length)} package`,
         )
-    for (const file of [...staticFiles, ...noticeFiles])
+    for (const file of [...staticFiles, ...tempoDetectFiles, ...noticeFiles])
         await write(directory, file, `test ${file}`)
     await write(directory, 'index.html', withPolicy(indexPage))
     await write(directory, 'privacy/index.html', withPolicy(page))

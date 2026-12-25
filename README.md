@@ -117,6 +117,10 @@ and playback.
 
 ## Licensing
 
-- The code is licensed under the MIT License (`LICENSE.txt`).
+- The editor code is licensed under the MIT License (`LICENSE.txt`), except where noted below.
+- The tempo-detection code in `src/tempoDetect/` (excluding the vendored MIT Brotli decoder) and
+  its pretrained model files (`public/tempo-detect/staged-17-f16.rten.onnx.bundle.br` and
+  `public/tempo-detect/config.json`) are licensed under the GNU Affero General Public License v3.0
+  or later (`src/tempoDetect/LICENSE.txt`, `LICENSES/AGPL-3.0-or-later.txt`).
 - The Built-in art and the app icon are available under CC0 1.0 (`builtin-assets/LICENSE.txt`).
 - See `REUSE.toml` for the licenses covering all other files.

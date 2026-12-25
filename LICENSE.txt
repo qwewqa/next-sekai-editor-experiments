@@ -19,3 +19,30 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+---
+
+Scope of this license
+
+The MIT License above covers Next SEKAI Editor source code, except where noted
+below and in REUSE.toml.
+
+The tempo-detection code in src/tempoDetect/ (excluding the vendored MIT Brotli
+decoder at src/tempoDetect/inference/vendor/brotliDecode.js), pretrained model
+weights (public/tempo-detect/staged-17-f16.rten.onnx.bundle.br), and model
+configuration (public/tempo-detect/config.json) are Copyright (C) 2026 Kyle Chang
+and licensed under the GNU Affero General Public License, version 3 or
+(at your option) any later version (AGPL-3.0-or-later). See
+src/tempoDetect/LICENSE.txt and LICENSES/AGPL-3.0-or-later.txt (in published
+builds: notices/tempo-detect-AGPL-3.0.txt and notices/AGPL-3.0-or-later.txt).
+
+The prebuilt WebAssembly module wrapping RTen 0.27.0 with a custom ABI
+(public/tempo-detect/rten.wasm) is licensed under MIT OR Apache-2.0. See
+deployment/notices/rten-MIT-Apache-2.0.txt (in published builds:
+notices/rten-MIT-Apache-2.0.txt).
+
+The Built-in preview assets and app icon are dedicated to the public domain
+under CC0-1.0 (builtin-assets/LICENSE.txt).
+
+Published builds include the tempo-detection code and model files. Third-party
+components and their licenses are listed in THIRD_PARTY_NOTICES.txt.

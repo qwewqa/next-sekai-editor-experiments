@@ -117,10 +117,11 @@ test('release assets, preview, chart editing and FFT audio work in the productio
         const artifact = JSON.parse(
             await readFile(new URL('../../native/lyon/artifact.json', import.meta.url), 'utf8'),
         ) as { artifact: { sha256: string; bytes: number } }
-        const wasmAssets = Object.keys(manifest.files).filter((path) => path.endsWith('.wasm'))
+        const lyonWasmPattern = /^assets\/lyon-[\w-]{8,}\.wasm$/
+        const wasmAssets = Object.keys(manifest.files).filter((path) => lyonWasmPattern.test(path))
         expect(wasmAssets).toHaveLength(1)
         const wasmAsset = wasmAssets[0]!
-        expect(wasmAsset).toMatch(/^assets\/lyon-[\w-]{8,}\.wasm$/)
+        expect(manifest.files['tempo-detect/rten.wasm']).toMatch(/^[a-f0-9]{64}$/)
         expect(manifest.files[wasmAsset]).toBe(artifact.artifact.sha256)
         const wasmResponse = await page.request.get('/' + wasmAsset)
         expect(wasmResponse.ok()).toBe(true)
@@ -425,7 +426,10 @@ test('release assets, preview, chart editing and FFT audio work in the productio
     // The entire editing/preview workflow must not introduce another kernel request.
     expect(requests.filter((url) => new URL(url).pathname.endsWith('.wasm'))).toEqual([
         new URL(
-            '/' + Object.keys(manifest.files).find((path) => path.endsWith('.wasm'))!,
+            '/' +
+                Object.keys(manifest.files).find((path) =>
+                    /^assets\/lyon-[\w-]{8,}\.wasm$/.test(path),
+                )!,
             page.url(),
         ).href,
     ])

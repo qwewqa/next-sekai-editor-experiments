@@ -140,12 +140,35 @@ export async function checkNativeBundle(directory, { root = defaultRoot, full = 
         problems.push(
             'notices/builtin-assets-CC0.txt is missing or differs from builtin-assets/LICENSE.txt',
         )
+    const agplText = await readFile(join(root, 'LICENSES/AGPL-3.0-or-later.txt'))
+    if (
+        !has('notices/AGPL-3.0-or-later.txt') ||
+        !contents.get('notices/AGPL-3.0-or-later.txt').equals(agplText)
+    )
+        problems.push(
+            'notices/AGPL-3.0-or-later.txt is missing or differs from LICENSES/AGPL-3.0-or-later.txt',
+        )
+    const tempoDetectNotice = await readFile(join(root, 'src/tempoDetect/LICENSE.txt'))
+    if (
+        !has('notices/tempo-detect-AGPL-3.0.txt') ||
+        !contents.get('notices/tempo-detect-AGPL-3.0.txt').equals(tempoDetectNotice)
+    )
+        problems.push(
+            'notices/tempo-detect-AGPL-3.0.txt is missing or differs from src/tempoDetect/LICENSE.txt',
+        )
     for (const file of [
         'LICENSE.txt',
         'THIRD_PARTY_NOTICES.txt',
         'notices/Font-Awesome.txt',
         'notices/Outfit-OFL.txt',
         'notices/Mediabunny-MPL-2.0.txt',
+        'notices/AGPL-3.0-or-later.txt',
+        'notices/tempo-detect-AGPL-3.0.txt',
+        'notices/rten-MIT-Apache-2.0.txt',
+        'notices/Brotli-MIT.txt',
+        'tempo-detect/staged-17-f16.rten.onnx.bundle.br',
+        'tempo-detect/config.json',
+        'tempo-detect/rten.wasm',
     ])
         if (!has(file)) problems.push(`${file} is missing`)
     const notices = contents.get('THIRD_PARTY_NOTICES.txt')?.toString('utf8') ?? ''
@@ -158,6 +181,16 @@ export async function checkNativeBundle(directory, { root = defaultRoot, full = 
         problems.push('THIRD_PARTY_NOTICES.txt lacks the Built-in assets credit')
     if (!notices.includes('glyph outlines from Outfit SemiBold'))
         problems.push('THIRD_PARTY_NOTICES.txt lacks the Outfit credit')
+    if (
+        !notices.includes('AGPL-3.0-or-later') ||
+        !notices.includes('notices/AGPL-3.0-or-later.txt') ||
+        !notices.includes('notices/tempo-detect-AGPL-3.0.txt')
+    )
+        problems.push('THIRD_PARTY_NOTICES.txt lacks the tempo detection AGPL license credit')
+    if (!notices.includes('RTen 0.27.0 WebAssembly runtime'))
+        problems.push('THIRD_PARTY_NOTICES.txt lacks the RTen credit')
+    if (!notices.includes('Brotli JavaScript decoder 1.1.0'))
+        problems.push('THIRD_PARTY_NOTICES.txt lacks the Brotli credit')
 
     if (full) {
         if (!existsSync(join(root, 'src-tauri/Cargo.lock')))

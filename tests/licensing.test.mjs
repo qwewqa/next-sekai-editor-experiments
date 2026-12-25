@@ -61,7 +61,7 @@ const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: '
     .split('\0')
     .filter(Boolean)
 
-const media = /\.(?:png|ico|mp3|wav|scp|wasm|jpe?g|gif|webp|woff2?|ttf)$/i
+const media = /\.(?:png|ico|mp3|wav|scp|wasm|br|jpe?g|gif|webp|woff2?|ttf)$/i
 const isMedia = (file) => media.test(file) || /(?:^|\/)badges\/.*\.svg$/.test(file)
 
 test('REUSE.toml parses and its default annotation is MIT', () => {
@@ -135,4 +135,72 @@ test('Mediabunny is pinned and its unmodified licence is included in releases', 
     )
     assert.ok(read('scripts/release-utils.mjs').includes("'notices/Mediabunny-MPL-2.0.txt'"))
     assert.ok(annotationFor(annotations, 'deployment/notices/Mediabunny-MPL-2.0.txt')?.explicit)
+})
+
+test('tempo-detection stack and model files are AGPL-3.0-or-later with exact upstream exceptions', () => {
+    const read = (path) => readFileSync(new URL('../' + path, import.meta.url), 'utf8')
+    const agpl = read('LICENSES/AGPL-3.0-or-later.txt')
+    assert.ok(agpl.includes('GNU AFFERO GENERAL PUBLIC LICENSE'))
+    assert.ok(agpl.includes('Version 3, 19 November 2007'))
+    assert.equal(
+        annotationFor(annotations, 'LICENSES/AGPL-3.0-or-later.txt')?.annotation[
+            'SPDX-License-Identifier'
+        ],
+        'LicenseRef-Licence-Texts',
+    )
+
+    const notice = read('src/tempoDetect/LICENSE.txt')
+    assert.ok(notice.includes('AGPL-3.0-or-later'))
+    assert.ok(notice.includes('staged-17-f16.rten.onnx.bundle.br'))
+    assert.ok(notice.includes('config.json'))
+    assert.ok(notice.includes('brotliDecode.js'))
+    assert.ok(notice.includes('Corresponding Source'))
+
+    for (const file of [
+        'public/tempo-detect/staged-17-f16.rten.onnx.bundle.br',
+        'public/tempo-detect/config.json',
+        'src/tempoDetect/LICENSE.txt',
+    ]) {
+        assert.equal(
+            annotationFor(annotations, file)?.annotation['SPDX-License-Identifier'],
+            'AGPL-3.0-or-later',
+            file,
+        )
+    }
+
+    const tempoDetectFiles = tracked.filter((file) => file.startsWith('src/tempoDetect/'))
+    assert.ok(tempoDetectFiles.length > 10, 'tempoDetect sources are tracked')
+    for (const file of tempoDetectFiles) {
+        const expected =
+            file === 'src/tempoDetect/inference/vendor/brotliDecode.js'
+                ? 'MIT'
+                : 'AGPL-3.0-or-later'
+        assert.equal(
+            annotationFor(annotations, file)?.annotation['SPDX-License-Identifier'],
+            expected,
+            file,
+        )
+    }
+
+    assert.equal(
+        annotationFor(annotations, 'public/tempo-detect/rten.wasm')?.annotation[
+            'SPDX-License-Identifier'
+        ],
+        'MIT OR Apache-2.0',
+    )
+    assert.equal(
+        annotationFor(annotations, 'tests/fixtures/tempoDetect/reader-v2-parity-fixtures.json.gz')
+            ?.annotation['SPDX-License-Identifier'],
+        'CC0-1.0',
+    )
+    assert.equal(
+        annotationFor(annotations, 'src/editor/timing/types.ts')?.annotation[
+            'SPDX-License-Identifier'
+        ],
+        'MIT',
+    )
+
+    const releaseUtils = read('scripts/release-utils.mjs')
+    assert.ok(releaseUtils.includes("'notices/AGPL-3.0-or-later.txt'"))
+    assert.ok(releaseUtils.includes("'notices/tempo-detect-AGPL-3.0.txt'"))
 })

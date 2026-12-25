@@ -37,6 +37,11 @@ export const lyonNoticeFiles = [...lyonNoticeHashes.keys()]
 // beside this one, staged below), and in validateFileNames and tests/release/artifacts.test.mjs.
 // gate.js is the support gate: a classic script that index.html loads ahead of the bundle.
 export const staticFiles = ['favicon.ico', 'thumbnail.png', 'gate.js']
+export const tempoDetectFiles = [
+    'tempo-detect/staged-17-f16.rten.onnx.bundle.br',
+    'tempo-detect/config.json',
+    'tempo-detect/rten.wasm',
+]
 export const builtinTypes = ['skin', 'particle', 'background', 'effect']
 // The four Built-in packages, and the Sonolus server folder made from them.
 export const builtinFiles = builtinTypes.map((type) => `builtin/${type}.scp`)
@@ -53,6 +58,10 @@ export const noticeFiles = [
     'notices/pixi-colord.txt',
     'notices/Outfit-OFL.txt',
     'notices/Mediabunny-MPL-2.0.txt',
+    'notices/AGPL-3.0-or-later.txt',
+    'notices/tempo-detect-AGPL-3.0.txt',
+    'notices/rten-MIT-Apache-2.0.txt',
+    'notices/Brotli-MIT.txt',
 ]
 
 export function sha256(bytes) {
@@ -135,6 +144,19 @@ async function dependencyNotices(root, kind) {
         'Source: https://github.com/Vanilagy/mediabunny/tree/v1.65.0',
         'Mozilla Public License 2.0: notices/Mediabunny-MPL-2.0.txt.',
         '',
+        'Tempo-detection code (src/tempoDetect/, excluding vendored Brotli), pretrained model weights and model configuration (tempo-detect/staged-17-f16.rten.onnx.bundle.br, tempo-detect/config.json): Copyright (C) 2026 Kyle Chang (AGPL-3.0-or-later).',
+        'Source: https://github.com/qwewqa/next-sekai-editor-experiments',
+        'License notice and Corresponding Source statement: notices/tempo-detect-AGPL-3.0.txt.',
+        'Full GNU AGPL-3.0 text: notices/AGPL-3.0-or-later.txt.',
+        '',
+        'RTen 0.27.0 WebAssembly runtime (prebuilt WebAssembly module wrapping RTen 0.27.0 with a custom ABI) is used as the single-threaded CPU fallback in the tempo-detection worker.',
+        'Source: https://github.com/robertknight/rten',
+        'MIT OR Apache-2.0: notices/rten-MIT-Apache-2.0.txt.',
+        '',
+        'Brotli JavaScript decoder 1.1.0 is vendored without source modifications in the tempo-detection worker.',
+        'Source: https://github.com/google/brotli/tree/ed738e842d2fbdf2d6459e39267a633c4a9b2f5d/js/decode.js',
+        'MIT License: notices/Brotli-MIT.txt.',
+        '',
         'PixiJS 8.22.0 includes one checked source patch:',
         '- Resolve the initial default batcher through the registered batcher extension.',
         'The original PixiJS MIT license and copyright are preserved below.',
@@ -212,6 +234,10 @@ export async function stageWebStatic(root, destination) {
     for (const file of staticFiles) {
         await writeFile(join(destination, file), await regularFile(join(root, 'public', file)))
     }
+    await mkdir(join(destination, 'tempo-detect'), { recursive: true })
+    for (const file of tempoDetectFiles) {
+        await writeFile(join(destination, file), await regularFile(join(root, 'public', file)))
+    }
     const packages = new Map()
     for (const [index, file] of builtinFiles.entries()) {
         const bytes = await regularFile(join(root, 'public', file))
@@ -231,8 +257,13 @@ export async function stageNotices(root, destination, kind = 'web') {
     await mkdir(destination, { recursive: true })
     await writeFile(join(destination, 'LICENSE.txt'), await regularFile(join(root, 'LICENSE.txt')))
     await mkdir(join(destination, 'notices'), { recursive: true })
+    const noticeSources = new Map([
+        ['notices/AGPL-3.0-or-later.txt', join(root, 'LICENSES/AGPL-3.0-or-later.txt')],
+        ['notices/tempo-detect-AGPL-3.0.txt', join(root, 'src/tempoDetect/LICENSE.txt')],
+    ])
     for (const file of noticeFiles.filter((file) => file.startsWith('notices/'))) {
-        await writeFile(join(destination, file), await regularFile(join(root, 'deployment', file)))
+        const source = noticeSources.get(file) ?? join(root, 'deployment', file)
+        await writeFile(join(destination, file), await regularFile(source))
     }
     for (const file of lyonNoticeFiles) {
         const target = containedPath(destination, file)
@@ -296,6 +327,7 @@ function validateFileNames(files, assets) {
         'terms/index.html',
         'release-manifest.json',
         ...staticFiles,
+        ...tempoDetectFiles,
         ...noticeFiles,
         ...builtinFiles,
         ...assets.map((asset) => asset.file),

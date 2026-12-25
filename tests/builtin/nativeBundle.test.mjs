@@ -72,7 +72,14 @@ test('the staged public folder holds only the allowlist', async () => {
     const top = (await readdir(staged)).sort()
     assert.deepEqual(
         top.filter((name) => name !== 'theme.js'),
-        ['LICENSE.txt', 'THIRD_PARTY_NOTICES.txt', 'builtin', 'notices', 'third-party'],
+        [
+            'LICENSE.txt',
+            'THIRD_PARTY_NOTICES.txt',
+            'builtin',
+            'notices',
+            'tempo-detect',
+            'third-party',
+        ],
     )
     assert.deepEqual((await readdir(join(staged, 'builtin'))).sort(), [
         'background.scp',
@@ -80,7 +87,16 @@ test('the staged public folder holds only the allowlist', async () => {
         'particle.scp',
         'skin.scp',
     ])
+    assert.deepEqual((await readdir(join(staged, 'tempo-detect'))).sort(), [
+        'config.json',
+        'rten.wasm',
+        'staged-17-f16.rten.onnx.bundle.br',
+    ])
     assert.ok(existsSync(join(staged, 'notices/builtin-assets-CC0.txt')))
+    assert.ok(existsSync(join(staged, 'notices/AGPL-3.0-or-later.txt')))
+    assert.ok(existsSync(join(staged, 'notices/tempo-detect-AGPL-3.0.txt')))
+    assert.ok(existsSync(join(staged, 'notices/rten-MIT-Apache-2.0.txt')))
+    assert.ok(existsSync(join(staged, 'notices/Brotli-MIT.txt')))
 })
 
 test('a native build resolves #platform and #asset-defaults to their native targets', async () => {

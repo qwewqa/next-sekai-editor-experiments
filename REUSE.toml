@@ -193,15 +193,44 @@ path = "tests/fonts/inter/**"
 SPDX-FileCopyrightText = "2016 The Inter Project Authors"
 SPDX-License-Identifier = "OFL-1.1"
 
-# Tempo-detection reader and chart-mapping code (see src/tempoDetect/LICENSE.txt and LICENSES/AGPL-3.0-or-later.txt).
+# Tempo-detection code, pretrained model weights, and model configuration
+# (see src/tempoDetect/LICENSE.txt and LICENSES/AGPL-3.0-or-later.txt).
 [[annotations]]
-path = "src/tempoDetect/**"
+path = [
+    "src/tempoDetect/**",
+    "public/tempo-detect/staged-17-f16.rten.onnx.bundle.br",
+    "public/tempo-detect/config.json",
+]
 SPDX-FileCopyrightText = "2026 Kyle Chang"
 SPDX-License-Identifier = "AGPL-3.0-or-later"
+
+# Vendored official Brotli JavaScript decoder from google/brotli.
+# Placed after src/tempoDetect/** so this later annotation overrides AGPL-3.0-or-later.
+[[annotations]]
+path = "src/tempoDetect/inference/vendor/brotliDecode.js"
+SPDX-FileCopyrightText = "Google Inc. and the Brotli Authors"
+SPDX-License-Identifier = "MIT"
+
+# Prebuilt WebAssembly module wrapping RTen 0.27.0 with a custom ABI for tempo detection.
+[[annotations]]
+path = "public/tempo-detect/rten.wasm"
+SPDX-FileCopyrightText = "2026 Kyle Chang, RTen project contributors, and the Rust crate authors listed in deployment/notices/rten-MIT-Apache-2.0.txt"
+SPDX-License-Identifier = "MIT OR Apache-2.0"
 
 [[annotations]]
 path = "LICENSES/**"
 SPDX-FileCopyrightText = "The authors of each text"
+SPDX-License-Identifier = "LicenseRef-Licence-Texts"
+
+# License notices for RTen and Brotli.
+[[annotations]]
+path = "deployment/notices/rten-MIT-Apache-2.0.txt"
+SPDX-FileCopyrightText = "RTen project contributors"
+SPDX-License-Identifier = "LicenseRef-Licence-Texts"
+
+[[annotations]]
+path = "deployment/notices/Brotli-MIT.txt"
+SPDX-FileCopyrightText = "Google Inc. and the Brotli Authors"
 SPDX-License-Identifier = "LicenseRef-Licence-Texts"
 
 # Synthetic parity fixtures for tempo detection unit tests.

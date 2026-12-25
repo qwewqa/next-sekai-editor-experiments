@@ -23,6 +23,9 @@
 # Preserve the vendored tessellator's upstream source and license header.
 src/rendering/vendor/libtess.js
 
+# Preserve the vendored Brotli decoder's upstream source and license header.
+src/tempoDetect/inference/vendor/brotliDecode.js
+
 src/i18n/*/index.json
 !src/i18n/en/index.json
 

@@ -115,7 +115,9 @@ for (const inWorker of [false, true])
             previewAssets: { file: string }[]
             files: Record<string, string>
         }
-        const wasm = Object.keys(manifest.files).filter((file) => file.endsWith('.wasm'))
+        const wasm = Object.keys(manifest.files).filter((file) =>
+            /^assets\/lyon-[\w-]{8,}\.wasm$/.test(file),
+        )
         const requested: string[] = []
         page.on('request', (request) => requested.push(new URL(request.url()).pathname))
         await page.goto('/')
@@ -132,6 +134,7 @@ for (const inWorker of [false, true])
 
         // The kernel was requested and instantiated, not skipped for the JS tessellator.
         expect(wasm).toHaveLength(1)
+        expect(manifest.files['tempo-detect/rten.wasm']).toMatch(/^[a-f0-9]{64}$/)
         await expect.poll(async () => (await read(page)).wasm).toContain('instantiate ok')
         expect((await read(page)).wasm.filter((entry) => entry.includes('failed'))).toEqual([])
         expect(requested.filter((path) => path.endsWith('.wasm'))).toEqual(['/' + wasm[0]])

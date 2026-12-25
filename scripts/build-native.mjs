@@ -5,7 +5,7 @@ import { cp, mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { stageNotices } from './release-utils.mjs'
+import { stageNotices, tempoDetectFiles } from './release-utils.mjs'
 
 const defaultRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -19,6 +19,9 @@ export async function stageNativePublic(root, destination) {
         f.endsWith('.scp'),
     ))
         await cp(join(root, 'public/builtin', file), join(destination, 'builtin', file))
+    await mkdir(join(destination, 'tempo-detect'), { recursive: true })
+    for (const file of tempoDetectFiles)
+        await cp(join(root, 'public', file), join(destination, file))
     await cp(
         join(root, 'builtin-assets/LICENSE.txt'),
         join(destination, 'notices/builtin-assets-CC0.txt'),
