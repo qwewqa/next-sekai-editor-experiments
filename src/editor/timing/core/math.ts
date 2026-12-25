@@ -41,6 +41,66 @@ export const parseDecimalInput = (raw: string): number | null => {
     return Number.isFinite(parsed) ? parsed : null
 }
 
+/**
+ * Parses a section audio time string accepting decimal seconds (`87.429`, `87,429`, `-1.25`)
+ * as well as `mm:ss.mmm` or `hh:mm:ss.mmm` forms (with `.` or `,` fractional separator).
+ */
+export const parseTimeInput = (raw: string): number | null => {
+    const normalized = raw.trim().replace(/^\u2212/, '-')
+    if (!normalized) return null
+    if (!normalized.includes(':')) {
+        const parsed = parseDecimalInput(normalized)
+        return parsed === null ? null : normalizeOffset(parsed)
+    }
+
+    let sign = 1
+    let body = normalized
+    if (body.startsWith('-')) {
+        sign = -1
+        body = body.slice(1)
+    } else if (body.startsWith('+')) {
+        body = body.slice(1)
+    }
+
+    const parts = body.split(':')
+    if (parts.length !== 2 && parts.length !== 3) return null
+
+    const secPart = parts[parts.length - 1] ?? ''
+    if (secPart.includes('.') && secPart.includes(',')) return null
+    if (!/^(?:\d+(?:[.,]\d*)?|[.,]\d+)$/.test(secPart)) return null
+    const seconds = Number(secPart.replace(',', '.'))
+    if (!Number.isFinite(seconds) || seconds < 0 || seconds >= 60) return null
+
+    const minPart = parts[parts.length - 2] ?? ''
+    if (!/^\d+$/.test(minPart)) return null
+    const minutes = Number(minPart)
+    if (!Number.isFinite(minutes)) return null
+
+    let hours = 0
+    if (parts.length === 3) {
+        if (minutes >= 60) return null
+        const hourPart = parts[0] ?? ''
+        if (!/^\d+$/.test(hourPart)) return null
+        hours = Number(hourPart)
+        if (!Number.isFinite(hours)) return null
+    }
+
+    const total = sign * (hours * 3600 + minutes * 60 + seconds)
+    return Number.isFinite(total) ? normalizeOffset(total) : null
+}
+
+/** Formats an audio time in seconds as `mm:ss.mmm` with a leading minus when negative. */
+export const formatSectionTimeS = (seconds: number): string => {
+    if (!Number.isFinite(seconds)) return '00:00.000'
+    const totalMs = Math.round(Math.abs(seconds) * 1000)
+    const sign = seconds < 0 && totalMs > 0 ? '-' : ''
+    const ms = totalMs % 1000
+    const totalSec = (totalMs - ms) / 1000
+    const sec = totalSec % 60
+    const mins = (totalSec - sec) / 60
+    return `${sign}${String(mins).padStart(2, '0')}:${String(sec).padStart(2, '0')}.${String(ms).padStart(3, '0')}`
+}
+
 export const draftToBpmIntegrals = (draft: TimingDraft): BpmIntegral[] =>
     calculateBpms(
         draft.anchors.map((anchor) =>
