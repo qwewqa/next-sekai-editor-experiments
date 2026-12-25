@@ -144,8 +144,8 @@ const reduceLevel = (prev: WaveformPyramidLevel): WaveformPyramidLevel => {
 }
 
 /**
- * Builds a zero-clone multi-level 256-sample min/max/RMS waveform pyramid directly
- * from `AudioBuffer.getChannelData`, plus on-demand sample-exact PCM reads below 2 samples/px.
+ * Builds a multi-level 256-sample min/max/RMS waveform pyramid from `AudioBuffer.getChannelData`
+ * without copying the samples, plus on-demand sample-exact PCM reads below 2 samples/px.
  */
 export const createWaveformPyramid = (buffer: AudioBuffer): WaveformPyramid => {
     const sampleRate = buffer.sampleRate

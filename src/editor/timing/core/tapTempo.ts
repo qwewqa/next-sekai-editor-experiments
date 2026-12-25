@@ -97,7 +97,7 @@ const snapTapBpmHint = (
 /**
  * Pure BPM-only Tap Tempo estimator over monotonic tap timestamps (seconds).
  * Uses median interval seeding + Huber IRLS (`robustLine`) so missed beats and
- * occasional mistaps are cleanly rejected without distorting tempo.
+ * occasional mistaps are rejected without distorting tempo.
  */
 export const computeTapTempoEstimate = (times: readonly number[]): TapTempoEstimate | null => {
     const n = times.length
@@ -180,11 +180,11 @@ export type TapTempoSession = {
 
 /**
  * Stateful BPM-only Tap Tempo session.
- * - Uses `unwrappedAudioS` while playing (invariant to `0.5×`/`0.75×`/`1×` speed and loop wraps),
+ * - Uses `unwrappedAudioS` while playing (invariant to `0.5x`/`0.75x`/`1x` speed and loop wraps),
  *   falling back to `wallTimeS` when stopped.
  * - Automatically resets after a wall-clock pause `> 2.5 s` or a playing/stopped mode switch.
  * - Computes adaptive click-return delay from wall-clock intervals and stores the pre-tap BPM
- *   so Escape can cancel cleanly.
+ *   so Escape can cancel and restore it.
  */
 export const createTapTempoSession = (
     maxSamples = MAX_TAP_SAMPLES,

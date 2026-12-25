@@ -698,7 +698,7 @@ export const addSection = (draft: TimingDraft, beat: number): TimingEditResult =
  * Starts a fresh bar at `beat` without shifting any existing note's audio time:
  * - Already on a barline: returns `sameBeat`.
  * - Section 0 on a chart without notes: shifts offset by the shortest phase delta and adjusts later beats.
- * - Interior pickup section matching prior BPM and meter within its first bar: moves that section cleanly.
+ * - Interior pickup section matching prior BPM and meter within its first bar: moves that section.
  * - Otherwise inserts a section copying the enclosing BPM and meter.
  */
 export const startBar = (draft: TimingDraft, beat: number, hasNotes: boolean): TimingEditResult => {
@@ -764,7 +764,7 @@ export const startBar = (draft: TimingDraft, beat: number, hasNotes: boolean): T
 }
 
 /**
- * Deletes section `index > 0` while preserving `bpm_{index - 1}` cleanly.
+ * Deletes section `index > 0` while preserving `bpm_{index - 1}`.
  * - `lockLaterSections = false`: later sections keep their beats and their times shift.
  * - `lockLaterSections = true`: later sections keep their audio times and their beats shift.
  */
@@ -832,7 +832,7 @@ export const deleteSection = (
 
 /**
  * Scales section `index`'s BPM by `0.5` or `2` and shifts later section beats so all
- * downstream audio timestamps stay invariant. Fractional beats are preserved cleanly.
+ * downstream audio timestamps stay invariant. Fractional beats are preserved.
  */
 export const scaleSection = (
     draft: TimingDraft,

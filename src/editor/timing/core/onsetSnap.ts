@@ -47,7 +47,7 @@ export type OnsetSnapResult = {
 }
 
 export type OnsetSnapOptions = {
-    /** Capture radius around `timeS` in seconds (default `0.05` = ±50 ms). */
+    /** Capture radius around `timeS` in seconds (default `0.05` = +/-50 ms). */
     readonly radiusS?: number
 }
 
@@ -108,7 +108,7 @@ const parabolicShift = (y0: number, y1: number, y2: number): number => {
 }
 
 /**
- * Refines an onset timestamp directly on raw mono PCM within `±12 ms` by locating
+ * Refines an onset timestamp directly on raw mono PCM within `+/-12 ms` by locating
  * the sharpest positive short-window energy rise (0.5 ms stride, 2 ms centered RMS).
  */
 const refineTransientEdgePcm = (
@@ -164,10 +164,10 @@ const refineTransientEdgePcm = (
 }
 
 /**
- * PCM-direct, model-free onset snap (`< 0.5 ms` on demand, independent of spectrum tiles).
+ * Model-free onset snap over raw PCM, independent of spectrum tiles.
  * Computes 200 Hz half-wave-rectified log-spectral flux in a tight local window around `timeS`,
- * gates peaks at `1.5×` local median flux, refines with parabolic interpolation, and snaps to
- * the raw PCM transient edge within `±12 ms`.
+ * gates peaks at `1.5x` local median flux, refines with parabolic interpolation, and snaps to
+ * the raw PCM transient edge within `+/-12 ms`.
  */
 export const snapTimeToOnset = (
     buffer: PcmAudioSource,

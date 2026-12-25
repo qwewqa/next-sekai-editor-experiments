@@ -487,9 +487,9 @@ export const resolveSelectedBarline = (
 }
 
 /**
- * Conflict-free pointer/touch hit-testing across loop handles, selected grips,
- * full section label pills (Beat edit), suggestion pills, ruler scrub,
- * section vertical lines (Time edit), drawn barlines (BPM edit), and lane pan/seek.
+ * Finds what is under the pointer. Earlier checks win: loop handles, selected grips,
+ * section label pills (Beat edit), suggestion pills, ruler scrub, section vertical
+ * lines (Time edit), drawn barlines (BPM edit), and lane pan/seek.
  */
 export const hitTestTimeline = (input: TimelineHitTestInput): TimelineHitResult => {
     const {

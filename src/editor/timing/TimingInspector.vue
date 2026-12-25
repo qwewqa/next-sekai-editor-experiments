@@ -423,7 +423,7 @@ const onFieldBlur = (field: InspectorField) => {
     else commitMeter()
 }
 
-// Inline ± button inside Offset field for iOS decimal keypads (which lack a minus key).
+// Inline +/- button inside Offset field for iOS decimal keypads (which lack a minus key).
 const toggleOffsetSign = () => {
     if (!isFirstSection.value) return
     if (fields.time.edited) {
@@ -461,7 +461,7 @@ defineExpose({
 </script>
 
 <template>
-    <!-- Single-instance 4 fields across all 4 forms (2×2 in `two`/`land`, 4-col in `one`/`short`) -->
+    <!-- 4 fields across all 4 forms (2x2 in `two`/`land`, 4-col in `one`/`short`) -->
     <div
         class="grid h-full items-center bg-modal"
         :class="

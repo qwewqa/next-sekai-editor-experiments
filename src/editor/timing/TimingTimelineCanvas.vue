@@ -84,6 +84,7 @@ const props = defineProps<{
     form: TimingLayoutForm
     playheadS: number
     isPlaying: boolean
+    followEnabled: boolean
     selection: TimingSelection
     loopRange: TimingLoopRange | null
     snap: SnapConfig
@@ -134,7 +135,7 @@ const snapIndicator = shallowRef<TimelineSnapIndicator | null>(null)
 
 const durationS = computed(() => Math.max(0.01, props.buffer.duration))
 const minPxPerSecond = computed(() =>
-    Math.max(4, Math.max(1, widthPx.value) / Math.max(4, durationS.value + 4)),
+    Math.max(0.5, Math.max(1, widthPx.value) / Math.max(4, durationS.value + 4)),
 )
 const maxPxPerSecond = computed(() => Math.min(48000, Math.max(800, props.buffer.sampleRate * 1.2)))
 
@@ -290,23 +291,73 @@ watch(
     scheduleDraw,
 )
 
+const framePlayheadIfNeeded = (t: number) => {
+    if (!(pxPerSecond.value > 0) || !(widthPx.value > 0)) return
+    const span = widthPx.value / pxPerSecond.value
+    if (!(span > 0)) return
+    const viewEnd = startS.value + span
+    const tol = 1e-3
+    const minSong = Math.min(0, props.draft.offset)
+    // When the entire song is already in view, never scroll it off-screen near the end.
+    if (minSong >= startS.value - tol && durationS.value <= viewEnd + tol) return
+    const loop = props.loopRange
+    if (loop && loop.endS > loop.startS) {
+        // When the entire active loop is already visible, never page-turn at 85%.
+        if (loop.startS >= startS.value - tol && loop.endS <= viewEnd + tol) return
+    }
+    const rel = (t - startS.value) / span
+    if (rel < 0 || rel > 0.85) {
+        let targetStart = t - span * 0.2
+        if (loop && loop.endS > loop.startS) {
+            const loopSpan = loop.endS - loop.startS
+            if (loopSpan <= span * 0.92) {
+                targetStart = (loop.startS + loop.endS) * 0.5 - span * 0.5
+            }
+        }
+        const nextStart = clampStartS(targetStart)
+        if (Math.abs(nextStart - startS.value) > 1e-6) {
+            startS.value = nextStart
+        }
+    }
+}
+
 watch(
     () => props.isPlaying,
-    (playing) => {
-        if (!playing) userPannedDuringPlay.value = false
+    (playing, wasPlaying) => {
+        if (!playing) {
+            userPannedDuringPlay.value = false
+        } else if (!wasPlaying) {
+            userPannedDuringPlay.value = false
+            if (props.followEnabled && !activeGesture && !overviewDrag) {
+                framePlayheadIfNeeded(props.playheadS)
+            }
+        }
+    },
+)
+
+watch(
+    () => props.followEnabled,
+    (enabled) => {
+        if (!enabled) return
+        userPannedDuringPlay.value = false
+        if (props.isPlaying && !activeGesture && !overviewDrag) {
+            framePlayheadIfNeeded(props.playheadS)
+        }
     },
 )
 
 watch(
     () => props.playheadS,
     (t) => {
-        if (!props.isPlaying || userPannedDuringPlay.value || activeGesture) return
-        if (!(pxPerSecond.value > 0) || !(widthPx.value > 0)) return
-        const span = widthPx.value / pxPerSecond.value
-        const rel = (t - startS.value) / span
-        if (rel < 0.08 || rel > 0.85) {
-            startS.value = clampStartS(t - span * 0.2)
-        }
+        if (
+            !props.followEnabled ||
+            !props.isPlaying ||
+            userPannedDuringPlay.value ||
+            activeGesture ||
+            overviewDrag
+        )
+            return
+        framePlayheadIfNeeded(t)
     },
 )
 
@@ -340,7 +391,7 @@ const snapBadgeFor = (kind: SnapKind, offBeat: boolean): string | undefined => {
     return undefined
 }
 
-// --- Pointer, Touch Loupe, Long-Press & Multi-Touch Gesture State Machine ---
+// --- Pointer and touch input
 const toPointerKind = (pointerType: string): PointerKind =>
     pointerType === 'touch' ? 'touch' : pointerType === 'pen' ? 'pen' : 'mouse'
 
@@ -581,7 +632,7 @@ const buildContextMenuRequest = (
 
 const beginPinch = (el: HTMLElement) => {
     clearLongPress()
-    // 2nd finger mid-drag cancels any active edit drag cleanly before starting pinch-zoom.
+    // 2nd finger mid-drag cancels any active edit drag before starting pinch-zoom.
     if (activeGesture?.kind === 'scrub') {
         emit('scrubEnd', activeGesture.lastTimeS)
     } else if (activeGesture?.kind === 'loop') {
@@ -1280,6 +1331,7 @@ const onWheel = (event: WheelEvent) => {
     const xPx = event.clientX - rect.left
     if (event.ctrlKey || event.metaKey) {
         const factor = Math.exp(-event.deltaY * 0.004)
+        if (props.isPlaying) userPannedDuringPlay.value = true
         zoomAtX(factor, xPx)
         return
     }
@@ -1320,6 +1372,7 @@ const onSafariGestureChange = (event: Event) => {
         minPxPerSecond.value,
         Math.min(maxPxPerSecond.value, safariGestureStartScale * scale),
     )
+    if (props.isPlaying) userPannedDuringPlay.value = true
     pxPerSecond.value = nextScale
     startS.value = clampStartS(safariGestureAnchorT - safariGestureAnchorX / nextScale, nextScale)
 }
@@ -1353,7 +1406,24 @@ const zoomToRange = (rangeStartS: number, rangeEndS: number) => {
         Math.min(maxPxPerSecond.value, Math.max(1, widthPx.value) / padded),
     )
     pxPerSecond.value = targetScale
-    startS.value = clampStartS(rangeStartS - span * 0.05, targetScale)
+    const actualViewSpan = targetScale > 0 ? Math.max(1, widthPx.value) / targetScale : span
+    startS.value = clampStartS(rangeStartS - Math.max(0, actualViewSpan - span) / 2, targetScale)
+    if (props.isPlaying) {
+        const viewEnd = startS.value + actualViewSpan
+        const tol = 1e-3
+        const minSong = Math.min(0, props.draft.offset)
+        const wholeSongVisible = minSong >= startS.value - tol && durationS.value <= viewEnd + tol
+        const loop = props.loopRange
+        const loopVisible =
+            !!loop &&
+            loop.endS > loop.startS &&
+            loop.startS >= startS.value - tol &&
+            loop.endS <= viewEnd + tol
+        const rel = actualViewSpan > 0 ? (props.playheadS - startS.value) / actualViewSpan : 0
+        if (!wholeSongVisible && !loopVisible && (rel < 0 || rel > 0.85)) {
+            userPannedDuringPlay.value = true
+        }
+    }
 }
 
 const showWholeSong = () => {
@@ -1362,7 +1432,13 @@ const showWholeSong = () => {
 }
 
 const jumpToTime = (timeS: number) => {
-    userPannedDuringPlay.value = false
+    const loop = props.loopRange
+    const clampedByLoop =
+        props.isPlaying &&
+        !!loop &&
+        loop.endS > loop.startS &&
+        (timeS < loop.startS || timeS >= loop.endS)
+    userPannedDuringPlay.value = clampedByLoop
     const span = pxPerSecond.value > 0 ? Math.max(1, widthPx.value) / pxPerSecond.value : 10
     startS.value = clampStartS(timeS - span * 0.25)
     emit('seek', Math.max(0, Math.min(durationS.value, timeS)))
@@ -1433,7 +1509,6 @@ const onOverviewPointerDown = (event: PointerEvent) => {
     if (hit.kind === 'overview-track') {
         const span = pxPerSecond.value > 0 ? widthPx.value / pxPerSecond.value : durationS.value
         startS.value = clampStartS(hit.timeS - span * 0.5)
-        if (props.isPlaying) userPannedDuringPlay.value = true
     }
     event.preventDefault()
 }
@@ -1470,6 +1545,15 @@ const onOverviewPointerUp = (event: PointerEvent) => {
     if (!drag.moved && el) {
         const pt = localPoint(el, event)
         const hit = hitTestOverview(pt.x, overviewWidthPx.value, durationS.value, viewport.value)
+        const loop = props.loopRange
+        if (
+            props.isPlaying &&
+            loop &&
+            loop.endS > loop.startS &&
+            (hit.timeS < loop.startS || hit.timeS >= loop.endS)
+        ) {
+            userPannedDuringPlay.value = true
+        }
         emit('seek', hit.timeS)
     }
 }

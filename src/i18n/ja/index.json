@@ -662,7 +662,7 @@
       "snapDivision": "拍の分割",
       "divisionLabel": "1/{0}拍",
       "soundBadge": "音",
-      "offBeatBadge": "拍外",
+      "offBeatBadge": "拍ずれ",
       "volumeMixer": "音量",
       "lockLater": "以降の区間を固定",
       "moreActions": "その他の操作",
@@ -672,7 +672,7 @@
       "sectionHalf": "0.5× BPM",
       "sectionDouble": "2× BPM",
       "scaleNotesHint": "ノーツの拍は維持されるため、タイミングが変わります。",
-      "scaleLimitHint": "BPMまたは拍が上限を超えるため使用できません。",
+      "scaleLimitHint": "BPMまたは拍が範囲外になるため使用できません。",
       "startBar": "ここから小節開始",
       "alignBar": "小節線を合わせる",
       "setOffset": "オフセットに設定",
@@ -681,8 +681,8 @@
       "showWholeSong": "曲全体を表示",
       "fitAction": "フィット…",
       "useFit": "フィットを適用",
-      "fitPreviewStatus": "{0} BPM · 目安誤差 {1} ms",
-      "fitPreviewOffsetStatus": "{0} BPM · {1} ms · 目安誤差 {2} ms",
+      "fitPreviewStatus": "{0} BPM · 誤差の目安 {1} ms",
+      "fitPreviewOffsetStatus": "{0} BPM · {1} ms · 誤差の目安 {2} ms",
       "fitNoPeaks": "この区間で検出された拍が不足しています。",
       "suggestions": "候補",
       "suggestionsReady": "{0}件の候補があります。",
@@ -690,7 +690,7 @@
       "useSuggestion": "使用",
       "dismissSuggestion": "非表示",
       "dismissSuggestions": "候補を非表示",
-      "timelineLabel": "タイミングタイムライン",
+      "timelineLabel": "波形",
       "overviewLabel": "曲の全体表示",
       "zoomIn": "拡大",
       "zoomOut": "縮小",
@@ -703,17 +703,17 @@
       "cannotEditPrevious": "前の区間より後に配置してください。",
       "cannotEditNext": "次の区間より前に配置してください。",
       "playbackStopped": "再生が停止しました。再生を押して再開してください。",
-      "noteShiftWarning": "{0}個のノーツが最大 {1} ms ずれます。",
+      "noteShiftWarning": "{0}個のノーツが最大{1}ミリ秒ずれます。",
       "tapStart": "もう一度タップ…",
       "tapStatus": "{0}回タップ · {1} BPM",
-      "weakSectionWarning": "この区間は拍が聞き取りにくいため、耳で確認してください。",
-      "fallbackWarning": "信頼度が低いため、適用前に位置を確認してください。",
+      "weakSectionWarning": "この区間は拍がはっきりしません。耳で確認してください。",
+      "fallbackWarning": "検出結果が正しくない可能性があります。適用前に確認してください。",
       "laterShiftTime": "以降の{0}区間 {1} ms",
       "laterShiftBeats": "以降の{0}区間 {1}拍",
-      "laterStay": "以降の区間は固定",
+      "laterStay": "以降の区間は動きません",
       "hintDefault": "ラベルで拍を移動、縦線で時刻を調整、小節線でBPMを調整できます。",
       "errorDetailsHint": "詳細を表示。",
-      "noSoundFound": "付近に音のピークが見つかりませんでした。"
+      "noSoundFound": "近くに音が見つかりませんでした。"
     }
   },
   "help": {
@@ -840,8 +840,8 @@
       "contents": "譜面全体または一部のプレビューを動画として出力します。BGMとSEも含められます。"
     },
     "utilities": {
-      "editors": "画像からジャケットを作成する「ジャケットエディター」や、BGMの一部からプレビュー音源を作成する「プレビュー音源エディター」を開きます。",
-      "levelInfo": "どちらもファイルに出力します。譜面のジャケットやプレビュー音源を設定するには、「譜面情報」を使います。"
+      "editors": "画像からジャケットを作成する「ジャケットエディター」、BGMの一部からプレビュー音源を作成する「プレビュー音源エディター」、またはBGMに合わせてBPM変更とオフセットを調整する「タイミングエディター」を開きます。",
+      "levelInfo": "「ジャケットエディター」と「プレビュー音源エディター」はファイルに出力します。譜面のジャケットやプレビュー音源を設定するには、「譜面情報」を使います。"
     },
     "play": {
       "startPosition": "「再生」で再生カーソル位置から再生を始めるには、「設定 › 譜面再生」で「再生開始位置」を「カーソル位置」に設定します。",
@@ -904,9 +904,9 @@
       "fillSelection": "同じスライドの2つ以上のノーツを囲むようにドラッグすると、その間だけにノーツを生成します。"
     },
     "timing": {
-      "open": "音声波形とスペクトラムを見ながら、BGMオフセット・BPM変化・拍子を調整できます。",
+      "open": "音声波形とスペクトラムを見ながら、BGMオフセット、BPM変更、拍子を調整します。",
       "edit": "区間または小節線をタップして選択し、ラベルをドラッグして拍を移動、縦線をドラッグして時刻を調整、小節線をドラッグしてBPMを調整できます。",
-      "editClick": "区間ラベルをドラッグして拍を移動、縦線をドラッグして時刻を調整、小節線をドラッグしてBPMを調整できます。タイムラインを右クリックすると他の操作を開けます。",
+      "editClick": "区間ラベルをドラッグして拍を移動、縦線をドラッグして時刻を調整、小節線をドラッグしてBPMを調整できます。波形を右クリックすると他の操作を開けます。",
       "assist": "タップ・検出・フィットでテンポを推定でき、以降の区間を固定をオンにすると後続区間の時刻を維持できます。"
     },
     "bpm": {

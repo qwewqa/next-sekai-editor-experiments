@@ -190,9 +190,9 @@ const toByte = (power: number, minimumDb: number, rangeDb: number) =>
 /**
  * Timing-oriented 2-band variable-Q scalogram:
  * - Below ~4 kHz: centered 1024-sample Hann FFT at 200 rows/s (crisp bass/mid without pre-ringing).
- * - Above ~4 kHz: two centered 256-sample Hann FFTs at 400 fps (`center ± 0.25 row`), power-averaged
+ * - Above ~4 kHz: two centered 256-sample Hann FFTs at 400 fps (`center +/- 0.25 row`), power-averaged
  *   back to 200 rows/s for 4x sharper treble transients without inter-frame Hann dropout.
- * - Crossfaded in linear power across 3.5–5.0 kHz with Hann noise-energy matching (so broadband
+ * - Crossfaded in linear power across 3.5-5.0 kHz with Hann noise-energy matching (so broadband
  *   noise is flat across the crossover; steady pure tones step ~6 dB across the crossover).
  * - Separate 5 ms peak strip in bins `0..3`; zero history smoothing or automatic gain.
  *
@@ -217,7 +217,7 @@ export const createSpectrumSampler = (channels: readonly Float32Array[], sampleR
     const channelScale = 1 / Math.max(1, channels.length)
     // Hann coherent gain is N/2; low normalization matches positive-frequency amplitudes by 4/N.
     // High normalization scales by N_low / N_high so broadband white-noise linear power density
-    // matches identically across the 3.5–5.0 kHz crossover (averaging the 2 sub-row frames).
+    // is the same on both sides of the 3.5-5.0 kHz crossover (averaging the 2 sub-row frames).
     const lowNorm = (4 / FFT_SIZE) ** 2 * channelScale
     const highNorm = (4 / FFT_SIZE) ** 2 * (FFT_SIZE / FFT_TREBLE_SIZE) * 0.5 * channelScale
     const rowStep = sampleRate / FFT_ROWS_PER_SECOND

@@ -109,7 +109,7 @@ export type ScalogramTileCache = {
     readonly tileDuration: number
     /** Current theme applied to rasterized tiles. */
     getTheme(): Theme
-    /** Switches theme LUT, dropping cached canvases (< 2 ms recolor on next draw, zero FFT work). */
+    /** Switches theme LUT and drops cached canvases so the next draw recolors them without recomputing FFTs. */
     setTheme(theme: Theme): void
     /** Current cached RGBA bytes across all retained offscreen canvases. */
     getCacheBytes(): number

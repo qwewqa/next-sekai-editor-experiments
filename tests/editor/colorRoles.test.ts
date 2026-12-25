@@ -58,6 +58,11 @@ const allowed: [string, RegExp, string][] = [
         /border-accent-strong/,
         'the clip range edges, so the range does not rely on the shade',
     ],
+    [
+        'src/index.css',
+        /@apply shadow-accent;/,
+        'the editor-only slider (.range) thumb hover glow recipe',
+    ],
 ]
 
 const utilityToken =

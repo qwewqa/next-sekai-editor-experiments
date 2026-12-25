@@ -23,7 +23,7 @@ const stubs: Record<string, string> = {
     [here('../../src/history/store.ts')]:
         `import { shallowRef } from 'vue'; export const store = shallowRef({})`,
     [here('../../src/settings.ts')]:
-        'export const settings = { playBgmVolume: 100, playSfxVolume: 100, timingBgmVolume: 40, timingClickVolume: 60, playPreviewDuration: 200 }',
+        'export const settings = { playBgmVolume: 100, playSfxVolume: 100, timingBgmVolume: 40, timingClickVolume: 80, playPreviewDuration: 200 }',
     [here('../../src/preview/assets/index.ts')]: `
         import { shallowRef } from 'vue'
         export const sfxSlots = []

@@ -454,8 +454,7 @@ const applySectionZeroUpdate = (
 }
 
 /**
- * Preview-first cached-logits model fit (`< 5 ms`, zero worker re-inference) supporting
- * all sections:
+ * Fits one section from cached model logits without re-running worker inference:
  * - Section 0: fits both offset and BPM (respecting `lockLaterSections` on multi-section charts).
  * - Section `i > 0` (interior and last): holds `t_i` fixed, fits BPM via `fitHeld`, and applies
  *   it respecting `lockLaterSections` (with 10 ms whole-beat snap when locked).
@@ -588,7 +587,7 @@ export const canAutoReplaceDraftOnDetect = (
  * Builds the unified sorted list of model suggestions for an edited draft:
  * - Detected sections that do not already match an existing section within 50 ms and 0.05% BPM
  *   (anchoring Section 1 modulo its bar duration near `draft.offset`, and reconciling short-section
- *   10 ms whole-beat lock-snap span drift so accepted suggestions disappear cleanly).
+ *   10 ms whole-beat lock-snap span drift so accepted suggestions disappear).
  * - Unmatched `change_candidates` more than 0.5 s from any existing section or emitted section suggestion.
  * Filters out any suggestion IDs present in `dismissedIds`.
  */

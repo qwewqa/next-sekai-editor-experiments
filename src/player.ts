@@ -421,10 +421,9 @@ const normalizePlaybackRate = (rate: number | undefined): number =>
     rate !== undefined && Number.isFinite(rate) && rate > 0 ? rate : 1
 
 /**
- * Plays a BGM buffer from `startTimeS` with pre-rendered percussive beat and downbeat clicks
- * on Play's managed audio context. Supports varispeed (`0.5×`/`0.75×`/`1×`), clamped loop
- * playback, clip-proof live volume mixing, silent scrubbing, tap-tempo click muting, and
- * WebKit-resilient interruption recovery.
+ * Plays a BGM buffer from `startTimeS` with pre-rendered beat and downbeat clicks on Play's
+ * audio context. Supports `0.5x`/`0.75x`/`1x` speed, clamped loop playback, live volume mixing
+ * without clipping, silent scrubbing, tap click muting, and interruption recovery.
  */
 export const startBpmPreviewPlayer = (options: BpmPreviewPlayerOptions) => {
     setAudioSession()
@@ -734,7 +733,7 @@ export const startBpmPreviewPlayer = (options: BpmPreviewPlayerOptions) => {
         time: () => readPositions(true).wrapped,
         /** Monotonically unwrapped audio time in seconds across loop wraps and speed changes. */
         unwrappedTime: () => readPositions(false).unwrapped,
-        /** Restarts audio cleanly from the current position at a new playback rate. */
+        /** Restarts audio from the current position at a new playback rate. */
         setPlaybackRate(nextRate: number) {
             if (stopped) return
             const normalized = normalizePlaybackRate(nextRate)
@@ -744,7 +743,7 @@ export const startBpmPreviewPlayer = (options: BpmPreviewPlayerOptions) => {
             unwrappedBase = pos.unwrapped
             startEpoch(pos.wrapped, normalized, loop, 0.015)
         },
-        /** Updates loop range cleanly, restarting audio at the clamped current position. */
+        /** Updates loop range and restarts audio at the clamped current position. */
         setLoopRange(nextLoop: TimingLoopRange | null) {
             if (stopped) return
             const normalized = normalizeLoopRange(nextLoop, duration)
@@ -817,7 +816,7 @@ export const startBpmPreviewPlayer = (options: BpmPreviewPlayerOptions) => {
         stop,
         /**
          * Cancels only unstarted future clicks and reschedules from now after a grid or mute change,
-         * letting already-sounding clicks decay cleanly without popping.
+         * letting already-sounding clicks finish without popping.
          */
         rescheduleClicks() {
             if (stopped) return

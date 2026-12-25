@@ -633,8 +633,8 @@
       "analyzeFailed": "Bu ses analiz edilemedi.",
       "tryAgain": "Tekrar Dene",
       "apply": "Uygula",
-      "chartChanged": "Zamanlama Editörü açıkken harita değiştiği için zamanlama değişiklikleri uygulanmadı.",
-      "discardTitle": "Zamanlama değişiklikleri silinsin mi?",
+      "chartChanged": "Zamanlama Editörü açıkken çizelge değiştiği için zamanlama değişiklikleri uygulanmadı.",
+      "discardTitle": "Zamanlama Değişiklikleri Silinsin mi?",
       "discard": "Sil",
       "play": "Oynat",
       "pause": "Duraklat",
@@ -651,8 +651,8 @@
       "sectionHeading": "Bölüm {0}",
       "sections": "Bölümler",
       "time": "Zaman",
-      "offsetShort": "Kayma",
-      "offsetMs": "Kayma (ms)",
+      "offsetShort": "Zaman Kayması",
+      "offsetMs": "Zaman Kayması (ms)",
       "meter": "Ölçü",
       "beatShort": "Vuruş {0}",
       "beatBarReadout": "Vuruş {0} · Ölçü {1}",
@@ -675,12 +675,12 @@
       "scaleLimitHint": "BPM veya vuruş sınırları aşacağı için kullanılamaz.",
       "startBar": "Ölçü Başlat",
       "alignBar": "Ölçüyü Hizala",
-      "setOffset": "Kayma Olarak Ayarla",
+      "setOffset": "Zaman Kayması Olarak Ayarla",
       "loopSection": "Bölümü Döngüye Al",
       "zoomToSection": "Bölüme Yakınlaştır",
       "showWholeSong": "Tüm Şarkıyı Göster",
-      "fitAction": "Uydur…",
-      "useFit": "Uydurmayı Kullan",
+      "fitAction": "Uyarla…",
+      "useFit": "Uyarlamayı Kullan",
       "fitPreviewStatus": "{0} BPM · Tipik sapma {1} ms",
       "fitPreviewOffsetStatus": "{0} BPM · {1} ms · Tipik sapma {2} ms",
       "fitNoPeaks": "Bu bölümde yeterli vuruş algılanmadı.",
@@ -690,8 +690,8 @@
       "useSuggestion": "Kullan",
       "dismissSuggestion": "Gizle",
       "dismissSuggestions": "Önerileri Gizle",
-      "timelineLabel": "Zamanlama zaman çizelgesi",
-      "overviewLabel": "Şarkı genel bakışı",
+      "timelineLabel": "Dalga formu",
+      "overviewLabel": "Şarkıya genel bakış",
       "zoomIn": "Yakınlaştır",
       "zoomOut": "Uzaklaştır",
       "invalidOffset": "Geçerli bir zaman kayması girin.",
@@ -705,15 +705,15 @@
       "playbackStopped": "Oynatma durdu. Devam etmek için Oynat’a basın.",
       "noteShiftWarning": "{0} nota en fazla {1} ms kayar.",
       "tapStart": "Tekrar vurun…",
-      "tapStatus": "{0} vuruş · {1} BPM",
-      "weakSectionWarning": "Bu bölümde ritmi duymak zor. Kulaktan kontrol edin.",
-      "fallbackWarning": "Güven düşük. Uygulamadan önce hizalamayı kontrol edin.",
-      "laterShiftTime": "{0} sonraki bölüm {1} ms",
-      "laterShiftBeats": "{0} sonraki bölüm {1} vuruş",
+      "tapStatus": "{0} kez vuruldu · {1} BPM",
+      "weakSectionWarning": "Bu bölümde ritim belirgin değil. Dinleyerek kontrol edin.",
+      "fallbackWarning": "Algılanan zamanlama hatalı olabilir. Uygulamadan önce kontrol edin.",
+      "laterShiftTime": "Sonraki {0} bölüm {1} ms",
+      "laterShiftBeats": "Sonraki {0} bölüm {1} vuruş",
       "laterStay": "Sonraki bölümler sabit",
       "hintDefault": "Vuruşu taşımak için etiketi, zaman için çizgiyi, BPM için ölçü çizgisini sürükleyin.",
       "errorDetailsHint": "Ayrıntıları göster.",
-      "noSoundFound": "Yakında ses tepesi bulunamadı."
+      "noSoundFound": "Yakın çevrede ses bulunamadı."
     }
   },
   "help": {
@@ -840,8 +840,8 @@
       "contents": "Çizelgenin tamamının veya bir kısmının önizlemesini video olarak dışa aktarır. Arka plan müziği ve ses efektleri de eklenebilir."
     },
     "utilities": {
-      "editors": "Bir görselden kapak oluşturmak için Kapak Editörü’nü veya arka plan müziğinin bir bölümünden önizleme sesi oluşturmak için Önizleme Editörü’nü açar.",
-      "levelInfo": "İkisi de dosyaya dışa aktarır. Seviyenin kapağını veya önizleme sesini ayarlamak için Seviye Bilgileri’ni kullanın."
+      "editors": "Bir görselden kapak oluşturmak için Kapak Editörü’nü, arka plan müziğinin bir bölümünden önizleme sesi oluşturmak için Önizleme Editörü’nü veya BPM değişiklikleri ile zaman kaymasını arka plan müziğine hizalamak için Zamanlama Editörü’nü açar.",
+      "levelInfo": "Kapak Editörü ve Önizleme Editörü dosyaya dışa aktarır. Seviyenin kapağını veya önizleme sesini ayarlamak için Seviye Bilgileri’ni kullanın."
     },
     "play": {
       "startPosition": "Oynat komutunun oynatma imlecinden başlaması için Ayarlar › Oynatma bölümünde Başlangıç Konumu’nu İmleç olarak ayarlayın.",
@@ -904,10 +904,10 @@
       "fillSelection": "Yalnızca aralarındaki kısmı doldurmak için aynı kaydırmanın iki veya daha fazla notasını sürükleyerek bir çerçeve içine alın."
     },
     "timing": {
-      "open": "Ses dalga formu ve spektrum üzerinde Arka Plan Müziği kaymasını, BPM değişikliklerini ve ölçüleri ayarlar.",
+      "open": "Ses dalga formu ve spektrum üzerinde arka plan müziği zaman kaymasını, BPM değişikliklerini ve ölçüleri ayarlar.",
       "edit": "Seçmek için bir bölüme veya ölçü çizgisine dokunun, ardından vuruşta taşımak için etiketini, zamanı ayarlamak için çizgisini veya BPM için ölçü çizgisini sürükleyin.",
-      "editClick": "Vuruşta taşımak için bölüm etiketini, zamanı ayarlamak için bölüm çizgisini, BPM için ölçü çizgisini sürükleyin. Diğer işlemler için zaman çizelgesine sağ tıklayın.",
-      "assist": "Tempoyu tahmin etmek için Vur, Algıla veya Uydur kullanın; sonraki bölümlerin zamanını korumak için Sonrakileri Kilitle’yi açın."
+      "editClick": "Vuruşta taşımak için bölüm etiketini, zamanı ayarlamak için bölüm çizgisini, BPM için ölçü çizgisini sürükleyin. Diğer işlemler için dalga formuna sağ tıklayın.",
+      "assist": "Tempoyu tahmin etmek için Vur, Algıla veya Uyarla kullanın; sonraki bölümlerin zamanını korumak için Sonrakileri Kilitle’yi açın."
     },
     "bpm": {
       "tempo": "Çizelgenin temposunu belirlemek için BPM değişiklikleri ekler."
@@ -1764,8 +1764,8 @@
       "pasteLocation": "Yapıştırma Konumu",
       "pointer": "İşaretçi",
       "position": "Seçilen Konum",
-      "timingSections": "BPM bölümleri",
-      "replacedBpms": "Değiştirilen BPM değişiklikleri"
+      "timingSections": "BPM Bölümleri",
+      "replacedBpms": "Üzerine Yazılan BPM Değişiklikleri"
     },
     "operation": {
       "changedHeader": "{0} değiştirildi",

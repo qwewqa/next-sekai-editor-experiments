@@ -1,6 +1,6 @@
 # Color system
 
-The roles, tokens and control recipes behind the editor's UI color, and the rules that keep them consistent. The values and recipes live in `src/themes.css` and `src/controls.css`. A guard test (`tests/editor/colorRoles.test.ts`, section 9) enforces the rules.
+The roles, tokens and control recipes behind the editor's UI color, and the rules that keep them consistent. The values and shared recipes live in `src/themes.css` and `src/controls.css`, and editor-only recipes live in `src/index.css`. A guard test (`tests/editor/colorRoles.test.ts`, section 9) enforces the rules.
 
 - **Scope.** UI color roles. Chart content keeps its own colors (section 10).
 - **Related.** [design-language.md](design-language.md) covers surfaces, shape, size, the History surfaces, and waits and feedback; [ui-review-checklist.md](ui-review-checklist.md) is the review questions.
@@ -332,11 +332,11 @@ The step from hover to press is at least ΔE 6.5 on every surface, and every rai
 
 ---
 
-## 6. Recipes (`src/controls.css`)
+## 6. Recipes (`src/controls.css` and `src/index.css`)
 
 ### 6.1 Mechanism
 
-The recipes are CSS in `src/controls.css`, in `@layer components`. `src/tailwind.css` imports it for both stylesheets, the editor's and the landing pages', so templates (`class="btn btn-secondary"`), global CSS and the landing pages use the same rules.
+The shared recipes are CSS in `src/controls.css`, in `@layer components`. `src/tailwind.css` imports it for both stylesheets, the editor's and the landing pages', so templates (`class="btn btn-secondary"`), global CSS and the landing pages use the same rules. Editor-only recipes (`.range` and `.segment-face-chrome`) live in `src/index.css` in the same `@layer components` after `src/controls.css` so landing stylesheets stay within their CSS size budget.
 
 - **Recipes go on the element as classes.** A Vue `<style>` block cannot `@apply` a recipe: Tailwind applies only utilities. A component that styles a control in scoped CSS puts the recipe classes in its template and keeps the layout in its block.
 - **A recipe owns its appearance in every state.** Utilities sit in a later layer than the recipes, so a utility always wins over a recipe, whatever the selectors. A utility for a property the recipe sets, such as `bg-header` on a `ghost`, would also hold through hover and press. A control that needs its own resting face or ink takes a modifier class instead (`ghost-header`, `popup-item-danger`, 6.2). Templates add only size, shape and layout.
@@ -363,10 +363,11 @@ The recipes are CSS in `src/controls.css`, in `@layer components`. `src/tailwind
 | `field[aria-invalid='true']` | Adds a 2 px `danger` edge ring | | | Both rings | |
 | `row-current` / `row-checked` / `row-drop` | See 5.4 | | | | |
 | `switch-track` (+ `[data-on]`), `switch-knob` | See 5.5; the knob is `ButtonText` in high contrast | | | | |
-| `range` | Slider: recessed track (`bg-recess shadow-track`) with raised `knob` thumb | Thumb mint glow (`shadow-accent`) | Thumb `press` | Combine with `focus-edge` | 40 % |
+| `range` (`src/index.css`) | Slider: recessed track (`bg-recess shadow-track`) with raised `knob` thumb | Thumb mint glow (`shadow-accent`) | Thumb `press` | Combine with `focus-edge` | 40 % |
 | `focus-ring` | Only the focus rule, for elements that are not buttons | | | | |
 | `focus-edge` | For rows and menu rows: a transparent 2 px edge outline that takes `fg` on `:focus-visible` (principle 10) | | | Ring at the edge, `fg` | |
 | `segment-choice` + `segment-face` | A segmented control: labels in a recessed track (`bg-recess shadow-track`), each holding a hidden `input.peer` radio and the `span.segment-face` that is its face. The checked face is the raised current pill (`button`, `shadow-md`); the checked label draws a transparent 1 px edge that high contrast paints. Size and padding are the call site's | `button/50`; a checked face keeps `button` | `ghost-press` with `fg-strong`; a checked face `press` | Ring inside, 2 px in the face's ink, while the input has `:focus-visible` (`Highlight` in high contrast) | Set at the call site (40 %) |
+| `segment-face-chrome` (on `segment-face`, `src/index.css`) | Dark-chrome modifier: `white/80` ink; checked pill takes `button`, `fg`, `shadow-md` | `white/10`, `white` ink; checked keeps `button`, `fg` | `chrome-press`, `white` ink; checked takes `press`, `fg-strong` | Inherited from `segment-face` | Set at the call site (40 %) |
 | `row-select` | A selectable row: a label holding a hidden `input.peer`, radio or checkbox. A checked radio row is the raised current row (`button`, `shadow-md`); a checkbox row keeps only its mark. A transparent 2 px edge outline | `band-hover`; a checked radio row keeps `button` | `ghost-press` with `fg-strong`; a checked radio row `press` | Ring at the edge, `fg`, while the input has `:focus-visible` | Set at the call site (40 %) |
 | `focus-out` | For faces under 32 px: a transparent 2 px outline at rest, and the ring 1 px outside in `fg` (white inside `.surface-chrome`) | | | | |
 | `popup-item-danger` (on a `popup-item`) | A destructive menu row: `danger` ink | As the row | `danger-fill` with `on-danger` | | |
@@ -502,6 +503,7 @@ None of these can be undone. Remove deletes a stored preview asset whether or no
 - `src/editor/canvas/**`
 - `src/editor/minimap/paint.ts` (the minimap's chart drawing)
 - the elevation canvas files (not `ElevationEditor.vue`)
+- `src/editor/timing/canvas/**` (timing timeline canvas drawing)
 - `src/preview/render*` and `usePreviewRendering.ts`
 - `src/utils/colors.ts`
 - `NoteShapeIcon.vue`
@@ -516,6 +518,7 @@ None of these can be undone. Remove deletes a stored preview asset whether or no
 | PeekBar.vue | `ring-accent` | Peek mode in force |
 | ExportVideoStage.vue | `color-accent` | The peek ring on the frame view |
 | ClipStrip.vue | `border-accent-strong` | The clip range edges, so the range does not rely on the shade |
+| `src/index.css` | `@apply shadow-accent;` | The editor-only slider (`.range`) thumb hover glow recipe |
 
 Adding to either list needs a reason in the entry.
 

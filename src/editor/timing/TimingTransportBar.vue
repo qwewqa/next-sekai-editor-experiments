@@ -68,13 +68,13 @@ const formattedBeatBar = computed(() => {
     )
 })
 
-// --- Volume Mixer Popup (`Clicks ⌄`) ---
+// --- Volume mixer popup
 const transportEl = useTemplateRef<HTMLDivElement>('transportEl')
 const volumeOpen = ref(false)
 const volumeTrigger = useTemplateRef<HTMLButtonElement>('volumeTrigger')
 let volumeOpener: HTMLElement | null = null
 
-// --- Snap Options Menu (`Snap ⌄`) ---
+// --- Snap options menu
 const snapOpen = ref(false)
 const snapTrigger = useTemplateRef<HTMLButtonElement>('snapTrigger')
 let snapOpener: HTMLElement | null = null
@@ -277,7 +277,7 @@ defineExpose({
                 </span>
             </button>
 
-            <!-- Clicks toggle + Volume mixer chevron (`Clicks ⌄`) -->
+            <!-- Clicks toggle and volume mixer button -->
             <div class="flex shrink-0 items-center">
                 <button
                     type="button"
@@ -383,7 +383,7 @@ defineExpose({
                 <span class="col-start-1 row-start-1">{{ formatSpeed(speed) }}</span>
             </button>
 
-            <!-- Snap toggle + Beat division / Lock menu chevron (`Snap ⌄`) -->
+            <!-- Snap toggle and snap options menu button -->
             <div class="flex shrink-0 items-center">
                 <button
                     type="button"
@@ -507,7 +507,7 @@ defineExpose({
         </div>
     </div>
 
-    <!-- Volume mixer popup (`Clicks ⌄`) teleported into `<dialog>` top layer -->
+    <!-- Volume mixer popup teleported into `<dialog>` top layer -->
     <PopupPanel
         v-if="volumeOpen && volumeTrigger"
         :anchor="volumeTrigger"
@@ -567,7 +567,7 @@ defineExpose({
         </div>
     </PopupPanel>
 
-    <!-- Snap options menu (`Snap ⌄`) teleported into `<dialog>` top layer -->
+    <!-- Snap options menu teleported into `<dialog>` top layer -->
     <ManagerMenu
         v-if="snapOpen && snapTrigger"
         :anchor="snapTrigger"

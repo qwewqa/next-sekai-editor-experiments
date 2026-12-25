@@ -198,7 +198,7 @@ const durationS = computed(() => bgmBuffer.value?.duration ?? 0)
 const noteBeats = computed(() => collectChartNoteBeats(liveState.value))
 const hasNotes = computed(() => noteBeats.value.length > 0)
 
-// --- Draft, Local Undo/Redo History & Selection ---
+// --- Draft, undo and selection
 const initialDraft = shallowRef<TimingDraft>(importChartToTimingDraft(liveState.value))
 const history: TimingDraftHistory = createTimingDraftHistory(initialDraft.value)
 const draft = shallowRef<TimingDraft>(history.current().draft)
@@ -278,6 +278,8 @@ const announceLive = (message: string) => {
 }
 
 const showFeedback = (message: string) => {
+    detectErrorKind.value = undefined
+    detectErrorDetail.value = undefined
     lastFeedbackMessage.value = message
     announceLive(message)
 }
@@ -322,6 +324,8 @@ const commitDraftInternal = (
     message?: string,
 ) => {
     lastFeedbackMessage.value = null
+    detectErrorKind.value = undefined
+    detectErrorDetail.value = undefined
     const targetId =
         nextSelection?.kind === 'flag'
             ? nextSelection.anchorId
@@ -355,7 +359,7 @@ const applyFieldEditResult = (res: TimingEditResult): string | null => {
     return null
 }
 
-// --- Cached Model, Non-Destructive Detect, Suggestions & Fit Preview ---
+// --- Detect, suggestions and Fit
 const cachedModel = shallowRef<CachedTimingModel>()
 const lastDetectedDraft = shallowRef<TimingDraft | null>(null)
 const dismissedSuggestionIds = ref<ReadonlySet<string>>(new Set())
@@ -526,14 +530,17 @@ const runDetect = async (forFitOnly = false) => {
 
     const isAborted = () => controller.signal.aborted
     let client: TempoDetectClient | undefined
+    const loadState = { importedClient: false, workerResponded: false }
     try {
         const { createTempoDetectClient } = await import('../../tempoDetect/inference/client')
+        loadState.importedClient = true
         if (isAborted()) return
         client = createTempoDetectClient()
         const output = await client.detect(buffer, {
             signal: controller.signal,
             includeLogits: true,
             onProgress: (next) => {
+                loadState.workerResponded = true
                 if (!isAborted()) detectProgress.value = next
             },
         })
@@ -555,13 +562,14 @@ const runDetect = async (forFitOnly = false) => {
             (error instanceof DOMException && error.name === 'AbortError')
         )
             return
-        const kind =
-            error instanceof TempoDetectError &&
-            (error.code === 'offline' ||
-                error.code === 'fetchFailed' ||
-                error.code === 'corruptAsset')
-                ? 'load'
-                : 'analyze'
+        const isLoadError =
+            !loadState.importedClient ||
+            !loadState.workerResponded ||
+            (error instanceof TempoDetectError &&
+                (error.code === 'offline' ||
+                    error.code === 'fetchFailed' ||
+                    error.code === 'corruptAsset'))
+        const kind = isLoadError ? 'load' : 'analyze'
         detectErrorKind.value = kind
         detectErrorDetail.value = error instanceof Error ? error.message : String(error)
         announceLive(
@@ -645,11 +653,12 @@ const onDismissAllSuggestions = () => {
     dismissedSuggestionIds.value = next
 }
 
-// --- Playback, Live Volumes, Silent Scrub & Adaptive Tap Tempo ---
+// --- Playback
 const isPlaying = ref(false)
 const playheadS = ref(Math.max(0, initialDraft.value.offset))
 const clicksEnabled = ref(true)
 const loopEnabled = ref(false)
+const followEnabled = ref(settings.playFollow)
 const speed = ref<TimingPlaybackSpeed>(1)
 const customLoopRange = shallowRef<TimingLoopRange | null>(null)
 const bgmVolume = computed(() => settings.timingBgmVolume)
@@ -903,7 +912,8 @@ const onSeek = (timeS: number, throttleDuringPlay = false) => {
     }
 }
 
-// --- Adaptive Tap Tempo (mutes clicks on first tap, fades back in adaptively, Esc restores pre-tap BPM) ---
+// --- Tap
+// Mutes clicks on first tap, fades them back in after tapping stops, and restores BPM on Escape.
 const tapSession = createTapTempoSession()
 const tapEstimate = shallowRef<TapTempoEstimate | null>(null)
 const tapCount = ref(0)
@@ -961,6 +971,8 @@ const onTap = () => {
     }
     const curSection = draft.value.anchors[selectedIndex.value]
     if (!curSection) return
+    detectErrorKind.value = undefined
+    detectErrorDetail.value = undefined
 
     const wallTimeS = performance.now() / 1000
     const unwrappedAudioS = previewPlayer && isPlaying.value ? previewPlayer.unwrappedTime() : null
@@ -1002,7 +1014,7 @@ const onTap = () => {
     fitPreview.value = null
 }
 
-// --- Section & Draft Mutation Handlers ---
+// --- Section edits
 const onSelectIndex = (index: number, shouldJump = true) => {
     const clamped = Math.max(0, Math.min(draft.value.anchors.length - 1, index))
     if (clamped === selectedIndex.value && selection.value.kind === 'flag') return
@@ -1057,6 +1069,8 @@ const onCommitMeter = (meter: number): string | null =>
 let stepBaseDraft: TimingDraft | undefined
 const onPreviewStep = (res: TimingEditResult) => {
     if (!res.ok) return
+    detectErrorKind.value = undefined
+    detectErrorDetail.value = undefined
     if (!stepBaseDraft) {
         endTapSession(false)
         stopNudgeHold('commit')
@@ -1089,6 +1103,8 @@ let activeNudgePointerId: number | undefined
 const activeNudgeDelta = ref<number | undefined>()
 
 const stepNudge = (deltaMs: number) => {
+    detectErrorKind.value = undefined
+    detectErrorDetail.value = undefined
     if (!nudgeBaseDraft) {
         endTapSession(false)
         nudgeBaseDraft = draft.value
@@ -1329,6 +1345,8 @@ const onCancelDrag = (baseDraft: TimingDraft, baseSel: TimingSelection) => {
 const onUndo = () => {
     settleActivePreview('commit')
     if (!inspectorRef.value?.commitPendingField()) return
+    detectErrorKind.value = undefined
+    detectErrorDetail.value = undefined
     lastFeedbackMessage.value = null
     const snapEntry = history.undo()
     if (!snapEntry) return
@@ -1340,6 +1358,8 @@ const onUndo = () => {
 const onRedo = () => {
     settleActivePreview('commit')
     if (!inspectorRef.value?.commitPendingField()) return
+    detectErrorKind.value = undefined
+    detectErrorDetail.value = undefined
     lastFeedbackMessage.value = null
     const snapEntry = history.redo()
     if (!snapEntry) return
@@ -1348,7 +1368,7 @@ const onRedo = () => {
     refreshLoopAfterCommit()
 }
 
-// --- Top-Layer Popups & Menus (`⋯`, compact Sections, Canvas Context Menu) ---
+// --- Popups and menus
 const moreOpen = ref(false)
 const sectionsPopupOpen = ref(false)
 const transportPopupOpen = ref(false)
@@ -1580,6 +1600,12 @@ const moreMenuItems = computed((): TimingMenuItem[] => {
             label: t.dismissSuggestions,
             disabled: suggestions.value.length === 0,
         },
+        {
+            key: 'view-follow',
+            group: t.view,
+            label: i18n.value.settings.play.follow,
+            checked: followEnabled.value,
+        },
         { key: 'view-zoom-section', group: t.view, label: t.zoomToSection },
         { key: 'view-whole-song', group: t.view, label: t.showWholeSong },
     ]
@@ -1608,6 +1634,7 @@ const onMoreMenuSelect = (key: string, keyboard: boolean) => {
     else if (key === 'whole-double') onScaleWholeSong(2)
     else if (key === 'whole-replace-all') onReplaceAllSuggestions()
     else if (key === 'whole-dismiss') onDismissAllSuggestions()
+    else if (key === 'view-follow') followEnabled.value = !followEnabled.value
     else if (key === 'view-zoom-section') onZoomToSection()
     else if (key === 'view-whole-song') timelineRef.value?.showWholeSong()
 
@@ -1698,7 +1725,7 @@ const onContextMenuSelect = (key: string) => {
     root.value?.focus({ preventScroll: true })
 }
 
-// --- Permanently Mounted Status Line Priority Resolver ---
+// --- Status line
 const noteShiftWarning = computed(() => {
     const summary = noteShift.value
     if (summary.affectedCount <= 0) return null
@@ -1794,7 +1821,7 @@ const onStatusAction = (kind: TimingStatusState['kind']) => {
     restoreDialogFocus(() => root.value)
 }
 
-// --- 4-Form Zero-Pop CSS Grid Engine + ResizeHandle + Virtual Keyboard Freeze ---
+// --- Layout
 const form = ref<TimingLayoutForm>('two')
 const dialogWidthPx = ref(1152)
 const rawSideWidthPx = ref(272)
@@ -1953,7 +1980,7 @@ onBeforeUnmount(() => {
     window.removeEventListener('blur', flushKeyboardNudge)
 })
 
-// --- 7-Step Escape Hierarchy, Discard Confirm, & Atomic Apply ---
+// --- Escape, discard and Apply
 const hasUncommittedInput = ref(false)
 
 const modalBusy = computed(
@@ -2343,14 +2370,14 @@ const onTapClick = (event: MouseEvent) => {
                 </template>
             </div>
 
-            <!-- Active Timing Workspace: single zero-auto CSS Grid across all 4 forms -->
+            <!-- Active workspace: one CSS Grid across all 4 layout forms -->
             <div
                 v-else
                 class="timing-grid min-h-0 flex-1 overflow-hidden"
                 :class="`timing-grid-${form}`"
                 :style="workspaceGridStyle"
             >
-                <!-- Single-instance Transport Bar -->
+                <!-- Transport Bar -->
                 <div
                     class="timing-area-transport min-w-0 overflow-hidden"
                     :inert="keyboardOpen && form === 'one'"
@@ -2388,7 +2415,7 @@ const onTapClick = (event: MouseEvent) => {
                     />
                 </div>
 
-                <!-- Single-instance Canvas -->
+                <!-- Timeline Canvas -->
                 <div
                     class="timing-area-canvas min-h-0 min-w-0 overflow-hidden"
                     @pointerdown="onCanvasPointerDown"
@@ -2400,6 +2427,7 @@ const onTapClick = (event: MouseEvent) => {
                         :form="form"
                         :playhead-s="playheadS"
                         :is-playing="isPlaying"
+                        :follow-enabled="followEnabled"
                         :selection="selection"
                         :loop-range="activeLoopRange"
                         :snap="snap"
@@ -2611,7 +2639,7 @@ const onTapClick = (event: MouseEvent) => {
                     </template>
                 </div>
 
-                <!-- Single-instance 4 Editable Fields (Time/Offset, Beat, BPM, Meter) -->
+                <!-- 4 Editable Fields (Time/Offset, Beat, BPM, Meter) -->
                 <div
                     class="timing-area-fields min-w-0 overflow-hidden bg-modal"
                     :class="form === 'land' ? 'border-l border-fg/15' : ''"
@@ -2667,7 +2695,7 @@ const onTapClick = (event: MouseEvent) => {
                     <span class="shrink-0 pl-0.5 text-xs text-fg/80">ms</span>
                 </div>
 
-                <!-- `two` Quick Actions Row: [Tap] [Fit…] [Snap to Sound] -->
+                <!-- `two` Quick Actions Row: Tap, Fit, Snap to Sound -->
                 <div
                     v-if="form === 'two'"
                     class="timing-area-actions flex items-center gap-1.5 bg-modal px-3 pb-1"
@@ -2710,7 +2738,7 @@ const onTapClick = (event: MouseEvent) => {
                     </button>
                 </div>
 
-                <!-- `land` Compact Controls Row: [-1 ms][+1 ms][🔒][🗑] -->
+                <!-- `land` Compact Controls Row: -1 ms, +1 ms, Lock Later, Delete -->
                 <div
                     v-if="form === 'land'"
                     class="timing-area-actions flex items-center gap-1 border-l border-fg/15 bg-modal px-2"
@@ -2766,14 +2794,14 @@ const onTapClick = (event: MouseEvent) => {
                     </button>
                 </div>
 
-                <!-- `land` Spacer cell to fill remaining right-column height cleanly -->
+                <!-- `land` Spacer cell to fill remaining right-column height -->
                 <div
                     v-if="form === 'land'"
                     class="timing-area-spacer border-l border-fg/15 bg-modal"
                     aria-hidden="true"
                 />
 
-                <!-- `one` Quick Actions Row: [Tap] [Add] [Fit…] [🗑] [🔒] -->
+                <!-- `one` Quick Actions Row: Tap, Add, Fit, Delete, Lock Later -->
                 <div
                     v-if="form === 'one'"
                     class="timing-area-actions flex items-center gap-1.5 overflow-hidden bg-modal px-2.5"
@@ -2844,7 +2872,7 @@ const onTapClick = (event: MouseEvent) => {
                     </button>
                 </div>
 
-                <!-- Single-instance Permanently Mounted Status Line -->
+                <!-- Status Line -->
                 <div class="timing-area-status min-w-0">
                     <TimingStatusLine
                         ref="statusRef"
@@ -2862,7 +2890,7 @@ const onTapClick = (event: MouseEvent) => {
                 </div>
             </div>
 
-            <!-- 1×1 anchor for canvas right-click / long-press context menu -->
+            <!-- 1x1 anchor for canvas right-click / long-press context menu -->
             <div
                 v-if="contextMenuReq"
                 ref="contextAnchor"
@@ -2871,7 +2899,7 @@ const onTapClick = (event: MouseEvent) => {
                 aria-hidden="true"
             />
 
-            <!-- Top-layer `⋯` More Actions menu -->
+            <!-- Top-layer More Actions menu -->
             <ManagerMenu
                 v-if="moreOpen && moreTrigger"
                 :anchor="moreTrigger"
@@ -2923,7 +2951,7 @@ const onTapClick = (event: MouseEvent) => {
 </template>
 
 <style scoped>
-/* Single zero-auto CSS Grid across all 4 layout forms: only the canvas track is 1fr. */
+/* Fixed-track CSS Grid across all 4 layout forms: only the canvas track is 1fr. */
 .timing-grid {
     display: grid;
 }

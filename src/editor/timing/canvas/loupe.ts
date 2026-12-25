@@ -44,7 +44,7 @@ export type TimelineLoupeState = {
 }
 
 /**
- * Places the 144×88 px touch magnified loupe in the top corner opposite the finger,
+ * Places the 144x88 px touch magnified loupe in the top corner opposite the finger,
  * switching sides only if the finger comes within 24 px of the current loupe box.
  */
 export const computeLoupePlacement = (
@@ -95,8 +95,8 @@ export const computeLoupePlacement = (
 }
 
 /**
- * Renders the 144×88 px magnified touch loupe (160 ms window at 900 px/s) directly onto
- * the timeline Canvas2D context, including zoomed scalogram + waveform, origin & snap
+ * Renders the 144x88 px magnified touch loupe (160 ms window at 900 px/s) directly onto
+ * the timeline Canvas2D context, including zoomed scalogram and waveform, origin and snap
  * reference lines, center crosshair, and attached readout.
  */
 export const drawTouchLoupe = (

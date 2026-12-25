@@ -20,7 +20,7 @@ export type OverviewRenderState = {
 }
 
 /**
- * Renders the 32–36 px full-song overview strip: energy silhouette, diagonal-hatched
+ * Renders the 32-36 px full-song overview strip: energy silhouette, diagonal-hatched
  * weak regions, active loop range, BPM boundary ticks, playhead, and draggable viewport box.
  */
 export const renderOverview = (ctx: CanvasRenderingContext2D, state: OverviewRenderState): void => {
@@ -46,11 +46,9 @@ export const renderOverview = (ctx: CanvasRenderingContext2D, state: OverviewRen
     ctx.save()
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
 
-    // 1. Solid ground.
     ctx.fillStyle = palette.bg
     ctx.fillRect(0, 0, widthPx, heightPx)
 
-    // 2. Full-song energy silhouette.
     if (pyramid && durationS > 0) {
         const cols = Math.max(1, Math.floor(widthPx))
         const data = pyramid.sampleColumns(0, durationS, cols)
@@ -69,7 +67,7 @@ export const renderOverview = (ctx: CanvasRenderingContext2D, state: OverviewRen
         ctx.restore()
     }
 
-    // 3. Diagonal-hatched weak regions (non-color pattern encoding).
+    // Weak regions use diagonal hatching so they do not depend on color alone.
     if (weakRegions && weakRegions.length > 0 && durationS > 0) {
         const hatchSpacing = 7
         for (const region of weakRegions) {
@@ -94,7 +92,6 @@ export const renderOverview = (ctx: CanvasRenderingContext2D, state: OverviewRen
         }
     }
 
-    // 4. Active loop highlight.
     if (loopRange && loopRange.endS > loopRange.startS && durationS > 0) {
         const lx0 = Math.max(0, toX(loopRange.startS))
         const lx1 = Math.min(widthPx, toX(loopRange.endS))
@@ -107,7 +104,6 @@ export const renderOverview = (ctx: CanvasRenderingContext2D, state: OverviewRen
         }
     }
 
-    // 5. BPM flag boundary ticks.
     if (durationS > 0) {
         const anchorTimes = computeAnchorTimes(draft)
         ctx.fillStyle = palette.flagLine
@@ -118,7 +114,6 @@ export const renderOverview = (ctx: CanvasRenderingContext2D, state: OverviewRen
         }
     }
 
-    // 6. Playhead.
     if (durationS > 0) {
         const px = Math.round(Math.max(0, Math.min(widthPx, toX(playheadS))))
         ctx.fillStyle = palette.halo
@@ -127,7 +122,6 @@ export const renderOverview = (ctx: CanvasRenderingContext2D, state: OverviewRen
         ctx.fillRect(px - 0.5, 0, 1.5, heightPx)
     }
 
-    // 7. Draggable viewport box (matching Minimap.vue box contrast).
     if (durationS > 0 && viewport.pxPerSecond > 0) {
         const viewSpanS = viewport.widthPx / viewport.pxPerSecond
         const rawLeft = toX(viewport.startS)

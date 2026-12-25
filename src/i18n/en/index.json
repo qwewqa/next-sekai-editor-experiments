@@ -624,7 +624,7 @@
         },
         "timing": {
             "title": "Timing Editor",
-            "noBgm": "Load a BGM first to edit its timing.",
+            "noBgm": "Load BGM first to edit its timing.",
             "detect": "Detect",
             "loading": "Loading…",
             "preparing": "Preparing…",
@@ -633,8 +633,8 @@
             "analyzeFailed": "Could not analyze this audio.",
             "tryAgain": "Try Again",
             "apply": "Apply",
-            "chartChanged": "Timing changes were not applied because the chart changed while Timing Editor was open.",
-            "discardTitle": "Discard timing changes?",
+            "chartChanged": "Timing changes were not applied because the chart changed while the Timing Editor was open.",
+            "discardTitle": "Discard Timing Changes?",
             "discard": "Discard",
             "play": "Play",
             "pause": "Pause",
@@ -672,7 +672,7 @@
             "sectionHalf": "0.5× BPM",
             "sectionDouble": "2× BPM",
             "scaleNotesHint": "Notes keep their beats, so their times change.",
-            "scaleLimitHint": "Unavailable because BPM or beat would exceed limits.",
+            "scaleLimitHint": "Unavailable because a BPM or beat would be out of range.",
             "startBar": "Start Bar",
             "alignBar": "Align Bar",
             "setOffset": "Set Offset",
@@ -690,7 +690,7 @@
             "useSuggestion": "Use",
             "dismissSuggestion": "Dismiss",
             "dismissSuggestions": "Dismiss Suggestions",
-            "timelineLabel": "Timing timeline",
+            "timelineLabel": "Timing waveform",
             "overviewLabel": "Song overview",
             "zoomIn": "Zoom In",
             "zoomOut": "Zoom Out",
@@ -698,22 +698,22 @@
             "invalidTime": "Enter a valid time.",
             "invalidBeat": "Enter a valid beat.",
             "invalidBpm": "Enter a BPM from 1 to {0}.",
-            "invalidMeter": "Meter must be above 0 and at most {0}.",
+            "invalidMeter": "Enter a meter above 0, up to {0}.",
             "alreadyBarStart": "A bar already starts here.",
-            "cannotEditPrevious": "Must stay after the previous section.",
-            "cannotEditNext": "Must stay before the next section.",
+            "cannotEditPrevious": "This section must stay after the previous one.",
+            "cannotEditNext": "This section must stay before the next one.",
             "playbackStopped": "Playback stopped. Press Play to continue.",
             "noteShiftWarning": "{0} note shifts by up to {1} ms.|{0} notes shift by up to {1} ms.",
             "tapStart": "Tap again…",
             "tapStatus": "{0} taps · {1} BPM",
-            "weakSectionWarning": "The beat is hard to hear in this section. Check it by ear.",
-            "fallbackWarning": "Low confidence. Check alignment before applying.",
+            "weakSectionWarning": "The beat is unclear in this section. Check it by ear.",
+            "fallbackWarning": "Detected timing may be inaccurate. Check alignment before applying.",
             "laterShiftTime": "{0} later section {1} ms|{0} later sections {1} ms",
             "laterShiftBeats": "{0} later section {1} beats|{0} later sections {1} beats",
-            "laterStay": "Later sections stay",
+            "laterStay": "Later sections do not move",
             "hintDefault": "Drag a label to move beats, a line to adjust time or a barline to adjust BPM.",
             "errorDetailsHint": "Show details.",
-            "noSoundFound": "No sound peak found nearby."
+            "noSoundFound": "No sound found nearby."
         }
     },
     "help": {
@@ -840,8 +840,8 @@
             "contents": "Exports a video of the preview for the whole chart or part of it, with optional BGM and sound effects."
         },
         "utilities": {
-            "editors": "Opens Cover Editor to make a cover from an image, or Preview Editor to make preview audio from part of the BGM.",
-            "levelInfo": "Both export to a file. To set the level’s cover or preview audio, use Level Info."
+            "editors": "Opens Cover Editor to make a cover from an image, Preview Editor to make preview audio from part of the BGM, or Timing Editor to align BPM changes and offset with the BGM.",
+            "levelInfo": "Cover Editor and Preview Editor export to a file. To set the level’s cover or preview audio, use Level Info."
         },
         "play": {
             "startPosition": "To make Play start at the playback cursor, set Start Position to Cursor in Settings › Play.",
@@ -905,9 +905,9 @@
         },
         "timing": {
             "open": "Adjusts BGM offset, BPM changes and meters against the audio waveform and spectrum.",
-            "edit": "Tap a section or barline to select it, then drag its label to move it in beats, its line to adjust its time or a barline to adjust BPM.",
-            "editClick": "Drag a section label to move it in beats, a section line to adjust its time or a barline to adjust BPM. Right-click the timeline for more actions.",
-            "assist": "Use Tap, Detect or Fit to estimate tempo, and turn on Lock Later Sections to keep later sections at their audio times."
+            "edit": "Tap a section or barline to select it. Drag a section’s label to move it in beats, or its line to change its time. Drag a barline to change BPM.",
+            "editClick": "Drag a section’s label to move it in beats, or its line to change its time. Drag a barline to change BPM. Right-click the waveform for more actions.",
+            "assist": "To estimate tempo, use Tap, Detect or Fit. To keep later sections at their audio times, turn on Lock Later Sections."
         },
         "bpm": {
             "tempo": "Adds BPM changes to set the chart’s tempo."

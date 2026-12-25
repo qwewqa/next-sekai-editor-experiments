@@ -3,7 +3,7 @@ const formerBpmGroup = ['timeScale', 'bpm']
 
 /**
  * Adds Timing Editor to an unmodified default BPM toolbar group so BPM stays its visible face.
- * Customised toolbars, or ones that already hold the command, are left as they are.
+ * Customized toolbars, or ones that already hold the command, are left as they are.
  */
 export const insertTiming = (groups: unknown[][]): unknown[][] => {
     if (groups.some((group) => group.includes('timing'))) return groups

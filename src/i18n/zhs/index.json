@@ -642,7 +642,7 @@
       "loop": "循环",
       "speed": "速度",
       "snap": "吸附",
-      "tap": "测速",
+      "tap": "打拍",
       "addSection": "添加",
       "deleteSection": "删除",
       "previousSection": "上一段落",
@@ -653,16 +653,16 @@
       "time": "时间",
       "offsetShort": "偏移",
       "offsetMs": "偏移（毫秒）",
-      "meter": "拍号",
+      "meter": "每小节拍数",
       "beatShort": "第 {0} 拍",
       "beatBarReadout": "第 {0} 拍 · 第 {1} 小节",
       "toggleSign": "切换正负号",
       "snapToSound": "吸附到声音",
       "snapOptions": "吸附选项",
-      "snapDivision": "拍分",
+      "snapDivision": "节拍分割",
       "divisionLabel": "1/{0} 拍",
       "soundBadge": "声音",
-      "offBeatBadge": "拍外",
+      "offBeatBadge": "不在拍上",
       "volumeMixer": "音量",
       "lockLater": "锁定后续段落",
       "moreActions": "更多操作",
@@ -681,8 +681,8 @@
       "showWholeSong": "显示全曲",
       "fitAction": "拟合…",
       "useFit": "应用拟合",
-      "fitPreviewStatus": "{0} BPM · 典型误差 {1} 毫秒",
-      "fitPreviewOffsetStatus": "{0} BPM · {1} 毫秒 · 典型误差 {2} 毫秒",
+      "fitPreviewStatus": "{0} BPM · 误差约 {1} 毫秒",
+      "fitPreviewOffsetStatus": "{0} BPM · {1} 毫秒 · 误差约 {2} 毫秒",
       "fitNoPeaks": "此段落检测到的节拍不足。",
       "suggestions": "建议",
       "suggestionsReady": "有 {0} 条建议可用。",
@@ -690,7 +690,7 @@
       "useSuggestion": "使用",
       "dismissSuggestion": "忽略",
       "dismissSuggestions": "忽略建议",
-      "timelineLabel": "节拍时间轴",
+      "timelineLabel": "波形",
       "overviewLabel": "全曲概览",
       "zoomIn": "放大",
       "zoomOut": "缩小",
@@ -698,22 +698,22 @@
       "invalidTime": "请输入有效的时间。",
       "invalidBeat": "请输入有效的拍数。",
       "invalidBpm": "请输入 1 到 {0} 之间的 BPM。",
-      "invalidMeter": "拍号必须大于 0 且不超过 {0}。",
+      "invalidMeter": "每小节拍数必须大于 0 且不超过 {0}。",
       "alreadyBarStart": "此处已是小节起点。",
       "cannotEditPrevious": "必须位于上一段落之后。",
       "cannotEditNext": "必须位于下一段落之前。",
       "playbackStopped": "播放已停止，请按播放继续。",
       "noteShiftWarning": "{0} 个音符的时间最多偏移 {1} 毫秒。",
-      "tapStart": "请继续点击…",
-      "tapStatus": "点击 {0} 次 · {1} BPM",
-      "weakSectionWarning": "此段落节拍不明显，请凭听觉确认。",
-      "fallbackWarning": "置信度较低，应用前请检查对齐。",
+      "tapStart": "请继续打拍…",
+      "tapStatus": "已打拍 {0} 次 · {1} BPM",
+      "weakSectionWarning": "此段落节拍不明显，请试听确认。",
+      "fallbackWarning": "检测结果可能不准确，应用前请检查。",
       "laterShiftTime": "后续 {0} 个段落 {1} 毫秒",
       "laterShiftBeats": "后续 {0} 个段落 {1} 拍",
       "laterStay": "后续段落保持不动",
       "hintDefault": "拖动标签移动拍位，拖动竖线调整时间，拖动小节线调整 BPM。",
       "errorDetailsHint": "查看详情。",
-      "noSoundFound": "附近未找到明显的声音峰值。"
+      "noSoundFound": "附近未找到声音。"
     }
   },
   "help": {
@@ -840,8 +840,8 @@
       "contents": "将整个谱面或部分谱面的预览导出为视频，可包含背景音乐和音效。"
     },
     "utilities": {
-      "editors": "打开“封面编辑器”用图像制作封面，或打开“预览编辑器”用背景音乐的片段制作预览音频。",
-      "levelInfo": "两者都会导出为文件。要设置关卡的封面或预览音频，请使用“关卡信息”。"
+      "editors": "打开“封面编辑器”用图像制作封面，打开“预览编辑器”用背景音乐的片段制作预览音频，或打开“节拍编辑器”将 BPM 变化和偏移与背景音乐对齐。",
+      "levelInfo": "“封面编辑器”和“预览编辑器”都会导出为文件。要设置关卡的封面或预览音频，请使用“关卡信息”。"
     },
     "play": {
       "startPosition": "要让“播放”从播放光标处开始，请在“设置 › 播放”中将“开始位置”设为“光标”。",
@@ -904,10 +904,10 @@
       "fillSelection": "拖动框选同一条长按音符中的至少两个音符，只在它们之间生成节点。"
     },
     "timing": {
-      "open": "对照音频波形与频谱调整背景音乐偏移、BPM 变化和拍号。",
-      "edit": "轻触段落或小节线以选中，然后拖动标签按拍移动，拖动竖线调整时间，拖动小节线调整 BPM。",
-      "editClick": "拖动段落标签以按拍移动，拖动段落竖线以调整时间，拖动小节线以调整 BPM。右键单击时间轴可查看更多操作。",
-      "assist": "使用测速、检测或拟合估算速度，开启锁定后续段落可保持后续段落的音频时间不变。"
+      "open": "对照音频波形与频谱调整背景音乐偏移、BPM 变化和每小节拍数。",
+      "edit": "轻触段落或小节线以选中。拖动标签可按拍移动，拖动竖线可调整时间，拖动小节线可调整 BPM。",
+      "editClick": "拖动段落标签可按拍移动，拖动竖线可调整时间，拖动小节线可调整 BPM。右键单击波形可查看更多操作。",
+      "assist": "要估算速度，可使用“打拍”“检测”或“拟合”。要保持后续段落的音频时间不变，请开启“锁定后续段落”。"
     },
     "bpm": {
       "tempo": "添加 BPM 变化以设置谱面的速度。"

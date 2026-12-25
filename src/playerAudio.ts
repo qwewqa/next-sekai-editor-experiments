@@ -18,7 +18,7 @@ const createBufferSource = (
     options: AudioBufferSourceOptions,
 ): AudioBufferSourceNode => {
     const source = context.createBufferSource()
-    // Assign `buffer` before loop/playbackRate setters so WebKit resolves bounds cleanly.
+    // Assign `buffer` before loop/playbackRate setters so WebKit resolves loop bounds properly.
     if (options.buffer !== undefined) source.buffer = options.buffer
     if (options.playbackRate !== undefined) source.playbackRate.value = options.playbackRate
     if (options.detune !== undefined) source.detune.value = options.detune

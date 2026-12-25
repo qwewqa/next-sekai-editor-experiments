@@ -641,7 +641,7 @@
       "clicks": "Clics",
       "loop": "Boucle",
       "speed": "Vitesse",
-      "snap": "Aligner",
+      "snap": "Alignement",
       "tap": "Taper",
       "addSection": "Ajouter",
       "deleteSection": "Supprimer",
@@ -653,14 +653,14 @@
       "time": "Position",
       "offsetShort": "Décalage",
       "offsetMs": "Décalage (ms)",
-      "meter": "Mesure",
+      "meter": "Temps par mesure",
       "beatShort": "Temps {0}",
       "beatBarReadout": "Temps {0} · Mes. {1}",
       "toggleSign": "Inverser le signe",
       "snapToSound": "Aligner sur le son",
       "snapOptions": "Options d’alignement",
       "snapDivision": "Division",
-      "divisionLabel": "1/{0} temps",
+      "divisionLabel": "1/{0} de temps",
       "soundBadge": "Son",
       "offBeatBadge": "Hors grille",
       "volumeMixer": "Volume",
@@ -668,7 +668,7 @@
       "moreActions": "Plus d’actions",
       "atPlayhead": "À la tête de lecture",
       "wholeSong": "Tout le morceau",
-      "view": "Affichage",
+      "view": "Vue",
       "sectionHalf": "0,5× BPM",
       "sectionDouble": "2× BPM",
       "scaleNotesHint": "Les notes gardent leurs temps, leur position change.",
@@ -681,8 +681,8 @@
       "showWholeSong": "Afficher tout le morceau",
       "fitAction": "Ajuster…",
       "useFit": "Appliquer l’ajustement",
-      "fitPreviewStatus": "{0} BPM · Écart typique {1} ms",
-      "fitPreviewOffsetStatus": "{0} BPM · {1} ms · Écart typique {2} ms",
+      "fitPreviewStatus": "{0} BPM · Écart typique {1} ms",
+      "fitPreviewOffsetStatus": "{0} BPM · {1} ms · Écart typique {2} ms",
       "fitNoPeaks": "Pas assez de temps détectés dans cette section.",
       "suggestions": "Suggestions",
       "suggestionsReady": "{0} suggestion disponible.|{0} suggestions disponibles.",
@@ -690,7 +690,7 @@
       "useSuggestion": "Utiliser",
       "dismissSuggestion": "Ignorer",
       "dismissSuggestions": "Ignorer les suggestions",
-      "timelineLabel": "Chronologie du timing",
+      "timelineLabel": "Forme d’onde du timing",
       "overviewLabel": "Vue globale du morceau",
       "zoomIn": "Zoom avant",
       "zoomOut": "Zoom arrière",
@@ -698,22 +698,22 @@
       "invalidTime": "Saisissez une position valide.",
       "invalidBeat": "Saisissez un temps valide.",
       "invalidBpm": "Saisissez un BPM compris entre 1 et {0}.",
-      "invalidMeter": "La mesure doit être supérieure à 0 et au maximum de {0}.",
+      "invalidMeter": "Le nombre de temps par mesure doit être supérieur à 0 et au maximum de {0}.",
       "alreadyBarStart": "Une mesure commence déjà ici.",
       "cannotEditPrevious": "Doit rester après la section précédente.",
       "cannotEditNext": "Doit rester avant la section suivante.",
       "playbackStopped": "Lecture interrompue. Appuyez sur Lire pour continuer.",
-      "noteShiftWarning": "{0} note se décale jusqu’à {1} ms.|{0} notes se décalent jusqu’à {1} ms.",
+      "noteShiftWarning": "{0} note se décale de {1} ms au maximum.|{0} notes se décalent de {1} ms au maximum.",
       "tapStart": "Tapez encore…",
       "tapStatus": "{0} frappes · {1} BPM",
-      "weakSectionWarning": "La pulsation est peu audible ici. Vérifiez à l’oreille.",
-      "fallbackWarning": "Confiance faible. Vérifiez l’alignement avant d’appliquer.",
-      "laterShiftTime": "{0} section suivante {1} ms|{0} sections suivantes {1} ms",
+      "weakSectionWarning": "La pulsation n’est pas nette dans cette section. Vérifiez à l’oreille.",
+      "fallbackWarning": "Le timing détecté peut être inexact. Vérifiez l’alignement avant d’appliquer.",
+      "laterShiftTime": "{0} section suivante {1} ms|{0} sections suivantes {1} ms",
       "laterShiftBeats": "{0} section suivante {1} temps|{0} sections suivantes {1} temps",
-      "laterStay": "Les sections suivantes restent",
-      "hintDefault": "Glissez une étiquette pour déplacer les temps, une ligne pour la position, ou une barre pour le BPM.",
+      "laterStay": "Les sections suivantes ne bougent pas",
+      "hintDefault": "Glissez une étiquette pour déplacer les temps, une ligne pour la position ou une barre pour le BPM.",
       "errorDetailsHint": "Afficher les détails.",
-      "noSoundFound": "Aucun pic sonore détecté à proximité."
+      "noSoundFound": "Aucun son trouvé à proximité."
     }
   },
   "help": {
@@ -840,8 +840,8 @@
       "contents": "Exporte une vidéo de l’aperçu de la partition entière ou d’une partie, avec la musique et les effets sonores en option."
     },
     "utilities": {
-      "editors": "Ouvre l’Éditeur de la couverture pour créer une couverture à partir d’une image, ou l’Éditeur de l’aperçu pour créer un extrait audio à partir d’une partie de la musique.",
-      "levelInfo": "Tous deux exportent vers un fichier. Pour définir la couverture ou l’extrait audio du niveau, utilisez Informations du niveau."
+      "editors": "Ouvre l’Éditeur de la couverture pour créer une couverture à partir d’une image, l’Éditeur de l’aperçu pour créer un extrait audio à partir d’une partie de la musique, ou l’Éditeur de timing pour aligner les changements de BPM et le décalage sur la musique.",
+      "levelInfo": "L’Éditeur de la couverture et l’Éditeur de l’aperçu exportent vers un fichier. Pour définir la couverture ou l’extrait audio du niveau, utilisez Informations du niveau."
     },
     "play": {
       "startPosition": "Pour que Lire démarre au curseur de lecture, réglez Position de départ sur Curseur dans Paramètres › Lecture.",
@@ -904,9 +904,9 @@
       "fillSelection": "Tracez un cadre en faisant glisser autour d’au moins deux notes d’un même slide pour remplir uniquement la partie entre elles."
     },
     "timing": {
-      "open": "Règle le décalage de la musique, les changements de BPM et les mesures sur la forme d’onde et le spectre audio.",
+      "open": "Règle le décalage de la musique, les changements de BPM et le nombre de temps par mesure sur la forme d’onde et le spectre audio.",
       "edit": "Appuyez sur une section ou une barre pour la sélectionner, puis glissez son étiquette pour la déplacer en temps, sa ligne pour sa position ou une barre pour le BPM.",
-      "editClick": "Glissez une étiquette de section pour la déplacer en temps, une ligne pour sa position ou une barre pour le BPM. Faites un clic droit sur la chronologie pour plus d’actions.",
+      "editClick": "Glissez une étiquette de section pour la déplacer en temps, une ligne pour sa position ou une barre pour le BPM. Faites un clic droit sur la forme d’onde pour plus d’actions.",
       "assist": "Utilisez Taper, Détecter ou Ajuster pour estimer le tempo, et activez Verrouiller la suite pour garder les positions des sections suivantes."
     },
     "bpm": {

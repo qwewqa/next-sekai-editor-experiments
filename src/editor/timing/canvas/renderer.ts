@@ -73,13 +73,13 @@ export type TimelineRenderState = {
     readonly beatPeakTimes?: ArrayLike<number>
     /** Calibrated model downbeat peak timestamps rendered taller in the detected-beats lane. */
     readonly barPeakTimes?: ArrayLike<number>
-    /** Pending `Fit…` preview drawn as a dashed candidate beat grid. */
+    /** Pending Fit preview drawn as a dashed candidate beat grid. */
     readonly fitPreview?: FitPreview | null
     /** Active sound/grid snap target magnet line shown during drags. */
     readonly snapIndicator?: TimelineSnapIndicator | null
     /** Temporary vertical guide line marking the snapped target while a context menu is open. */
     readonly contextGuideTimeS?: number | null
-    /** Touch/pen 144×88 px magnified corner loupe during active handle drags. */
+    /** Touch/pen 144x88 px magnified corner loupe during active handle drags. */
     readonly loupe?: TimelineLoupeState | null
     readonly readout?: TimelineReadout
     readonly offsetLabel?: string
@@ -544,7 +544,7 @@ const drawStretchGrip = (
     ctx.strokeStyle = palette.halo
     ctx.stroke()
 
-    // ‹ › horizontal stretch chevrons inside grip.
+    // Horizontal stretch chevrons (< >) inside grip.
     ctx.strokeStyle = palette.flagPillSelectedText
     ctx.lineWidth = 1.25
     ctx.beginPath()
@@ -779,7 +779,7 @@ const drawReadout = (
     ctx.restore()
 }
 
-/** Renders the complete Timing Editor Canvas2D timeline in canonical back-to-front order. */
+/** Renders the Timing Editor Canvas2D timeline back to front. */
 export const renderTimeline = (ctx: CanvasRenderingContext2D, state: TimelineRenderState): void => {
     const {
         viewport,
@@ -816,26 +816,19 @@ export const renderTimeline = (ctx: CanvasRenderingContext2D, state: TimelineRen
     ctx.save()
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
 
-    // 1. Solid theme ground.
     ctx.fillStyle = palette.bg
     ctx.fillRect(0, 0, viewport.widthPx, viewport.heightPx)
 
-    // 2. Bottom 65% Scalogram.
     drawScalogram(ctx, viewport, layout.scalogramTop, layout.scalogramHeight, tileCache, theme)
-
-    // 3. Top 35% Bipolar Peak + RMS Waveform (sample-exact polyline below 2 samples/px).
     drawWaveform(ctx, viewport, layout.waveformTop, layout.waveformHeight, pyramid, palette)
 
-    // Waveform / Scalogram horizontal divider.
     if (layout.waveformHeight > 0 && layout.scalogramHeight > 0) {
         ctx.fillStyle = palette.waveformDivider
         ctx.fillRect(0, layout.scalogramTop, viewport.widthPx, 1)
     }
 
-    // 4. Weak regions amber hatch in audio lane.
     drawWeakRegions(ctx, viewport, weakRegions, layout.audioTop, layout.audioHeight, palette)
 
-    // 5. Active loop range highlight in audio lane.
     if (loopRange && loopRange.endS > loopRange.startS) {
         const lx0 = Math.max(0, timeToX(loopRange.startS, viewport))
         const lx1 = Math.min(viewport.widthPx, timeToX(loopRange.endS, viewport))
@@ -848,7 +841,6 @@ export const renderTimeline = (ctx: CanvasRenderingContext2D, state: TimelineRen
         }
     }
 
-    // 6. Beat, subdivision, and dark-haloed white barline grid.
     drawBeatGrid(
         ctx,
         viewport,
@@ -860,7 +852,6 @@ export const renderTimeline = (ctx: CanvasRenderingContext2D, state: TimelineRen
         palette,
     )
 
-    // 7. Pending Fit preview dashed grid.
     drawFitPreviewGrid(
         ctx,
         viewport,
@@ -870,7 +861,6 @@ export const renderTimeline = (ctx: CanvasRenderingContext2D, state: TimelineRen
         palette,
     )
 
-    // 8. Unaccepted suggestions vertical dashed lines.
     if (suggestions && suggestions.length > 0) {
         ctx.save()
         ctx.strokeStyle = palette.candidate
@@ -887,7 +877,6 @@ export const renderTimeline = (ctx: CanvasRenderingContext2D, state: TimelineRen
         ctx.restore()
     }
 
-    // 9. Section vertical lines.
     for (let i = 0; i < draft.anchors.length; i++) {
         const fx = Math.round(timeToX(anchorTimes[i] ?? draft.offset, viewport))
         if (fx < -4 || fx > viewport.widthPx + 4) continue
@@ -907,7 +896,6 @@ export const renderTimeline = (ctx: CanvasRenderingContext2D, state: TimelineRen
         ctx.stroke()
     }
 
-    // 10. Live snap magnet line during drag.
     if (snapIndicator && snapIndicator.kind !== 'none') {
         const sx = Math.round(timeToX(snapIndicator.timeS, viewport))
         if (sx >= -4 && sx <= viewport.widthPx + 4) {
@@ -929,7 +917,6 @@ export const renderTimeline = (ctx: CanvasRenderingContext2D, state: TimelineRen
         }
     }
 
-    // 11. Temporary context-menu target guide line.
     if (contextGuideTimeS !== undefined && contextGuideTimeS !== null) {
         const gx = Math.round(timeToX(contextGuideTimeS, viewport)) + 0.5
         if (gx >= -2 && gx <= viewport.widthPx + 2) {
@@ -945,7 +932,6 @@ export const renderTimeline = (ctx: CanvasRenderingContext2D, state: TimelineRen
         }
     }
 
-    // 12. Permanently reserved chart note ticks strip & detected-beats lane.
     drawNoteStrip(
         ctx,
         viewport,
@@ -966,7 +952,6 @@ export const renderTimeline = (ctx: CanvasRenderingContext2D, state: TimelineRen
         palette,
     )
 
-    // 13. Top Loop handle bar + Ruler & section pills.
     drawLoopBar(ctx, viewport, loopRange, layout.loopBarTop, layout.loopBarHeight, palette)
 
     const playheadX = timeToX(playheadS, viewport)
@@ -985,13 +970,11 @@ export const renderTimeline = (ctx: CanvasRenderingContext2D, state: TimelineRen
         fontFamily,
     )
 
-    // 14. Playhead.
     if (playheadX >= -8 && playheadX <= viewport.widthPx + 8) {
         drawPlayhead(ctx, playheadX, layout.rulerTop, viewport.heightPx, palette)
     }
 
-    // 15. Selected or hovered line/barline stretch grip handle (drawn after playhead so an
-    // aligned playhead never slices vertically through the stretch chevrons).
+    // Drawn after the playhead so an aligned playhead does not cut through the grip chevrons.
     let gripX: number | undefined
     if (selection) {
         if (selection.kind === 'flag') {
@@ -1023,7 +1006,6 @@ export const renderTimeline = (ctx: CanvasRenderingContext2D, state: TimelineRen
         }
     }
 
-    // 16. Touch magnified loupe (takes precedence over floating readout on touch drags).
     if (loupe) {
         drawTouchLoupe(ctx, {
             loupe,
@@ -1036,7 +1018,6 @@ export const renderTimeline = (ctx: CanvasRenderingContext2D, state: TimelineRen
             fontFamily,
         })
     } else if (readout) {
-        // 17. Live hover / drag readout pill.
         drawReadout(ctx, readout, viewport, palette, fontFamily)
     }
 

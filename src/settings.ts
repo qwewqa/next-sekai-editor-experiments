@@ -407,7 +407,7 @@ const settingsProperties = {
 
     timingBgmVolume: number(40, 0, 100),
 
-    timingClickVolume: number(60, 0, 100),
+    timingClickVolume: number(80, 0, 100),
 
     playStartPosition: Type.Union([Type.Literal('view'), Type.Literal('cursor')]),
 

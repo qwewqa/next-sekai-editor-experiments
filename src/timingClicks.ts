@@ -31,7 +31,7 @@ const lowerBoundBeats = (beats: readonly { readonly timeS: number }[], targetS: 
 }
 
 /**
- * Pure look-ahead beat-index click planner shared by `startBpmPreviewPlayer` and unit tests.
+ * Plans look-ahead clicks by beat index for `startBpmPreviewPlayer` and unit tests.
  * Uses half-open `[loop.startS, loop.endS)` per lap so loop wraps never double-click.
  */
 export const planBpmPreviewClicks = (params: {
@@ -169,7 +169,7 @@ const clampPercent = (value: number): number =>
     Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 0
 
 /**
- * Computes clip-proof linear song and click gains from `0..100` percentage sliders.
+ * Computes linear song and click gains from `0..100` percentage sliders without clipping.
  * Scales both channels equally by `1 / max(1, s + c)` so `songGain + clickGain <= 1`
  * for every slider pair, and toggling click mute never alters `songGain`.
  */
@@ -189,7 +189,7 @@ export const computeTimingMixGains = (
 /**
  * Synthesizes a two-partial percussive click impulse with raised-cosine attack and release.
  * Partials above `0.45 * sampleRate` are omitted to avoid aliasing, and peak amplitude is
- * normalized cleanly to the click kind's target peak level (`0.7` beat, `1.0` downbeat).
+ * normalized to the click kind's target peak level (`0.7` beat, `1.0` downbeat).
  */
 export const renderTimingClickSamples = (
     sampleRate: number,

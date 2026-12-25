@@ -374,7 +374,7 @@ test.describe('Timing Editor @smoke', () => {
         await expect(dialog.locator('[data-timing-apply]')).toBeEnabled()
 
         await dialog.getByRole('button', { name: 'Close', exact: true }).click()
-        const discardDialog = page.getByRole('dialog', { name: 'Discard timing changes?' })
+        const discardDialog = page.getByRole('dialog', { name: 'Discard Timing Changes?' })
         await expect(discardDialog).toBeVisible()
         await confirmWhenReady(
             discardDialog.getByRole('button', { name: 'Cancel', exact: true }),
@@ -1464,7 +1464,7 @@ test.describe('Timing Editor @smoke', () => {
 
         // 6. Close `×` -> Cancel Discard returns focus to root (NOT `×`), so Space plays cleanly.
         await dialog.getByRole('button', { name: 'Close', exact: true }).click()
-        const discardDialog = page.getByRole('dialog', { name: 'Discard timing changes?' })
+        const discardDialog = page.getByRole('dialog', { name: 'Discard Timing Changes?' })
         await expect(discardDialog).toBeVisible()
         await confirmWhenReady(
             discardDialog.getByRole('button', { name: 'Cancel', exact: true }),
@@ -1637,5 +1637,308 @@ test.describe('Timing Editor @smoke', () => {
         const afterRescueS = await readPlayheadS()
         await page.keyboard.press('ArrowRight')
         expect(await readPlayheadS()).toBeGreaterThan(afterRescueS + 0.05)
+    })
+
+    test('page-turn Follow avoids left-edge jitter, turns past 85%, yields to manual pan, and respects Follow toggle', async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 1280, height: 800 })
+        await openEditor(page)
+        await seedBgm(page, makeClickTrackWav(12, 120), 0)
+        await openTimingEditor(page)
+
+        const dialog = page.getByRole('dialog', { name: 'Timing Editor' })
+        const timeline = dialog.locator('[data-timing-timeline]')
+        const readout = dialog.locator('[data-timing-readout]')
+        await expect(timeline).toBeVisible()
+
+        const defaultVolumes = await page.evaluate(async () => {
+            const { settings } =
+                await window.editorTest.appImport<typeof import('../../src/settings')>(
+                    '/src/settings.ts',
+                )
+            return { bgm: settings.timingBgmVolume, click: settings.timingClickVolume }
+        })
+        expect(defaultVolumes).toEqual({ bgm: 40, click: 80 })
+
+        const readViewport = async () => {
+            const box = (await timeline.boundingBox())!
+            const startS = Number(await timeline.getAttribute('data-timing-start-s'))
+            const pxPerS = Number(await timeline.getAttribute('data-timing-px-per-s'))
+            return { box, startS, pxPerS, spanS: box.width / pxPerS }
+        }
+
+        const readPlayheadS = async () => {
+            const text = (await readout.textContent()) ?? ''
+            const match = /(\d+):(\d+(?:\.\d+)?)/.exec(text)
+            expect(match, `readout "${text}" should contain mm:ss`).not.toBeNull()
+            return Number(match![1]) * 60 + Number(match![2])
+        }
+
+        // 1. Follow ON: starting at t = 0 with startS = -0.5 places playhead at 0 <= rel < 0.08.
+        //    Playback must NOT jump backward (no left-edge jitter).
+        const initialVp = await readViewport()
+        const initialRel = (0 - initialVp.startS) / initialVp.spanS
+        expect(initialRel).toBeGreaterThanOrEqual(0)
+        expect(initialRel).toBeLessThan(0.08)
+
+        await page.keyboard.press('Space')
+        await expect.poll(readPlayheadS).toBeGreaterThanOrEqual(0.25)
+        expect((await readViewport()).startS).toBeCloseTo(initialVp.startS, 3)
+        await page.keyboard.press('Space')
+
+        // 2. Zoom in so span is ~1.5 s, seek to ~75% of the viewport, then play across 85%.
+        //    Viewport must page-turn forward once playhead crosses 85%.
+        for (let i = 0; i < 8; i++) await page.keyboard.press('=')
+        const zoomedVp = await readViewport()
+        expect(zoomedVp.spanS).toBeLessThan(2.5)
+        await page.mouse.click(
+            zoomedVp.box.x + zoomedVp.box.width * 0.75,
+            zoomedVp.box.y + zoomedVp.box.height * 0.65,
+        )
+        const startBeforeTurn = (await readViewport()).startS
+        await page.keyboard.press('Space')
+        await expect
+            .poll(async () => (await readViewport()).startS)
+            .toBeGreaterThan(startBeforeTurn + zoomedVp.spanS * 0.3)
+
+        // 3. Manual wheel pan during playback yields immediately so Follow does not fight the user.
+        const afterTurnVp = await readViewport()
+        await page.mouse.move(
+            afterTurnVp.box.x + afterTurnVp.box.width * 0.5,
+            afterTurnVp.box.y + afterTurnVp.box.height * 0.5,
+        )
+        await page.mouse.wheel(-afterTurnVp.box.width * 1.5, 0)
+        const pannedStartS = (await readViewport()).startS
+        expect(pannedStartS).toBeLessThan(afterTurnVp.startS - afterTurnVp.spanS * 0.5)
+        const playheadAfterPan = await readPlayheadS()
+        await expect.poll(readPlayheadS).toBeGreaterThanOrEqual(playheadAfterPan + 0.3)
+        expect((await readViewport()).startS).toBeCloseTo(pannedStartS, 3)
+
+        // 4. Pause, toggle Follow OFF in More Actions, and verify playback never moves the viewport.
+        await page.keyboard.press('Space')
+        await dialog.locator('[data-timing-more]').click()
+        const moreMenu = dialog.getByRole('menu', { name: 'More Actions' })
+        const followItem = moreMenu.getByRole('menuitemradio', { name: 'Follow' })
+        await expect(followItem).toHaveAttribute('aria-checked', 'true')
+        await followItem.click()
+        await expect(moreMenu).toHaveCount(0)
+
+        await dialog.locator('[data-timing-more]').click()
+        await expect(moreMenu.getByRole('menuitemradio', { name: 'Follow' })).toHaveAttribute(
+            'aria-checked',
+            'false',
+        )
+        await page.keyboard.press('Escape')
+
+        // Playhead is still off-screen right of pannedStartS; starting playback must NOT scroll.
+        const offscreenStartS = (await readViewport()).startS
+        const playheadBeforeOff = await readPlayheadS()
+        expect(playheadBeforeOff).toBeGreaterThan(offscreenStartS + zoomedVp.spanS)
+        await page.keyboard.press('Space')
+        await expect.poll(readPlayheadS).toBeGreaterThanOrEqual(playheadBeforeOff + 0.3)
+        expect((await readViewport()).startS).toBeCloseTo(offscreenStartS, 3)
+
+        // 5. Toggling Follow back ON while playing & off-screen immediately frames the playhead.
+        await dialog.locator('[data-timing-more]').click()
+        await moreMenu.getByRole('menuitemradio', { name: 'Follow' }).click()
+        await expect
+            .poll(async () => {
+                const vp = await readViewport()
+                const t = await readPlayheadS()
+                const rel = (t - vp.startS) / vp.spanS
+                return rel >= 0 && rel <= 0.85
+            })
+            .toBe(true)
+
+        await page.keyboard.press('Space')
+    })
+
+    test('Follow stays stable for Loop + Zoom to Section, Show Whole Song near end, and Ctrl+wheel zoom', async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 1280, height: 800 })
+        await openEditor(page)
+        await seedBgm(page, makeClickTrackWav(12, 120), 0)
+        await openTimingEditor(page)
+
+        const dialog = page.getByRole('dialog', { name: 'Timing Editor' })
+        const timeline = dialog.locator('[data-timing-timeline]')
+        const readout = dialog.locator('[data-timing-readout]')
+        await expect(timeline).toBeVisible()
+
+        const readViewport = async () => {
+            const box = (await timeline.boundingBox())!
+            const startS = Number(await timeline.getAttribute('data-timing-start-s'))
+            const pxPerS = Number(await timeline.getAttribute('data-timing-px-per-s'))
+            return { box, startS, pxPerS, spanS: box.width / pxPerS }
+        }
+
+        const readPlayheadS = async () => {
+            const text = (await readout.textContent()) ?? ''
+            const match = /(\d+):(\d+(?:\.\d+)?)/.exec(text)
+            expect(match, `readout "${text}" should contain mm:ss`).not.toBeNull()
+            return Number(match![1]) * 60 + Number(match![2])
+        }
+
+        const clickMoreItem = async (name: string) => {
+            await dialog.locator('[data-timing-more]').click()
+            const moreMenu = dialog.getByRole('menu', { name: 'More Actions' })
+            await moreMenu.getByRole('menuitem', { name, exact: true }).click()
+            await expect(moreMenu).toHaveCount(0)
+        }
+
+        // 1. Add a second section at 4.0 s so Section 1 is [0, 4] s, then Loop Section + Zoom to Section.
+        const initVp = await readViewport()
+        const xAt4s = initVp.box.x + (4.0 - initVp.startS) * initVp.pxPerS
+        await page.mouse.click(xAt4s, initVp.box.y + initVp.box.height * 0.65)
+        await page.keyboard.press('a')
+        await expect(dialog.locator('[data-timing-section-row]')).toHaveCount(2)
+        await dialog.locator('[data-timing-section-row]').first().click()
+
+        await clickMoreItem('Loop Section')
+        await clickMoreItem('Zoom to Section')
+        const loopVp = await readViewport()
+        expect(loopVp.spanS).toBeLessThan(5.0)
+
+        // Start playback near 78% of the loop (~3.2 s), cross 85% (> 3.55 s), and wrap past 0.
+        // Viewport must stay locked on the loop without jumping on 85% or wrap.
+        const xAt3_2s = loopVp.box.x + (3.2 - loopVp.startS) * loopVp.pxPerS
+        await page.mouse.click(xAt3_2s, loopVp.box.y + loopVp.box.height * 0.65)
+        await page.keyboard.press('Space')
+        await expect.poll(readPlayheadS, { intervals: [50] }).toBeGreaterThanOrEqual(3.55)
+        expect((await readViewport()).startS).toBeCloseTo(loopVp.startS, 3)
+        await expect.poll(readPlayheadS, { intervals: [50] }).toBeLessThan(1.5)
+        await expect.poll(readPlayheadS, { intervals: [50] }).toBeGreaterThanOrEqual(0.2)
+        expect((await readViewport()).startS).toBeCloseTo(loopVp.startS, 3)
+        await page.keyboard.press('Space')
+
+        // 2. Turn off Loop, show whole song, seek past 85% (~10.5 s), and play.
+        //    Whole-song view must NOT scroll the start of the song off-screen.
+        await page.keyboard.press('l')
+        await page.keyboard.press('0')
+        const wholeVp = await readViewport()
+        expect(wholeVp.startS).toBeLessThanOrEqual(0)
+        expect(wholeVp.startS + wholeVp.spanS).toBeGreaterThanOrEqual(12)
+
+        const xAt10_5s = wholeVp.box.x + (10.5 - wholeVp.startS) * wholeVp.pxPerS
+        await page.mouse.click(xAt10_5s, wholeVp.box.y + wholeVp.box.height * 0.65)
+        await page.keyboard.press('Space')
+        await expect.poll(readPlayheadS, { intervals: [50] }).toBeGreaterThanOrEqual(10.85)
+        expect((await readViewport()).startS).toBeCloseTo(wholeVp.startS, 3)
+        await page.keyboard.press('Space')
+
+        // 3. Ctrl+wheel zoom away from the playhead while playing yields Follow so it does not snap back.
+        const xAt6s = wholeVp.box.x + (6.0 - wholeVp.startS) * wholeVp.pxPerS
+        await page.mouse.click(xAt6s, wholeVp.box.y + wholeVp.box.height * 0.65)
+        await page.keyboard.press('Space')
+        await page.mouse.move(
+            wholeVp.box.x + wholeVp.box.width * 0.15,
+            wholeVp.box.y + wholeVp.box.height * 0.5,
+        )
+        await page.keyboard.down('Control')
+        for (let i = 0; i < 6; i++) {
+            await page.mouse.wheel(0, -180)
+        }
+        await page.keyboard.up('Control')
+        const ctrlZoomVp = await readViewport()
+        expect(ctrlZoomVp.pxPerS).toBeGreaterThan(wholeVp.pxPerS * 1.5)
+        const playheadAfterZoom = await readPlayheadS()
+        expect(playheadAfterZoom).toBeGreaterThan(ctrlZoomVp.startS + ctrlZoomVp.spanS)
+        await expect
+            .poll(readPlayheadS, { intervals: [50] })
+            .toBeGreaterThanOrEqual(playheadAfterZoom + 0.3)
+        expect((await readViewport()).startS).toBeCloseTo(ctrlZoomVp.startS, 3)
+
+        await page.keyboard.press('Space')
+    })
+
+    test('Show Whole Song fits a 180 s song on desktop and 360 px mobile with zero Follow jump past 85%', async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 1280, height: 800 })
+        await openEditor(page)
+        await page.evaluate(async () => {
+            const ctx = new AudioContext()
+            try {
+                const sampleRate = 8000
+                const buffer = ctx.createBuffer(1, 180 * sampleRate, sampleRate)
+                const { liveState, replaceState } =
+                    await window.editorTest.appImport<typeof import('../../src/history/stack')>(
+                        '/src/history/stack.ts',
+                    )
+                replaceState({
+                    ...liveState.value,
+                    bgm: {
+                        ...liveState.value.bgm,
+                        filename: 'long-180s.wav',
+                        buffer,
+                        offset: 0,
+                    },
+                })
+                await window.editorTest.nextTick()
+            } finally {
+                await ctx.close()
+            }
+        })
+        await openTimingEditor(page)
+
+        const dialog = page.getByRole('dialog', { name: 'Timing Editor' })
+        const timeline = dialog.locator('[data-timing-timeline]')
+        const readout = dialog.locator('[data-timing-readout]')
+        await expect(timeline).toBeVisible()
+
+        const readViewport = async () => {
+            const box = (await timeline.boundingBox())!
+            const startS = Number(await timeline.getAttribute('data-timing-start-s'))
+            const pxPerS = Number(await timeline.getAttribute('data-timing-px-per-s'))
+            return { box, startS, pxPerS, spanS: box.width / pxPerS }
+        }
+
+        const readPlayheadS = async () => {
+            const text = (await readout.textContent()) ?? ''
+            const match = /(\d+):(\d+(?:\.\d+)?)/.exec(text)
+            expect(match, `readout "${text}" should contain mm:ss`).not.toBeNull()
+            return Number(match![1]) * 60 + Number(match![2])
+        }
+
+        // Desktop: Show Whole Song frames the entire [0, 180] range with zero cutoff.
+        await page.keyboard.press('0')
+        const desktopVp = await readViewport()
+        expect(desktopVp.startS).toBeLessThanOrEqual(0)
+        expect(desktopVp.startS + desktopVp.spanS).toBeGreaterThanOrEqual(180)
+
+        // Seeking near 89% (~160 s) and playing must NOT trigger a Follow page turn.
+        const xAt160s = desktopVp.box.x + (160 - desktopVp.startS) * desktopVp.pxPerS
+        await page.mouse.click(xAt160s, desktopVp.box.y + desktopVp.box.height * 0.65)
+        await expect.poll(readPlayheadS, { intervals: [50] }).toBeGreaterThanOrEqual(158)
+        const playStartS = await readPlayheadS()
+        await page.keyboard.press('Space')
+        await expect
+            .poll(readPlayheadS, { intervals: [50] })
+            .toBeGreaterThanOrEqual(playStartS + 0.35)
+        expect((await readViewport()).startS).toBeCloseTo(desktopVp.startS, 3)
+        await page.keyboard.press('Space')
+
+        // Mobile (360 px): Show Whole Song still fits the entire [0, 180] range with zero cutoff.
+        await page.setViewportSize({ width: 360, height: 740 })
+        await expect(dialog.locator('[data-timing-form]')).toHaveAttribute(
+            'data-timing-form',
+            'one',
+        )
+        await expect
+            .poll(async () => (await timeline.boundingBox())?.width ?? 0)
+            .toBeGreaterThanOrEqual(300)
+        await page.evaluate(
+            () =>
+                new Promise<void>((resolve) =>
+                    requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+                ),
+        )
+        await page.keyboard.press('0')
+        const mobileVp = await readViewport()
+        expect(mobileVp.box.width).toBeLessThanOrEqual(360)
+        expect(mobileVp.startS).toBeLessThanOrEqual(0)
+        expect(mobileVp.startS + mobileVp.spanS).toBeGreaterThanOrEqual(180)
     })
 })
