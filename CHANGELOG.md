@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.7.0 (2026-12-25)
+
 - Added Timing Editor for setting the BGM offset, BPM changes and meters against the waveform and spectrum. Drag a section’s label to move it in beats, its line to change its time or a barline to change BPM. Later sections can move with the change or keep their audio times. If you have customized the toolbar, add Timing Editor in Settings › Toolbar.
 - Timing Editor can play the BGM with beat clicks and snap to beats or sounds. Tap sets BPM as you tap along, Detect finds BPM and sections for the whole song, and Fit estimates BPM for one section. The Apply button applies all changes in one undo step.
 - Upgraded the chart’s FFT waveform to show sharper high-frequency attacks alongside low-frequency detail.
