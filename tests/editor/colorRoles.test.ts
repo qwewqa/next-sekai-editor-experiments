@@ -25,6 +25,7 @@ const chart: [RegExp, string][] = [
     [/^src\/editor\/canvas\//, 'chart drawing'],
     [/^src\/editor\/minimap\/paint\.ts$/, 'minimap chart drawing'],
     [/^src\/editor\/elevation\/(?!ElevationEditor\.vue)/, 'elevation canvas drawing'],
+    [/^src\/editor\/timing\/canvas\//, 'timing timeline canvas drawing'],
     [/^src\/preview\/(render|usePreviewRendering)/, 'preview renderer and its overlay'],
     [/^src\/utils\/colors\.ts$/, 'note style colours'],
     [/^src\/modals\/form\/NoteShapeIcon\.vue$/, 'note artwork'],
