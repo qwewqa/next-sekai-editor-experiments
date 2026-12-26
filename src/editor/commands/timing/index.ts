@@ -8,7 +8,6 @@ import { showModal } from '../../../modals'
 import { loadForAction } from '../../loadFailure'
 import { notify } from '../../notification'
 import { stopPlayer } from '../../player'
-import { buildTimingState, createTimingEditGuard } from './applyTiming'
 import TimingIcon from './TimingIcon.vue'
 
 let opening = false
@@ -34,9 +33,15 @@ export const openTimingEditor = async () => {
             refuseWhilePeeking()
             return
         }
-        const mod = await loadForAction(() => import('../../timing/TimingEditorModal.vue'))
-        if (!mod) return
-        const TimingEditorModal = mod.default
+        const loaded = await loadForAction(async () => ({
+            modal: (await import('../../timing/TimingEditorModal.vue')).default,
+            apply: await import('./applyTiming'),
+        }))
+        if (!loaded) return
+        const {
+            modal: TimingEditorModal,
+            apply: { buildTimingState, createTimingEditGuard },
+        } = loaded
         stopPlayer(false)
         const guard = createTimingEditGuard()
         try {

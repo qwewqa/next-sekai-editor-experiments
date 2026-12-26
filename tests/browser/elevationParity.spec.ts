@@ -824,6 +824,7 @@ test.describe('smooth scrolling', () => {
                 await new Promise((resolve) => requestAnimationFrame(resolve))
                 centers.push(elevationViewport.center)
             }
+            if (!centers.length) centers.push(elevationViewport.center)
             return centers
         }, viewportPath)
     // Strictly between, so it passed through.

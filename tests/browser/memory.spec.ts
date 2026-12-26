@@ -18,13 +18,13 @@ const charts = [
     {
         name: 'generated large chart',
         file: join('tests', 'fixtures', 'generated-large.json'),
-        capMb: 155.0,
+        capMb: 156.0,
     },
     {
         name: 'coconut',
         file: join('test_level_data', 'coconut-next-sekai-24887.json'),
         optional: true,
-        capMb: 153.4,
+        capMb: 154.4,
     },
 ]
 

@@ -8,7 +8,7 @@ import type { BpmEntity } from '../../../state/entities/bpm'
 import { addBpm, removeBpm } from '../../../state/mutations/bpm'
 import { createTransaction } from '../../../state/transaction'
 import type { MappedTempoChart } from '../../../tempoDetect/types'
-import { MAX_TIMING_BPM, isValidTimingBpm, isValidTimingMeter } from '../../timing/core'
+import { MAX_TIMING_BPM, isValidTimingBpm, isValidTimingMeter } from '../../timing/core/math'
 
 export { MAX_TIMING_BPM, isValidTimingBpm, isValidTimingMeter }
 

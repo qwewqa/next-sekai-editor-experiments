@@ -73,6 +73,7 @@ const pointerKeys = [
     'stages.current',
     'preview.drag',
     'minimap.overview',
+    'timing.edit',
 ] as const
 
 const lineText = (path: string) =>
@@ -129,7 +130,9 @@ test.describe('with a fine pointer', () => {
             await expect(dialog).not.toContainText(lineText(key))
         }
         const lines = await linesOutside(dialog, ['touch'])
-        expect(lines.filter((line) => /\btap/i.test(line))).toEqual([])
+        // Exclude the capitalized Timing Editor "Tap" tempo button name (not a touch gesture).
+        const tapButton = new RegExp(`\\buse ${messages.commands.timing.tap}\\b`)
+        expect(lines.filter((line) => /\btap/i.test(line.replace(tapButton, 'use')))).toEqual([])
     })
 
     test('the right button lines follow the Secondary Tool setting', async ({ page }) => {
