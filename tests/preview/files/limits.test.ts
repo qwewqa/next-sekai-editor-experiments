@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
-import { randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { gzipSync } from 'node:zlib'
+import { crc32, gzipSync } from 'node:zlib'
 import { AssetImportError, type ImportErrorCode } from '../../../src/preview/assets/files/errors'
 import {
     formatImportMessage,
@@ -10,7 +9,9 @@ import {
 } from '../../../src/preview/assets/files/importMessage'
 import { importItem } from '../../../src/preview/assets/files/importer'
 import { openSourcePackage } from '../../../src/preview/assets/files/package'
+import { maxTextureSide } from '../../../src/preview/assets/files/textureLimit'
 import type { AssetType } from '../../../src/preview/assets/types'
+import { readTextureLimit } from '../../../src/utils/canvas'
 import {
     blobOf,
     concat,
@@ -70,16 +71,7 @@ const paddedPng = (padding: number) => {
     const view = new DataView(chunk.buffer)
     view.setUint32(0, padding)
     chunk.set(utf8('zzZz'), 4)
-    // CRC-32 over the type and the zeros.
-    const crc = (bytes: Uint8Array) => {
-        let c = ~0
-        for (const byte of bytes) {
-            c ^= byte
-            for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xedb88320 : c >>> 1
-        }
-        return ~c >>> 0
-    }
-    view.setUint32(8 + padding, crc(chunk.subarray(4, 8 + padding)))
+    view.setUint32(8 + padding, crc32(chunk.subarray(4, 8 + padding)))
     // After the header, before the end.
     return concat(image.subarray(0, 33), chunk, image.subarray(33))
 }
@@ -104,7 +96,7 @@ test('a list or details entry over 4 MB is refused', async () => {
 test('data over 16 MB gzipped, or 64 MB inflated, is refused', async () => {
     await refused(
         'skin',
-        scp('skin', { resources: { data: new Uint8Array(randomBytes(16_000_001)) } }),
+        scp('skin', { resources: { data: new Uint8Array(16_000_001) } }),
         'tooBig',
         'This file’s skin data is larger than 16 MB.',
     )
@@ -117,12 +109,12 @@ test('data over 16 MB gzipped, or 64 MB inflated, is refused', async () => {
 })
 
 test('an item over 64 MB once repacked is refused', async () => {
-    // Each part under its own cap: a 56 MB texture, and about 9 MB of data that does not compress.
+    // Each part fits its own cap. Gzip level 0 keeps all 9 MB of padding in the stored item.
     const data = JSON.stringify({
         width: 64,
         height: 64,
         sprites: [{ name: 'Sekai Normal Note Middle', x: 0, y: 0, w: 16, h: 16, transform: {} }],
-        padding: randomBytes(7_000_000).toString('base64'),
+        padding: 'x'.repeat(9_000_000),
     })
     await refused(
         'skin',
@@ -143,7 +135,7 @@ const effectWith = (audio: Uint8Array) =>
 test('the sound effects audio has its own caps: 32 MB, 8 MB a clip, and the ratio', async () => {
     await refused(
         'effect',
-        effectWith(new Uint8Array(randomBytes(32_000_001))),
+        effectWith(new Uint8Array(32_000_001)),
         'tooBig',
         'This file’s sound effects audio is larger than 32 MB.',
     )
@@ -161,4 +153,14 @@ test('the sound effects audio has its own caps: 32 MB, 8 MB a clip, and the rati
         'ratio',
         'This file’s sound effects audio expands to more than 200 times its compressed size.',
     )
+})
+
+test('the preview reuses the first valid texture limit while each renderer reads its own', () => {
+    const read = (size: number) =>
+        readTextureLimit({ getParameter: () => size } as unknown as WebGL2RenderingContext)
+    assert.equal(read(0), 0)
+    assert.equal(maxTextureSide(), 4096)
+    assert.equal(read(2048), 2048)
+    assert.equal(read(8192), 8192)
+    assert.equal(maxTextureSide(), 2048)
 })

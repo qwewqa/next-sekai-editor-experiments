@@ -4,6 +4,7 @@ import type { GroupId } from '../chart/groups'
 import type { StageId } from '../chart/stages'
 import { bpms } from '../history/bpms'
 import { onResetState } from '../history/resetHooks'
+import { isBlockingModalOpen } from '../modals'
 import { settings } from '../settings'
 import type { Entity } from '../state/entities'
 import { beatToTime, timeToBeat } from '../state/integrals/bpms'
@@ -35,8 +36,7 @@ export const view = shallowReactive({
     layout: 'basic' as EditorLayout,
     time: 0,
     hoverTime: 0,
-    // Touch has no hover; a drag shows it, and a tap leaves the touch marker.
-    isHoverHidden: matchMedia('(hover: none)').matches,
+    isHoverHidden: true,
     cursorTime: 0,
     // Where a touch tap placed the cursor or found an entity, shown while the hover is hidden.
     touchMarker: optional<{ kind: 'cursor' | 'entity'; beat: number }>(),
@@ -231,19 +231,22 @@ watch(time, ({ now, delta }) => {
 
 export const hoveredEntities = computedArray(() => view.entities.hovered)
 
-// Activity is checked against this time, which moves on activity and when 0.5 s have passed
-// since, so the recently active state needs no clock ticks.
+// Sample the clock on input and at expiry. Subtracting the timestamps first can
+// round differently and leave the view active after the timer stops.
 const activityNow = ref(performance.now() / 1000)
+const activityTimeLeft = () => view.lastActive + 0.5 - activityNow.value
 let activityTimer: ReturnType<typeof setTimeout> | undefined
 const checkActivity = () => {
     activityNow.value = performance.now() / 1000
-    const left = view.lastActive + 0.5 - activityNow.value
+    const left = activityTimeLeft()
     activityTimer =
         left > 0 && Number.isFinite(left) ? setTimeout(checkActivity, left * 1000) : undefined
 }
 checkActivity()
 
-export const isViewRecentlyActive = computed(() => activityNow.value - view.lastActive < 0.5)
+export const isViewRecentlyActive = computed(
+    () => !isBlockingModalOpen.value && activityTimeLeft() > 0,
+)
 
 export const viewBox = computed(() => {
     const w = settings.width
@@ -321,11 +324,15 @@ export const clampViewToReach = () => {
     view.lane = clamp(view.lane, min, max)
 }
 
-// A newly loaded chart opens within its own reach, with no sideways scroll or touch marker left.
+// A new chart starts at beat one. Reopened sessions restore their saved view afterwards.
 onResetState(() => {
     view.scrollingX = undefined
+    view.scrollingY = undefined
+    view.lane = 0
+    view.time = 0
+    view.cursorTime = 0
+    view.isHoverHidden = true
     view.touchMarker = undefined
-    clampViewToReach()
 })
 
 export const scrollViewXBy = (dx: number, smooth = false) => {
@@ -555,20 +562,21 @@ export const yToBeatOffset = (y: number, beat: number) =>
         : align(yToBeat(y) - beat, view.division)
 
 /**
- * A move's beat offset, from the pointer's movement since its press, as for lanes:
- * relative snapping steps by it; absolute snaps the grabbed beat moved by it, once
- * that reaches half a step.
+ * Relative snapping steps by the pointer's movement since its press.
+ * Absolute snapping moves the grabbed beat by that much and snaps it.
  */
 export const yToMoveBeatOffset = (y: number, beat: number, pressBeat: number) => {
     const pointer = yToBeat(y)
     const grid = committedGrid.value
-    // Past the half-step wait, it lands on the bar grid's nearest line.
-    if (
-        view.snapping === 'absolute' &&
-        Math.abs(pointer - pressBeat) * view.division >= 0.5 &&
-        !isGlobalGrid(grid, view.division)
-    )
+    if (view.snapping === 'absolute' && !isGlobalGrid(grid, view.division)) {
+        // The last step before a bar can be short. From a line, snap across it
+        // once halfway there. Allow 10 px of drift on a sideways drag.
+        if (Math.abs(pointer - pressBeat) * view.division < 0.5) {
+            const dy = (yToTime(y) - beatToTime(bpms.value, pressBeat)) * settings.pps
+            if (Math.abs(dy) < 10 || snapBeat(grid, beat, view.division) !== beat) return 0
+        }
         return snapBeat(grid, beat + pointer - pressBeat, view.division) - beat
+    }
     return snappedOffset(
         pressBeat,
         pointer,

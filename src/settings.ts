@@ -220,7 +220,8 @@ const settingsProperties = {
     ),
     customMaxLane: Type.Number({ default: 6, exclusiveMinimum: 0 }),
 
-    pps: number(1000, 100, 10000),
+    // Wider lanes make notes taller. Set the initial zoom once so resizing keeps it.
+    pps: number(clamp(400 + Math.round(window.innerWidth / 5), 500, 1000), 100, 10000),
 
     beatDisplay: Type.Union([Type.Literal('beat'), Type.Literal('measure'), Type.Literal('both')], {
         default: 'measure',

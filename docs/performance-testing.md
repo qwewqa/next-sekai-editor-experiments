@@ -4,6 +4,8 @@ How to measure scrolling and preview playback so the numbers mean something, wit
 
 ## Quick start
 
+The perf build needs all five [preview packages](../README.md#preview-assets).
+
 ```sh
 npm run perf -- scripts/perf/plans/smoke.json --name smoke --affinity 0xFFFF0000
 npm run perf:report -- perf-results/smoke frames
@@ -255,7 +257,7 @@ A seed has the storage formats of the day it was made. Make the seeds again afte
 
 ### Charts
 
-- **The densest charts, fully zoomed out (`pps` 100, the minimum), in Composed, show the most.** At that zoom many more notes, names, labels and stage slices are on screen at once. Also measure the default zoom (`pps` 1000) for comparison, and Basic.
+- **The densest charts, fully zoomed out (`pps` 100, the minimum), in Composed, show the most.** At that zoom many more notes, names, labels and stage slices are on screen at once. Also measure Basic and the default zoom for the window size under test. The editor starts at 500 to 1000 pixels per second depending on window width. The harness uses 1000 when the plan omits `pps`.
 - `tests/fixtures/generated-large.json`: in the repo, about coconut's size.
 - `test_level_data/coconut-next-sekai-24887.json`: coconut, 1,679 notes; local only.
 - The stress chart: `npm run perf:stress -- <level.json> <out.json> [copies] [offset]`. It repeats a level's notes, connectors and sim lines (8 copies, 400 beats apart, by default). Events and stages are not repeated, so it stresses chart size, not local density.

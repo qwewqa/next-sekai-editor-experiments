@@ -1,4 +1,4 @@
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, shallowRef } from 'vue'
 import { settings } from '../settings'
 import { extentOf } from '../utils/math'
 import { shownMarkerTime } from './hoverMarker'
@@ -16,7 +16,7 @@ const row = (): Row => ({ time: { width: 0, height: 0 }, beat: { width: 0, heigh
 /** The laid-out sizes of the time and beat labels over the chart's edges and at the hover time. */
 export const edgeLabelSizes = reactive({ top: row(), bottom: row(), hover: row() })
 
-/** Where the hover time's labels are centred, in pane pixels. */
+/** The hover line in pane pixels. */
 export const hoverLabelCenter = computed(
     () => 0.5 * view.h - ((shownMarkerTime.value ?? view.hoverTime) - view.time) * settings.pps,
 )
@@ -67,27 +67,56 @@ const rowBoxes = ({ time, beat }: Row, top: number): RowBoxes => ({
 
 const height = ({ time, beat }: Row) => Math.max(time.height, beat.height)
 
+export const hasLabelGhost = computed(() =>
+    view.entities.creating.some(({ type }) => type === 'bpm' || type === 'timeScale'),
+)
+
+// The BPM and time scale labels drawn on the chart, including tool previews.
+export const eventLabelBoxes = shallowRef<LabelBox[]>([])
+
+const overlaps = (a: LabelBox, b: LabelBox) =>
+    a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+
+const meetsEvent = (box: LabelBox) => eventLabelBoxes.value.find((event) => overlaps(event, box))
+
+// Keep both readouts together. Stay above a preview so they do not switch sides at every snap.
+export const hoverRowCenter = computed(() => {
+    const line = hoverLabelCenter.value
+    const y = line - hoverFigureOffset.value
+    if (shownMarkerTime.value === undefined || line < 0 || line > view.h) return y
+    const { hover } = edgeLabelSizes
+    const half = height(hover) / 2
+    const collision = (center: number) => {
+        const { time, beat } = rowBoxes(hover, center - half)
+        return meetsEvent(beat) ?? meetsEvent(time)
+    }
+    const event = collision(y)
+    if (!event) return y
+    const above = Math.floor(event.top) - half
+    const below = Math.ceil(event.bottom) + half
+    const candidates =
+        hasLabelGhost.value || line <= (event.top + event.bottom) / 2 + 0.5
+            ? [above, below]
+            : [below, above]
+    return candidates.find((cy) => cy >= half && cy + half <= view.h && !collision(cy)) ?? y
+})
+
 const rows = computed(() => {
     const { top, bottom, hover } = edgeLabelSizes
     return {
         top: rowBoxes(top, 0),
         bottom: rowBoxes(bottom, view.h - height(bottom)),
-        hover: rowBoxes(
-            hover,
-            hoverLabelCenter.value - hoverFigureOffset.value - height(hover) / 2,
-        ),
+        hover: rowBoxes(hover, hoverRowCenter.value - height(hover) / 2),
     }
 })
 
-const overlaps = (a: LabelBox, b: LabelBox) =>
-    a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
-
-/** The edge labels under the hover time and beat labels, hidden while they are. */
+/** Range labels hidden under events or the hover row. */
 export const coveredEdgeLabels = computed(() => {
     const { top, bottom, hover } = rows.value
     const covered = (box: LabelBox) =>
-        shownMarkerTime.value !== undefined &&
-        (overlaps(box, hover.time) || overlaps(box, hover.beat))
+        !!meetsEvent(box) ||
+        (shownMarkerTime.value !== undefined &&
+            (overlaps(box, hover.time) || overlaps(box, hover.beat)))
     return {
         top: { time: covered(top.time), beat: covered(top.beat) },
         bottom: { time: covered(bottom.time), beat: covered(bottom.beat) },

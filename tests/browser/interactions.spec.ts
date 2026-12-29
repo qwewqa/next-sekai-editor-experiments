@@ -1,13 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
-
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
+import { openEditor, settle } from './editorFixture'
 
 const touch = (
     page: Page,
@@ -34,10 +26,7 @@ const touch = (
     )
 
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await settle(page)
 })
 
@@ -227,6 +216,7 @@ test('a slow mouse click still acts as a click', async ({ page }) => {
 test('the hover line and preview follow a still mouse as the chart scrolls under it', async ({
     page,
 }) => {
+    await expect(page.locator('.editor-hover-labels')).toBeHidden()
     await page.evaluate(() => {
         const { fixtures, show, settings } = window.editorTest
         show(fixtures.interaction, 3)
@@ -238,9 +228,8 @@ test('the hover line and preview follow a still mouse as the chart scrolls under
     await settle(page)
     const hover = () =>
         page.evaluate(async () => {
-            const { view, appImport } = window.editorTest
-            const { yToTime } =
-                await appImport<typeof import('../../src/editor/view')>('/src/editor/view.ts')
+            const { view } = window.editorTest
+            const { yToTime } = await import('/src/editor/view.ts')
             return {
                 time: view.hoverTime,
                 pointer: yToTime(view.pointer.y),
@@ -287,9 +276,8 @@ test('the hover line and preview follow a still mouse after a click or a drag', 
     })
     const hover = () =>
         page.evaluate(async () => {
-            const { view, appImport } = window.editorTest
-            const { yToTime } =
-                await appImport<typeof import('../../src/editor/view')>('/src/editor/view.ts')
+            const { view } = window.editorTest
+            const { yToTime } = await import('/src/editor/view.ts')
             return {
                 time: view.hoverTime,
                 pointer: yToTime(view.pointer.y),

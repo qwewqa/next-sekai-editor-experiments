@@ -229,8 +229,8 @@ export const createSharedWork = <T>(
     return Object.assign(call, { kept: (key: string) => entries.get(key)?.value })
 }
 
-// isConfigSupported can accept a configuration whose output the export cannot use. Firefox's
-// H.264 encoder writes a malformed SPS. The frames are raw YUV: gray with a moving square.
+// An H.264 encoder can write a malformed SPS even when isConfigSupported succeeds.
+// The trial uses raw YUV frames, gray with a moving square.
 const trialEncode = async (config: TrialConfig, signal: AbortSignal) => {
     const frames = 3
     const at = (i: number) => frameTimestamp(i, config.framerate)

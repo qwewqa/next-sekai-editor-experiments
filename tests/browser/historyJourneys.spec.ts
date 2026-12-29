@@ -86,10 +86,7 @@ const peekReady = async (page: Page) => {
     await expect
         .poll(() =>
             page.evaluate(async () => {
-                const peek =
-                    await window.editorTest.appImport<typeof import('../../src/history/peek')>(
-                        '/src/history/peek.ts',
-                    )
+                const peek = await import('/src/history/peek.ts')
                 return (
                     peek.isPeeking.value &&
                     peek.peekedKey.value !== undefined &&
@@ -112,10 +109,7 @@ const peekEnded = async (page: Page) => {
     await expect
         .poll(() =>
             page.evaluate(async () => {
-                const peek =
-                    await window.editorTest.appImport<typeof import('../../src/history/peek')>(
-                        '/src/history/peek.ts',
-                    )
+                const peek = await import('/src/history/peek.ts')
                 return peek.isPeeking.value
             }),
         )
@@ -173,8 +167,7 @@ const initialLifeOfLevel = (level: LevelData) =>
 const levelTextOf = (page: Page, name: string) =>
     page.evaluate(async (name) => {
         const root = await navigator.storage.getDirectory()
-        const { ZipReader } =
-            (await import('/src/zip/reader.ts')) as typeof import('../../src/zip/reader')
+        const { ZipReader } = await import('/src/zip/reader.ts')
         const file = await (await root.getFileHandle(name)).getFile()
         const reader = await ZipReader.open(file)
         const project = JSON.parse(
@@ -202,15 +195,10 @@ const exportedLevel = (page: Page, name: string) =>
 /** The hash of a state's snapshot root, as storage keeps it for an entry (hex). */
 const rootOf = (page: Page, which: 'state' | 'liveState') =>
     page.evaluate(async (which) => {
-        const { history, appImport } = window.editorTest
-        const records = await appImport<typeof import('../../src/local/records/records')>(
-            '/src/local/records/records.ts',
-        )
-        const snapshot = await appImport<typeof import('../../src/local/records/snapshot')>(
-            '/src/local/records/snapshot.ts',
-        )
-        const { toHex } =
-            await appImport<typeof import('../../src/local/hash')>('/src/local/hash.ts')
+        const { history } = window.editorTest
+        const records = await import('/src/local/records/records.ts')
+        const snapshot = await import('/src/local/records/snapshot.ts')
+        const { toHex } = await import('/src/local/hash.ts')
         return toHex(snapshot.encodeSnapshot(records.toRecords(history[which].value)).root.hash)
     }, which)
 
@@ -246,10 +234,7 @@ const storedEntries = (page: Page) =>
 
 const currentSession = (page: Page) =>
     page.evaluate(async () => {
-        const { session } =
-            await window.editorTest.appImport<typeof import('../../src/history/session')>(
-                '/src/history/session.ts',
-            )
+        const { session } = await import('/src/history/session.ts')
         return session.value.sessionId
     })
 
@@ -580,6 +565,7 @@ test('a crash while peeking recovers the live chart, never the peeked one', asyn
         await load(page)
         await page.evaluate(() => {
             window.editorTest.history.resetState(false)
+            window.editorTest.view.time = 5 // Keep beats 3 to 7 in view at 60 BPM.
         })
         await insideAnHour(page)
         await placeTap(page, { lane: -4, beat: 4 })

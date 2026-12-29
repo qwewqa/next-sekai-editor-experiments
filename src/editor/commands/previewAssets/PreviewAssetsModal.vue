@@ -136,9 +136,12 @@ const updateEdges = () => {
 let resizeObserver: ResizeObserver | undefined
 onMounted(() => {
     showActive()
-    if (tablist.value && typeof ResizeObserver !== 'undefined') {
-        resizeObserver = new ResizeObserver(updateEdges)
-        resizeObserver.observe(tablist.value)
+    const strip = tablist.value
+    if (strip && typeof ResizeObserver !== 'undefined') {
+        resizeObserver = new ResizeObserver(showActive)
+        resizeObserver.observe(strip)
+        // A warning can widen a tab without resizing the strip.
+        for (const tab of strip.children) resizeObserver.observe(tab)
     }
 })
 onBeforeUnmount(() => resizeObserver?.disconnect())

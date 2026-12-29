@@ -122,7 +122,8 @@ const touchstart = (event: TouchEvent) => {
 
     const [first] = ps
     if (first && !touchGesture.pointerCount) tool.value.press?.(first.x, first.y)
-    touchGesture.start(ps)
+    // A delayed handler must not turn a short tap into a hold.
+    touchGesture.start(ps, event.timeStamp)
 
     if (first && ps.length === 1 && touchGesture.pointerCount === 1)
         startLongPress(first.id, first.x, first.y)
@@ -143,7 +144,7 @@ const touchmove = (event: TouchEvent) => {
             cancelLongPress()
     }
 
-    touchGesture.move(ps)
+    touchGesture.move(ps, event.timeStamp)
 
     event.preventDefault()
 }
@@ -153,7 +154,7 @@ const touchend = (event: TouchEvent) => {
     updateTouchPointer(ps[0])
 
     cancelLongPress()
-    touchGesture.end(ps)
+    touchGesture.end(ps, event.timeStamp)
     for (const { id } of ps) panes.delete(id)
     endTouchHover()
 

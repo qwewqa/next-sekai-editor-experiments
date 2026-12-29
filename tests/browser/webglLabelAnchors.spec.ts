@@ -1,25 +1,16 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 
-test('live and prepared event labels round raw device baselines without changing scene state', async ({
-    page,
-}) => {
-    await page.route('**/__event-label-anchors', (route) =>
+const checkAnchors = async (page: Page, kind: 'grid' | 'event') => {
+    await page.route('**/__label-anchors', (route) =>
         route.fulfill({
             contentType: 'text/html',
             body: '<!doctype html><html><body></body></html>',
         }),
     )
-    await page.goto('/__event-label-anchors')
-    const result = await page.evaluate(async () => {
-        const { getDrawContext } = await import('/src/rendering/context.ts')
-        const rasterUrl = performance
-            .getEntriesByType('resource')
-            .reverse()
-            .find(({ name }) => new URL(name).pathname === '/src/rendering/textRaster.ts')?.name
-        if (!rasterUrl) throw new Error('The renderer did not load its text raster implementation')
-        const { getTextRaster, clearTextRasterCache } = (await import(
-            rasterUrl
-        )) as typeof import('/src/rendering/textRaster.ts')
+    await page.goto('/__label-anchors')
+    const result = await page.evaluate(async (kind) => {
+        const { getDrawContext, getTextRaster, clearTextRasterCache } =
+            await import('/tests/helpers/rendering.ts')
         const make = async () => {
             const canvas = document.createElement('canvas')
             canvas.width = 330
@@ -35,7 +26,10 @@ test('live and prepared event labels round raw device baselines without changing
         const fontFamily = 'Arial, sans-serif'
         const scale = 60
         const middle = 0.35
-        const baseline = 0.5 * scale * middle
+        const size = kind === 'grid' ? 0.4 : 0.5
+        const baseline = size * scale * middle
+        const ratios = kind === 'grid' ? [1, 1.25, 2] : [1, 1.25, 2, 3]
+        const modes = kind === 'grid' ? [false] : [false, true]
         const state = () => ({
             matrix: actual.getTransform().toFloat64Array().join(','),
             font: actual.font,
@@ -63,8 +57,8 @@ test('live and prepared event labels round raw device baselines without changing
             for (const direction of ['ltr', 'rtl'] as const) {
                 document.documentElement.dir = direction
                 clearTextRasterCache()
-                for (const dpr of [1, 1.25, 2, 3])
-                    for (const prepared of [false, true])
+                for (const dpr of ratios)
+                    for (const prepared of modes)
                         for (const reflection of [1, -1])
                             for (const align of ['start', 'end'] as const)
                                 for (const phase of [
@@ -113,7 +107,7 @@ test('live and prepared event labels round raw device baselines without changing
                                         text: '12.5 שלום',
                                         x: 0,
                                         y: 0,
-                                        font: `${0.5 * scale}px ${fontFamily}`,
+                                        font: `${size * scale}px ${fontFamily}`,
                                         fontKerning: 'normal',
                                         textBaseline: 'alphabetic',
                                         textAlign: align,
@@ -139,13 +133,23 @@ test('live and prepared event labels round raw device baselines without changing
                                     }
                                     captures.length = 0
                                     const before = JSON.stringify(state())
-                                    if (prepared) {
+                                    if (kind === 'grid') {
+                                        actual.drawGridLabel(
+                                            '12.5 שלום',
+                                            x,
+                                            y,
+                                            fontFamily,
+                                            scale,
+                                            align,
+                                            middle,
+                                        )
+                                    } else if (prepared) {
                                         const label = actual.prepareEditorLabel(
                                             '12.5 שלום',
                                             '#fff',
                                             fontFamily,
                                             scale,
-                                            0.5,
+                                            size,
                                             align,
                                             middle,
                                             true,
@@ -159,7 +163,7 @@ test('live and prepared event labels round raw device baselines without changing
                                             '#fff',
                                             fontFamily,
                                             scale,
-                                            0.5,
+                                            size,
                                             align,
                                             middle,
                                             true,
@@ -195,11 +199,23 @@ test('live and prepared event labels round raw device baselines without changing
             actual.dispose()
             reference.dispose()
         }
-    })
-    expect(result.cases).toBe(448)
+    }, kind)
+    expect(result.cases).toBe(kind === 'grid' ? 168 : 448)
     expect(result.differentDescriptors).toBe(0)
     expect(result.differentPixels).toBe(0)
     expect(result.changedState).toBe(0)
     expect(result.maximumMovement).toBeLessThanOrEqual(0.5)
     expect(result.sourceCount).toBeLessThan(result.cases)
+}
+
+test('grid labels use the measured integer-anchor policy without changing scene state', async ({
+    page,
+}) => {
+    await checkAnchors(page, 'grid')
+})
+
+test('live and prepared event labels round raw device baselines without changing scene state', async ({
+    page,
+}) => {
+    await checkAnchors(page, 'event')
 })

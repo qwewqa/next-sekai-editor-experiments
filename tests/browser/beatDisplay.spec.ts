@@ -1,12 +1,7 @@
 import { expect, test } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 test('meter property previews, commits, undoes and survives zero-based serialization', async ({
     page,
@@ -217,9 +212,7 @@ test('elevation beat input converts positions once and rejects values below disp
 }) => {
     const elevationBeat = () =>
         page.evaluate(async () => {
-            const { elevationBeat } = await window.editorTest.appImport<
-                typeof import('../../src/editor/elevation/state')
-            >('/src/editor/elevation/state.ts')
+            const { elevationBeat } = await import('/src/editor/elevation/state.ts')
             return elevationBeat.value
         })
     await page.keyboard.press('t')
@@ -341,9 +334,7 @@ test('a faint BPM label under Show Other Objects still replaces its beat label',
         settings.showOtherObjects = true
         view.visibilities = { ...view.visibilities, bpm: false }
         const drawn: string[] = []
-        const { WebGLDrawContext } = await window.editorTest.appImport<
-            typeof import('../../src/rendering/context')
-        >('/src/rendering/context.ts')
+        const { WebGLDrawContext } = await import('/src/rendering/context.ts')
         const record = (ctx: InstanceType<typeof WebGLDrawContext>, text: string) => {
             if (
                 ctx.canvas instanceof HTMLCanvasElement &&
@@ -396,9 +387,7 @@ test('the grid knows where the time and beat labels over the chart lie', async (
     // The grid leaves out its labels under these boxes; they follow the text's width.
     const boxes = () =>
         page.evaluate(async () => {
-            const { edgeLabelBoxes } = await window.editorTest.appImport<
-                typeof import('../../src/editor/edgeLabels')
-            >('/src/editor/edgeLabels.ts')
+            const { edgeLabelBoxes } = await import('/src/editor/edgeLabels.ts')
             const pane = document.querySelector('canvas.editor-chart')!.getBoundingClientRect()
             const spans = [
                 ...document.querySelectorAll<HTMLElement>('.editor-range-labels > div > span'),
@@ -428,12 +417,13 @@ test('the grid knows where the time and beat labels over the chart lie', async (
 
 test('the grid knows where the hover time and beat labels lie', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
+    await expect.poll(() => page.evaluate(() => window.editorTest.view.w)).toBeLessThanOrEqual(390)
     await page.evaluate(() => window.editorTest.show(window.editorTest.fixtures.interaction, 3))
+    const labels = page.locator('.editor-hover-labels > span')
+    await expect(labels.first()).toBeHidden()
     const matches = () =>
         page.evaluate(async () => {
-            const { edgeLabelBoxes } = await window.editorTest.appImport<
-                typeof import('../../src/editor/edgeLabels')
-            >('/src/editor/edgeLabels.ts')
+            const { edgeLabelBoxes } = await import('/src/editor/edgeLabels.ts')
             const pane = document.querySelector('canvas.editor-chart')!.getBoundingClientRect()
             const spans = [...document.querySelectorAll<HTMLElement>('.editor-hover-labels > span')]
             const { left, right } = edgeLabelBoxes.value
@@ -456,13 +446,8 @@ test('the grid knows where the hover time and beat labels lie', async ({ page })
         await page.mouse.move(x, y)
         await expect.poll(matches).toBe(true)
     }
-})
-
-test('a device with hover shows the hover labels from load', async ({ page }) => {
-    expect(await page.evaluate(() => matchMedia('(hover: none)').matches)).toBe(false)
-    const spans = page.locator('.editor-hover-labels > span')
-    await expect(spans).toHaveCount(2)
-    for (const span of await spans.all()) await expect(span).toBeVisible()
+    await expect(labels).toHaveCount(2)
+    for (const label of await labels.all()) await expect(label).toBeVisible()
 })
 
 test('an edge label under the hover time and beat labels is hidden', async ({ page }) => {
@@ -470,9 +455,7 @@ test('an edge label under the hover time and beat labels is hidden', async ({ pa
     const pane = (await page.locator('canvas.editor-chart').boundingBox())!
     const state = () =>
         page.evaluate(async () => {
-            const { edgeLabelBoxes } = await window.editorTest.appImport<
-                typeof import('../../src/editor/edgeLabels')
-            >('/src/editor/edgeLabels.ts')
+            const { edgeLabelBoxes } = await import('/src/editor/edgeLabels.ts')
             const rows = document.querySelectorAll<HTMLElement>('.editor-range-labels > div')
             const visible = (row: Element) =>
                 [...row.children].map((span) => getComputedStyle(span).visibility === 'visible')

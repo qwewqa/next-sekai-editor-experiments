@@ -10,6 +10,7 @@ import {
     WebGLRenderer,
     type TextureSource,
 } from 'pixi.js'
+import { readTextureLimit } from '../utils/canvas'
 import { initializeLyon } from './lyon'
 import { RenderingScheduler } from './scheduler'
 
@@ -61,7 +62,7 @@ export class RenderingResources {
         this.gl = gl
         const viewport = gl.getParameter(gl.MAX_VIEWPORT_DIMS) as Int32Array
         this.maxSurfaceSize = Math.min(
-            gl.getParameter(gl.MAX_TEXTURE_SIZE) as number,
+            readTextureLimit(gl),
             gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) as number,
             ...viewport,
         )

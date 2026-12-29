@@ -1,44 +1,24 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture, touchInput } from './editorFixture'
+import { expectNoPageErrors, openEditor, settle, touchInput } from './editorFixture'
 
-type Scene = typeof import('../../src/editor/elevation/scene')
-type ToolState = typeof import('../../src/editor/tools/state')
-const scenePath = '/src/editor/elevation/scene.ts'
-const toolStatePath = '/src/editor/tools/state.ts'
-const errors = new WeakMap<Page, string[]>()
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
 // The page point of a lane and elevation in the Elevation Editor.
 const at = async (page: Page, lane: number, elevation: number) => {
     const local = await page.evaluate(
-        async ({ scenePath, lane, elevation }) => {
-            const { xAt, yAt } = (await window.editorTest.appImport<Scene>(scenePath))
-                .elevationLayout.value
+        async ({ lane, elevation }) => {
+            const { xAt, yAt } = (await import('/src/editor/elevation/scene.ts')).elevationLayout
+                .value
             return { x: xAt(lane), y: yAt(elevation) }
         },
-        { scenePath, lane, elevation },
+        { lane, elevation },
     )
     const box = (await page.locator('.elevation-canvas').boundingBox())!
     return { x: box.x + local.x, y: box.y + local.y }
 }
 const toolName = (page: Page) =>
-    page.evaluate(
-        async (path) => (await window.editorTest.appImport<ToolState>(path)).toolName.value,
-        toolStatePath,
-    )
+    page.evaluate(async () => (await import('/src/editor/tools/state.ts')).toolName.value)
 const isSideBySide = (page: Page) =>
     page.evaluate(
-        async () =>
-            (
-                await window.editorTest.appImport<
-                    typeof import('../../src/editor/elevation/state')
-                >('/src/editor/elevation/state.ts')
-            ).isElevationSideBySide.value,
+        async () => (await import('/src/editor/elevation/state.ts')).isElevationSideBySide.value,
     )
 const open = async (page: Page) => {
     await page.keyboard.press('t')
@@ -47,13 +27,7 @@ const open = async (page: Page) => {
 }
 
 test.beforeEach(async ({ page }) => {
-    const pageErrors: string[] = []
-    errors.set(page, pageErrors)
-    page.on('pageerror', (error) => pageErrors.push(error.message))
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(() => {
         const { fixtures, show, view, settings } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
@@ -74,9 +48,7 @@ test.beforeEach(async ({ page }) => {
     })
 })
 
-test.afterEach(async ({ page }) => {
-    expect(errors.get(page)).toEqual([])
-})
+test.afterEach(({ page }) => expectNoPageErrors(page))
 
 test('the snap field shows its value on hover and is named by what it sets', async ({ page }) => {
     await open(page)
@@ -88,9 +60,7 @@ test('the snap field shows its value on hover and is named by what it sets', asy
 // Records where the Elevation Editor draws its empty beat note.
 const recordEmptyNote = (page: Page) =>
     page.evaluate(async () => {
-        const { WebGLDrawContext } = await window.editorTest.appImport<
-            typeof import('../../src/rendering/context')
-        >('/src/rendering/context.ts')
+        const { WebGLDrawContext } = await import('/src/rendering/context.ts')
         const texts: { text: string; y: number }[] = []
         ;(window as unknown as { emptyTexts: typeof texts }).emptyTexts = texts
         const fillText = WebGLDrawContext.prototype.fillText
@@ -113,9 +83,7 @@ const emptyNotes = (page: Page) =>
 // Posts a notice, or clears it.
 const notify = (page: Page, message?: string) =>
     page.evaluate(async (message) => {
-        const { notify, clearNotification } = await window.editorTest.appImport<
-            typeof import('../../src/editor/notification')
-        >('/src/editor/notification.ts')
+        const { notify, clearNotification } = await import('/src/editor/notification.ts')
         if (message === undefined) clearNotification()
         else notify(() => message)
     }, message)
@@ -132,19 +100,13 @@ const redraw = async (page: Page) => {
     await page.evaluate(() => {
         const { settings } = window.editorTest
         settings.showGroupName = !settings.showGroupName
-        settings.showGroupName = !settings.showGroupName
     })
     await expect.poll(async () => (await emptyNotes(page)).length).toBeGreaterThan(count)
 }
 const showBrushDialog = (page: Page) =>
     page.evaluate(async () => {
-        const { appImport } = window.editorTest
-        const { showToolModal } = await appImport<typeof import('../../src/editor/toolModals')>(
-            '/src/editor/toolModals.ts',
-        )
-        const modal = await appImport<{ default: import('vue').Component }>(
-            '/src/editor/commands/brush/BrushPropertiesModal.vue',
-        )
+        const { showToolModal } = await import('/src/editor/toolModals.ts')
+        const modal = await import('/src/editor/commands/brush/BrushPropertiesModal.vue')
         void showToolModal(modal.default, {} as never)
     })
 
@@ -206,7 +168,7 @@ for (const width of [280, 1280])
         await notifyAndDraw(page, 'Switched to Brush tool')
         await expect(page.locator('.notification')).toBeVisible()
         // Faded.
-        await expect(page.locator('.notification')).toHaveCSS('background-color', /, 0\)$/)
+        await expect(page.locator('.notification')).toHaveCSS('opacity', '0')
         await notifyAndDraw(page, 'Switched to Note tool')
         await notifyAndDraw(page)
         await expect(page.locator('.notification')).toHaveCount(0)
@@ -290,9 +252,7 @@ test("Edit Elevations in the Elevation Editor's own context menu jumps to the se
         history.replaceState({ ...source, selectedEntities: [first, last] })
     })
     await page.evaluate(async () => {
-        const { commands } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands')
-        >('/src/editor/commands/index.ts')
+        const { commands } = await import('/src/editor/commands/index.ts')
         await commands.openContextMenu.execute()
     })
     await edit.click()
@@ -344,18 +304,11 @@ for (const sideBySide of [false, true])
         // With nothing selected, Deselect neither switches nor says so.
         const noticeId = () =>
             page.evaluate(
-                async () =>
-                    (
-                        await window.editorTest.appImport<
-                            typeof import('../../src/editor/notification')
-                        >('/src/editor/notification.ts')
-                    ).notification.value.id,
+                async () => (await import('/src/editor/notification.ts')).notification.value.id,
             )
         const before = await noticeId()
         await page.evaluate(async () => {
-            const { commands } = await window.editorTest.appImport<
-                typeof import('../../src/editor/commands')
-            >('/src/editor/commands/index.ts')
+            const { commands } = await import('/src/editor/commands/index.ts')
             await commands.deselect.execute()
         })
         expect(await noticeId()).toBe(before)
@@ -523,11 +476,8 @@ for (const held of ['nothing', 'only a BPM'] as const)
         expect(
             await page.evaluate(
                 async () =>
-                    (
-                        await window.editorTest.appImport<
-                            typeof import('../../src/editor/controls/gestures/recognizers/drag')
-                        >('/src/editor/controls/gestures/recognizers/drag.ts')
-                    ).isDragging.value,
+                    (await import('/src/editor/controls/gestures/recognizers/drag.ts')).isDragging
+                        .value,
             ),
         ).toBe(0)
         await page.mouse.up()
@@ -587,6 +537,8 @@ test.describe('with touch', () => {
         await open(page)
         await page.keyboard.press('v')
         await page.evaluate(() => {
+            // A slow first move would otherwise open the long-press menu.
+            window.editorTest.settings.touchLongPressContextMenu = false
             const { clip } = window as never as { clip: Clip }
             clip.text = clip.copies[0]!
         })
@@ -671,9 +623,7 @@ test('names and anchor outlines show while the view is in use or the note is hig
     // Names drawn on the canvas in a redraw.
     const draws = () =>
         page.evaluate(async () => {
-            const { WebGLDrawContext } = await window.editorTest.appImport<
-                typeof import('../../src/rendering/context')
-            >('/src/rendering/context.ts')
+            const { WebGLDrawContext } = await import('/src/rendering/context.ts')
             const { history } = window.editorTest
             const names: string[] = []
             let count = 0
@@ -723,8 +673,8 @@ test('names and anchor outlines show while the view is in use or the note is hig
         })
     // The brightest pixel over the anchor, which only its outline reaches.
     const anchorAlpha = () =>
-        page.evaluate(async (scenePath) => {
-            const { elevationLayout } = await window.editorTest.appImport<Scene>(scenePath)
+        page.evaluate(async () => {
+            const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
             const { rows, laneScale } = elevationLayout.value
             const row = rows.find((row) => row.note.noteType === 'anchor')!
             const canvas = document.querySelector<HTMLCanvasElement>('.elevation-canvas')!
@@ -741,7 +691,7 @@ test('names and anchor outlines show while the view is in use or the note is hig
             let max = 0
             for (let i = 3; i < data.length; i += 4) max = Math.max(max, data[i]!)
             return max
-        }, scenePath)
+        })
     const setLastActive = (value: number) =>
         page.evaluate((value) => (window.editorTest.view.lastActive = value), value)
 
@@ -770,11 +720,9 @@ test('names and anchor outlines show while the view is in use or the note is hig
 })
 
 test.describe('smooth scrolling', () => {
-    type Viewport = typeof import('../../src/editor/elevation/viewport')
-    const viewportPath = '/src/editor/elevation/viewport.ts'
     const viewport = (page: Page) =>
-        page.evaluate(async (path) => {
-            const { elevationViewport } = await window.editorTest.appImport<Viewport>(path)
+        page.evaluate(async () => {
+            const { elevationViewport } = await import('/src/editor/elevation/viewport.ts')
             const ease = window.editorTest.view.scrollingPane
             return {
                 center: elevationViewport.center,
@@ -782,43 +730,40 @@ test.describe('smooth scrolling', () => {
                 easing: !!ease,
                 target: ease?.to.value,
             }
-        }, viewportPath)
+        })
     /**
      * Wheels over the pane, or presses Page Down, and stretches the ease it starts to two seconds
      * in the same turn, so it is still running when read.
      */
     const startEase = (page: Page, input: number | 'PageDown') =>
-        page.evaluate(
-            async ({ path, input }) => {
-                const { elevationViewport } = await window.editorTest.appImport<Viewport>(path)
-                const before = elevationViewport.center
-                if (input === 'PageDown')
-                    document.body.dispatchEvent(
-                        new KeyboardEvent('keydown', {
-                            key: 'PageDown',
-                            code: 'PageDown',
-                            bubbles: true,
-                            cancelable: true,
-                        }),
-                    )
-                else
-                    document.querySelector('.elevation-editor .editor')!.dispatchEvent(
-                        new WheelEvent('wheel', {
-                            deltaY: input,
-                            bubbles: true,
-                            cancelable: true,
-                        }),
-                    )
-                const ease = window.editorTest.view.scrollingPane
-                if (ease) ease.to.time = ease.from.time + 2
-                return { before, target: ease?.to.value }
-            },
-            { path: viewportPath, input },
-        )
+        page.evaluate(async (input) => {
+            const { elevationViewport } = await import('/src/editor/elevation/viewport.ts')
+            const before = elevationViewport.center
+            if (input === 'PageDown')
+                document.body.dispatchEvent(
+                    new KeyboardEvent('keydown', {
+                        key: 'PageDown',
+                        code: 'PageDown',
+                        bubbles: true,
+                        cancelable: true,
+                    }),
+                )
+            else
+                document.querySelector('.elevation-editor .editor')!.dispatchEvent(
+                    new WheelEvent('wheel', {
+                        deltaY: input,
+                        bubbles: true,
+                        cancelable: true,
+                    }),
+                )
+            const ease = window.editorTest.view.scrollingPane
+            if (ease) ease.to.time = ease.from.time + 2
+            return { before, target: ease?.to.value }
+        }, input)
     // The centre each frame until the scroll ends.
     const frames = (page: Page) =>
-        page.evaluate(async (path) => {
-            const { elevationViewport } = await window.editorTest.appImport<Viewport>(path)
+        page.evaluate(async () => {
+            const { elevationViewport } = await import('/src/editor/elevation/viewport.ts')
             const centers: number[] = []
             for (let i = 0; i < 600 && window.editorTest.view.scrollingPane; i++) {
                 await new Promise((resolve) => requestAnimationFrame(resolve))
@@ -826,7 +771,7 @@ test.describe('smooth scrolling', () => {
             }
             if (!centers.length) centers.push(elevationViewport.center)
             return centers
-        }, viewportPath)
+        })
     // Strictly between, so it passed through.
     const isBetween = (value: number, a: number, b: number) =>
         value > Math.min(a, b) + 1e-6 && value < Math.max(a, b) - 1e-6
@@ -885,20 +830,19 @@ test.describe('smooth scrolling', () => {
         await page.evaluate(() => (window.editorTest.settings.mouseSmoothScrolling = false))
         const start = await viewport(page)
         // The centre over the next frames.
-        const recording = page.evaluate(async (path) => {
-            const { elevationViewport } = await window.editorTest.appImport<Viewport>(path)
+        const recording = page.evaluate(async () => {
+            const { elevationViewport } = await import('/src/editor/elevation/viewport.ts')
             const centers: number[] = []
             for (let i = 0; i < 30; i++) {
                 await new Promise((resolve) => requestAnimationFrame(resolve))
                 centers.push(elevationViewport.center)
             }
             return centers
-        }, viewportPath)
+        })
         await page.keyboard.press('PageDown')
         const centers = await recording
         const height = await page.evaluate(
-            async (path) => (await window.editorTest.appImport<Viewport>(path)).elevationBounds.h,
-            viewportPath,
+            async () => (await import('/src/editor/elevation/viewport.ts')).elevationBounds.h,
         )
         const target = start.center - height / start.scale
         expect(centers.at(-1)).toBeCloseTo(target, 9)
@@ -914,13 +858,13 @@ test.describe('smooth scrolling', () => {
         const { target } = await startEase(page, 400)
         await settle(page)
         // As a chart load while it's open asks, while it runs.
-        const fit = await page.evaluate(async (path) => {
+        const fit = await page.evaluate(async () => {
             const easing = !!window.editorTest.view.scrollingPane
-            const { needsElevationFit } = await window.editorTest.appImport<Viewport>(path)
+            const { needsElevationFit } = await import('/src/editor/elevation/viewport.ts')
             needsElevationFit.value = true
             await window.editorTest.nextTick()
             return easing
-        }, viewportPath)
+        })
         expect(fit).toBe(true)
         const fitted = await viewport(page)
         expect(fitted.easing).toBe(false)
@@ -931,8 +875,8 @@ test.describe('smooth scrolling', () => {
     })
 
     test('a wheel keeps the view from a refit as the pane settles', async ({ page }) => {
-        const kept = await page.evaluate(async (path) => {
-            const { elevationFitSize } = await window.editorTest.appImport<Viewport>(path)
+        const kept = await page.evaluate(async () => {
+            const { elevationFitSize } = await import('/src/editor/elevation/viewport.ts')
             const fitted = !!elevationFitSize.value
             document
                 .querySelector('.elevation-editor .editor')!
@@ -940,7 +884,7 @@ test.describe('smooth scrolling', () => {
             const ease = window.editorTest.view.scrollingPane!
             ease.to.time = ease.from.time + 2
             return { fitted, kept: !elevationFitSize.value, target: ease.to.value }
-        }, viewportPath)
+        })
         expect(kept.fitted).toBe(true)
         expect(kept.kept).toBe(true)
         // A new pane size refits only a view not yet adjusted.

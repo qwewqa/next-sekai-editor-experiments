@@ -1,22 +1,21 @@
+import { editorTextureLimit } from '../../../utils/canvas'
 import { LIMITS } from './limits'
 
-let cached: number | undefined
+let fallback: number | undefined
 
-/**
- * The largest texture side the device takes, at most 4096 (`gl.MAX_TEXTURE_SIZE`);
- * read once from a throwaway context, 4096 where there is none.
- */
+// Only probe with a separate context if the preview needs a texture before the chart opens.
 export const maxTextureSide = () => {
-    if (cached !== undefined) return cached
-    cached = LIMITS.textureSide
+    if (editorTextureLimit !== undefined) return Math.min(editorTextureLimit, LIMITS.textureSide)
+    if (fallback !== undefined) return fallback
+    fallback = LIMITS.textureSide
     try {
         const canvas = document.createElement('canvas')
         const gl = canvas.getContext('webgl2') ?? canvas.getContext('webgl')
         const side = gl?.getParameter(gl.MAX_TEXTURE_SIZE) as unknown
-        if (typeof side === 'number' && side > 0) cached = Math.min(side, LIMITS.textureSide)
+        if (typeof side === 'number' && side > 0) fallback = Math.min(side, LIMITS.textureSide)
         gl?.getExtension('WEBGL_lose_context')?.loseContext()
     } catch {
         // No WebGL here: the cap alone applies.
     }
-    return cached
+    return fallback
 }

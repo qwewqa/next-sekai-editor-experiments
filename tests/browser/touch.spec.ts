@@ -1,20 +1,12 @@
 import { expect, test, type Page } from '@playwright/test'
-import {
-    installCanvasCounters,
-    installEditorFixture,
-    touchInput,
-    type TouchInput,
-} from './editorFixture'
+import { openEditor, touchInput, type TouchInput } from './editorFixture'
 
 test.use({ hasTouch: true })
 
 let touch: TouchInput
 
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     touch = await touchInput(page)
 })
 
@@ -144,9 +136,7 @@ test('a lane limit change after a touch shows no ghost where it ended', async ({
         })
     expect(await ghosts()).toEqual({ hidden: true, creating: 0 })
     await page.evaluate(async () => {
-        const { commands } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands')
-        >('/src/editor/commands/index.ts')
+        const { commands } = await import('/src/editor/commands/index.ts')
         await commands.laneLimitSix.execute()
     })
     expect(await ghosts()).toEqual({ hidden: true, creating: 0 })
@@ -176,9 +166,7 @@ test('holding a finger still during a mouse drag opens no menu', async ({ page }
 const hoverState = (page: Page) =>
     page.evaluate(async () => {
         const { edgeLabelBoxes, hoverFigureOffset, hoverLabelCenter } =
-            await window.editorTest.appImport<typeof import('../../src/editor/edgeLabels')>(
-                '/src/editor/edgeLabels.ts',
-            )
+            await import('/src/editor/edgeLabels.ts')
         const visible = (selector: string) =>
             [...document.querySelectorAll(selector)].map(
                 (span) => getComputedStyle(span).visibility === 'visible',
@@ -206,6 +194,24 @@ const hoverState = (page: Page) =>
         }
     })
 
+test('a hold delivered in a burst does not turn into a tap', async ({ page }) => {
+    const { x, y, cursorTime } = await page.evaluate(() => {
+        const { view, fixtures, show, point } = window.editorTest
+        show(fixtures.interaction, 5)
+        // The gesture lasted more than 250 ms, but both events reached the editor together.
+        window.addEventListener(
+            'touchstart',
+            (event) => {
+                Object.defineProperty(event, 'timeStamp', { value: event.timeStamp - 300 })
+            },
+            { capture: true, once: true },
+        )
+        return { ...point(-9, 10), cursorTime: view.cursorTime }
+    })
+    await page.touchscreen.tap(x, y)
+    expect(await page.evaluate(() => window.editorTest.view.cursorTime)).toBe(cursorTime)
+})
+
 test('a tap shows the marker at the cursor it placed, a mouse move replaces it, and touch then hides it', async ({
     page,
 }) => {
@@ -230,8 +236,7 @@ test('a tap shows the marker at the cursor it placed, a mouse move replaces it, 
         drawn: true,
     }
 
-    await touch('touchStart', [[x, y]])
-    await touch('touchEnd', [])
+    await page.touchscreen.tap(x, y)
     await expect.poll(state).toEqual(shown)
     expect(await page.evaluate(() => window.editorTest.view.cursorTime)).toBe(time)
 
@@ -285,10 +290,7 @@ test('a three-finger tap plays, and another stops, as Space does', async ({ page
     await showNotes(page)
     const isPlaying = () =>
         page.evaluate(async () => {
-            const { isPlaying } =
-                await window.editorTest.appImport<typeof import('../../src/player')>(
-                    '/src/player.ts',
-                )
+            const { isPlaying } = await import('/src/player.ts')
             return isPlaying.value
         })
     const at = await point(page, 0, 2)

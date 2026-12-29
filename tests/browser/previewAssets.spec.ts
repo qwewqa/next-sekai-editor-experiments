@@ -133,31 +133,23 @@ const requests = (page: Page) => {
 }
 const skinTitle = (page: Page) =>
     page.evaluate(async () => {
-        const { assetSession } = await window.editorTest.appImport<
-            typeof import('../../src/preview/assets')
-        >('/src/preview/assets/index.ts')
+        const { assetSession } = await import('/src/preview/assets/index.ts')
         return assetSession.slots.skin.value.value?.title
     })
 /** The background slot's state; it loads beside the skin, not after it. */
 const backgroundState = (page: Page) =>
     page.evaluate(async () => {
-        const { assetSession } = await window.editorTest.appImport<
-            typeof import('../../src/preview/assets')
-        >('/src/preview/assets/index.ts')
+        const { assetSession } = await import('/src/preview/assets/index.ts')
         return assetSession.slots.background.value.state
     })
 const effectTitle = (page: Page) =>
     page.evaluate(async () => {
-        const { assetSession } = await window.editorTest.appImport<
-            typeof import('../../src/preview/assets')
-        >('/src/preview/assets/index.ts')
+        const { assetSession } = await import('/src/preview/assets/index.ts')
         return assetSession.slots.effect.value.value?.title
     })
 const slotStatus = (page: Page, type: string) =>
     page.evaluate(async (type) => {
-        const { assetSession } = await window.editorTest.appImport<
-            typeof import('../../src/preview/assets')
-        >('/src/preview/assets/index.ts')
+        const { assetSession } = await import('/src/preview/assets/index.ts')
         const slots = assetSession.slots as unknown as Record<
             string,
             { value: { state: string; status?: unknown } }
@@ -707,6 +699,9 @@ test.describe('narrow', () => {
         await expect(stored).toBeInViewport({ ratio: 0.98 })
         expect((await metrics()).left).toBeGreaterThan(0)
         await shot(page, 'narrow-stored')
+        await page.setViewportSize({ width: 320, height: 740 })
+        await expect(stored).toBeInViewport({ ratio: 0.98 })
+        await page.setViewportSize({ width: 360, height: 740 })
         await page.keyboard.press('Home')
         await expect(selectedTab(page)).toContainText('Skin')
 
@@ -827,9 +822,7 @@ test("a background's colour, blur, mask, aspect ratio and fit are drawn", async 
     const png =
         'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4////fwAJ+wP9KobjigAAAABJRU5ErkJggg=='
     await page.evaluate(async (png) => {
-        const { assetSession } = await window.editorTest.appImport<
-            typeof import('../../src/preview/assets')
-        >('/src/preview/assets/index.ts')
+        const { assetSession } = await import('/src/preview/assets/index.ts')
         const slot = assetSession.slots.background
         slot.value = {
             ...slot.value,
@@ -885,9 +878,7 @@ test("a background's colour, blur, mask, aspect ratio and fit are drawn", async 
 
     // Without a mask no overlay is drawn.
     await page.evaluate(async () => {
-        const { assetSession } = await window.editorTest.appImport<
-            typeof import('../../src/preview/assets')
-        >('/src/preview/assets/index.ts')
+        const { assetSession } = await import('/src/preview/assets/index.ts')
         const slot = assetSession.slots.background
         slot.value = { ...slot.value, value: { ...slot.value.value!, mask: undefined, blur: 0 } }
     })
@@ -1246,10 +1237,7 @@ test.describe('native mode', () => {
         await start(page, { seed: { previewAssets: { skin: { ...fileChoice } } } })
         // The apps' capabilities: Default is Built-in, and nothing lives in the browser.
         await page.evaluate(async () => {
-            const module =
-                await window.editorTest.appImport<typeof import('../../src/platform')>(
-                    '/src/platform/index.ts',
-                )
+            const module = await import('/src/platform/index.ts')
             const { platform } = module
             module.setPlatformForTests(
                 Object.create(platform, {
@@ -1290,7 +1278,7 @@ test.describe('the Settings row and the Preview tab menu', () => {
     test('in French on a phone the button sits beside its label, and under it with larger text, as tall as the fields', async ({
         page,
     }) => {
-        await page.setViewportSize({ width: 390, height: 844 })
+        await page.setViewportSize({ width: 360, height: 844 })
         await start(page)
         await page.evaluate(() => (window.editorTest.settings.locale = 'fr'))
         const button = dialog(page).locator('[data-settings-assets]')

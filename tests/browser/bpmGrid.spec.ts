@@ -1,30 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { BeatDisplay } from '../../src/editor/beatDisplay'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { expectNoPageErrors, openEditor, settle } from './editorFixture'
 
-const pageErrors = new WeakMap<Page, string[]>()
-
-test.beforeEach(async ({ page }) => {
-    const errors: string[] = []
-    pageErrors.set(page, errors)
-    page.on('pageerror', (error) => errors.push(error.message))
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
-
-test.afterEach(({ page }) => {
-    expect(pageErrors.get(page), 'uncaught browser errors').toEqual([])
-})
-
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
+test.beforeEach(({ page }) => openEditor(page))
+test.afterEach(({ page }) => expectNoPageErrors(page))
 
 // Every change keeps the fixture's 120 BPM, so this maps beats across them.
 const point = (page: Page, lane: number, beat: number) =>
@@ -44,22 +23,16 @@ const creating = (page: Page) =>
 
 const switchTool = (page: Page, name: string) =>
     page.evaluate(async (name) => {
-        const { switchToolTo } = await window.editorTest.appImport<
-            typeof import('../../src/editor/tools')
-        >('/src/editor/tools/index.ts')
+        const { switchToolTo } = await import('/src/editor/tools/index.ts')
         switchToolTo(name as never)
     }, name)
 
 // What the canvas draws from: the bars, and the grid's lines from 0 to 10.
 const drawn = (page: Page) =>
     page.evaluate(async () => {
-        const { appImport, view } = window.editorTest
-        const { drawnBpms, drawnGrid } = await appImport<
-            typeof import('../../src/editor/sceneState')
-        >('/src/editor/sceneState.ts')
-        const { gridLines } = await appImport<typeof import('../../src/state/integrals/grid')>(
-            '/src/state/integrals/grid.ts',
-        )
+        const { view } = window.editorTest
+        const { drawnBpms, drawnGrid } = await import('/src/editor/sceneState.ts')
+        const { gridLines } = await import('/src/state/integrals/grid.ts')
         return {
             bars: drawnBpms.value.map(({ x }) => x),
             lines: gridLines(drawnGrid.value, 0, 10, view.division, 1000)!.map(({ beat }) => beat),
@@ -151,28 +124,27 @@ for (const display of ['measure', 'beat'] as const)
         expect(await noteBeats(page)).toEqual([3, 6, 7, 9])
     })
 
+test('a move can reach a bar line less than half a step away', async ({ page }) => {
+    await setUp(page, 'measure', [0, 5.25])
+    await switchTool(page, 'select')
+    // At 100 px per beat the bar line is 25 px away. Half a regular step is 50 px.
+    await drag(page, await point(page, 1, 5), await point(page, 1, 5.25))
+    expect(await noteBeats(page)).toEqual([3, 5.25, 7, 9])
+    await drag(page, await point(page, 1, 5.25), await point(page, 1, 5))
+    expect(await noteBeats(page)).toEqual([3, 5, 7, 9])
+})
+
 test('the drawn lines and labels are the snap targets', async ({ page }) => {
     await setUp(page, 'measure')
     const drawn = async () =>
         page.evaluate(async () => {
-            const { appImport, history, view } = window.editorTest
-            const { drawGrid, gridLabels } = await appImport<
-                typeof import('../../src/editor/canvas/grid')
-            >('/src/editor/canvas/grid.ts')
-            const { drawnGrid } = await appImport<typeof import('../../src/editor/sceneState')>(
-                '/src/editor/sceneState.ts',
-            )
-            const { committedGrid } =
-                await appImport<typeof import('../../src/editor/beatGrid')>(
-                    '/src/editor/beatGrid.ts',
-                )
-            const { snapBeat } = await appImport<typeof import('../../src/state/integrals/grid')>(
-                '/src/state/integrals/grid.ts',
-            )
+            const { history, view } = window.editorTest
+            const { drawGrid, gridLabels } = await import('/src/editor/canvas/grid.ts')
+            const { drawnGrid } = await import('/src/editor/sceneState.ts')
+            const { committedGrid } = await import('/src/editor/beatGrid.ts')
+            const { snapBeat } = await import('/src/state/integrals/grid.ts')
             const { settings } = window.editorTest
-            const { getDrawContext } = await appImport<
-                typeof import('../../src/rendering/context')
-            >('/src/rendering/context.ts')
+            const { getDrawContext } = await import('/src/rendering/context.ts')
             const ctx = getDrawContext(document.createElement('canvas'))
             await ctx.ready
             let positions: number[] = []
@@ -268,16 +240,10 @@ test('a dense tempo ramp keeps drawing thinned lines and clear labels', async ({
     const ramp = [0, ...Array.from({ length: 64 }, (_, i) => 4 + i / 16)]
     await setUp(page, 'measure', ramp)
     const result = await page.evaluate(async () => {
-        const { appImport, history } = window.editorTest
-        const { drawGrid, gridLabels } = await appImport<
-            typeof import('../../src/editor/canvas/grid')
-        >('/src/editor/canvas/grid.ts')
-        const { drawnGrid } = await appImport<typeof import('../../src/editor/sceneState')>(
-            '/src/editor/sceneState.ts',
-        )
-        const { getDrawContext } = await appImport<typeof import('../../src/rendering/context')>(
-            '/src/rendering/context.ts',
-        )
+        const { history } = window.editorTest
+        const { drawGrid, gridLabels } = await import('/src/editor/canvas/grid.ts')
+        const { drawnGrid } = await import('/src/editor/sceneState.ts')
+        const { getDrawContext } = await import('/src/rendering/context.ts')
         const ctx = getDrawContext(document.createElement('canvas'))
         await ctx.ready
         let positions: number[] = []
@@ -603,17 +569,14 @@ test('a scaling translate of a BPM change and its notes keeps the grid from befo
     const from = await point(page, -3, 3.45)
     await page.mouse.move(from.x, from.y)
     await page.evaluate(async () => {
-        const { scaleBeat } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands/scaleSelection')
-        >('/src/editor/commands/scaleSelection/index.ts')
+        const { scaleBeat } = await import('/src/editor/commands/scaleSelection/index.ts')
         void scaleBeat.execute()
     })
     await expect(page.locator('.scaling-panel')).toBeVisible()
     const draft = () =>
         page.evaluate(async () => {
-            const { history, appImport } = window.editorTest
-            const { getPreviewState } =
-                await appImport<typeof import('../../src/preview/edit')>('/src/preview/edit.ts')
+            const { history } = window.editorTest
+            const { getPreviewState } = await import('/src/preview/edit.ts')
             const state = getPreviewState(history.state.value)
             return {
                 bpms: state.bpms.map(({ x }) => x),
@@ -655,17 +618,14 @@ test('Escape mid-scaling restores the draft and its grid', async ({ page }) => {
     const from = await point(page, -3, 3)
     await page.mouse.move(from.x, from.y)
     await page.evaluate(async () => {
-        const { scaleBeat } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands/scaleSelection')
-        >('/src/editor/commands/scaleSelection/index.ts')
+        const { scaleBeat } = await import('/src/editor/commands/scaleSelection/index.ts')
         void scaleBeat.execute()
     })
     await expect(page.locator('.scaling-panel')).toBeVisible()
     const session = () =>
         page.evaluate(async () => {
-            const { scalingSession } = await window.editorTest.appImport<
-                typeof import('../../src/editor/commands/scaleSelection/session')
-            >('/src/editor/commands/scaleSelection/session.ts')
+            const { scalingSession } =
+                await import('/src/editor/commands/scaleSelection/session.ts')
             const { factor, requestedFactor, valid } = scalingSession.value!
             return { factor, requestedFactor, valid }
         })
@@ -691,12 +651,7 @@ test('the Elevation Editor steps through the bar grid', async ({ page }) => {
     const previous = page.getByRole('button', { name: 'Previous Beat', exact: true })
     const elevationBeat = () =>
         page.evaluate(
-            async () =>
-                (
-                    await window.editorTest.appImport<
-                        typeof import('../../src/editor/elevation/state')
-                    >('/src/editor/elevation/state.ts')
-                ).elevationBeat.value,
+            async () => (await import('/src/editor/elevation/state.ts')).elevationBeat.value,
         )
     await beat.fill('3')
     await beat.press('Tab')
@@ -758,10 +713,9 @@ for (const display of ['measure', 'beat'] as const)
             settings.beatDisplay = display
         }, display)
         const beats = await page.evaluate(async () => {
-            const { appImport, store } = window.editorTest
-            const { applyGeneratedSlideNotes } = await appImport<
-                typeof import('../../src/editor/tools/generateSlideNotes')
-            >('/src/editor/tools/generateSlideNotes/index.ts')
+            const { store } = window.editorTest
+            const { applyGeneratedSlideNotes } =
+                await import('/src/editor/tools/generateSlideNotes/index.ts')
             const notes = [...store.getAllEntities()].filter((entity) => entity.type === 'note')
             applyGeneratedSlideNotes(notes as never)
             return window.editorTest.snapshot().notes.map(({ beat }) => beat)
@@ -802,13 +756,10 @@ for (const display of ['measure', 'beat'] as const)
             settings.beatDisplay = display
         }, display)
         const result = await page.evaluate(async () => {
-            const { appImport, store, history } = window.editorTest
-            const { applyGeneratedSlideNotes } = await appImport<
-                typeof import('../../src/editor/tools/generateSlideNotes')
-            >('/src/editor/tools/generateSlideNotes/index.ts')
-            const { notification } = await appImport<
-                typeof import('../../src/editor/notification')
-            >('/src/editor/notification.ts')
+            const { store, history } = window.editorTest
+            const { applyGeneratedSlideNotes } =
+                await import('/src/editor/tools/generateSlideNotes/index.ts')
+            const { notification } = await import('/src/editor/notification.ts')
             const before = history.state.value
             const notes = [...store.getAllEntities()].filter((entity) => entity.type === 'note')
             applyGeneratedSlideNotes(notes as never)
@@ -825,13 +776,9 @@ for (const display of ['measure', 'beat'] as const)
         await setUp(page, display)
         const at = await point(page, -5.5, 3.4)
         const beats = await page.evaluate(async (at) => {
-            const { appImport, history, store } = window.editorTest
-            const { pasteAtContextPosition } = await appImport<
-                typeof import('../../src/editor/contextMenuPaste')
-            >('/src/editor/contextMenuPaste.ts')
-            const { copy } = await appImport<typeof import('../../src/editor/commands/copy')>(
-                '/src/editor/commands/copy/index.ts',
-            )
+            const { history, store } = window.editorTest
+            const { pasteAtContextPosition } = await import('/src/editor/contextMenuPaste.ts')
+            const { copy } = await import('/src/editor/commands/copy/index.ts')
             Object.defineProperty(navigator.clipboard, 'writeText', {
                 configurable: true,
                 value: async () => undefined,
@@ -909,12 +856,7 @@ test('the wheel on a focused Elevation Editor beat field steps through the bar g
     await beat.press('Tab')
     expect(
         await page.evaluate(
-            async () =>
-                (
-                    await window.editorTest.appImport<
-                        typeof import('../../src/editor/elevation/state')
-                    >('/src/editor/elevation/state.ts')
-                ).elevationBeat.value,
+            async () => (await import('/src/editor/elevation/state.ts')).elevationBeat.value,
         ),
     ).toBe(2.5)
 })
@@ -951,17 +893,14 @@ test('a scaling drag from an end draws the bars from its press until the drop', 
     const from = await point(page, -3, 6.75)
     await page.mouse.move(from.x, from.y)
     await page.evaluate(async () => {
-        const { scaleBeat } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands/scaleSelection')
-        >('/src/editor/commands/scaleSelection/index.ts')
+        const { scaleBeat } = await import('/src/editor/commands/scaleSelection/index.ts')
         void scaleBeat.execute()
     })
     await expect(page.locator('.scaling-panel')).toBeVisible()
     const draftBpms = () =>
         page.evaluate(async () => {
-            const { history, appImport } = window.editorTest
-            const { getPreviewState } =
-                await appImport<typeof import('../../src/preview/edit')>('/src/preview/edit.ts')
+            const { history } = window.editorTest
+            const { getPreviewState } = await import('/src/preview/edit.ts')
             return getPreviewState(history.state.value).bpms.map(({ x }) => x)
         })
     const before = await drawn(page)
@@ -986,10 +925,8 @@ test('switching the beat display moves a Composed paste ghost under a still mous
 }) => {
     await setUp(page, 'measure', [0, 2.5], 'composed')
     await page.evaluate(async () => {
-        const { appImport, history, store } = window.editorTest
-        const { copy } = await appImport<typeof import('../../src/editor/commands/copy')>(
-            '/src/editor/commands/copy/index.ts',
-        )
+        const { history, store } = window.editorTest
+        const { copy } = await import('/src/editor/commands/copy/index.ts')
         Object.defineProperty(navigator.clipboard, 'writeText', {
             configurable: true,
             value: async () => undefined,
@@ -1028,12 +965,7 @@ test('Elevation Editor arrows on the bar grid step from a typed beat', async ({ 
     await beat.press('ArrowUp')
     expect(
         await page.evaluate(
-            async () =>
-                (
-                    await window.editorTest.appImport<
-                        typeof import('../../src/editor/elevation/state')
-                    >('/src/editor/elevation/state.ts')
-                ).elevationBeat.value,
+            async () => (await import('/src/editor/elevation/state.ts')).elevationBeat.value,
         ),
     ).toBe(4.5)
     await expect(beat).toHaveValue('5.5')

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { expectNoPageErrors, openEditor, settle } from './editorFixture'
 
 type Text = { text: string; x: number; y: number; frame: number }
 
@@ -9,22 +9,12 @@ declare global {
     }
 }
 
-const pageErrors = new WeakMap<Page, string[]>()
-
 test.beforeEach(async ({ page }) => {
-    const errors: string[] = []
-    pageErrors.set(page, errors)
-    page.on('pageerror', (error) => errors.push(error.message))
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     // Texts the chart and the ghosts (composited onto the overlay) draw, in pane pixels, by frame.
     await page.evaluate(async () => {
         window.drawnTexts = { chart: [], overlay: [] }
-        const { RenderSurface, WebGLDrawContext } = await window.editorTest.appImport<
-            typeof import('../../src/rendering/context')
-        >('/src/rendering/context.ts')
+        const { RenderSurface, WebGLDrawContext } = await import('/src/rendering/context.ts')
         const record = (
             ctx: InstanceType<typeof WebGLDrawContext>,
             text: string,
@@ -62,6 +52,7 @@ test.beforeEach(async ({ page }) => {
             size,
             align,
             middle,
+            alignToPixels,
         ) {
             record(this, text, x, y + size * middle)
             return drawEditorLabel.call(
@@ -75,6 +66,7 @@ test.beforeEach(async ({ page }) => {
                 size,
                 align,
                 middle,
+                alignToPixels,
             )
         }
         const drawPreparedEditorLabel = WebGLDrawContext.prototype.drawPreparedEditorLabel
@@ -98,26 +90,14 @@ test.beforeEach(async ({ page }) => {
     })
 })
 
-test.afterEach(({ page }) => {
-    expect(pageErrors.get(page), 'uncaught browser errors').toEqual([])
-})
-
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
+test.afterEach(({ page }) => expectNoPageErrors(page))
 
 /** The texts of each canvas's last frame. */
 const lastFrame = (page: Page) =>
     page.evaluate(() => {
-        const last = (texts: Text[]) => {
-            const frame = Math.max(...texts.map(({ frame }) => frame))
-            return texts.filter((text) => text.frame === frame)
-        }
-        return { chart: last(window.drawnTexts.chart), overlay: last(window.drawnTexts.overlay) }
+        const last = (kind: 'chart' | 'overlay') =>
+            window.drawnTexts[kind].filter(({ frame }) => frame === window.editorFrames[kind])
+        return { chart: last('chart'), overlay: last('overlay') }
     })
 
 // Before the change at beat 2 the fixture's 120 BPM: a fixture beat is half a second.
@@ -134,7 +114,7 @@ for (const layout of ['basic', 'composed'] as const)
         }, testInfo) => {
             await page.evaluate(
                 async ({ layout, toolName }) => {
-                    const { appImport, fixtures, show, view } = window.editorTest
+                    const { fixtures, show, view } = window.editorTest
                     const pivot = fixtures.events.stagePivotEvents[0]!
                     // Changing the tempo, a Composed move shows a ghost too.
                     show(
@@ -154,9 +134,7 @@ for (const layout of ['basic', 'composed'] as const)
                         1.5,
                     )
                     view.layout = layout
-                    const { switchToolTo } = await appImport<
-                        typeof import('../../src/editor/tools')
-                    >('/src/editor/tools/index.ts')
+                    const { switchToolTo } = await import('/src/editor/tools/index.ts')
                     switchToolTo(toolName)
                 },
                 { layout, toolName },
@@ -176,7 +154,7 @@ for (const layout of ['basic', 'composed'] as const)
             const before = await lastFrame(page)
             expect(near(before.chart, beat3).map(({ text }) => text)).toEqual(['2.2'])
 
-            // The BPM tool's hover ghost, with no drag, leaves the labels as they are.
+            // The preview takes the beat label's place even before a drag.
             const target = await point(page, toolName === 'bpm' ? -4 : 6.4, 2)
             if (toolName === 'bpm') {
                 await page.mouse.move(target.x, target.y)
@@ -184,9 +162,9 @@ for (const layout of ['basic', 'composed'] as const)
                 expect(await page.evaluate(() => window.editorTest.snapshot().creating)).toEqual([
                     { type: 'bpm', beat: 3 },
                 ])
-                expect(near((await lastFrame(page)).chart, beat3).map(({ text }) => text)).toEqual([
-                    '2.2',
-                ])
+                const hover = await lastFrame(page)
+                expect(near(hover.overlay, beat3).map(({ text }) => text)).toEqual(['60'])
+                expect(near(hover.chart, beat3)).toEqual([])
             }
 
             const from = await point(page, toolName === 'bpm' ? -4 : 6.4, 1)
@@ -208,13 +186,13 @@ for (const layout of ['basic', 'composed'] as const)
             expect(near(during.chart, beat3)).toEqual([])
             await page.screenshot({ path: testInfo.outputPath(`drag-${layout}-${toolName}.png`) })
 
-            // Escape cancels: the label comes back.
+            // Escape clears the drag. Releasing the mouse can start another preview.
             await page.keyboard.press('Escape')
-            await page.mouse.up()
             await settle(page)
-            expect(near((await lastFrame(page)).chart, beat3).map(({ text }) => text)).toEqual([
-                '2.2',
-            ])
+            const canceled = await lastFrame(page)
+            expect(near(canceled.overlay, beat3)).toEqual([])
+            expect(near(canceled.chart, beat3).map(({ text }) => text)).toEqual(['2.2'])
+            await page.mouse.up()
         })
 
 for (const layout of ['basic', 'composed'] as const)
@@ -262,18 +240,13 @@ for (const layout of ['basic', 'composed'] as const)
         await expect
             .poll(() =>
                 page.evaluate(async () => {
-                    const { clipboardEntry } =
-                        await window.editorTest.appImport<typeof import('../../src/clipboard')>(
-                            '/src/clipboard/index.ts',
-                        )
+                    const { clipboardEntry } = await import('/src/clipboard/index.ts')
                     return clipboardEntry.value?.data?.beat
                 }),
             )
             .toBe(2)
         await page.evaluate(async () => {
-            const { switchToolTo } = await window.editorTest.appImport<
-                typeof import('../../src/editor/tools')
-            >('/src/editor/tools/index.ts')
+            const { switchToolTo } = await import('/src/editor/tools/index.ts')
             switchToolTo('paste')
         })
         await settle(page)
@@ -290,12 +263,12 @@ for (const layout of ['basic', 'composed'] as const)
                     Math.abs(text.x - (pane.width / 2 + 6.1 * lanePx)) < 2 &&
                     Math.abs(text.y - y) < 0.45 * lanePx,
             )
-        // The paste ghost under a resting pointer leaves the labels as they are.
+        // The paste preview takes the beat label's place too.
         await page.mouse.move(at.x, at.y)
         await settle(page)
         const hover = await lastFrame(page)
-        expect(hover.overlay.some(({ text }) => text === '60')).toBe(true)
-        expect(nearLabels(hover.chart).map(({ text }) => text)).toEqual(['2.4'])
+        expect(nearLabels(hover.overlay).map(({ text }) => text)).toEqual(['60'])
+        expect(nearLabels(hover.chart)).toEqual([])
 
         await page.mouse.move(at.x, at.y + 40)
         await page.mouse.down()
@@ -311,7 +284,7 @@ for (const layout of ['basic', 'composed'] as const)
         // Escape cancels: the label comes back.
         await page.keyboard.press('Escape')
         await page.mouse.up()
-        await page.mouse.move(at.x - 300, at.y + 200)
+        await page.mouse.move(0, at.y)
         await settle(page)
         expect(nearLabels((await lastFrame(page)).chart).map(({ text }) => text)).toEqual(['2.4'])
     })
@@ -319,7 +292,7 @@ for (const layout of ['basic', 'composed'] as const)
 /** Shows BPM changes at beats 0 (120) and 2 (60) in Basic with the BPM tool. */
 const showBpmChanges = (page: Page) =>
     page.evaluate(async () => {
-        const { appImport, fixtures, show, view } = window.editorTest
+        const { fixtures, show, view } = window.editorTest
         show(
             {
                 ...fixtures.interaction,
@@ -331,9 +304,7 @@ const showBpmChanges = (page: Page) =>
             1.5,
         )
         view.layout = 'basic'
-        const { switchToolTo } = await appImport<typeof import('../../src/editor/tools')>(
-            '/src/editor/tools/index.ts',
-        )
+        const { switchToolTo } = await import('/src/editor/tools/index.ts')
         switchToolTo('bpm')
     })
 
@@ -371,7 +342,7 @@ test('basic: a dropped BPM change keeps the room it had as a ghost', async ({ pa
     // Dropped without Escape: the committed label takes the beat label's place at beat 3, and
     // the beat label at beat 2 comes back.
     await page.mouse.up()
-    await page.mouse.move(to.x - 200, to.y + 150)
+    await page.mouse.move(0, to.y)
     await settle(page)
     expect(
         await page.evaluate(() =>
@@ -412,7 +383,14 @@ test('basic: with BPMs hidden, a drag still makes room for the ghost label it dr
     expect(await beatColumn(page, during.overlay, 3), 'the ghost label').toHaveLength(1)
     expect(await beatColumn(page, during.chart, 3)).toEqual([])
     await page.keyboard.press('Escape')
+    await settle(page)
+    expect(await beatColumn(page, (await lastFrame(page)).chart, 3)).toEqual(['2.3'])
     await page.mouse.up()
+    await settle(page)
+    const hover = await lastFrame(page)
+    expect(await beatColumn(page, hover.overlay, 3)).toEqual(['60'])
+    expect(await beatColumn(page, hover.chart, 3)).toEqual([])
+    await page.mouse.move(0, to.y)
     await settle(page)
     expect(await beatColumn(page, (await lastFrame(page)).chart, 3)).toEqual(['2.3'])
 })

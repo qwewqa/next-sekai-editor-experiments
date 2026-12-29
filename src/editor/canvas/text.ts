@@ -69,7 +69,7 @@ export const clearTextWidths = () => {
 }
 
 /** A label's width as measureText gives it, remembered per font, zoom, size and text. */
-export const measureCachedText = (context: EditorDrawContext, text: string, size = 0.4) => {
+export const measureCachedText = (context: EditorMeasureContext, text: string, size = 0.4) => {
     const { fontFamily, scale } = context
     if (last.fontFamily !== fontFamily || last.scale !== scale) {
         const key = `${fontFamily}|${scale}`

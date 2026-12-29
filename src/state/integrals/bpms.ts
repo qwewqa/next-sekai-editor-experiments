@@ -14,14 +14,18 @@ export type GridBpm = Pick<BpmIntegral, 'x' | 'meter' | 'measure' | 'measureBeat
 
 export const createBpms = (chart: Chart) => calculateBpms(chart.bpms.map(toBpmIntegral))
 
+/** A section ends its last bar even when the bar is short. */
+export const barsInSection = (beats: number, meter: number) => {
+    const bars = Math.ceil(roundBoundary(beats / meter))
+    return beats > 0 ? Math.max(1, bars) : bars
+}
+
 export const calculateBpms = (bpms: (Integral & { meter?: number })[]): BpmIntegral[] => {
     let meter = 4
     let measure = 0
     let measureBeat = 0
     return integrate(bpms.sort((a, b) => a.x - b.x)).map((integral) => {
-        const elapsed = integral.x - measureBeat
-        const measures = Math.ceil(roundBoundary(elapsed / meter))
-        measure += elapsed > 0 ? Math.max(1, measures) : measures
+        measure += barsInSection(integral.x - measureBeat, meter)
         measureBeat = integral.x
         meter = integral.meter ?? 4
         return { ...integral, meter, measure, measureBeat }

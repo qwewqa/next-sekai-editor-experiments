@@ -21,20 +21,47 @@ import type { EdgeLabelYs, EditorDrawContext, EditorMeasureContext } from './typ
 // Half the beat or time (0.4) and BPM or time scale (0.5) label sizes.
 const LABEL_CLEARANCE = 0.45
 
-/** Where drawn time scale labels cross into the time and beat columns, past lanes -6.1 and 6.1. */
-export const timeScaleEdgeLabelYs = (
-    context: EditorDrawContext,
+/** A label in pane pixels, from its bounds in lanes. */
+export const labelBox = (
+    { bounds, scale }: Pick<EditorMeasureContext, 'bounds' | 'scale'>,
+    y: number,
+    half: number,
+    left: number,
+    right: number,
+): LabelBox => ({
+    left: (left - bounds.l) * scale,
+    right: (right - bounds.l) * scale,
+    top: (y - half - bounds.t) * scale,
+    bottom: (y + half - bounds.t) * scale,
+})
+
+/** The labels and previews that displace grid and edge labels. */
+export const eventLabelLayout = (
+    context: EditorMeasureContext,
     steps: { entity: Entity; part?: EventPart }[],
-): EdgeLabelYs => {
+    ghosts?: { entities: Entity[]; state?: State },
+) => {
+    const boxes: LabelBox[] = []
     const ys: EdgeLabelYs = { left: [], right: [] }
-    for (const { entity, part } of steps) {
-        if (entity.type !== 'timeScale' || (part && part !== 'label')) continue
-        const label = timeScaleLabel(context, entity)
-        const y = beatToTime(context.state.bpms, entity.beat) * context.ups
-        if (label.min < -6.1) ys.left.push(y)
-        if (label.max > 6.1) ys.right.push(y)
+    const bpmYs: number[] = []
+    const add = (entity: Entity, state = context.state) => {
+        if (!entity.hitbox || (entity.type !== 'bpm' && entity.type !== 'timeScale')) return
+        const { lane, w, h } = entity.hitbox
+        const y = beatToTime(state.bpms, entity.beat) * context.ups
+        if (entity.type === 'bpm') {
+            boxes.push(labelBox(context, y, h, lane - w, lane + w))
+            bpmYs.push(y)
+            ys.right.push(y)
+        } else {
+            const { min, max } = timeScaleLabel(context, entity)
+            boxes.push(labelBox(context, y, 0.25, Math.min(min, lane - w), Math.max(max, lane + w)))
+            if (min < -6.1) ys.left.push(y)
+            if (max > 6.1) ys.right.push(y)
+        }
     }
-    return ys
+    for (const { entity, part } of steps) if (!part || part === 'label') add(entity)
+    if (ghosts) for (const entity of ghosts.entities) add(entity, ghosts.state)
+    return { boxes, ys, bpmYs }
 }
 
 /** The ys of the BPM labels beside the beat labels, when BPMs are shown. */
@@ -246,32 +273,17 @@ export const drawGridLines = (
 }
 
 /** Draws the time and beat labels, above every object. */
-export const drawGridLabels = (
-    context: EditorDrawContext,
-    beats: Range<number>,
-    times: Range<number>,
-    beatDisplay: BeatDisplay = 'measure',
-    isBpmVisible = false,
-    edgeLabelYs: EdgeLabelYs = { left: [], right: [] },
-    labels = gridLabels(context.state, context.ups, context.scale, beats, times, beatDisplay),
-) => {
-    const { ctx, state, ups } = context
+export const drawGridLabels = (context: EditorDrawContext, labels: GridLabels) => {
+    const { ctx } = context
     ctx.save()
     ctx.globalAlpha = 0.5
-    // A BPM or edge time scale label takes the place of the beat or time labels
-    // it would overlap.
-    const bpmYs = isBpmVisible ? bpmLabelYs(state, beats, ups) : []
-    const beatYs = [...bpmYs, ...edgeLabelYs.right]
-    for (const { text, y } of labels.right) {
-        if (isNearLabel(beatYs, y)) continue
-        drawGridText(context, text, 6.1, y, 'start')
-    }
-    for (const { text, y } of labels.left) {
-        if (isNearLabel(edgeLabelYs.left, y)) continue
-        drawGridText(context, text, -6.1, y, 'end')
-    }
+    for (const { text, y } of labels.right) drawGridText(context, text, 6.1, y, 'start')
+    for (const { text, y } of labels.left) drawGridText(context, text, -6.1, y, 'end')
     ctx.restore()
 }
+
+export const visibleLabels = (labels: GridLabels['left'], ys: number[]) =>
+    labels.filter(({ y }) => !isNearLabel(ys, y))
 
 /** Draws the grid lines, then its labels; the chart draws objects between them. */
 export const drawGrid = (
@@ -287,7 +299,11 @@ export const drawGrid = (
     grid: BeatGrid = defaultGrid(context.state, beatDisplay),
 ) => {
     drawGridLines(context, beats, division, laneDivision, beatDisplay, grid)
-    drawGridLabels(context, beats, times, beatDisplay, isBpmVisible, edgeLabelYs, labels)
+    const bpmYs = isBpmVisible ? bpmLabelYs(context.state, beats, context.ups) : []
+    drawGridLabels(context, {
+        left: visibleLabels(labels.left, edgeLabelYs.left),
+        right: visibleLabels(labels.right, [...bpmYs, ...edgeLabelYs.right]),
+    })
 }
 
 /** Keeps beat lines apart by the spacing, then division lines clear of every kept line. */

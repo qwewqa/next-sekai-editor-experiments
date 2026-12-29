@@ -9,7 +9,7 @@ import { measureFigureMiddle } from './canvas/text'
 import {
     edgeLabelSizes,
     hoverFigureOffset,
-    hoverLabelCenter,
+    hoverRowCenter,
     observeLabelSize,
     unobserveLabelSize,
 } from './edgeLabels'
@@ -62,7 +62,7 @@ onBeforeUnmount(() => {
     <div
         class="editor-hover-labels pointer-events-none absolute flex w-full -translate-y-1/2 justify-between text-white/70 tabular-nums forced-color-adjust-none"
         :class="{ invisible: shownMarkerTime === undefined }"
-        :style="{ top: `${hoverLabelCenter - hoverFigureOffset}px` }"
+        :style="{ top: `${hoverRowCenter}px` }"
     >
         <span ref="time" class="pl-1"
             >{{ formatTime(hover.time) }}<span ref="baseline" class="inline-block"

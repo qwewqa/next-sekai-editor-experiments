@@ -360,7 +360,7 @@ const wheel = (event: WheelEvent) => {
 
 /** Hovers again under a resting mouse; a tool without a hover, such as a dialog's, shows none. */
 export const hoverAgain = () => {
-    if (!isHovering || view.isHoverHidden) return
+    if (!isHovering) return
     if (mouseGesture.pointerCount || isDragging.value) return
     const { x, y, modifiers } = view.pointer
     setViewHover(y)

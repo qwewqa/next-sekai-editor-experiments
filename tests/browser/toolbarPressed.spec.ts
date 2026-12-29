@@ -1,11 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor, pauseClock } from './editorFixture'
 
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(() => {
         const { history, fixtures, settings } = window.editorTest
         history.resetState(false, structuredClone(fixtures.notes), 0, {
@@ -237,9 +234,7 @@ test('Escape on a tool dialog returns focus to the tool that opened it, or to th
     })
     // In use already, so running it again opens its dialog.
     await page.evaluate(async () => {
-        const { toolName } = await window.editorTest.appImport<
-            typeof import('../../src/editor/tools/state')
-        >('/src/editor/tools/state.ts')
+        const { toolName } = await import('/src/editor/tools/state.ts')
         toolName.value = 'brush'
     })
     const dialog = page.locator('.editor-tool-modal')
@@ -278,9 +273,7 @@ test('a tool dialog closed by its button or a tool switch returns focus it held'
     })
     const setTool = (name: string) =>
         page.evaluate(async (name) => {
-            const { toolName } = await window.editorTest.appImport<
-                typeof import('../../src/editor/tools/state')
-            >('/src/editor/tools/state.ts')
+            const { toolName } = await import('/src/editor/tools/state.ts')
             toolName.value = name as never
         }, name)
     await setTool('brush')
@@ -323,11 +316,9 @@ test('Escape in a tool dialog field reverts an uncommitted edit, else closes the
     page,
 }) => {
     await page.evaluate(async () => {
-        const { settings, appImport } = window.editorTest
+        const { settings } = window.editorTest
         settings.propertiesPosition = 'disabled'
-        const { toolName } = await appImport<typeof import('../../src/editor/tools/state')>(
-            '/src/editor/tools/state.ts',
-        )
+        const { toolName } = await import('/src/editor/tools/state.ts')
         toolName.value = 'bpm'
     })
     const dialog = page.locator('.editor-tool-modal')
@@ -376,11 +367,9 @@ test('Escape in a tool setting field reverts typing first, then closes the dialo
     page,
 }) => {
     await page.evaluate(async () => {
-        const { settings, appImport } = window.editorTest
+        const { settings } = window.editorTest
         settings.propertiesPosition = 'disabled'
-        const { toolName } = await appImport<typeof import('../../src/editor/tools/state')>(
-            '/src/editor/tools/state.ts',
-        )
+        const { toolName } = await import('/src/editor/tools/state.ts')
         toolName.value = 'note'
     })
     await page.mouse.click(700, 300)
@@ -402,11 +391,9 @@ test('Escape in a tool setting field reverts typing first, then closes the dialo
 
 test('Escape reverts unparseable typing in an empty number field', async ({ page }) => {
     await page.evaluate(async () => {
-        const { settings, appImport } = window.editorTest
+        const { settings } = window.editorTest
         settings.propertiesPosition = 'disabled'
-        const { toolName } = await appImport<typeof import('../../src/editor/tools/state')>(
-            '/src/editor/tools/state.ts',
-        )
+        const { toolName } = await import('/src/editor/tools/state.ts')
         toolName.value = 'note'
     })
     await page.mouse.click(700, 300)
@@ -1178,17 +1165,13 @@ test('round toolbar faces take input over their whole square', async ({ page }) 
     await expect.poll(tiles).toEqual({ corners: true, overlaps: false })
     await page.setViewportSize(viewport)
     await page.evaluate(async () => {
-        const { isCoarsePointer } = await window.editorTest.appImport<
-            typeof import('../../src/editor/workspace')
-        >('/src/editor/workspace/index.ts')
+        const { isCoarsePointer } = await import('/src/editor/workspace/index.ts')
         isCoarsePointer.value = true
     })
     await expect(shown(page).first()).not.toHaveCSS('width', '32px')
     await expect.poll(tiles).toEqual({ corners: true, overlaps: false })
     await page.evaluate(async () => {
-        const { isCoarsePointer } = await window.editorTest.appImport<
-            typeof import('../../src/editor/workspace')
-        >('/src/editor/workspace/index.ts')
+        const { isCoarsePointer } = await import('/src/editor/workspace/index.ts')
         isCoarsePointer.value = false
     })
 
@@ -1358,9 +1341,7 @@ test.describe('on a phone', () => {
         const dialog = page.locator('.editor-tool-modal')
         const tool = () =>
             page.evaluate(async () => {
-                const { toolName } = await window.editorTest.appImport<
-                    typeof import('../../src/editor/tools/state')
-                >('/src/editor/tools/state.ts')
+                const { toolName } = await import('/src/editor/tools/state.ts')
                 return toolName.value
             })
         const brush = shown(page).and(page.getByTitle('Brush', { exact: true }))
@@ -1384,15 +1365,12 @@ const hoverFlyout = async (page: Page) => {
 
 test('Escape over a hovered flyout reverts the typing in a focused field', async ({ page }) => {
     await page.evaluate(() => {
-        const { history, fixtures, settings } = window.editorTest
+        const { history, store, settings } = window.editorTest
         settings.toolbar = [['undo'], ['redo'], ['open'], ['eraser', 'select']]
         settings.showSidebar = true
-        history.resetState(false, structuredClone(fixtures.notes), 0, {
-            sourceName: 'toolbar.json',
-        })
+        const note = [...store.getAllEntities()].find((entity) => entity.type === 'note')!
+        history.replaceState({ ...history.state.value, selectedEntities: [note] })
     })
-    await page.mouse.click(700, 300)
-    await page.keyboard.press('ControlOrMeta+a')
     const lefts = () =>
         page.evaluate(() => window.editorTest.snapshot().notes.map((note) => note.left))
     const before = await lefts()
@@ -1403,6 +1381,7 @@ test('Escape over a hovered flyout reverts the typing in a focused field', async
     const shownText = await lane.inputValue()
     await lane.click()
     await page.keyboard.type('7')
+    await expect(lane).not.toHaveValue(shownText)
     await hoverFlyout(page)
     await page.keyboard.press('Escape')
     await expect(toolbar(page).locator(':scope > div > div > div button')).toHaveCount(0)
@@ -1438,7 +1417,7 @@ test('Escape over a hovered flyout closes a dialog opened over it', async ({ pag
     // description after 400 ms, and Escape then closes the description, not the dialog. The
     // stopped clock keeps the description closed however slow the machine is.
     await page.clock.install()
-    await page.clock.pauseAt(new Date(Date.now() + 60_000))
+    await pauseClock(page)
     for (const key of [',', 'h']) {
         await hoverFlyout(page)
         await page.keyboard.press(key)
@@ -1563,9 +1542,7 @@ test.describe('drawer', () => {
         await hoverFirstFlyout(page, bar)
         // Opened with the mouse still, the drawer leaves the flyout open under it.
         await page.evaluate(async () => {
-            const { showPanel } = await window.editorTest.appImport<
-                typeof import('../../src/editor/workspace')
-            >('/src/editor/workspace/index.ts')
+            const { showPanel } = await import('/src/editor/workspace/index.ts')
             showPanel('groups')
         })
         const drawer = page.locator('[data-workspace-dock="left"] .workspace-dock-body')
@@ -1633,11 +1610,9 @@ test('Escape after a native undo back to the committed value closes the tool dia
     page,
 }) => {
     await page.evaluate(async () => {
-        const { settings, appImport } = window.editorTest
+        const { settings } = window.editorTest
         settings.propertiesPosition = 'disabled'
-        const { toolName } = await appImport<typeof import('../../src/editor/tools/state')>(
-            '/src/editor/tools/state.ts',
-        )
+        const { toolName } = await import('/src/editor/tools/state.ts')
         toolName.value = 'bpm'
     })
     const dialog = page.locator('.editor-tool-modal')
@@ -1899,8 +1874,7 @@ test('a resize leaves a hand-scrolled value flyout alone while its checked value
     await expect
         .poll(() => toolbar(page).evaluate((pane) => pane.getBoundingClientRect().width))
         .toBeLessThan(1600)
-    await page.waitForTimeout(100)
-    expect(await placedFlyout(page)).toBe(index)
+    await expect.poll(() => placedFlyout(page)).toBe(index)
     expect(await scrollTop()).toBe(top)
 })
 

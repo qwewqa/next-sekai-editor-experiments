@@ -6,7 +6,7 @@ import type { StageId } from '../../src/chart/stages'
 import type { TimeScaleObject } from '../../src/chart/timeScale'
 import { EventAnnotations } from '../../src/editor/canvas/eventAnnotations'
 import { drawEvent, drawEventInfinities, type EventPart } from '../../src/editor/canvas/events'
-import { coveredLabelYs, drawGrid, timeScaleEdgeLabelYs } from '../../src/editor/canvas/grid'
+import { coveredLabelYs, drawGrid, eventLabelLayout } from '../../src/editor/canvas/grid'
 import { createNameLayer, placeNames } from '../../src/editor/canvas/names'
 import { raisedChains } from '../../src/editor/canvas/ordering'
 import { clearTextWidths, drawText } from '../../src/editor/canvas/text'
@@ -1197,7 +1197,7 @@ const gridLabelsBeside = (timeScales: TimeScaleObject[], bounds?: { l: number; r
         { entity, part: 'marker' as const },
         { entity, part: 'label' as const },
     ])
-    const edges = timeScaleEdgeLabelYs(context, steps)
+    const edges = eventLabelLayout(context, steps).ys
     drawGrid(context, { min: 1, max: 13 }, { min: 1, max: 7 }, 1, 1, 'beat', false, edges)
     return { edges, texts: canvas.labels.map(({ text }) => text) }
 }
@@ -1285,7 +1285,7 @@ test('time scale labels are measured once per font and zoom, and again after a f
     // The edge label pass and the drawing pass of each frame share a width.
     const frame = (scale = 10) => {
         const at = { ...context, scale }
-        timeScaleEdgeLabelYs(at, steps)
+        eventLabelLayout(at, steps)
         for (const { entity } of steps) drawEvent(at, entity, false)
     }
     clearTextWidths()
@@ -1312,7 +1312,7 @@ test('a BPM label stays drawn where a time scale label reaches the beat column',
         [...bucket].map((entity) => ({ entity, part: 'label' as const })),
     )
     // The overlap stays visible, so the time scale can be moved clear of it.
-    assert.ok(timeScaleEdgeLabelYs(context, steps).right.length > 0)
+    assert.ok(eventLabelLayout(context, steps).ys.right.length > 0)
     drawEvent(context, { type: 'bpm', beat: 6, bpm: 90, meter: 4 }, false)
     drawEvent(context, { type: 'bpm', beat: 8, bpm: 60, meter: 4 }, false)
     assert.deepEqual(

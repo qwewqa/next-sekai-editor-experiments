@@ -27,7 +27,6 @@ import { beatToTime, isSameTempo, timeToBeat } from '../../state/integrals/bpms'
 import { computedArray } from '../../utils/array'
 import { computedRange } from '../../utils/range'
 import { activateEditorNavigation, controlsForNavigation, useCanvasCursor } from '../controls'
-import { isDragging } from '../controls/gestures/recognizers/drag'
 import { computedVisibleEntities, isEntityInBeatRange } from '../entities/visibility'
 import { culledEntities, selectedEntitySet, visibleSelectedEntities } from '../entities/visible'
 import { entityScopeVisibility } from '../scopeRules'
@@ -65,6 +64,8 @@ import {
 } from '../offscreenNotes'
 import {
     edgeLabelBoxes,
+    eventLabelBoxes,
+    hasLabelGhost,
     hoverLabelCenter,
     lineSpanAt,
     type LineSpan,
@@ -78,13 +79,13 @@ import { createConnectorRenderer } from './connectors'
 import { drawEvent, drawEventInfinities } from './events'
 import { EventAnnotations } from './eventAnnotations'
 import {
-    bpmLabelYs,
+    eventLabelLayout,
     coveredLabelYs,
     drawGridLabels,
     drawGridLines,
     gridLabels,
-    isNearLabel,
-    timeScaleEdgeLabelYs,
+    labelBox,
+    visibleLabels,
 } from './grid'
 import { createLabelSprites } from './labelSprites'
 import { createNameLayer, placeNames } from './names'
@@ -462,50 +463,42 @@ const shownGhosts = () => {
     }
 }
 
-// Beat labels make room for a drag's BPM ghost labels too.
-const ghostBpmYs = computed<number[]>((previous) => {
-    const ys: number[] = []
-    if (isDragging.value) {
-        const ghosts = shownGhosts()
-        const bpms = (ghosts.state ?? sceneState.value).bpms
-        for (const entity of ghosts.entities)
-            if (entity.type === 'bpm') ys.push(beatToTime(bpms, entity.beat) * viewBox.value.ups)
-    }
-    return previous && sameYs(previous, ys) ? previous : ys
+const eventLabels = computed(() => {
+    if (!measureContext || !view.w || !view.h)
+        return { boxes: [], ys: { left: [], right: [] }, bpmYs: [] }
+    return eventLabelLayout(
+        { ...contextInputs.value, ctx: measureContext },
+        drawSteps.value.labels,
+        hasLabelGhost.value ? shownGhosts() : undefined,
+    )
 })
+watchEffect(() => {
+    eventLabelBoxes.value = eventLabels.value.boxes
+})
+
+// Only redraw when the set of visible labels changes.
+const column = (side: 'left' | 'right') =>
+    computedArray(() =>
+        visibleLabels(labels.value[side], [
+            ...eventLabels.value.ys[side],
+            ...coveredYs.value[side],
+        ]),
+    )
+const leftLabels = column('left')
+const rightLabels = column('right')
 
 // The labels past lanes -6.1 and 6.1 that Basic time lines stop short of, in pane pixels.
 // Not while playing or scrubbing, as the labels passing the cursor would make its ends jump.
 const columnBoxes = computed<SideBoxes | undefined>(() => {
     if (composed.value || isPlaying.value || isPreviewScrubbing.value) return
-    const bounds = viewBox.value
-    const scale = view.w / bounds.w
-    const covered = coveredYs.value
-    // BPM labels, drag ghosts' too, take the beat labels' place.
-    const bpmYs = [
-        ...(view.visibilities.bpm || settings.showOtherObjects
-            ? bpmLabelYs(sceneState.value, beats.value, bounds.ups)
-            : []),
-        ...ghostBpmYs.value,
-    ]
-    const beatYs = [...bpmYs, ...covered.right]
-    // Half a label's size above and below: 0.4 for the grid's, 0.5 for BPMs'.
-    const box = (y: number, half: number, left: number, right: number) => ({
-        left: (left - bounds.l) * scale,
-        right: (right - bounds.l) * scale,
-        top: (y - half - bounds.t) * scale,
-        bottom: (y + half - bounds.t) * scale,
-    })
-    const { left, right } = labels.value
+    const context = contextInputs.value
     return {
-        left: left
-            .filter(({ y }) => !isNearLabel(covered.left, y))
-            .map(({ y }) => box(y, 0.2, -Infinity, -6.1)),
+        left: leftLabels.value.map(({ y }) => labelBox(context, y, 0.2, -Infinity, -6.1)),
         right: [
-            ...right
-                .filter(({ y }) => !isNearLabel(beatYs, y))
-                .map(({ y }) => box(y, 0.2, 6.1, Infinity)),
-            ...bpmYs.map((y) => box(y, BPM_LABEL.size / 2, BPM_LABEL.lane, Infinity)),
+            ...rightLabels.value.map(({ y }) => labelBox(context, y, 0.2, 6.1, Infinity)),
+            ...eventLabels.value.bpmYs.map((y) =>
+                labelBox(context, y, BPM_LABEL.size / 2, BPM_LABEL.lane, Infinity),
+            ),
         ],
     }
 })
@@ -599,8 +592,6 @@ watchEffect(
         // Captured here: the frame callback runs untracked.
         const scope = scopeLookup.value
         const showOtherObjects = settings.showOtherObjects
-        // BPM labels are drawn, faintly, with other objects too.
-        const isBpmVisible = visibilities.bpm || showOtherObjects
         const currentBeats = beats.value
         const currentTimes = times.value
         const division = view.division
@@ -609,9 +600,7 @@ watchEffect(
         const grid = drawnGrid.value
         const cursor = view.cursorTime
         const cursorEnds = cursorLineEnds.value
-        const covered = coveredYs.value
-        const ghostYs = ghostBpmYs.value
-        const currentLabels = labels.value
+        const currentLabels = { left: leftLabels.value, right: rightLabels.value }
         // The audio that plays, where it plays: a step's peek may keep the live offset.
         const playback = playbackBgm.value
         const currentWaveform = settings.waveform === 'off' ? undefined : playback.waveform
@@ -629,14 +618,7 @@ watchEffect(
                 () => editorRenderer.getContext(canvas),
             )
             if (!ctx) return
-            const base = { ...inputs, ctx, nameSprites }
-            // Measured with the frame's font and bounds, as the labels are drawn.
-            const timeScaleYs = timeScaleEdgeLabelYs(base, entityLabels)
-            const edgeLabelYs = {
-                left: [...timeScaleYs.left, ...covered.left],
-                right: [...timeScaleYs.right, ...covered.right, ...ghostYs],
-            }
-            const context = { ...base, names: createNameLayer() }
+            const context = { ...inputs, ctx, nameSprites, names: createNameLayer() }
             const previewContext = preview && { ...context, state: preview.state }
             // Slide previews substitute notes/connectors; event labels stay committed.
             annotations.beginFrame(context, entityLabels)
@@ -726,15 +708,7 @@ watchEffect(
                     drawNotes,
                 )
             // Text goes above every object.
-            drawGridLabels(
-                context,
-                currentBeats,
-                currentTimes,
-                beatDisplay,
-                isBpmVisible,
-                edgeLabelYs,
-                currentLabels,
-            )
+            drawGridLabels(context, currentLabels)
             for (const step of entityLabels) {
                 const highlighted = step.highlighted || !!hovered?.has(step.entity)
                 if (!annotations.draw(context, step.entity, highlighted, step.opacity))
@@ -936,6 +910,7 @@ onMounted(() => {
     document.fonts.addEventListener('loadingdone', updateFont)
 })
 onUnmounted(() => {
+    eventLabelBoxes.value = []
     vectors.clear()
     annotations.clear()
     chartFrame.cancel()

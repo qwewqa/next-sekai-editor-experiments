@@ -94,6 +94,8 @@ test('fractional BPM boundaries do not add a spurious measure through floating p
     )
     assert.deepEqual(beatToMeasure(changes, 1 / 3 + 3), { measure: 3, beat: 1 })
     assert.deepEqual(beatToMeasure(changes, 1 / 3 + 6), { measure: 4, beat: 1 })
+    assert.equal(formatBeatPosition(changes, 1 / 3 + 3, 'both', true), '3.1.000 (4.333)')
+    assert.equal(formatBeatPosition(changes, 1 / 3 + 6, 'measure', true), '4.1.000')
 })
 
 test('closely spaced BPM changes still start separate measures', () => {

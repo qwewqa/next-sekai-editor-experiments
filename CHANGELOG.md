@@ -2,12 +2,17 @@
 
 ## Unreleased
 
+- New charts start at Beat 1.
+- On some systems with software graphics, starting Detect soon after opening Timing Editor is less likely to freeze the interface or drop beat clicks.
+- Default vertical zoom scales once with window width. Dragged objects snap across short steps before barlines, and touch taps are less likely to become holds.
 - Starting a new chart or switching sessions stops playback. BGM and offset changes now take effect during playback. Hit and hold sounds also update when notes or timing change from edits, Undo, Redo or viewing earlier steps in History.
 - Save and Save As now show a note that later saves and Download Again include all available items by default.
 - (Web) A confirmation appears when switching sessions, or closing a tab where supported, if storing unsaved BGM, cover or preview audio does not finish in time or fails.
 - Replace now overwrites a changed file only after the version on disk and its history are stored in Recent Sessions, with any BGM, cover and preview audio verified in storage.
 - Check File and History no longer deletes stored BGM, cover or preview audio that cannot be read. Choosing the matching file again can replace and verify an unreadable stored copy.
 - After you undo a step from the original session in a copy, saving and reopening the copy now keeps Undo and Redo from that version onward. Saved project files omit descriptions of earlier steps outside the file’s history.
+- Fixed position readouts showing the previous measure at barlines on fractional beats.
+- In Preview Assets, the selected tab now stays in view when the window is resized or a warning icon appears on a tab.
 - Fixed Undo failing during history import, missing older Timeline entries in grouped rows, rare missed hit sounds and faint text after brief notices.
 
 ## 0.7.0 (2026-12-25)

@@ -1,14 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor, settle } from './editorFixture'
 import { resource } from './previewResourceFixture'
-
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
 
 const dock = (page: Page, side: 'left' | 'right' | 'top') =>
     page.locator(`[data-workspace-dock="${side}"]`)
@@ -23,10 +15,7 @@ test.beforeEach(async ({ page }) => {
     await page.route('**/resource/particle.scp*', (route) =>
         route.fulfill({ body: resource('particles') }),
     )
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(() => window.editorTest.show(window.editorTest.fixtures.interaction, 3))
 })
 
@@ -211,7 +200,7 @@ for (const { width, height, side, timeInStrip, compact } of [
             settings.showPreview = true
         })
         await settle(page)
-        await expect(dock(page, side).locator('.preview')).toBeVisible()
+        await expect(dock(page, side).locator('.transport-play')).toBeVisible()
         await expect(page.locator('.preview-transport-toggle')).toHaveCount(0)
         const geometry = await page.evaluate(() => {
             const box = (element: Element) => element.getBoundingClientRect()

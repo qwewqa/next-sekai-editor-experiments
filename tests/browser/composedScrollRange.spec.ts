@@ -1,13 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
 import { gzipSync } from 'node:zlib'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 // A stage that moves past Basic's range, with Max Scroll X at 0.
 const seed = (page: Page, layout: 'basic' | 'composed', travel = 3) =>
@@ -60,9 +55,8 @@ const scroll = (page: Page, layout: 'basic' | 'composed') =>
 
 const scrolled = (page: Page) =>
     page.evaluate(async () => {
-        const { view, settings, appImport, nextTick } = window.editorTest
-        const { scrollViewXBy, scrollViewYBy } =
-            await appImport<typeof import('../../src/editor/view')>('/src/editor/view.ts')
+        const { view, settings, nextTick } = window.editorTest
+        const { scrollViewXBy, scrollViewYBy } = await import('/src/editor/view.ts')
         const lanes = (dx: number) => {
             for (let i = 0; i < 40; i++) scrollViewXBy(dx)
             return view.lane + 0
@@ -124,10 +118,7 @@ test('vertical wheels leave the sideways reach uncomputed, smooth or not', async
     // Counts the current layout's reach computations, as the first wheel after an edit makes.
     const calls = () =>
         page.evaluate(async () => {
-            const { appImport } = window.editorTest
-            const { getComposedLayout } = await appImport<
-                typeof import('../../src/editor/composedView')
-            >('/src/editor/composedView.ts')
+            const { getComposedLayout } = await import('/src/editor/composedView.ts')
             const layout = getComposedLayout()!
             let calls = 0
             const extent = layout.displayedExtent
@@ -224,9 +215,8 @@ test('a lower Max Scroll X brings the view within the reach at once, in either l
     await seed(page, 'basic')
     await place(0, 1000)
     const eased = await page.evaluate(async () => {
-        const { view, settings, appImport, nextTick } = window.editorTest
-        const { scrollViewXBy } =
-            await appImport<typeof import('../../src/editor/view')>('/src/editor/view.ts')
+        const { view, settings, nextTick } = window.editorTest
+        const { scrollViewXBy } = await import('/src/editor/view.ts')
         const frame = () => new Promise(requestAnimationFrame)
         // A loaded runner can draw its first frame after the ease has ended; the ease is tried
         // again until a frame lands in the middle of it.
@@ -259,23 +249,20 @@ test('a lower Max Scroll X brings the view within the reach at once, in either l
     expect(await lane()).toBe(eased.at)
 })
 
-test('a chart opened in Composed starts within its own reach', async ({ page }) => {
+test('a chart opened in Composed starts centered and scrolls to its own edge', async ({ page }) => {
     // A chart whose stage only travels to lane 8, so its reach ends at lane 10 - 8.
     await seed(page, 'composed', 1)
     const level = await page.evaluate(async () => {
-        const { history, appImport } = window.editorTest
-        const { serializeToLevelData } = await appImport<
-            typeof import('../../src/levelData/serialize')
-        >('/src/levelData/serialize.ts')
+        const { history } = window.editorTest
+        const { serializeToLevelData } = await import('/src/levelData/serialize.ts')
         const { store, groups, stages } = history.state.value
         return serializeToLevelData(1000, true, 0, store, groups, stages)
     })
     // Scrolled to the right edge of a chart that reaches further.
     await seed(page, 'composed')
     const right = await page.evaluate(async () => {
-        const { view, appImport } = window.editorTest
-        const { scrollViewXBy } =
-            await appImport<typeof import('../../src/editor/view')>('/src/editor/view.ts')
+        const { view } = window.editorTest
+        const { scrollViewXBy } = await import('/src/editor/view.ts')
         for (let i = 0; i < 40; i++) scrollViewXBy(100)
         // The file input path, as in browsers without the File System Access API.
         Object.defineProperty(window, 'showOpenFilePicker', {
@@ -297,13 +284,16 @@ test('a chart opened in Composed starts within its own reach', async ({ page }) 
     })
     await expect
         .poll(() =>
-            page.evaluate(
-                async () =>
-                    (
-                        (await import('/src/history/filename.ts')) as typeof import('../../src/history/filename')
-                    ).filename.value,
-            ),
+            page.evaluate(async () => (await import('/src/history/filename.ts')).filename.value),
         )
         .toBe('narrow')
-    expect(await page.evaluate(() => window.editorTest.view.lane)).toBeCloseTo(10 - 8, 6)
+    const opened = await page.evaluate(async () => {
+        const { view } = window.editorTest
+        const { scrollViewXBy } = await import('/src/editor/view.ts')
+        const start = { lane: view.lane, time: view.time, cursor: view.cursorTime }
+        scrollViewXBy(10_000)
+        return { start, right: view.lane }
+    })
+    expect(opened.start).toEqual({ lane: 0, time: 0, cursor: 0 })
+    expect(opened.right).toBeCloseTo(10 - 8, 6)
 })

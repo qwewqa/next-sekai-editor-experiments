@@ -19,7 +19,7 @@ import type { ScopeLookup } from '../scopeRules'
 import { drawName, stageNameColor } from './names'
 import { isInRaisedChain, type RaisedChains } from './ordering'
 import { drawEventText, measureCachedText } from './text'
-import type { CanvasBounds, EditorDrawContext } from './types'
+import type { CanvasBounds, EditorDrawContext, EditorMeasureContext } from './types'
 
 type DrawnEventEntity = Exclude<Entity, { type: 'note' | 'connector' }>
 
@@ -162,7 +162,7 @@ export const timeScaleLabelDirection = (
 }
 
 /** A time scale's label: its text, which way it points and the lanes it spans. */
-export const timeScaleLabel = (context: EditorDrawContext, entity: TimeScaleEntity) => {
+export const timeScaleLabel = (context: EditorMeasureContext, entity: TimeScaleEntity) => {
     const x = entity.editorLane
     const text = formatTimeScale(entity.timeScale, entity.skip)
     const textWidth = measureCachedText(context, text, 0.5)

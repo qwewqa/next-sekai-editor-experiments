@@ -5,8 +5,11 @@ export const formatIntegerTime = (time: number) =>
 
 // Rounds to the shown millisecond first, so 59.9996 carries to 01:00.000.
 export const formatTime = (time: number) => {
-    const ms = Math.round(time * 1000)
-    return `${`${Math.floor(ms / 60000)}`.padStart(2, '0')}:${((ms % 60000) / 1000).toFixed(3).padStart(6, '0')}`
+    if (!Number.isFinite(time)) return '00:00.000'
+    // The same fractional beat can land just below a half-millisecond tie.
+    const ms = Math.round(Math.abs(time) * 1000 + 1e-9)
+    const sign = time < 0 && ms > 0 ? '-' : ''
+    return `${sign}${`${Math.floor(ms / 60000)}`.padStart(2, '0')}:${((ms % 60000) / 1000).toFixed(3).padStart(6, '0')}`
 }
 
 // As Properties shows numbers.

@@ -1,6 +1,8 @@
 import type { Modifiers, Pointer } from './pointer'
 import type { Recognizer } from './recognizers/recognizer'
 
+type Contact = { id: number; x: number; y: number; modifiers: Modifiers }
+
 export const gesture = (...recognizers: Recognizer[]) => {
     let activeRecognizer: Recognizer | undefined
 
@@ -36,9 +38,7 @@ export const gesture = (...recognizers: Recognizer[]) => {
         }
     }
 
-    const start = (ps: { id: number; x: number; y: number; modifiers: Modifiers }[]) => {
-        const t = performance.now()
-
+    const start = (ps: Contact[], t = performance.now()) => {
         for (const { id, x, y, modifiers } of ps) {
             pointers.set(id, {
                 isActive: true,
@@ -55,9 +55,7 @@ export const gesture = (...recognizers: Recognizer[]) => {
         flush()
     }
 
-    const move = (ps: { id: number; x: number; y: number; modifiers: Modifiers }[]) => {
-        const t = performance.now()
-
+    const move = (ps: Contact[], t = performance.now()) => {
         for (const { id, x, y, modifiers } of ps) {
             const pointer = pointers.get(id)
             if (!pointer) continue
@@ -71,9 +69,7 @@ export const gesture = (...recognizers: Recognizer[]) => {
         flush()
     }
 
-    const end = (ps: { id: number; x: number; y: number; modifiers: Modifiers }[]) => {
-        const t = performance.now()
-
+    const end = (ps: Contact[], t = performance.now()) => {
         for (const { id, x, y, modifiers } of ps) {
             const pointer = pointers.get(id)
             if (!pointer) continue

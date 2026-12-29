@@ -1,5 +1,6 @@
 import { beatToMeasure, type GridBpm } from '../state/integrals/bpms'
-import { addDecimal } from '../utils/math'
+import { snapPhasedBeat } from '../state/integrals/grid'
+import { addDecimal, align } from '../utils/math'
 
 export type BeatDisplay = 'beat' | 'measure' | 'both'
 
@@ -16,13 +17,13 @@ export const formatBeatPosition = (
     display: BeatDisplay,
     fractional = false,
 ) => {
-    // Rounds to the shown thousandth first, so 3.9999 reads 2.1 rather than 1.5.
-    if (fractional) chartBeat = Math.round(chartBeat * 1000) / 1000
-    const beat = toDisplayedBeat(chartBeat)
+    const beat = toDisplayedBeat(fractional ? align(chartBeat, 1000) : chartBeat)
     // Bar grid labels can sit at thirds.
     const beatText = fractional ? beat.toFixed(3) : `${Number(beat.toFixed(3))}`
     if (display === 'beat') return beatText
-    const position = beatToMeasure(bpms, chartBeat)
+    // Round from each bar so a bar starting at 1/3 still reads as beat 1.
+    const rounded = fractional ? snapPhasedBeat(bpms, chartBeat, 1000) : chartBeat
+    const position = beatToMeasure(bpms, rounded)
     const measureBeat = position.beat.toFixed(3)
     const measureText = `${position.measure}.${fractional ? measureBeat : Number(measureBeat)}`
     return display === 'both' ? `${measureText} (${beatText})` : measureText
