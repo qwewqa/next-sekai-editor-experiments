@@ -147,7 +147,7 @@ jobs:
             # The five locked preview packages, as build:release stages them. Without them the preview specs fall back to Built-in only.
             - name: Fetch the preview assets
               run: node --input-type=module -e "const { stagePreviewAssets } = await import('./scripts/release-assets.mjs'); await stagePreviewAssets(process.cwd(), 'public')"
-            - run: npx playwright test --project=chromium --project=chromium-worker --shard=${{ matrix.shard }} --workers=4
+            - run: npx playwright test --project=chromium --project=chromium-worker --shard=${{ matrix.shard }} --workers=2
               env:
                   NSE_TEST_BUNDLE: '1'
             # The tests that passed only on a retry, and each failure: a summary of this job, and a list for the flaky job.

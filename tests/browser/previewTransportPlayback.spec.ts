@@ -234,6 +234,8 @@ test('preview starts at its cursor while Space still honors the global start pre
 
 test('preview playback shares speed changes and stop-return bookkeeping', async ({ page }) => {
     const result = await page.evaluate(async () => {
+        // The new playback speed takes effect at the current audio position.
+        Object.defineProperty(AudioContext.prototype, 'currentTime', { value: 0 })
         const { view, nextTick } = window.editorTest
         const { player } = window.previewTransport
         view.cursorTime = 4.234567

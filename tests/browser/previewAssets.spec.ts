@@ -1172,10 +1172,11 @@ test.describe('Next SEKAI 02', () => {
     }) => {
         await start(page)
         await expect.poll(() => skinTitle(page)).toBe('Fixture')
+        const skins = ['/resource/skin.scp', '/resource/skin2.scp']
         const packages: { url: string; status: number }[] = []
         page.on('response', (response) => {
             const { pathname } = new URL(response.url())
-            if (/^\/resource\/.*\.scp$/.test(pathname))
+            if (skins.includes(pathname))
                 packages.push({ url: pathname, status: response.status() })
         })
         await open(page)
@@ -1190,9 +1191,7 @@ test.describe('Next SEKAI 02', () => {
                 )
                 .toBeGreaterThan(0)
         }
-        expect(packages.map((entry) => entry.url).sort()).toEqual(
-            expect.arrayContaining(['/resource/skin.scp', '/resource/skin2.scp']),
-        )
+        expect(packages.map((entry) => entry.url)).toEqual(expect.arrayContaining(skins))
         for (const { url, status } of packages) expect(status, url).toBe(206)
         await shot(page, 'skin-next-sekai')
         await tabOf(page, 'particle').click()

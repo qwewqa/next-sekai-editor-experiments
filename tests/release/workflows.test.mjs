@@ -207,7 +207,7 @@ test('browsers-full runs the Chromium suite in shards and leaves the timing spec
     assert.match(chromium, /fail-fast: false/)
     assert.match(
         chromium,
-        /npx playwright test --project=chromium --project=chromium-worker --shard=\$\{\{ matrix.shard \}\} --workers=4\n/,
+        /npx playwright test --project=chromium --project=chromium-worker --shard=\$\{\{ matrix.shard \}\} --workers=2\n/,
     )
     assert.match(chromium, /NSE_TEST_BUNDLE: '1'/)
     assert.match(chromium, /name: chromium-failures-\$\{\{ strategy.job-index \}\}/)

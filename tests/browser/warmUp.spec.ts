@@ -58,16 +58,16 @@ test('Save and Save As… say so when their code does not load, and change nothi
 })
 
 test('Save works after its chunk becomes unavailable, having been warmed up', async ({ page }) => {
-    const loaded = new Set<string>()
-    page.on('response', (response) => {
-        const match = /\/src\/(editor\/save\/flow|editor\/save\/exportPick)\.ts/.exec(
-            response.url(),
-        )
-        if (match?.[1]) loaded.add(match[1])
-    })
+    // History starts loading only once Save and its dependencies have settled.
+    const pending = new Set([
+        '/src/editor/save/flow.ts',
+        '/src/editor/save/exportPick.ts',
+        '/src/editor/history/HistoryDialog.vue',
+    ])
+    page.on('response', (response) => pending.delete(new URL(response.url()).pathname))
     await start(page)
-    // No edit yet: the first edit loads the code too, so this is the warm-up alone.
-    await expect.poll(() => loaded.size, { timeout: 20_000 }).toBe(2)
+    // The first edit also loads Save, so check the warm-up before editing.
+    await expect.poll(() => [...pending], { timeout: 20_000 }).toEqual([])
     await page.route('**/src/editor/save/**', (route) => route.abort())
     await edit(page, 1)
     await pressSave(page)
