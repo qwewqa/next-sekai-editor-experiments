@@ -442,9 +442,13 @@ test('Fit reports 8 of 16 matching clicks after a timing shift', async ({ page }
     await expect(summary).toBeInViewport({ ratio: 1 })
 })
 
+// Either backend exercises the model here. Software WebGL is slow on shared runners.
+const useWasm = () => localStorage.setItem('nse.test.tempoBackend', 'wasm')
+
 test('a pending Fit does not move to a different section', async ({ page }) => {
     test.setTimeout(60_000)
     const dialog = await openTimingWithSong(page, { seconds: 12 })
+    await page.evaluate(useWasm)
     const timeline = dialog.locator('[data-timing-timeline]')
     await expect(timeline).toBeVisible()
     const box = (await timeline.boundingBox())!
@@ -478,6 +482,7 @@ test('Detect keeps the current BPM when the audio is silent', async ({ page }) =
     await startBlankChart(page)
     await seedBgm(page, pcm16Wav(22050, 6 * 22050))
     const dialog = await openTimingEditor(page)
+    await page.evaluate(useWasm)
     await dialog.locator('[data-timing-detect]').click()
     await expect(dialog.locator('[data-timing-detect]')).toBeEnabled({ timeout: 20_000 })
     await expect(dialog.locator('[data-timing-bpm-input]')).toHaveValue('60')

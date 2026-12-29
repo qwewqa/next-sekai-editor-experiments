@@ -352,7 +352,13 @@ test('a queued Undo onto an unloadable slot changes nothing, and the next press 
     const head = await reloadedStack(page)
     const hold = await holdWorker(page, 'readSnapshotVerified')
     try {
-        await press(page, 'z', 2)
+        // Undo retries a failed prefetch. Request both steps before the browser goes idle.
+        await page.evaluate(async () => {
+            const { commands } = await import('/src/editor/commands/index.ts')
+            const { runCommand } = await import('/src/editor/commands/runCommand.ts')
+            await runCommand(commands.undo, 'button')
+            await runCommand(commands.undo, 'button')
+        })
         await hold.reached()
         expect(await lifeOf(page)).toBe(head - 1)
         // The slot's read fails.

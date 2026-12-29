@@ -63,12 +63,6 @@ const ciExclusions: CiExclusion[] = [
     },
     {
         spec: 'preview.spec.ts',
-        title: 'same-beat elevation connectors keep identical geometry',
-        project: 'chromium-worker',
-        reason: 'the worker draws on its own clock, which the fake clock of the page does not hold',
-    },
-    {
-        spec: 'preview.spec.ts',
         title: 'hiding the time removes both clocks',
         project: 'chromium-worker',
         reason: 'the worker draws a frame when the page expects none',

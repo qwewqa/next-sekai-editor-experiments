@@ -523,6 +523,8 @@ test.describe('preview transport', { tag: '@previewTransport' }, () => {
         page,
     }) => {
         await page.evaluate(() => {
+            // Hold the audio clock too so Play and Pause draw the same instant.
+            Object.defineProperty(AudioContext.prototype, 'currentTime', { value: 0 })
             const { fixtures, show, view, settings } = window.editorTest
             const base = fixtures.interaction.slides[0]![0]!
             show(

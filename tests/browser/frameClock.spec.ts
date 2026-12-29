@@ -17,7 +17,8 @@ const exerciseClock = async (scenario: 'motion' | 'activation') => {
     const smooth = settings.mouseSmoothScrolling
     const queue = new Map<number, FrameRequestCallback>()
     let nextId = 1_000_000
-    const start = Math.ceil(time.value.now * 1000) + 1000
+    // While the editor is idle, the last published tick can lag behind performance.now().
+    const start = Math.ceil(performance.now()) + 1000
     let wall = start
     const snapshot = () => ({
         now: time.value.now,
