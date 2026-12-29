@@ -41,7 +41,8 @@ export default defineConfig({
         timezoneId: 'UTC',
         viewport: { width: 1600, height: 1000 },
         deviceScaleFactor: 1.25,
-        trace: 'retain-on-failure',
+        // On macOS recording screenshots throughout the trace can stall SwiftShader workers.
+        trace: { mode: 'retain-on-failure', screenshots: process.platform !== 'darwin' },
         screenshot: 'only-on-failure',
         launchOptions: {
             executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
