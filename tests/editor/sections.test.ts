@@ -22,36 +22,15 @@ import { replaceNote } from '../../src/state/mutations/slides/note'
 import { replaceTimeScale } from '../../src/state/mutations/timeScale'
 import type { Store } from '../../src/state/store'
 import { createTransaction } from '../../src/state/transaction'
+import { note as chartNote } from './chartFixture'
 
 const groupA = 1 as GroupId
 const groupB = 2 as GroupId
 const stageA = 1 as StageId
 const stageB = 2 as StageId
 
-const note = (beat: number, left: number, groupId = groupA, stageId = stageA): NoteObject => ({
-    beat,
-    left,
-    groupId,
-    stageId,
-    size: 2,
-    noteStyle: 'default',
-    connectorStyle: 'default',
-    noteType: 'default',
-    isAttached: false,
-    isCritical: false,
-    flickDirection: 'none',
-    isFake: false,
-    sfx: 'default',
-    isConnectorSeparator: false,
-    connectorType: 'active',
-    connectorEase: 'linear',
-    connectorIsFake: false,
-    connectorActiveIsCritical: false,
-    connectorGuideAlpha: 1,
-    connectorLayer: 'top',
-    connectorIsPassThrough: false,
-    connectorPresentation: 'default',
-})
+const note = (beat: number, left: number, groupId = groupA, stageId = stageA) =>
+    chartNote(beat, left, { groupId, stageId })
 
 const fixture = (extraNotes: NoteObject[] = [], overrides: Partial<Chart> = {}) => {
     const chart: Chart = {

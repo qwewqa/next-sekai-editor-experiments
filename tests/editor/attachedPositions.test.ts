@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Chart } from '../../src/chart'
-import type { GroupId } from '../../src/chart/groups'
 import type { NoteObject } from '../../src/chart/note'
-import type { StageId } from '../../src/chart/stages'
 import { createComposedLayout } from '../../src/editor/composed'
 import { serializeToLevelData } from '../../src/levelData/serialize'
 import { attachEasedFrac, buildPreviewChart } from '../../src/preview/engine/chart'
@@ -15,35 +13,10 @@ import { getNoteFieldsIn } from '../../src/state/operations/properties/noteField
 import { scaleSelection } from '../../src/state/operations/scaleSelection'
 import { getScaleEntities } from '../../src/state/operations/scaleValues'
 import { createTransaction } from '../../src/state/transaction'
+import { note as chartNote, groupId, stageA as stageId } from './chartFixture'
 
-const groupId = 1 as GroupId
-const stageId = 1 as StageId
-
-const note = (beat: number, lane: number, extra: Partial<NoteObject> = {}): NoteObject => ({
-    groupId,
-    stageId,
-    beat,
-    noteType: 'default',
-    isAttached: false,
-    left: lane - 1,
-    size: 2,
-    isCritical: false,
-    flickDirection: 'none',
-    isFake: false,
-    noteStyle: 'default',
-    connectorStyle: 'default',
-    sfx: 'default',
-    isConnectorSeparator: false,
-    connectorType: 'active',
-    connectorEase: 'linear',
-    connectorIsFake: false,
-    connectorActiveIsCritical: false,
-    connectorGuideAlpha: 1,
-    connectorLayer: 'top',
-    connectorIsPassThrough: false,
-    connectorPresentation: 'default',
-    ...extra,
-})
+const note = (beat: number, lane: number, extra: Partial<NoteObject> = {}) =>
+    chartNote(beat, lane - 1, extra)
 
 const chart = (bpms: Chart['bpms'], extra: Partial<NoteObject> = {}): Chart => ({
     initialLife: 1000,

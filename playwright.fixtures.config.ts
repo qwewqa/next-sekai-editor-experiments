@@ -29,6 +29,7 @@ export default defineConfig({
         url: `http://127.0.0.1:${port}`,
         // A server left on the port would serve another checkout's code into the fixtures.
         reuseExistingServer: false,
+        env: { NSE_PLAYWRIGHT: '1' },
         timeout: 60_000,
     },
 })

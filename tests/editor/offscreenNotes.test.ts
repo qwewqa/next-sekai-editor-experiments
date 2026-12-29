@@ -350,24 +350,19 @@ test('a held badge stays as one note leaves past the edge and the next is held',
         [0, 24, [50, 70, 84]],
         [84, 0, [30, 50, 56]],
     ] as const)
-        for (const spacing of spacings)
+        for (const spacing of spacings) {
+            const notes = Array.from({ length: 40 }, (_, i) => note(-10, -1, i * spacing))
+            const lastY = notes.at(-1)!.y
             for (let anchor = -1000; anchor < 1000; anchor += 0.37) {
-                const ys = Array.from({ length: 40 }, (_, index) => index * spacing)
-                const groups = groupOffscreenNotes(
-                    ys.map((y) => note(-10, -1, y)),
-                    300,
-                    top,
-                    400,
-                    inset,
-                    anchor,
-                )
+                const groups = groupOffscreenNotes(notes, 300, top, 400, inset, anchor)
                 const held = (slot: number) => groups.some((group) => group.slot === slot)
                 // With notes on both sides of the hold.
-                if (anchor < top - spacing && anchor + ys.at(-1)! > 200)
+                if (anchor < top - spacing && anchor + lastY > 200)
                     assert.ok(held(-Infinity), `${top} ${spacing} ${anchor}`)
-                if (anchor + ys.at(-1)! > 400 + spacing && anchor < 200)
+                if (anchor + lastY > 400 + spacing && anchor < 200)
                     assert.ok(held(Infinity), `${top} ${spacing} ${anchor}`)
             }
+        }
 })
 
 test('hit areas run from a held badge to the next badge, each point hitting the nearer', () => {

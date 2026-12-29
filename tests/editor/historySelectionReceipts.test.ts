@@ -12,33 +12,10 @@ import { makeVerticalWithReceipt } from '../../src/state/operations/makeVertical
 import { planEdit } from '../../src/state/operations/properties/plan'
 import { scaleSelectionWithReceipt } from '../../src/state/operations/scaleSelection'
 import { createTransaction } from '../../src/state/transaction'
-import { baseChart, baseState, groupId, stageId } from './sameBeatKinds'
+import { note as chartNote } from './chartFixture'
+import { baseChart, baseState, groupId } from './sameBeatKinds'
 
-const template: NoteObject = {
-    groupId: groupId(1),
-    stageId: stageId(1),
-    beat: 2,
-    elevation: 0,
-    noteStyle: 'default',
-    connectorStyle: 'default',
-    noteType: 'default',
-    isAttached: false,
-    left: -2,
-    size: 3,
-    isCritical: false,
-    flickDirection: 'none',
-    isFake: false,
-    sfx: 'default',
-    isConnectorSeparator: false,
-    connectorType: 'active',
-    connectorEase: 'linear',
-    connectorIsFake: false,
-    connectorActiveIsCritical: false,
-    connectorGuideAlpha: 1,
-    connectorLayer: 'top',
-    connectorIsPassThrough: false,
-    connectorPresentation: 'default',
-}
+const template = chartNote(2, -2, { elevation: 0, size: 3 })
 const withNotes = (objects: Partial<NoteObject>[], sameSlide = false) => {
     const transaction = createTransaction(baseState())
     const slide = createSlideId()

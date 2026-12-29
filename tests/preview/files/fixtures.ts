@@ -355,8 +355,8 @@ export const scp = (type: AssetType, options: ScpOptions = {}) => rawZip(scpEntr
 
 export const blobOf = (bytes: Uint8Array) => new Blob([new Uint8Array(bytes)])
 
-/** One package holding several items, as a collection does; entries two items share are kept once. */
-export const scpMulti = (items: [AssetType, ScpOptions?][]) => {
+/** Files shared by a collection and its server listing, with one list per type. */
+export const scpMultiEntries = (items: [AssetType, ScpOptions?][]) => {
     const entries = new Map<string, NamedEntry>()
     for (const [type, options] of items)
         for (const entry of scpEntries(type, options)) {
@@ -373,7 +373,9 @@ export const scpMulti = (items: [AssetType, ScpOptions?][]) => {
                 entries.set(entry.name, { ...entry, data: utf8(JSON.stringify(list)) })
             } else entries.set(entry.name, entry)
         }
-    return rawZip([...entries.values()])
+    return [...entries.values()]
 }
+
+export const scpMulti = (items: [AssetType, ScpOptions?][]) => rawZip(scpMultiEntries(items))
 
 export { concat, deflateRawSync, rawZip, utf8 }

@@ -1,9 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
-import { delimiter } from 'node:path'
 import test from 'node:test'
-import { parseLevelDataChart } from '../../src/chart/parse/levelData'
-import { parseLevelData } from '../../src/levelData/parse'
 import { buildPreviewChart } from '../../src/preview/engine/chart'
 import { getFrameIndex, queryGroupTimeIndex } from '../../src/preview/engine/frameIndex'
 import { FlickDirection, type CameraChange } from '../../src/preview/engine/layout'
@@ -30,6 +26,8 @@ import {
 } from '../../src/preview/particle'
 import { resolveSkin } from '../../src/preview/skin'
 import { createState } from '../../src/state'
+import { cullCharts, readPreviewChart } from '../helpers/previewCharts'
+import { rendererStubs } from '../helpers/previewRenderer'
 
 const note = (targetTime: number, overrides: Partial<PreviewNote> = {}): PreviewNote => ({
     kind: NoteKind.tap,
@@ -178,12 +176,8 @@ test('interleaved frames retain their viewport, camera, effect geometry and laye
     const capture = (interleave = false) => {
         const draws: Parameters<PreviewRenderer['draw']>[] = []
         const renderer: PreviewRenderer = {
+            ...rendererStubs,
             maxViewportSize: { width: 1920, height: 1920 },
-            setTexture() {},
-            reserveTexture() {},
-            setTextureRegion() {},
-            readPixels: () => new Uint8Array(),
-            begin() {},
             draw(...args) {
                 draws.push(args)
                 if (interleave) {
@@ -204,9 +198,6 @@ test('interleaved frames retain their viewport, camera, effect geometry and laye
                     )
                 }
             },
-            flush() {},
-            isContextLost: () => false,
-            dispose() {},
         }
         renderPreviewFrame(renderer, skin, source, 0.45, 1600, 900, 1600, 900, 8, true, particle)
         return draws
@@ -668,18 +659,11 @@ test('culled frames match full future traversal with eased speeds, offsets, atta
     const skin = resolveSkin(() => sprite)
     let draws: unknown[] = []
     const renderer: PreviewRenderer = {
+        ...rendererStubs,
         maxViewportSize: { width: 1920, height: 1080 },
-        setTexture() {},
-        reserveTexture() {},
-        setTextureRegion() {},
-        readPixels: () => new Uint8Array(),
-        begin() {},
         draw(sprite, quad, z, alpha) {
             if (sprite && alpha > 0) draws.push({ quad, z, alpha })
         },
-        flush() {},
-        isContextLost: () => false,
-        dispose() {},
     }
     const index = getFrameIndex(source)
     for (const now of [-2, 0, 0.5, 20, 70, 100, 4]) {
@@ -697,37 +681,19 @@ test('culled frames match full future traversal with eased speeds, offsets, atta
     }
 })
 
-// Real charts mix stops, reversals, skips and scroll transitions in one group.
-// The committed generated chart always runs; local copies of coconut and other
-// dense charts (never committed) run when present or named in
-// PREVIEW_CULL_CHARTS, separated by the platform path delimiter.
-const cullCharts = [
-    'tests/fixtures/generated-large.json',
-    'test_level_data/coconut-next-sekai-24887.json',
-    ...(process.env.PREVIEW_CULL_CHARTS?.split(delimiter) ?? []),
-].filter((path) => path && existsSync(path))
-
 test('culled frames of real charts match full traversal at stops and scroll transitions', () => {
     const sprite = { u0: 0, v0: 0, u1: 1, v1: 1 }
     const skin = resolveSkin(() => sprite)
     let draws: string[] = []
     const renderer: PreviewRenderer = {
+        ...rendererStubs,
         maxViewportSize: { width: 1600, height: 900 },
-        setTexture() {},
-        reserveTexture() {},
-        setTextureRegion() {},
-        readPixels: () => new Uint8Array(),
-        begin() {},
         draw(sprite, quad, z, alpha) {
             if (sprite && alpha > 0) draws.push(JSON.stringify([quad, z, alpha]))
         },
-        flush() {},
-        isContextLost: () => false,
-        dispose() {},
     }
     for (const path of cullCharts) {
-        const level = parseLevelData(JSON.parse(readFileSync(path, 'utf8')))
-        const chart = parseLevelDataChart(level.entities)
+        const chart = readPreviewChart(path)
         for (const speed of [6, 10.5]) {
             const source = buildPreviewChart(createState(chart, 0), speed)
             const index = getFrameIndex(source)

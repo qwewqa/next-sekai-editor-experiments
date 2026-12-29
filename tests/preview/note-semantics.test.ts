@@ -10,35 +10,13 @@ import { buildPreviewChart } from '../../src/preview/engine/chart'
 import { NoteKind, type NoteKindValue } from '../../src/preview/engine/model'
 import { createState, type State } from '../../src/state'
 import { getNoteVisualType } from '../../src/state/entities/slides/visualType'
+import { note as makeNote } from '../helpers/note'
 
 const groupId = 1 as GroupId
 const stageId = 1 as StageId
 
-const note = (beat: number, properties: Partial<NoteObject> = {}): NoteObject => ({
-    groupId,
-    stageId,
-    beat,
-    left: -3,
-    size: 2,
-    noteType: 'default',
-    noteStyle: 'default',
-    connectorStyle: 'default',
-    isCritical: false,
-    isAttached: false,
-    flickDirection: 'none',
-    isFake: false,
-    sfx: 'default',
-    isConnectorSeparator: false,
-    connectorType: 'active',
-    connectorEase: 'linear',
-    connectorIsFake: false,
-    connectorActiveIsCritical: false,
-    connectorGuideAlpha: 1,
-    connectorLayer: 'top',
-    connectorIsPassThrough: false,
-    connectorPresentation: 'default',
-    ...properties,
-})
+const note = (beat: number, properties: Partial<NoteObject> = {}) =>
+    makeNote(beat, { left: -3, ...properties })
 
 const state = (slides: NoteObject[][]) =>
     createState(

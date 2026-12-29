@@ -39,6 +39,8 @@ import type { PreviewRenderer, ZKey } from '../../src/preview/gl'
 import { resolveParticle, type PreviewParticle } from '../../src/preview/particle'
 import { resolveSkin, type Sprite } from '../../src/preview/skin'
 import { createState, type State } from '../../src/state'
+import { note } from '../helpers/note'
+import { rendererStubs } from '../helpers/previewRenderer'
 
 const stageId = 1 as StageId
 const otherStageId = 2 as StageId
@@ -50,32 +52,6 @@ const viewport = createViewport(width, height)
 // With the default camera, one lane spans this many screen units at the judge line.
 const laneW = viewport.fieldW * FIELD_W_FACTOR
 const judgeY = viewport.fieldH * FIELD_B_FACTOR
-
-const note = (beat: number, overrides: Partial<NoteObject> = {}): NoteObject => ({
-    groupId,
-    stageId,
-    beat,
-    noteType: 'default',
-    isAttached: false,
-    left: -1,
-    size: 2,
-    isCritical: false,
-    flickDirection: 'none',
-    isFake: false,
-    noteStyle: 'default',
-    connectorStyle: 'default',
-    sfx: 'default',
-    isConnectorSeparator: false,
-    connectorType: 'active',
-    connectorEase: 'linear',
-    connectorIsFake: false,
-    connectorActiveIsCritical: false,
-    connectorGuideAlpha: 1,
-    connectorLayer: 'top',
-    connectorIsPassThrough: false,
-    connectorPresentation: 'default',
-    ...overrides,
-})
 
 // One beat is one second.
 const chart = (slides: NoteObject[][], overrides: Partial<Chart> = {}): Chart => ({
@@ -137,18 +113,11 @@ const render = (
 ): Draw[] => {
     const draws: Draw[] = []
     const renderer: PreviewRenderer = {
+        ...rendererStubs,
         maxViewportSize: { width, height },
-        setTexture() {},
-        reserveTexture() {},
-        setTextureRegion() {},
-        readPixels: () => new Uint8Array(),
-        begin() {},
         draw(sprite, quad, z, a) {
             if (sprite && a > 0) draws.push({ sprite: spriteName(sprite), quad, z, a })
         },
-        flush() {},
-        isContextLost: () => false,
-        dispose() {},
     }
     renderPreviewFrame(
         renderer,

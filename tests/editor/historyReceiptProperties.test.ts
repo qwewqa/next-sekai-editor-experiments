@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import type { NoteObject } from '../../src/chart/note'
 import {
     nativeKinds,
     operationCodecs,
@@ -22,7 +21,8 @@ import { planEdit } from '../../src/state/operations/properties/plan'
 import { scaleSelectionWithReceipt } from '../../src/state/operations/scaleSelection'
 import { getInStoreGrid } from '../../src/state/store/grid'
 import { createTransaction } from '../../src/state/transaction'
-import { add, baseState, groupId, kinds, stageId } from './sameBeatKinds'
+import { note as chartNote } from './chartFixture'
+import { add, baseState, kinds } from './sameBeatKinds'
 
 // Random selections over random charts: whatever a producer reads off a receipt, the codec must
 // accept it, because `createOperation` throws before `pushState` when it does not and the user's
@@ -43,31 +43,7 @@ const int = (rand: Random, max: number) => Math.floor(rand() * (max + 1))
 const pick = <T>(rand: Random, items: readonly T[]) => items[int(rand, items.length - 1)]!
 const chance = (rand: Random, p: number) => rand() < p
 
-const noteObject = (beat: number, left: number): NoteObject => ({
-    groupId: groupId(1),
-    stageId: stageId(1),
-    beat,
-    elevation: 0,
-    noteStyle: 'default',
-    connectorStyle: 'default',
-    noteType: 'default',
-    isAttached: false,
-    left,
-    size: 3,
-    isCritical: false,
-    flickDirection: 'none',
-    isFake: false,
-    sfx: 'default',
-    isConnectorSeparator: false,
-    connectorType: 'active',
-    connectorEase: 'linear',
-    connectorIsFake: false,
-    connectorActiveIsCritical: false,
-    connectorGuideAlpha: 1,
-    connectorLayer: 'top',
-    connectorIsPassThrough: false,
-    connectorPresentation: 'default',
-})
+const noteObject = (beat: number, left: number) => chartNote(beat, left, { elevation: 0, size: 3 })
 
 /** A chart with notes, BPMs, time scales and events at a few shared beats, and a selection. */
 const randomScene = (rand: Random) => {

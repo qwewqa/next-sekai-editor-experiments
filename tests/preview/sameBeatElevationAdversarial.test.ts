@@ -35,34 +35,21 @@ import { noteDistance, preemptTime } from '../../src/preview/engine/timescale'
 import type { PreviewRenderer } from '../../src/preview/gl'
 import { resolveSkin, type Sprite } from '../../src/preview/skin'
 import { createState } from '../../src/state'
+import { note as makeNote } from '../helpers/note'
+import { rendererStubs } from '../helpers/previewRenderer'
 
 const groupId = 1 as GroupId
 const stageId = 1 as StageId
-const anchor = (lane: number, elevation: number, ease: Ease): NoteObject => ({
-    groupId,
-    stageId,
-    beat: 1,
-    elevation,
-    noteType: 'anchor',
-    isAttached: false,
-    left: lane - 0.5,
-    size: 1,
-    isCritical: false,
-    flickDirection: 'none',
-    isFake: false,
-    noteStyle: 'default',
-    connectorStyle: 'green',
-    sfx: 'default',
-    isConnectorSeparator: false,
-    connectorType: 'guide',
-    connectorEase: ease,
-    connectorIsFake: false,
-    connectorActiveIsCritical: false,
-    connectorGuideAlpha: 1,
-    connectorLayer: 'top',
-    connectorIsPassThrough: false,
-    connectorPresentation: 'default',
-})
+const anchor = (lane: number, elevation: number, ease: Ease) =>
+    makeNote(1, {
+        elevation,
+        noteType: 'anchor',
+        left: lane - 0.5,
+        size: 1,
+        connectorStyle: 'green',
+        connectorType: 'guide',
+        connectorEase: ease,
+    })
 
 const chartFor = (notes: NoteObject[], rotated = false, masked = false): Chart => ({
     initialLife: 1000,
@@ -137,15 +124,8 @@ const render = (chart: PreviewChart, now = 0.7, alphas?: number[]) => {
     const skin = resolveSkin((name) => (name === 'Sekai Guide Green' ? guide : undefined))
     const quads: Quad[] = []
     const renderer: PreviewRenderer = {
+        ...rendererStubs,
         maxViewportSize: { width: 1920, height: 1080 },
-        setTexture() {},
-        reserveTexture() {},
-        setTextureRegion() {},
-        readPixels: () => new Uint8Array(),
-        begin() {},
-        flush() {},
-        dispose() {},
-        isContextLost: () => false,
         draw(sprite, quad, _z, alpha) {
             if (sprite === guide && alpha > 0) {
                 quads.push(quad)

@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Chart } from '../../src/chart'
-import type { GroupId } from '../../src/chart/groups'
 import type { NoteObject } from '../../src/chart/note'
-import type { StageId } from '../../src/chart/stages'
 import { createNameLayer } from '../../src/editor/canvas/names'
 import { orderEntities, toDrawSteps, type DrawStep } from '../../src/editor/canvas/ordering'
 import type { DrawSection } from '../../src/editor/canvas/sections'
@@ -19,33 +17,7 @@ import { replaceBpm } from '../../src/state/mutations/bpm'
 import { replaceStageTransformEventJoint } from '../../src/state/mutations/events/stage/transform'
 import { replaceNote } from '../../src/state/mutations/slides/note'
 import { createTransaction } from '../../src/state/transaction'
-
-const groupId = 1 as GroupId
-const stageId = 1 as StageId
-const note = (beat: number, left: number): NoteObject => ({
-    groupId,
-    stageId,
-    beat,
-    left,
-    size: 2,
-    noteStyle: 'default',
-    connectorStyle: 'default',
-    noteType: 'default',
-    isAttached: false,
-    isCritical: false,
-    flickDirection: 'none',
-    isFake: false,
-    sfx: 'default',
-    isConnectorSeparator: false,
-    connectorType: 'active',
-    connectorEase: 'linear',
-    connectorIsFake: false,
-    connectorActiveIsCritical: false,
-    connectorGuideAlpha: 1,
-    connectorLayer: 'top',
-    connectorIsPassThrough: false,
-    connectorPresentation: 'default',
-})
+import { groupId, note, stageA as stageId } from './chartFixture'
 
 const fixture = (extraSlides: NoteObject[][] = []) => {
     const chart: Chart = {

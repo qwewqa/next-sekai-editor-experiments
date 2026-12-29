@@ -19,6 +19,8 @@ import { resolveSkin } from '../../src/preview/skin'
 import { createState, type State } from '../../src/state'
 import { editSelectedNote } from '../../src/state/operations/note'
 import { createTransaction } from '../../src/state/transaction'
+import { note as makeNote } from '../helpers/note'
+import { rendererStubs } from '../helpers/previewRenderer'
 
 const groupA = 1 as GroupId
 const groupB = 2 as GroupId
@@ -26,31 +28,7 @@ const stageA = 1 as StageId
 const stageB = 2 as StageId
 const speed = 10
 
-const note = (overrides: Partial<NoteObject> = {}): NoteObject => ({
-    groupId: groupA,
-    stageId: stageA,
-    beat: 4,
-    noteType: 'default',
-    isAttached: false,
-    left: -4,
-    size: 2,
-    isCritical: false,
-    flickDirection: 'none',
-    isFake: false,
-    noteStyle: 'default',
-    connectorStyle: 'default',
-    sfx: 'default',
-    isConnectorSeparator: false,
-    connectorType: 'active',
-    connectorEase: 'linear',
-    connectorIsFake: false,
-    connectorActiveIsCritical: false,
-    connectorGuideAlpha: 1,
-    connectorLayer: 'top',
-    connectorIsPassThrough: false,
-    connectorPresentation: 'default',
-    ...overrides,
-})
+const note = (overrides: Partial<NoteObject> = {}) => makeNote(4, { left: -4, ...overrides })
 
 const chart = (): Chart => ({
     initialLife: 1000,
@@ -132,15 +110,8 @@ test('live same-beat property edits and history restore match fresh preview fram
     const frame = (compiled: PreviewChart, now: number, leftLimit: boolean) => {
         const output: { quad: Quad; alpha: number; kind: string }[] = []
         const renderer: PreviewRenderer = {
+            ...rendererStubs,
             maxViewportSize: { width: 1600, height: 900 },
-            setTexture() {},
-            reserveTexture() {},
-            setTextureRegion() {},
-            readPixels: () => new Uint8Array(),
-            begin() {},
-            flush() {},
-            dispose() {},
-            isContextLost: () => false,
             draw(_sprite, quad, _z, alpha) {
                 output.push({ quad, alpha, kind: 'sprite' })
             },
@@ -418,16 +389,9 @@ test('camera edits retain note arrays and indexes while fresh camera geometry re
     const capture = (compiled: PreviewChart) => {
         const draws: Parameters<PreviewRenderer['draw']>[] = []
         const renderer: PreviewRenderer = {
+            ...rendererStubs,
             maxViewportSize: { width: 1600, height: 900 },
-            setTexture() {},
-            reserveTexture() {},
-            setTextureRegion() {},
-            readPixels: () => new Uint8Array(),
-            begin() {},
             draw: (...args) => draws.push(args),
-            flush() {},
-            dispose() {},
-            isContextLost: () => false,
         }
         const background = renderPreviewFrame(
             renderer,

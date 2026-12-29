@@ -10,6 +10,16 @@ import { AGREED, AGREEMENT_KEY } from '../helpers/agreement'
 
 export const isMac = process.platform === 'darwin'
 export const modKey = isMac ? 'Meta' : 'Control'
+export const lineStartKey = isMac ? 'Meta+ArrowLeft' : 'Home'
+export const lineEndKey = isMac ? 'Meta+ArrowRight' : 'End'
+
+// Selects and shortcuts follow the platform reported by the browser.
+export const useKeyboardPlatform = (page: Page, platform: 'Linux' | 'MacIntel') =>
+    page.addInitScript((name) => {
+        Object.defineProperty(navigator, 'platform', { get: () => name })
+        if ('userAgentData' in navigator)
+            Object.defineProperty(navigator, 'userAgentData', { get: () => undefined })
+    }, platform)
 
 /** SwiftShader performance advisory noise (never suppresses real WebGL errors). */
 export const isSwiftShaderPerfNoise = (text: string) =>
@@ -120,6 +130,15 @@ export const installCanvasCounters = (legacyCanvas = false) => {
         window.editorRendering = rendering
         window.editorRenderingReady = Promise.resolve(rendering)
     }
+}
+
+// Pause without advancing past a storage timeout. Hold the target time
+// across pauseAt, then let runFor advance Date.now.
+export const pauseClock = async (page: Page) => {
+    const now = await page.evaluate(() => Date.now())
+    await page.clock.setFixedTime(now)
+    await page.clock.pauseAt(now)
+    await page.clock.setSystemTime(now)
 }
 
 /**
@@ -586,6 +605,29 @@ export const installEditorFixture = async (waitForRendering: boolean | void = tr
             ].map((canvas) => window.editorRendering.getDrawContext(canvas).ready),
         )
     }
+}
+
+export const openEditor = async (page: Page) => {
+    await page.addInitScript(installCanvasCounters)
+    await page.goto('/')
+    await expect(page.locator('canvas.editor-chart')).toBeVisible()
+    await page.evaluate(installEditorFixture)
+}
+
+// Let Vue update the DOM and the editor draw the next frame.
+export const settle = (page: Page) =>
+    page.evaluate(async () => {
+        await window.editorTest.nextTick()
+        await new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        )
+    })
+
+// Include earlier loads in tests that reload the editor.
+export const expectNoPageErrors = async (page: Page) => {
+    const errors = await page.pageErrors({ filter: 'all' })
+    const details = errors.map(({ message, stack }) => ({ message, stack }))
+    expect(details, 'uncaught browser errors').toEqual([])
 }
 
 export const useTool = (page: Page, name: string) =>

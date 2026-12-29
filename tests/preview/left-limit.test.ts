@@ -21,6 +21,7 @@ import {
 } from '../../src/preview/engine/timescale'
 import type { PreviewRenderer } from '../../src/preview/gl'
 import { resolveSkin, type PreviewSkin, type Sprite } from '../../src/preview/skin'
+import { rendererStubs } from '../helpers/previewRenderer'
 
 const body: Sprite = { u0: 0, v0: 0, u1: 1, v1: 1 }
 const connectorSprite: Sprite = { ...body }
@@ -67,18 +68,11 @@ const chart = (
 const capture = (source: PreviewChart, now: number, leftLimit: boolean, currentSkin = skin) => {
     const draws: Parameters<PreviewRenderer['draw']>[] = []
     const renderer: PreviewRenderer = {
+        ...rendererStubs,
         maxViewportSize: { width: 1920, height: 1920 },
-        setTexture() {},
-        reserveTexture() {},
-        setTextureRegion() {},
-        readPixels: () => new Uint8Array(),
-        begin() {},
         draw: (...args) => {
             draws.push(args)
         },
-        flush() {},
-        isContextLost: () => false,
-        dispose() {},
     }
     renderPreviewFrame(
         renderer,

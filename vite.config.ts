@@ -59,6 +59,10 @@ export default defineConfig(({ mode }) => ({
     // another checkout's never rewrite that checkout's cache.
     cacheDir: '.vite-cache',
     server: {
+        // Browser tests import the page's modules by path. A hot update adds ?t= to
+        // the app's imports and gives tests a second copy of the state. Keep watching
+        // files so a rerun in Playwright UI still picks up edits.
+        hmr: process.env.NSE_PLAYWRIGHT === '1' ? false : undefined,
         watch: { ignored: ['**/test-results*/**', '**/playwright-report/**'] },
     },
     resolve: {

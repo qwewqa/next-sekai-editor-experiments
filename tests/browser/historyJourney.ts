@@ -58,7 +58,8 @@ import { installEditorFixture, installTestPlatform, useTool, waitForStartup } fr
  *   insideAnHour(page)              wait out a local hour that ends within a minute
  *
  * The Hold returned by `holdWorker` has `reached()` (resolves when a call is held), `count()`
- * and `release(fail?)`. A hold gates a call BEFORE it runs, so a held `flush` writes nothing.
+ * and `release(fail?)`. By default a held `flush` waits before writing. Use `afterRead`
+ * to hold a completed read instead.
  * `opts.when` limits it to calls whose second argument has these fields (for example
  * `{ before: 12 }`).
  *
@@ -598,21 +599,16 @@ export type Hold = {
 }
 
 /**
- * Gates the storage worker's `method` before it runs: held calls wait, and `release()` lets them
- * through, or with `release(true)` makes them reject. Calls after the release pass freely, and
- * another `holdWorker` gates them again. One hold at a time per page.
+ * Only one hold can be active per page. Releasing it restores the original worker method.
  */
 export const holdWorker = async (
     page: Page,
     method: string,
-    opts: { when?: Record<string, unknown> } = {},
+    opts: { when?: Record<string, unknown>; afterRead?: boolean } = {},
 ): Promise<Hold> => {
     await page.evaluate(
-        async ({ method, when }) => {
-            const { storageWorker } =
-                await window.editorTest.appImport<typeof import('../../src/local/start')>(
-                    '/src/local/start.ts',
-                )
+        async ({ method, when, afterRead }) => {
+            const { storageWorker } = await import('/src/local/start.ts')
             const worker = storageWorker!
             const original = worker.call
             const hold = {
@@ -635,19 +631,19 @@ export const holdWorker = async (
                             ([key, value]) =>
                                 (args[1] as Record<string, unknown> | undefined)?.[key] === value,
                         )
-                    if (matches) {
-                        hold.calls++
-                        try {
-                            if (await gate) throw new Error(`held ${method} call failed`)
-                        } finally {
-                            hold.calls--
-                        }
+                    if (!matches) return Reflect.apply(target, self, args)
+                    const result = afterRead ? await Reflect.apply(target, self, args) : undefined
+                    hold.calls++
+                    try {
+                        if (await gate) throw new Error(`held ${method} call failed`)
+                    } finally {
+                        hold.calls--
                     }
-                    return Reflect.apply(target, self, args)
+                    return afterRead ? result : Reflect.apply(target, self, args)
                 },
             })
         },
-        { method, when: opts.when },
+        { method, ...opts },
     )
     return {
         reached: () =>

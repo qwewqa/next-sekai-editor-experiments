@@ -11,34 +11,21 @@ import { renderPreviewFrame } from '../../src/preview/engine/render'
 import type { PreviewRenderer } from '../../src/preview/gl'
 import { resolveSkin, type Sprite } from '../../src/preview/skin'
 import { createState } from '../../src/state'
+import { note as makeNote } from '../helpers/note'
+import { rendererStubs } from '../helpers/previewRenderer'
 
 const groupId = 1 as GroupId
 const stageId = 1 as StageId
 
-const anchor = (beat: number, lane: number, connectorEase: Ease): NoteObject => ({
-    groupId,
-    stageId,
-    beat,
-    noteType: 'anchor',
-    isAttached: false,
-    left: lane - 0.5,
-    size: 1,
-    isCritical: false,
-    flickDirection: 'none',
-    isFake: false,
-    noteStyle: 'default',
-    connectorStyle: 'green',
-    sfx: 'default',
-    isConnectorSeparator: false,
-    connectorType: 'guide',
-    connectorEase,
-    connectorIsFake: false,
-    connectorActiveIsCritical: false,
-    connectorGuideAlpha: 1,
-    connectorLayer: 'top',
-    connectorIsPassThrough: false,
-    connectorPresentation: 'default',
-})
+const anchor = (beat: number, lane: number, connectorEase: Ease) =>
+    makeNote(beat, {
+        noteType: 'anchor',
+        left: lane - 0.5,
+        size: 1,
+        connectorStyle: 'green',
+        connectorType: 'guide',
+        connectorEase,
+    })
 
 type Point = readonly [beat: number, lane: number]
 type Camera = { tilt: number; zoom: number; head: Point; tail: Point }
@@ -88,18 +75,11 @@ const guideQuads = (ease: Ease, now = 0.7, camera?: Camera) => {
     const skin = resolveSkin((name) => (name === 'Sekai Guide Green' ? guide : undefined))
     const quads: Quad[] = []
     const renderer: PreviewRenderer = {
+        ...rendererStubs,
         maxViewportSize: { width: 1920, height: 1080 },
-        setTexture() {},
-        reserveTexture() {},
-        setTextureRegion() {},
-        readPixels: () => new Uint8Array(),
-        begin() {},
         draw(sprite, quad, _z, alpha) {
             if (sprite === guide && alpha > 0) quads.push(quad)
         },
-        flush() {},
-        isContextLost: () => false,
-        dispose() {},
     }
     const preview = buildPreviewChart(createState(chart, 0), 6)
     renderPreviewFrame(renderer, skin, preview, now, 1920, 1080, 1920, 1080, 6, false)
@@ -245,20 +225,13 @@ test('slide heads interpolate between the sizes of the connector around them', (
     )
     const quads: Quad[] = []
     const renderer: PreviewRenderer = {
+        ...rendererStubs,
         maxViewportSize: { width: 1920, height: 1080 },
-        setTexture() {},
-        reserveTexture() {},
-        setTextureRegion() {},
-        readPixels: () => new Uint8Array(),
-        begin() {},
         draw(sprite, quad, _z, alpha) {
             // Only the moving head is at the judge line.
             if (sprite === middle && alpha > 0 && Math.abs(quad.bl.y + 0.6563) < 1e-3)
                 quads.push(quad)
         },
-        flush() {},
-        isContextLost: () => false,
-        dispose() {},
     }
     const preview = buildPreviewChart(createState(chart, 0), 6)
     renderPreviewFrame(renderer, skin, preview, 7.3, 1920, 1080, 1920, 1080, 6, false)
@@ -315,18 +288,11 @@ test("a passed head's crossed masks reach each segment uncollapsed, as the engin
     const skin = resolveSkin((name) => (name === 'Sekai Guide Green' ? guide : undefined))
     const quads: Quad[] = []
     const renderer: PreviewRenderer = {
+        ...rendererStubs,
         maxViewportSize: { width: 1920, height: 1080 },
-        setTexture() {},
-        reserveTexture() {},
-        setTextureRegion() {},
-        readPixels: () => new Uint8Array(),
-        begin() {},
         draw(sprite, quad, _z, alpha) {
             if (sprite === guide && alpha > 0) quads.push(quad)
         },
-        flush() {},
-        isContextLost: () => false,
-        dispose() {},
     }
     const preview = buildPreviewChart(createState(chart, 0), 6)
     renderPreviewFrame(renderer, skin, preview, 2, 1920, 1080, 1920, 1080, 6, false)

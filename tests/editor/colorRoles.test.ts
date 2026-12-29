@@ -263,11 +263,13 @@ test('the detector passes the recipes and the role tokens', () => {
     for (const snippet of pass) assert.deepEqual(detect(snippet), [], snippet)
 })
 
+const { findings, files } = scan()
+const lists = legacyLists()
+
 test('the legacy lists name only files that still break a rule, each once', () => {
-    const { findings } = scan()
     const violating = new Set(findings.filter((f) => !isAllowed(f)).map((f) => f.file))
     const owner = new Map<string, string>()
-    for (const [list, files] of legacyLists())
+    for (const [list, files] of lists)
         for (const file of files) {
             assert.ok(!owner.has(file), `${file} is in ${owner.get(file)} and ${list}`)
             owner.set(file, list)
@@ -280,9 +282,8 @@ test('the legacy lists name only files that still break a rule, each once', () =
 })
 
 test('no file outside the legacy lists breaks a colour rule', () => {
-    const { findings, files } = scan()
     assert.ok(files > 500, 'the scan found the source tree')
-    const listed = new Set([...legacyLists().values()].flat())
+    const listed = new Set([...lists.values()].flat())
     const violations = findings.filter((f) => !isAllowed(f) && !listed.has(f.file))
     assert.deepEqual(
         violations.map((f) => `${f.file}:${f.line} [${f.rule}] ${f.text}`),
@@ -292,7 +293,6 @@ test('no file outside the legacy lists breaks a colour rule', () => {
 })
 
 test('every allowed use of mint still occurs, so no entry outlives its code', () => {
-    const { findings } = scan()
     for (const [file, pattern] of allowed)
         assert.ok(
             findings.some((f) => f.file === file && pattern.test(f.text) && isAllowed(f)),

@@ -2,6 +2,11 @@ import type { SoundSource } from '../../src/playerSounds'
 import { createState, type State } from '../../src/state'
 import { goldenChart, note } from '../local/records/charts'
 
+export const createExportWorker = () =>
+    new Worker(new URL('../../src/editor/exportVideo/export.worker.ts', import.meta.url), {
+        type: 'module',
+    })
+
 export const exportSoundState = (start = 0) =>
     createState(
         {

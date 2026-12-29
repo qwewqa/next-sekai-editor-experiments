@@ -14,6 +14,7 @@ import { renderPreviewFrame } from '../../src/preview/engine/render'
 import { createTimescaleGroup } from '../../src/preview/engine/timescale'
 import type { PreviewRenderer } from '../../src/preview/gl'
 import { resolveSkin, type PreviewSkin, type Sprite } from '../../src/preview/skin'
+import { rendererStubs } from '../helpers/previewRenderer'
 
 const body: Sprite = { u0: 0, v0: 0, u1: 1, v1: 1 }
 const slot: Sprite = { ...body }
@@ -117,18 +118,11 @@ const chart = (firstTranslate: number): PreviewChart => {
 const capture = (source: PreviewChart, now: number) => {
     const draws = new Map<Sprite, Quad[]>()
     const renderer: PreviewRenderer = {
+        ...rendererStubs,
         maxViewportSize: { width: 1920, height: 1920 },
-        setTexture() {},
-        reserveTexture() {},
-        setTextureRegion() {},
-        readPixels: () => new Uint8Array(),
-        begin() {},
         draw: (sprite, quad) => {
             if (sprite) draws.set(sprite, [...(draws.get(sprite) ?? []), quad])
         },
-        flush() {},
-        isContextLost: () => false,
-        dispose() {},
     }
     renderPreviewFrame(renderer, skin, source, now, 1600, 900, 1600, 900, 8, true)
     return draws

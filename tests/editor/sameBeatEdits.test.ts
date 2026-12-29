@@ -12,12 +12,13 @@ import { serializeToLevelDataEntities } from '../../src/levelData/entities/seria
 import { stateFromRecords, toRecords } from '../../src/local/records/records'
 import { createCameraCompiler } from '../../src/preview/engine/chart'
 import { createViewport, getCameraInfo } from '../../src/preview/engine/layout'
-import type { State } from '../../src/state'
+import { createState, type State } from '../../src/state'
 import type { Entity } from '../../src/state/entities'
 import { beatToTime } from '../../src/state/integrals/bpms'
 import { addBpm } from '../../src/state/mutations/bpm'
 import { bpmInEffect } from '../../src/state/operations/bpm'
 import { flipVerticalWithReceipt } from '../../src/state/operations/flipVertical'
+import { makeVertical } from '../../src/state/operations/makeVertical'
 import { planEdit } from '../../src/state/operations/properties/plan'
 import { scaleSelectionWithReceipt } from '../../src/state/operations/scaleSelection'
 import {
@@ -25,15 +26,20 @@ import {
     transformSelection,
     transformSelectionWithReceipt,
 } from '../../src/state/operations/transformSelection'
+import { translateSelectionWithReceipt } from '../../src/state/operations/translateSelection'
 import { createStore } from '../../src/state/store/creates'
 import type { Transaction } from '../../src/state/transaction'
 import { futureInitialLife, initialStep, originOperation } from '../helpers/historySteps'
+import { note } from '../helpers/note'
 import { recordsText } from '../local/records/charts'
+import { playOrder } from '../local/records/playOrder'
 import {
     add,
+    baseChart,
     baseState,
     chartOrder,
     edits,
+    entitiesAt,
     entityAt,
     keptOrders,
     kinds,
@@ -144,6 +150,87 @@ test('moving a same-beat pair keeps its order whatever the selection order', () 
             assert.deepEqual(seen(after, kind, 4), [], kind.name)
             assertKept(after, kind, 8, [1, 2])
         }
+    }
+})
+
+test('scaling and translating a pair move both objects and keep their play order', () => {
+    for (const kind of kinds) {
+        const before = pair(kind)
+        const objects = [2, 4, 6].flatMap((beat) => entitiesAt(before, kind, beat))
+        for (const selected of [objects, [...objects].reverse()]) {
+            for (const [result, first, middle, last] of [
+                [scaleSelectionWithReceipt(before, selected, 'beat', 2, 2), 2, 6, 10],
+                [translateSelectionWithReceipt(before, selected, 'beat', 1), 3, 5, 7],
+            ] as const) {
+                const after = result.state
+                assert.deepEqual(result.displaced, [], kind.name)
+                assert.equal(after.selectedEntities.length, 4, kind.name)
+                assert.deepEqual(seen(after, kind, 4), [], kind.name)
+                assertKept(after, kind, middle, [1, 2])
+
+                // Check the exported links as the engine follows them. Only the beats change.
+                const expected = playOrder(levelDataOf(before).entities)
+                const moved = new Map([
+                    [2, first],
+                    [4, middle],
+                    [6, last],
+                ])
+                for (const events of expected.tracks.values()) {
+                    for (const event of events) event.beat = moved.get(event.beat) ?? event.beat
+                }
+                const actual = playOrder(levelDataOf(after).entities)
+                assert.equal(actual.unreached, 0, kind.name)
+                assert.deepEqual(actual, expected, kind.name)
+                if (kind.type === 'bpm') {
+                    assert.deepEqual(
+                        after.bpms.map(({ x, s }) => [x, Math.round(60 / s)]),
+                        [
+                            [0, 120],
+                            [first, 120],
+                            [middle, 101],
+                            [middle, 102],
+                            [last, 160],
+                        ],
+                    )
+                }
+            }
+        }
+    }
+})
+
+test('Make Vertical preserves the order and selection of BPM changes, time scales and events', () => {
+    const slides = [[note(4, { elevation: 3 })], [note(12, { elevation: 9 })]]
+    const source = edits(createState({ ...baseChart(), slides }, 0), (tx) => {
+        for (const kind of kinds) {
+            add(tx, kind, 2, 5)
+            add(tx, kind, 6, 1)
+            add(tx, kind, 6, 2)
+            if (kind.track) add(tx, kind, 4, 3, 2)
+        }
+    })
+    const notes = [...source.store.slides.note.values()].flat()
+    const others = kinds.flatMap((kind) => [
+        ...entitiesAt(source, kind, 0),
+        ...entitiesAt(source, kind, 2),
+        ...entitiesAt(source, kind, 6),
+        ...(kind.track ? entitiesAt(source, kind, 4, 2) : []),
+    ])
+    const after = makeVertical(source, [...others, ...notes])
+    assert.equal(notes[0]!.elevation, 3)
+    assert.deepEqual(
+        [...after.store.slides.note.values()].flat().map((n) => [n.beat, n.elevation]),
+        [
+            [4, 0],
+            [4, 8],
+        ],
+    )
+    assert.equal(after.selectedEntities.length, others.length + notes.length)
+    for (const entity of others) assert.ok(after.selectedEntities.includes(entity), entity.type)
+    for (const kind of kinds) {
+        assert.deepEqual(seen(after, kind, 2), [5], kind.name)
+        assert.deepEqual(seen(after, kind, 4), [], kind.name)
+        assert.deepEqual(seen(after, kind, 6), [1, 2], kind.name)
+        if (kind.track) assert.deepEqual(seen(after, kind, 4, 2), [3], kind.name)
     }
 })
 

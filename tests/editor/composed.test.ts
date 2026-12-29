@@ -7,8 +7,6 @@ import type { StageMaskEventObject } from '../../src/chart/events/stage/mask'
 import type { StagePivotEventObject } from '../../src/chart/events/stage/pivot'
 import type { StageStyleEventObject } from '../../src/chart/events/stage/style'
 import type { StageTransformEventObject } from '../../src/chart/events/stage/transform'
-import type { GroupId } from '../../src/chart/groups'
-import type { NoteObject } from '../../src/chart/note'
 import type { StageId } from '../../src/chart/stages'
 import { ease, eases, isStepEase } from '../../src/ease'
 import { createComposedLayout, divisionGridOffset } from '../../src/editor/composed'
@@ -23,35 +21,8 @@ import { addBpm } from '../../src/state/mutations/bpm'
 import { addStagePivotEventJoint } from '../../src/state/mutations/events/stage/pivot'
 import { addNote, replaceNote } from '../../src/state/mutations/slides/note'
 import { createTransaction } from '../../src/state/transaction'
+import { groupId, note, stageA, stageB } from './chartFixture'
 
-const groupId = 1 as GroupId
-const stageA = 1 as StageId
-const stageB = 2 as StageId
-const note = (beat: number, left = 0, extra: Partial<NoteObject> = {}): NoteObject => ({
-    groupId,
-    stageId: stageA,
-    beat,
-    left,
-    size: 2,
-    noteType: 'default',
-    isAttached: false,
-    isCritical: false,
-    flickDirection: 'none',
-    isFake: false,
-    noteStyle: 'default',
-    connectorStyle: 'default',
-    sfx: 'default',
-    isConnectorSeparator: false,
-    connectorType: 'active',
-    connectorEase: 'linear',
-    connectorIsFake: false,
-    connectorActiveIsCritical: false,
-    connectorGuideAlpha: 1,
-    connectorLayer: 'top',
-    connectorIsPassThrough: false,
-    connectorPresentation: 'default',
-    ...extra,
-})
 const pivot = (
     beat: number,
     pivotLane: number,

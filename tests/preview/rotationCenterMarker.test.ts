@@ -24,6 +24,7 @@ import { createTimescaleGroup } from '../../src/preview/engine/timescale'
 import type { PreviewRenderer } from '../../src/preview/gl'
 import { markerSegments } from '../../src/preview/outlineRenderer'
 import { resolveSkin } from '../../src/preview/skin'
+import { rendererStubs } from '../helpers/previewRenderer'
 
 // The X at the rotation center of each stage with a selected transform event: where the frame
 // puts it and how it turns, and its arms on the overlay.
@@ -119,16 +120,9 @@ const stage = (event: StageTransformEvent, drawEndTime = 1e8): PreviewStage => (
 })
 
 const renderer: PreviewRenderer = {
+    ...rendererStubs,
     maxViewportSize: { width: 1600, height: 900 },
-    setTexture() {},
-    reserveTexture() {},
-    setTextureRegion() {},
-    readPixels: () => new Uint8Array(),
-    begin() {},
     draw() {},
-    flush() {},
-    isContextLost: () => false,
-    dispose() {},
 }
 
 /** The screen image of the stage point that two rotations of one transform map to one place. */

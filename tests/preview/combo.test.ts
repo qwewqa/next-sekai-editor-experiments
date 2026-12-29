@@ -1,10 +1,6 @@
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
-import { delimiter } from 'node:path'
 import test from 'node:test'
 import type { NoteObject } from '../../src/chart/note'
-import { parseLevelDataChart } from '../../src/chart/parse/levelData'
-import { parseLevelData } from '../../src/levelData/parse'
 import { CATEGORIES, chartStatistics, mergeTimes } from '../../src/levelData/statistics'
 import { buildPreviewChart, createPreviewChartBuilder } from '../../src/preview/engine/chart'
 import { comboAt, getComboTimes } from '../../src/preview/engine/combo'
@@ -15,6 +11,7 @@ import { addNote, removeNote } from '../../src/state/mutations/slides/note'
 import { editBpm } from '../../src/state/operations/bpm'
 import { editSelectedNote } from '../../src/state/operations/note'
 import { createTransaction } from '../../src/state/transaction'
+import { comboCharts, readPreviewChart } from '../helpers/previewCharts'
 import { chart, handBuilt, note } from '../helpers/scoring'
 
 const check = (state: State, preview = buildPreviewChart(state, 10)) => {
@@ -37,20 +34,9 @@ test('combo times match the hand-derived Statistics counts and note target times
     check(handBuilt())
 })
 
-for (const path of [
-    'tests/fixtures/generated-large.json',
-    ...['test_level_data/coconut-next-sekai-24887.json'].filter(existsSync),
-    ...(process.env.PREVIEW_COMBO_CHARTS?.split(delimiter).filter(Boolean) ?? []),
-]) {
+for (const path of comboCharts) {
     test(`combo times match Statistics and note target times: ${path}`, () => {
-        check(
-            createState(
-                parseLevelDataChart(
-                    parseLevelData(JSON.parse(readFileSync(path, 'utf8'))).entities,
-                ),
-                0,
-            ),
-        )
+        check(createState(readPreviewChart(path), 0))
     })
 }
 

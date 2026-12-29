@@ -1,3 +1,4 @@
+import type { LevelDataEntity } from '@sonolus/core'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
@@ -18,6 +19,10 @@ import {
     type FolderObject,
     type FolderTreeItem,
 } from '../../src/chart/folders'
+import { parseLevelDataChart } from '../../src/chart/parse/levelData'
+import { serializeToLevelDataEntities } from '../../src/levelData/entities/serialize'
+import { createState } from '../../src/state'
+import { entity, ref } from './levelDataSynthetic'
 
 type Entry = { name: string; folderId?: FolderId }
 
@@ -186,4 +191,134 @@ test('entries already in the folder keep their places; only newcomers join at it
     assert.equal(show(moveEntriesInTree(tree, new Set(['b']), A)), undefined)
     assert.equal(show(moveEntriesInTree(tree, new Set(['b', 'd']), A)), undefined)
     assert.equal(show(moveEntriesInTree(tree, new Set(['b', 'd', 'e', 'a']), A)), '[1: b c d a e]')
+})
+
+const group = (name: string, title: string, folder?: string) =>
+    entity(
+        '#TIMESCALE_GROUP',
+        { editorName: ref(title), ...(folder === undefined ? {} : { editorFolder: ref(folder) }) },
+        name,
+    )
+
+const folder = (name: string, title: string, index?: number, parent?: string) =>
+    entity(
+        'EditorGroupFolder',
+        {
+            editorName: ref(title),
+            ...(index === undefined ? {} : { editorIndex: index }),
+            ...(parent === undefined ? {} : { editorFolder: ref(parent) }),
+        },
+        name,
+    )
+
+const groupTree = (chart: ReturnType<typeof parseLevelDataChart>) =>
+    buildFolderTree(chart.groups, chart.groupFolders ?? new Map())
+        .map((item) => {
+            if (item.type === 'entry') return chart.groups.get(item.id)?.name
+            const members = item.members.map((id) => chart.groups.get(id)?.name)
+            return `[${chart.groupFolders?.get(item.id)?.name}: ${members.join(' ')}]`
+        })
+        .join(' ')
+
+const roundTrip = (members: LevelDataEntity[], includeFolders = true) => {
+    const chart = parseLevelDataChart([
+        entity('Initialization', { initialLife: 1000 }),
+        entity('#BPM_CHANGE', { '#BEAT': 0, '#BPM': 60 }),
+        group('g0', 'Default'),
+        ...members,
+    ])
+    const state = createState(chart, 0)
+    const output: LevelDataEntity[] = serializeToLevelDataEntities(
+        state.initialLife,
+        state.isDynamicStages,
+        state.store,
+        state.groups,
+        state.stages,
+        includeFolders ? { groups: state.groupFolders, stages: state.stageFolders } : undefined,
+    )
+    return { chart, output, reopened: parseLevelDataChart(output) }
+}
+
+test('folders, members and empty folders round-trip', () => {
+    const { chart, output, reopened } = roundTrip([
+        group('g1', 'Lead', 'f0'),
+        group('g2', 'Bass'),
+        group('g3', 'Echo', 'f0'),
+        folder('f0', 'Verse', 1),
+        folder('f1', 'Empty', 3),
+    ])
+    // Members gather at the folder's first member.
+    assert.equal(groupTree(chart), 'Default [Verse: Lead Echo] Bass [Empty: ]')
+    assert.equal(groupTree(reopened), groupTree(chart))
+    const written = output.filter((item) => item.archetype === 'EditorGroupFolder')
+    assert.deepEqual(
+        written.map((item) => item.data),
+        [
+            [
+                { name: 'editorName', ref: 'Verse' },
+                { name: 'editorIndex', value: 1 },
+            ],
+            [
+                { name: 'editorName', ref: 'Empty' },
+                { name: 'editorIndex', value: 4 },
+            ],
+        ],
+    )
+    const refs = output
+        .filter((item) => item.archetype === '#TIMESCALE_GROUP')
+        .map((item) => item.data.find((data) => data.name === 'editorFolder'))
+    assert.deepEqual(refs, [
+        undefined,
+        { name: 'editorFolder', ref: written[0]?.name },
+        { name: 'editorFolder', ref: written[0]?.name },
+        undefined,
+    ])
+})
+
+test('blank group and folder names load as default names', () => {
+    const { chart } = roundTrip([group('g1', '', 'f0'), group('g2', '  '), folder('f0', ' ')])
+    assert.equal(groupTree(chart), 'Default [f0: #1] #2')
+})
+
+test('levels without folders and clipboard data carry no folder data', () => {
+    const plain = roundTrip([group('g1', 'Lead')])
+    const clipboard = roundTrip([group('g1', 'Lead', 'f0'), folder('f0', 'Verse')], false)
+    for (const { output } of [plain, clipboard])
+        for (const item of output) {
+            assert.ok(!item.archetype.startsWith('Editor'))
+            assert.ok(!item.data.some((data) => data.name === 'editorFolder'))
+        }
+})
+
+test('nested folders from a later version flatten into their top-level ancestor', () => {
+    const { chart } = roundTrip([
+        group('g1', 'Lead', 'inner'),
+        group('g2', 'Bass', 'outer'),
+        group('g3', 'Deep', 'deepest'),
+        folder('outer', 'Song', 1),
+        folder('inner', 'Verse', 1, 'outer'),
+        folder('deepest', 'Bar', 1, 'inner'),
+        // A cycle neither hangs nor loses its members.
+        folder('x', 'X', 9, 'y'),
+        folder('y', 'Y', 9, 'x'),
+        group('g4', 'Loop', 'x'),
+    ])
+    assert.equal(groupTree(chart), 'Default [Song: Lead Bass Deep] [X: Loop]')
+})
+
+test('stage folders exist only with dynamic stages', () => {
+    const stageFolder = entity('EditorStageFolder', { editorName: ref('Stages') }, 's')
+    const off = roundTrip([stageFolder])
+    assert.equal(off.chart.stageFolders?.size ?? 0, 0)
+    const stage = entity(
+        'Stage',
+        { editorName: ref('Main'), fromStart: 1, untilEnd: 1, editorFolder: ref('s') },
+        'st',
+    )
+    const { chart, output, reopened } = roundTrip([stage, stageFolder])
+    assert.equal(chart.stageFolders?.size, 1)
+    assert.equal(reopened.stageFolders?.size, 1)
+    assert.equal(output.filter((item) => item.archetype === 'EditorStageFolder').length, 1)
+    const written = output.find((item) => item.archetype === 'Stage')
+    assert.ok(written?.data.some((data) => data.name === 'editorFolder'))
 })

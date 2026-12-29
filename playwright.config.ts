@@ -179,6 +179,6 @@ export default defineConfig({
         url: `http://127.0.0.1:${port}`,
         reuseExistingServer: false,
         timeout: 30_000,
-        env: { NSE_TEST_FONT: '1' },
+        env: { NSE_TEST_FONT: '1', NSE_PLAYWRIGHT: '1' },
     },
 })

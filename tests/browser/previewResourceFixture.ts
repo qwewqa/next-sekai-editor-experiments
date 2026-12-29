@@ -1,4 +1,4 @@
-import type { Page, Route } from '@playwright/test'
+import { expect, test, type Page, type Route } from '@playwright/test'
 // The handle's global type.
 import { SkinSpriteName } from '@sonolus/core'
 import { gzipSync } from 'node:zlib'
@@ -95,3 +95,11 @@ export const outlinePixels = (page: Page) =>
         const alpha = await window.nsePreviewTest?.outlineAlpha()
         return alpha ? alpha.data.reduce((lit, value) => lit + (value ? 1 : 0), 0) : 0
     })
+
+/** A worker failure can silently move drawing to the main thread. Check after drawing. */
+export const expectPreviewHost = async (
+    page: Page,
+    host: 'main' | 'worker' = test.info().project.name === 'chromium-worker' ? 'worker' : 'main',
+) => {
+    expect(await page.evaluate(() => window.nsePreviewTest?.host), 'preview host').toBe(host)
+}

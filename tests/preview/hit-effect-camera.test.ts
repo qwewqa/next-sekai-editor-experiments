@@ -7,6 +7,7 @@ import { renderPreviewFrame } from '../../src/preview/engine/render'
 import { createTimescaleGroup } from '../../src/preview/engine/timescale'
 import type { PreviewRenderer } from '../../src/preview/gl'
 import { resolveSkin, type PreviewSkin, type Sprite } from '../../src/preview/skin'
+import { rendererStubs } from '../helpers/previewRenderer'
 
 const body: Sprite = { u0: 0, v0: 0, u1: 1, v1: 1 }
 const slot: Sprite = { ...body }
@@ -92,19 +93,12 @@ const chart = (cameras: CameraChange[], elevation: number, rotate: number): Prev
 const effects = (source: PreviewChart, now: number) => {
     const draws: Quad[][] = [[], []]
     const renderer: PreviewRenderer = {
+        ...rendererStubs,
         maxViewportSize: { width: 1920, height: 1920 },
-        setTexture() {},
-        reserveTexture() {},
-        setTextureRegion() {},
-        readPixels: () => new Uint8Array(),
-        begin() {},
         draw: (sprite, quad) => {
             if (sprite === slot) draws[0]?.push(quad)
             if (sprite === glow) draws[1]?.push(quad)
         },
-        flush() {},
-        isContextLost: () => false,
-        dispose() {},
     }
     renderPreviewFrame(renderer, skin, source, now, 1600, 900, 1600, 900, 8, true)
     return draws

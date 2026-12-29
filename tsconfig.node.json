@@ -5,6 +5,7 @@
     "src/themes.ts",
     "src/storage.ts",
     "src/product.ts",
+    "tests/browser/server.ts",
     "tests/helpers/agreement.ts"
   ],
   "compilerOptions": {

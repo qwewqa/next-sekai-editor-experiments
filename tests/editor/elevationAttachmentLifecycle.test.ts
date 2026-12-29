@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Chart } from '../../src/chart'
-import type { GroupId } from '../../src/chart/groups'
 import type { NoteObject } from '../../src/chart/note'
-import type { StageId } from '../../src/chart/stages'
 import { serializeToLevelDataEntities } from '../../src/levelData/entities/serialize'
 import { createState, type State } from '../../src/state'
 import { combineNotes } from '../../src/state/operations/combineNotes'
@@ -12,36 +10,10 @@ import { getMaterializedNotePositions } from '../../src/state/operations/notePos
 import { scaleSelection } from '../../src/state/operations/scaleSelection'
 import { splitHold } from '../../src/state/operations/splitHold'
 import { createTransaction } from '../../src/state/transaction'
+import { note as chartNote, groupId, stageA, stageB } from './chartFixture'
 
-const groupId = 1 as GroupId
-const stageA = 1 as StageId
-const stageB = 2 as StageId
-const note = (elevation: number, extra: Partial<NoteObject> = {}): NoteObject => ({
-    groupId,
-    stageId: stageA,
-    beat: 2,
-    elevation,
-    left: 0,
-    size: 2,
-    noteType: 'default',
-    isAttached: false,
-    isCritical: false,
-    flickDirection: 'none',
-    isFake: false,
-    noteStyle: 'default',
-    connectorStyle: 'default',
-    sfx: 'default',
-    isConnectorSeparator: false,
-    connectorType: 'active',
-    connectorEase: 'inQuad',
-    connectorIsFake: false,
-    connectorActiveIsCritical: false,
-    connectorGuideAlpha: 1,
-    connectorLayer: 'top',
-    connectorIsPassThrough: false,
-    connectorPresentation: 'default',
-    ...extra,
-})
+const note = (elevation: number, extra: Partial<NoteObject> = {}) =>
+    chartNote(2, 0, { elevation, connectorEase: 'inQuad', ...extra })
 const chart = (): Chart => ({
     initialLife: 1000,
     isDynamicStages: true,

@@ -17,6 +17,7 @@ import { renderPreviewFrame } from '../../src/preview/engine/render'
 import { createTimescaleGroup } from '../../src/preview/engine/timescale'
 import type { PreviewRenderer } from '../../src/preview/gl'
 import { resolveSkin } from '../../src/preview/skin'
+import { rendererStubs } from '../helpers/previewRenderer'
 
 const context: PreviewFrameContext = {
     now: 0,
@@ -94,16 +95,9 @@ test('invisible anchors highlight only when selected and approaching or exactly 
         hasStageTransforms: false,
     }
     const renderer: PreviewRenderer = {
+        ...rendererStubs,
         maxViewportSize: { width: 1600, height: 900 },
-        setTexture() {},
-        reserveTexture() {},
-        setTextureRegion() {},
-        readPixels: () => new Uint8Array(),
-        begin() {},
         draw() {},
-        flush() {},
-        isContextLost: () => false,
-        dispose() {},
     }
     const skin = resolveSkin(() => undefined)
     const capture = (now: number, paused: boolean, selected = true) => {

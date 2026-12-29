@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import type { EventEase } from '../../src/chart/events'
 import type { NoteObject } from '../../src/chart/note'
 import type { StageId } from '../../src/chart/stages'
 import type { State } from '../../src/state'
@@ -113,30 +114,43 @@ test('interleaved slides detach only the ticks whose anchors change, at their pl
     }
 })
 
+const pivot = (
+    stageId: StageId,
+    beat: number,
+    pivotLane: number,
+    eventEase: EventEase = 'linear',
+) => ({
+    stageId,
+    beat,
+    pivotLane,
+    divisionSize: 1,
+    divisionParity: 'even' as const,
+    yOffset: 0,
+    yOffsetBeat: 0,
+    eventEase,
+})
+
+const transform = (
+    stageId: StageId,
+    beat: number,
+    xTranslation: number,
+    elevation = 0,
+    eventEase: EventEase = 'linear',
+) => ({
+    stageId,
+    beat,
+    rotation: 0,
+    xTranslation,
+    yTranslation: 0,
+    elevation,
+    anchor: 'default' as const,
+    rotationCenter: 'mask' as const,
+    centerXOffset: 0,
+    centerYOffset: 0,
+    eventEase,
+})
+
 test('a cross-stage slide on dynamic stages keeps its ticks attached at exact positions', () => {
-    const pivot = (stageId: StageId, beat: number, pivotLane: number) => ({
-        stageId,
-        beat,
-        pivotLane,
-        divisionSize: 1,
-        divisionParity: 'even' as const,
-        yOffset: 0,
-        yOffsetBeat: 0,
-        eventEase: 'linear' as const,
-    })
-    const transform = (stageId: StageId, beat: number, xTranslation: number, elevation = 0) => ({
-        stageId,
-        beat,
-        rotation: 0,
-        xTranslation,
-        yTranslation: 0,
-        elevation,
-        anchor: 'default' as const,
-        rotationCenter: 'mask' as const,
-        centerXOffset: 0,
-        centerYOffset: 0,
-        eventEase: 'linear' as const,
-    })
     const source = state(
         [
             [
@@ -351,4 +365,140 @@ test('slides ending at one beat and height put the one whose last span has ticks
         assert.deepEqual(attachedBeats(combined), [1])
         assertSamePlaces(source, combined)
     }
+})
+
+test('a detached tick uses its displayed elevation and keeps the source intact', () => {
+    const source = state([
+        [
+            note(0, -4, { elevation: 2 }),
+            tick(2, { left: -4, elevation: 9 }),
+            note(4, -4, { elevation: 4 }),
+        ],
+        [note(1, -4, { elevation: 0 })],
+    ])
+    const middle = notes(combineAll(source)).find((entity) => entity.beat === 2)!
+    assert.equal(middle.elevation, 3)
+    assert.equal(middle.isAttached, false)
+    assert.equal(notes(source)[1]!.elevation, 9)
+})
+
+test('Combine keeps the played position across a BPM change and different stages', () => {
+    const source = state(
+        [
+            [
+                note(0, -4, { elevation: 2 }),
+                tick(2, { size: 1, elevation: 9 }),
+                note(4, 4, { stageId: stageB, size: 4, elevation: 4 }),
+            ],
+            [note(1, 6, { elevation: 0 })],
+        ],
+        {
+            isDynamicStages: true,
+            bpms: [
+                { beat: 0, bpm: 120 },
+                { beat: 2, bpm: 60 },
+            ],
+            stageTransformEvents: [
+                transform(stageA, 0, 0, 1, 'inStep'),
+                transform(stageB, 0, 0, 3, 'inStep'),
+            ],
+            stagePivotEvents: [pivot(stageA, 0, 2, 'inStep'), pivot(stageB, 0, -2, 'inStep')],
+        },
+    )
+    const combined = notes(combineAll(source))
+    const middle = combined.find((entity) => entity.beat === 2)!
+    assert.equal(middle.isAttached, false)
+    // Beat 2 is one third of the elapsed time from beat 0 to beat 4.
+    assert.ok(Math.abs(middle.left + 8 / 3) < 1e-6)
+    assert.ok(Math.abs(middle.size - 8 / 3) < 1e-6)
+    assert.ok(Math.abs(middle.elevation - 10 / 3) < 1e-6)
+    assert.ok(Math.abs(middle.left + middle.size / 2 + 2 - 2 / 3) < 1e-6)
+    assert.ok(Math.abs(middle.elevation + 1 - 13 / 3) < 1e-6)
+    assert.deepEqual(
+        combined
+            .filter((entity) => entity.beat !== 2)
+            .map(({ beat, left, size, elevation }) => [beat, left, size, elevation]),
+        [
+            [0, -4, 2, 2],
+            [1, 6, 2, 0],
+            [4, 4, 4, 4],
+        ],
+    )
+})
+
+test('a downward connector keeps its order beside an independent note on the same beat', () => {
+    const source = state([
+        [note(4, -4, { elevation: 5 }), note(4, -4, { elevation: 1 })],
+        [note(4, -4, { elevation: 3 })],
+    ])
+    const combined = combineNotes(source, notes(source).reverse())
+    assert.deepEqual(elevationsAt(combined, 4), [3, 5, 1])
+    const connectors = [...combined.store.slides.connector.values()].flat()
+    assert.deepEqual(
+        connectors.map(({ head, tail }) => [head.elevation, tail.elevation]),
+        [
+            [3, 5],
+            [5, 1],
+        ],
+    )
+    const original = [...source.store.slides.note.values()]
+    const heights = original.map((slide) => slide.map((entity) => entity.elevation))
+    assert.deepEqual(heights, [[5, 1], [3]])
+})
+
+test('Combine sorts by beat, then by the total elevation of the stage and note', () => {
+    const source = state(
+        [
+            [note(4, -4, { elevation: 0 })],
+            [note(4, 2, { stageId: stageB, elevation: 2 })],
+            [note(3, 5, { stageId: stageB, elevation: 5 })],
+        ],
+        { isDynamicStages: true, stageTransformEvents: [transform(stageA, 0, 0, 4, 'inStep')] },
+    )
+    assert.deepEqual(
+        notes(combineAll(source)).map(({ beat, left, elevation }) => [beat, left, elevation]),
+        [
+            [3, 5, 5],
+            [4, 2, 2],
+            [4, -4, 0],
+        ],
+    )
+})
+
+test('combining interleaved slides keeps tick positions and the colors of each segment', () => {
+    const source = state([
+        [
+            note(1, -5, {
+                connectorEase: 'inQuad',
+                connectorType: 'guide',
+                connectorStyle: 'purple',
+            }),
+            tick(3, { left: -4 }),
+            note(5, 3),
+        ],
+        [note(2, 4, { connectorType: 'damage', connectorStyle: 'cyan' })],
+    ])
+    const [slide, other] = [...source.store.slides.note.values()]
+    const combined = combineNotes(source, [slide![1]!, other![0]!])
+    const positions = (state: State) =>
+        notes(state)
+            .sort((a, b) => a.beat - b.beat)
+            .map((n) => [n.beat, n.left, n.size, n.noteStyle, n.flickDirection])
+    assert.deepEqual(positions(combined), positions(source))
+    assert.ok(slide![1]!.isAttached)
+    assert.equal(combined.selectedEntities.length, 4)
+    const connectors = [...combined.store.slides.connector.values()].flat()
+    assert.deepEqual(
+        connectors.map(({ head, tail, segmentHead }) => [
+            head.beat,
+            tail.beat,
+            segmentHead.connectorType,
+            segmentHead.connectorStyle,
+        ]),
+        [
+            [1, 2, 'guide', 'purple'],
+            [2, 3, 'damage', 'cyan'],
+            [3, 5, 'guide', 'purple'],
+        ],
+    )
 })

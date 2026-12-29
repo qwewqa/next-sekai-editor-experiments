@@ -1,47 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Chart } from '../../src/chart'
-import type { GroupId } from '../../src/chart/groups'
-import type { NoteObject } from '../../src/chart/note'
-import type { StageId } from '../../src/chart/stages'
-import type { TimeScaleEase } from '../../src/chart/timeScale'
-import {
-    easeFromValue,
-    eases,
-    easeValues,
-    timeScaleEaseLevelDataValues,
-    type Ease,
-} from '../../src/ease'
-import { serializeToLevelDataEntities } from '../../src/levelData/entities/serialize'
+import { parseLevelDataChart } from '../../src/chart/parse/levelData'
+import { eases, type TimeScaleEase } from '../../src/ease'
+import { serializeToLevelData } from '../../src/levelData/serialize'
 import { createState } from '../../src/state'
-
-const groupId = 1 as GroupId
-const stageId = 1 as StageId
-
-const note = (beat: number, connectorEase: Ease): NoteObject => ({
-    groupId,
-    stageId,
-    beat,
-    noteType: 'default',
-    isAttached: false,
-    left: -1,
-    size: 2,
-    isCritical: false,
-    flickDirection: 'none',
-    isFake: false,
-    noteStyle: 'default',
-    connectorStyle: 'default',
-    sfx: 'default',
-    isConnectorSeparator: false,
-    connectorType: 'active',
-    connectorEase,
-    connectorIsFake: false,
-    connectorActiveIsCritical: false,
-    connectorGuideAlpha: 1,
-    connectorLayer: 'top',
-    connectorIsPassThrough: false,
-    connectorPresentation: 'default',
-})
+import { groupId, note, stageA as stageId } from './chartFixture'
 
 const chart = (ease: TimeScaleEase): Chart => ({
     initialLife: 1000,
@@ -128,58 +92,110 @@ const chart = (ease: TimeScaleEase): Chart => ({
             hideNotes: false,
         },
     ],
-    slides: [[note(1, ease), note(2, ease)]],
+    slides: [[note(1, -1, { connectorEase: ease }), note(2, -1, { connectorEase: ease })]],
 })
 
 const serialize = (source: Chart) => {
     const state = createState(source, 0)
-    return serializeToLevelDataEntities(
+    return serializeToLevelData(
         state.initialLife,
         state.isDynamicStages,
+        0,
         state.store,
         state.groups,
         state.stages,
-    )
+    ).entities
 }
 
-const easeData = (entities: ReturnType<typeof serialize>) =>
+const fields = (entities: ReturnType<typeof serialize>, name: string) =>
     entities.flatMap((entity) =>
-        entity.data.flatMap((data) =>
-            ['connectorEase', 'ease', '#TIMESCALE_EASE'].includes(data.name) && 'value' in data
-                ? [data]
-                : [],
-        ),
+        entity.data.flatMap((data) => (data.name === name && 'value' in data ? [data] : [])),
     )
 
-test('None exports as NONE and In Step as IN_STEP', () => {
-    // 2 connectors, 5 events and a time scale.
+test('notes, events and time scales write None as NONE and In Step as IN_STEP', () => {
     for (const [ease, value] of [
         ['none', 0],
-        ['inStep', 38],
-    ] as const) {
-        const data = easeData(serialize(chart(ease)))
-        assert.equal(data.length, 8)
-        assert.deepEqual(new Set(data.map((d) => d.value)), new Set([value]), ease)
-    }
-})
-
-test('NONE imports as None and IN_STEP as In Step', () => {
-    assert.equal(easeFromValue(0), 'none')
-    assert.equal(easeFromValue(38), 'inStep')
-    assert.ok(timeScaleEaseLevelDataValues.includes(0))
-    assert.ok(timeScaleEaseLevelDataValues.includes(38))
-})
-
-test('every ease keeps its engine value', () => {
-    for (const ease of eases) assert.equal(easeFromValue(easeValues[ease]), ease)
-    for (const [ease, value] of [
         ['linear', 1],
         ['outInCirc', 29],
+        ['inStep', 38],
         ['outStep', 39],
         ['inOutStep', 40],
         ['outInStep', 41],
     ] as const) {
-        const data = easeData(serialize(chart(ease)))
-        assert.deepEqual(new Set(data.map((d) => d.value)), new Set([value]), ease)
+        const entities = serialize(chart(ease))
+        for (const [name, count] of [
+            ['connectorEase', 2],
+            ['ease', 5],
+            ['#TIMESCALE_EASE', 1],
+        ] as const) {
+            const written = fields(entities, name).map((data) => data.value)
+            assert.deepEqual(written, Array<number>(count).fill(value), `${name} ${ease}`)
+        }
+    }
+})
+
+test('every allowed ease round trips through level data', () => {
+    const timeScaleEases = eases.filter(
+        (ease): ease is TimeScaleEase => !ease.endsWith('Back') && !ease.endsWith('Elastic'),
+    )
+    const base = chart('linear')
+    const entities = serialize({
+        ...base,
+        groups: new Map([[groupId, { name: 'A' }]]),
+        stages: new Map([[stageId, { ...base.stages.get(stageId)!, name: 'S' }]]),
+        cameraEvents: eases.map((eventEase, beat) => ({
+            ...base.cameraEvents[0]!,
+            beat,
+            cameraZoomVerticalAlign: 'center' as const,
+            cameraStageTilt: 1,
+            eventEase,
+        })),
+        stageMaskEvents: [],
+        stagePivotEvents: [],
+        stageStyleEvents: [],
+        stageTransformEvents: [],
+        timeScales: timeScaleEases.map((timeScaleEase, beat) => ({
+            ...base.timeScales[0]!,
+            beat,
+            editorLane: -6,
+            timeScale: 1,
+            timeScaleEase,
+        })),
+        slides: eases.map((connectorEase, i) => [
+            note(i * 2, -1, { connectorEase }),
+            note(i * 2 + 1, -1),
+        ]),
+    })
+
+    const written = (name: string) => new Set(fields(entities, name).map((data) => data.value))
+    const codes = Array.from({ length: 42 }, (_, value) => value)
+    assert.deepEqual(written('connectorEase'), new Set(codes))
+    assert.deepEqual(written('ease'), new Set(codes))
+    assert.deepEqual(written('#TIMESCALE_EASE'), new Set(codes.filter((v) => v < 30 || v >= 38)))
+
+    const parsed = parseLevelDataChart(entities)
+    const byBeat = (a: { beat: number }, b: { beat: number }) => a.beat - b.beat
+    const heads = parsed.slides.map(([head]) => head!)
+    assert.deepEqual(
+        heads.sort(byBeat).map((head) => head.connectorEase),
+        eases,
+    )
+    assert.deepEqual(
+        parsed.cameraEvents.sort(byBeat).map((event) => event.eventEase),
+        eases,
+    )
+    assert.deepEqual(
+        parsed.timeScales.sort(byBeat).map((change) => change.timeScaleEase),
+        timeScaleEases,
+    )
+
+    for (const value of [30, 37, 42]) {
+        const copy = structuredClone(entities)
+        fields(copy, '#TIMESCALE_EASE')[0]!.value = value
+        assert.throws(
+            () => parseLevelDataChart(copy),
+            { reason: 'unknownValue', params: ['#TIMESCALE_EASE'] },
+            `time scale ease ${value}`,
+        )
     }
 })

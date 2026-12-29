@@ -1,15 +1,12 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { NoteObject } from '../../src/chart/note'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 // Same-beat pairs are discontinuous jumps; their order is what the engine plays.
 
 test.beforeEach(async ({ page, context }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write'])
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
 })
 
 type Kind = 'timeScale' | 'bpm' | 'cameraEventJoint' | 'stageMaskEventJoint'
@@ -77,10 +74,8 @@ const showPairs = (page: Page, extra?: number) =>
 /** Each kind's values in the order the exported level plays them. */
 const exported = (page: Page) =>
     page.evaluate(async () => {
-        const { history, appImport } = window.editorTest
-        const { serializeToLevelData } = await appImport<
-            typeof import('../../src/levelData/serialize')
-        >('/src/levelData/serialize.ts')
+        const { history } = window.editorTest
+        const { serializeToLevelData } = await import('/src/levelData/serialize.ts')
         const state = history.state.value
         const { entities } = serializeToLevelData(
             1000,
@@ -135,21 +130,13 @@ const original = {
     stageMaskEventJoint: [2.5, 0.5, 1, 1.5],
 }
 
-const pick = (page: Page, kind: Kind, values: number[]) =>
+const pairAt = (page: Page, kind: Kind, beat: number) =>
     page.evaluate(
-        ({ kind, values }) =>
-            [...window.editorTest.store.getAllEntities()].filter(
-                (entity) =>
-                    entity.type === kind &&
-                    entity.beat === 4 &&
-                    values.includes(
-                        ((entity as unknown as Record<string, number>).timeScale ??
-                            (entity as unknown as Record<string, number>).bpm ??
-                            (entity as unknown as Record<string, number>).cameraZoom ??
-                            (entity as unknown as Record<string, number>).maskSize)!,
-                    ),
+        ({ kind, beat }) =>
+            [...(window.editorTest.history.state.value.store.grid[kind].get(beat) ?? [])].filter(
+                (entity) => entity.beat === beat,
             ),
-        { kind, values },
+        { kind, beat },
     )
 
 /** Selects in stored order, or the reverse, as clicking the second first does. */
@@ -171,81 +158,53 @@ const select = (page: Page, kind: Kind, values: number[], reversed = false) =>
         { kind, values, reversed },
     )
 
-const edits: Record<Kind, Record<string, unknown>> = {
-    timeScale: { hideNotes: true },
-    bpm: { meter: 3 },
-    cameraEventJoint: { cameraRotation: 5 },
-    stageMaskEventJoint: { isMaskNotes: true },
-}
-
 const editSelection = (page: Page, object: Record<string, unknown>) =>
     page.evaluate(async (object) => {
-        const { editSelectedEditableEntities } = await window.editorTest.appImport<
-            typeof import('../../src/editor/sidebars/default')
-        >('/src/editor/sidebars/default/index.ts')
+        const { editSelectedEditableEntities } =
+            await import('/src/editor/sidebars/default/index.ts')
         editSelectedEditableEntities(object)
     }, object)
 
-test('fixtures export each same-beat pair in its stored order', async ({ page }) => {
-    await showPairs(page)
-    expect(await exported(page)).toEqual(original)
-})
-
-for (const kind of Object.keys(edits) as Kind[]) {
-    test.describe(kind, () => {
-        test.beforeEach(async ({ page }) => showPairs(page))
-
-        test('editing the first of a pair keeps the order', async ({ page }) => {
-            await select(page, kind, [kind === 'bpm' ? 120 : 1])
-            await editSelection(page, edits[kind])
+for (const [kind, before, after] of [
+    ['timeScale', { hideNotes: false }, { hideNotes: true }],
+    ['bpm', { meter: 4 }, { meter: 3 }],
+    ['cameraEventJoint', { cameraRotation: 0 }, { cameraRotation: 5 }],
+    ['stageMaskEventJoint', { isMaskNotes: false }, { isMaskNotes: true }],
+] as const) {
+    test(`${kind}: a same-beat pair keeps its order through edits and moves`, async ({ page }) => {
+        const [first, second]: [number, number] = kind === 'bpm' ? [120, 180] : [1, 2]
+        await showPairs(page)
+        expect(await exported(page)).toEqual(original)
+        for (const { targets, expected } of [
+            { targets: [first], expected: [after, before] },
+            { targets: [second], expected: [before, after] },
+            { targets: [first, second], expected: [after, after] },
+        ]) {
+            await select(page, kind, targets)
+            await editSelection(page, after)
+            expect(await pairAt(page, kind, 4), `selected ${targets}`).toMatchObject(expected)
             expect(await exported(page)).toEqual(original)
-        })
+            await page.evaluate(() => window.editorTest.history.undoState())
+            expect(await pairAt(page, kind, 4)).toMatchObject([before, before])
+        }
 
-        test('editing the second of a pair keeps the order', async ({ page }) => {
-            await select(page, kind, [kind === 'bpm' ? 180 : 2])
-            await editSelection(page, edits[kind])
-            expect(await exported(page)).toEqual(original)
-        })
+        await select(page, kind, [first, second], true)
+        await editSelection(page, { beat: 5 })
+        expect(await pairAt(page, kind, 4)).toEqual([])
+        expect(await pairAt(page, kind, 5)).toMatchObject([before, before])
+        expect(await exported(page)).toEqual(original)
 
-        test('editing both together keeps the order', async ({ page }) => {
-            await select(page, kind, kind === 'bpm' ? [120, 180] : [1, 2])
-            await editSelection(page, edits[kind])
-            expect(await exported(page)).toEqual(original)
-        })
-
-        test('moving a pair selected in reverse by Beat keeps the order', async ({ page }) => {
-            await select(page, kind, kind === 'bpm' ? [120, 180] : [1, 2], true)
-            await editSelection(page, { beat: 5 })
-            expect(await exported(page)).toEqual(original)
-        })
-
-        if (kind !== 'bpm')
-            test('brushing one keeps the order', async ({ page }) => {
-                const targets = await pick(page, kind, [1])
-                expect(targets).toHaveLength(1)
-                await page.evaluate(
-                    async ({ kind, object }) => {
-                        const { store, appImport } = window.editorTest
-                        const brush = await appImport<
-                            typeof import('../../src/editor/tools/brush')
-                        >('/src/editor/tools/brush/index.ts')
-                        brush.brushProperties.value = object
-                        brush.applyBrushToEntities(
-                            [...store.getAllEntities()].filter(
-                                (entity) =>
-                                    entity.type === kind &&
-                                    entity.beat === 4 &&
-                                    ((entity as unknown as Record<string, number>).timeScale ??
-                                        (entity as unknown as Record<string, number>).cameraZoom ??
-                                        (entity as unknown as Record<string, number>).maskSize) ===
-                                        1,
-                            ),
-                        )
-                    },
-                    { kind, object: edits[kind] },
-                )
-                expect(await exported(page)).toEqual(original)
-            })
+        if (kind === 'bpm') return
+        await showPairs(page)
+        await select(page, kind, [first])
+        await page.evaluate(async (object) => {
+            const { history } = window.editorTest
+            const brush = await import('/src/editor/tools/brush/index.ts')
+            brush.brushProperties.value = object
+            brush.applyBrushToEntities(history.state.value.selectedEntities)
+        }, after)
+        expect(await pairAt(page, kind, 4)).toMatchObject([after, before])
+        expect(await exported(page)).toEqual(original)
     })
 }
 
@@ -265,9 +224,7 @@ test.describe('moving and pasting a pair keeps both', () => {
                 }
             }, kind)
             await page.evaluate(async () => {
-                const { toolName } = await window.editorTest.appImport<
-                    typeof import('../../src/editor/tools/state')
-                >('/src/editor/tools/state.ts')
+                const { toolName } = await import('/src/editor/tools/state.ts')
                 toolName.value = 'select'
             })
             await page.mouse.move(from.x, from.y)
@@ -292,13 +249,8 @@ test.describe('moving and pasting a pair keeps both', () => {
         test(`${kind}: copy and paste`, async ({ page }) => {
             await select(page, kind, kind === 'bpm' ? [120, 180] : [1, 2])
             await page.evaluate(async () => {
-                const { appImport } = window.editorTest
-                const { copy } = await appImport<typeof import('../../src/editor/commands/copy')>(
-                    '/src/editor/commands/copy/index.ts',
-                )
-                const { pasteAtPosition } = await appImport<
-                    typeof import('../../src/editor/tools/paste')
-                >('/src/editor/tools/paste/index.ts')
+                const { copy } = await import('/src/editor/commands/copy/index.ts')
+                const { pasteAtPosition } = await import('/src/editor/tools/paste/index.ts')
                 copy.execute()
                 await pasteAtPosition(0, 4, { ctrl: false, shift: false })
             })
@@ -317,13 +269,8 @@ test.describe('moving and pasting a pair keeps both', () => {
             }) => {
                 await select(page, kind, [1, 2], true)
                 await page.evaluate(async (command) => {
-                    const { appImport } = window.editorTest
-                    const { commands } = await appImport<
-                        typeof import('../../src/editor/commands')
-                    >('/src/editor/commands/index.ts')
-                    const { pasteAtPosition } = await appImport<
-                        typeof import('../../src/editor/tools/paste')
-                    >('/src/editor/tools/paste/index.ts')
+                    const { commands } = await import('/src/editor/commands/index.ts')
+                    const { pasteAtPosition } = await import('/src/editor/tools/paste/index.ts')
                     await commands[command].execute()
                     await pasteAtPosition(0, 4, { ctrl: false, shift: false })
                 }, command)
@@ -341,7 +288,7 @@ test('a time scale moved into a group goes after the ones already at its beat', 
     page,
 }) => {
     await page.evaluate(async () => {
-        const { show, fixtures, history, store, nextTick, appImport } = window.editorTest
+        const { show, fixtures, history, store, nextTick } = window.editorTest
         const timeScale = (groupId: number, value: number) => ({
             ...fixtures.events.timeScales[0]!,
             groupId: groupId as never,
@@ -360,9 +307,7 @@ test('a time scale moved into a group goes after the ones already at its beat', 
                 (entity) => entity.type === 'timeScale' && entity.groupId === (2 as never),
             ),
         })
-        const { moveSelectionTo } = await appImport<
-            typeof import('../../src/editor/workspace/manager/objects')
-        >('/src/editor/workspace/manager/objects.ts')
+        const { moveSelectionTo } = await import('/src/editor/workspace/manager/objects.ts')
         await moveSelectionTo('groupId', 1)
     })
     expect((await exported(page)).timeScale).toEqual([1, 2, 5])
@@ -411,9 +356,7 @@ test('a sideways drag keeps a time-scale pair and its order', async ({ page }) =
         to: window.editorTest.point(6, 4),
     }))
     await page.evaluate(async () => {
-        const { toolName } = await window.editorTest.appImport<
-            typeof import('../../src/editor/tools/state')
-        >('/src/editor/tools/state.ts')
+        const { toolName } = await import('/src/editor/tools/state.ts')
         toolName.value = 'select'
     })
     await page.mouse.move(from.x, from.y)
@@ -447,9 +390,7 @@ const dragSideways = async (page: Page, kind: Kind | 'note', lanes: number) => {
         { kind, lanes },
     )
     await page.evaluate(async () => {
-        const { toolName } = await window.editorTest.appImport<
-            typeof import('../../src/editor/tools/state')
-        >('/src/editor/tools/state.ts')
+        const { toolName } = await import('/src/editor/tools/state.ts')
         toolName.value = 'select'
     })
     await page.mouse.move(from.x, from.y)
@@ -499,16 +440,10 @@ for (const kind of ['timeScale', 'cameraEventJoint', 'stageMaskEventJoint'] as c
 test('a sideways drag with a BPM of a pair selected keeps its partner', async ({ page }) => {
     await showPairs(page)
     await page.evaluate(async () => {
-        const { history, fixtures, appImport, nextTick } = window.editorTest
-        const { createTransaction } = await appImport<typeof import('../../src/state/transaction')>(
-            '/src/state/transaction.ts',
-        )
-        const { addNote } = await appImport<typeof import('../../src/state/mutations/slides/note')>(
-            '/src/state/mutations/slides/note.ts',
-        )
-        const { createSlideId } = await appImport<typeof import('../../src/state/entities/slides')>(
-            '/src/state/entities/slides/index.ts',
-        )
+        const { history, fixtures, nextTick } = window.editorTest
+        const { createTransaction } = await import('/src/state/transaction.ts')
+        const { addNote } = await import('/src/state/mutations/slides/note.ts')
+        const { createSlideId } = await import('/src/state/entities/slides/index.ts')
         const transaction = createTransaction(history.state.value)
         const [note] = addNote(transaction, createSlideId(), {
             ...fixtures.interaction.slides[0]![0]!,
@@ -535,83 +470,21 @@ test('a sideways drag with a BPM of a pair selected keeps its partner', async ({
     expect(after.bpmIntegrals).toEqual(original.bpmIntegrals)
 })
 
-test.describe('flipping, scaling and nudging a pair keeps both', () => {
+test.describe('flipping a pair keeps both', () => {
     test.beforeEach(async ({ page }) => showPairs(page))
 
-    const transform = (page: Page, kind: Kind, operation: 'flip' | 'scale' | 'translate') =>
-        page.evaluate(
-            async ({ kind, operation }) => {
-                const { history, store, appImport, nextTick } = window.editorTest
-                // The initial BPM stays put; every other object of the kind moves.
-                const selected = [...store.getAllEntities()].filter(
-                    (entity) => entity.type === kind && entity.beat > 0,
-                )
-                history.replaceState({ ...history.state.value, selectedEntities: selected })
-                if (operation === 'flip') {
-                    const { flipVertical } = await appImport<
-                        typeof import('../../src/editor/commands/flipVertical')
-                    >('/src/editor/commands/flipVertical/index.ts')
-                    flipVertical.execute()
-                } else if (operation === 'scale') {
-                    const { scaleSelectionWithReceipt } = await appImport<
-                        typeof import('../../src/state/operations/scaleSelection')
-                    >('/src/state/operations/scaleSelection.ts')
-                    const { createHistoryOperation } = await appImport<
-                        typeof import('../../src/history/createHistoryOperation')
-                    >('/src/history/createHistoryOperation.ts')
-                    const { subjectOfCounts } = await appImport<
-                        typeof import('../../src/history/operations')
-                    >('/src/history/operations/index.ts')
-                    const result = scaleSelectionWithReceipt(
-                        history.state.value,
-                        selected,
-                        'beat',
-                        2,
-                        2,
-                    )
-                    history.pushState(
-                        createHistoryOperation({
-                            id: 'nse.object.scale',
-                            data: {
-                                axis: 'beats',
-                                subject: subjectOfCounts(result.counts),
-                                changed: result.counts,
-                                transform: { mode: 'uniform', factor: 2, pivot: 2 },
-                            },
-                        }),
-                        result.state,
-                    )
-                } else {
-                    const { translateSelectionWithReceipt } = await appImport<
-                        typeof import('../../src/state/operations/translateSelection')
-                    >('/src/state/operations/translateSelection.ts')
-                    const { createHistoryOperation } = await appImport<
-                        typeof import('../../src/history/createHistoryOperation')
-                    >('/src/history/createHistoryOperation.ts')
-                    const { subjectOfCounts } = await appImport<
-                        typeof import('../../src/history/operations')
-                    >('/src/history/operations/index.ts')
-                    const result = translateSelectionWithReceipt(
-                        history.state.value,
-                        selected,
-                        'beat',
-                        1,
-                    )
-                    history.pushState(
-                        createHistoryOperation({
-                            id: 'nse.object.move',
-                            data: {
-                                subject: subjectOfCounts(result.counts),
-                                changed: result.counts,
-                            },
-                        }),
-                        result.state,
-                    )
-                }
-                await nextTick()
-            },
-            { kind, operation },
-        )
+    const flip = (page: Page, kind: Kind) =>
+        page.evaluate(async (kind) => {
+            const { history, store, nextTick } = window.editorTest
+            // The initial BPM stays put; every other object of the kind moves.
+            const selected = [...store.getAllEntities()].filter(
+                (entity) => entity.type === kind && entity.beat > 0,
+            )
+            history.replaceState({ ...history.state.value, selectedEntities: selected })
+            const { flipVertical } = await import('/src/editor/commands/flipVertical/index.ts')
+            flipVertical.execute()
+            await nextTick()
+        }, kind)
 
     for (const kind of ['timeScale', 'bpm', 'cameraEventJoint', 'stageMaskEventJoint'] as const) {
         // Flipped, each pair mirrors its order at its mirrored beat, as the jump runs back.
@@ -623,19 +496,11 @@ test.describe('flipping, scaling and nudging a pair keeps both', () => {
         }[kind]
 
         test(`${kind}: flip vertically`, async ({ page }) => {
-            await transform(page, kind, 'flip')
+            await flip(page, kind)
             const after = await exported(page)
             expect(after[kind]).toEqual(flipped)
             if (kind === 'bpm') expect(after.bpmIntegrals).toEqual(flipped)
         })
-
-        for (const operation of ['scale', 'translate'] as const)
-            test(`${kind}: ${operation} in time`, async ({ page }) => {
-                await transform(page, kind, operation)
-                const after = await exported(page)
-                expect(after[kind]).toEqual(original[kind])
-                if (kind === 'bpm') expect(after.bpmIntegrals).toEqual(original.bpmIntegrals)
-            })
     }
 })
 
@@ -648,25 +513,17 @@ const transformChosen = (
 ) =>
     page.evaluate(
         async ({ operation, axis, choose }) => {
-            const { history, store, appImport } = window.editorTest
-            const { scaleSelectionWithReceipt } = await appImport<
-                typeof import('../../src/state/operations/scaleSelection')
-            >('/src/state/operations/scaleSelection.ts')
-            const { translateSelectionWithReceipt } = await appImport<
-                typeof import('../../src/state/operations/translateSelection')
-            >('/src/state/operations/translateSelection.ts')
-            const { flipVerticalWithReceipt } = await appImport<
-                typeof import('../../src/state/operations/flipVertical')
-            >('/src/state/operations/flipVertical.ts')
-            const { createHistoryOperation } = await appImport<
-                typeof import('../../src/history/createHistoryOperation')
-            >('/src/history/createHistoryOperation.ts')
-            const { subjectOfCounts } = await appImport<
-                typeof import('../../src/history/operations')
-            >('/src/history/operations/index.ts')
-            const { getScalePivot } = await appImport<
-                typeof import('../../src/state/operations/scaleValues')
-            >('/src/state/operations/scaleValues.ts')
+            const { history, store } = window.editorTest
+            const { scaleSelectionWithReceipt } =
+                await import('/src/state/operations/scaleSelection.ts')
+            const { translateSelectionWithReceipt } =
+                await import('/src/state/operations/translateSelection.ts')
+            const { flipVerticalWithReceipt } =
+                await import('/src/state/operations/flipVertical.ts')
+            const { createHistoryOperation } =
+                await import('/src/history/createHistoryOperation.ts')
+            const { subjectOfCounts } = await import('/src/history/operations/index.ts')
+            const { getScalePivot } = await import('/src/state/operations/scaleValues.ts')
             const all = [...store.getAllEntities()]
             const selected = all.filter(
                 (entity) =>
@@ -759,62 +616,9 @@ for (const [operation, extra] of [
     })
 }
 
-test('Make Vertical leaves selected same-beat pairs in place', async ({ page }) => {
-    const result = await page.evaluate(async () => {
-        const { show, fixtures, history, store, appImport } = window.editorTest
-        const f = fixtures.events
-        const note = fixtures.interaction.slides[0]![0]!
-        show({
-            ...f,
-            timeScales: [
-                { ...f.timeScales[0]!, beat: 5, timeScale: 5 },
-                { ...f.timeScales[0]!, beat: 6, timeScale: 1 },
-                { ...f.timeScales[0]!, beat: 6, timeScale: 2 },
-            ],
-            cameraEvents: [
-                { ...f.cameraEvents[0]!, beat: 5, cameraZoom: 5 },
-                { ...f.cameraEvents[0]!, beat: 6, cameraZoom: 1 },
-                { ...f.cameraEvents[0]!, beat: 6, cameraZoom: 2 },
-            ],
-            stageMaskEvents: [],
-            stagePivotEvents: [],
-            stageStyleEvents: [],
-            stageTransformEvents: [],
-            slides: [[{ ...note, beat: 4 }], [{ ...note, beat: 8 }]],
-        })
-        const { makeVertical } = await appImport<
-            typeof import('../../src/state/operations/makeVertical')
-        >('/src/state/operations/makeVertical.ts')
-        const selected = [...store.getAllEntities()]
-            .filter(
-                (entity) => entity.type === 'note' || (entity.type !== 'bpm' && entity.beat >= 5),
-            )
-            .sort((a, b) => a.beat - b.beat)
-        const next = makeVertical({ ...history.state.value, selectedEntities: selected }, selected)
-        const at = (type: 'timeScale' | 'cameraEventJoint', beat: number) =>
-            [...(next.store.grid[type].get(Math.floor(beat)) ?? [])]
-                .filter((entity) => entity.beat === beat)
-                .map((entity) =>
-                    entity.type === 'timeScale'
-                        ? entity.timeScale
-                        : (entity as never)['cameraZoom'],
-                )
-        return [4, 5, 6].map((beat) => [at('timeScale', beat), at('cameraEventJoint', beat)])
-    })
-    // Only the notes move; the pair at beat 6 stays a pair in order.
-    expect(result).toEqual([
-        [[], []],
-        [[5], [5]],
-        [
-            [1, 2],
-            [1, 2],
-        ],
-    ])
-})
-
 test('flipping vertically mirrors event and time scale eases', async ({ page }) => {
     const result = await page.evaluate(async () => {
-        const { show, fixtures, history, store, appImport } = window.editorTest
+        const { show, fixtures, history, store } = window.editorTest
         const f = fixtures.events
         const eases = ['inQuad', 'outCubic', 'linear', 'inSine'] as const
         show({
@@ -837,9 +641,7 @@ test('flipping vertically mirrors event and time scale eases', async ({ page }) 
             stageTransformEvents: [],
             slides: [],
         })
-        const { commands } = await appImport<typeof import('../../src/editor/commands')>(
-            '/src/editor/commands/index.ts',
-        )
+        const { commands } = await import('/src/editor/commands/index.ts')
         const read = () =>
             [...store.getAllEntities()]
                 .flatMap((entity) =>
@@ -892,13 +694,9 @@ test.describe('flipping vertically onto its own beat', () => {
     ) =>
         page.evaluate(
             async ({ kind, joints, rounds }) => {
-                const { show, fixtures, history, appImport } = window.editorTest
-                const { commands } = await appImport<typeof import('../../src/editor/commands')>(
-                    '/src/editor/commands/index.ts',
-                )
-                const { serializeToLevelData } = await appImport<
-                    typeof import('../../src/levelData/serialize')
-                >('/src/levelData/serialize.ts')
+                const { show, fixtures, history } = window.editorTest
+                const { commands } = await import('/src/editor/commands/index.ts')
+                const { serializeToLevelData } = await import('/src/levelData/serialize.ts')
                 const f = fixtures.events
                 show({
                     ...f,
@@ -1083,16 +881,12 @@ const slidePair = (separator: boolean): Partial<NoteObject>[] => [
 const flipSlide = (page: Page, separator: boolean, reversed: boolean) =>
     page.evaluate(
         async ({ notes, reversed }) => {
-            const { show, fixtures, history, appImport } = window.editorTest
-            const { flipVerticalWithReceipt } = await appImport<
-                typeof import('../../src/state/operations/flipVertical')
-            >('/src/state/operations/flipVertical.ts')
-            const { createHistoryOperation } = await appImport<
-                typeof import('../../src/history/createHistoryOperation')
-            >('/src/history/createHistoryOperation.ts')
-            const { subjectOfCounts } = await appImport<
-                typeof import('../../src/history/operations')
-            >('/src/history/operations/index.ts')
+            const { show, fixtures, history } = window.editorTest
+            const { flipVerticalWithReceipt } =
+                await import('/src/state/operations/flipVertical.ts')
+            const { createHistoryOperation } =
+                await import('/src/history/createHistoryOperation.ts')
+            const { subjectOfCounts } = await import('/src/history/operations/index.ts')
             show({
                 ...fixtures.interaction,
                 slides: [
@@ -1172,9 +966,7 @@ for (const separator of [false, true])
 
 test('a level file loads a time-scale pair along its chain, not its listing', async ({ page }) => {
     const loaded = await page.evaluate(async () => {
-        const { parseLevelDataChart } = await window.editorTest.appImport<
-            typeof import('../../src/chart/parse/levelData')
-        >('/src/chart/parse/levelData/index.ts')
+        const { parseLevelDataChart } = await import('/src/chart/parse/levelData/index.ts')
         const timeScale = (name: string, group: string, value: number, next?: string) => ({
             name,
             archetype: '#TIMESCALE_CHANGE',
@@ -1219,13 +1011,9 @@ test.describe('a lone time scale placed on a pair replaces both', () => {
         await showPairs(page)
         // Another group's time scale at the beat, which stays.
         await page.evaluate(async () => {
-            const { history, appImport, fixtures, nextTick } = window.editorTest
-            const { createTransaction } = await appImport<
-                typeof import('../../src/state/transaction')
-            >('/src/state/transaction.ts')
-            const { addTimeScale } = await appImport<
-                typeof import('../../src/state/mutations/timeScale')
-            >('/src/state/mutations/timeScale.ts')
+            const { history, fixtures, nextTick } = window.editorTest
+            const { createTransaction } = await import('/src/state/transaction.ts')
+            const { addTimeScale } = await import('/src/state/mutations/timeScale.ts')
             const transaction = createTransaction(history.state.value)
             addTimeScale(transaction, {
                 ...fixtures.events.timeScales[0]!,
@@ -1267,13 +1055,8 @@ test.describe('a lone time scale placed on a pair replaces both', () => {
 
     const copyAndPaste = (page: Page, beatOffset: number) =>
         page.evaluate(async (beatOffset) => {
-            const { appImport } = window.editorTest
-            const { copy } = await appImport<typeof import('../../src/editor/commands/copy')>(
-                '/src/editor/commands/copy/index.ts',
-            )
-            const { pasteAtPosition } = await appImport<
-                typeof import('../../src/editor/tools/paste')
-            >('/src/editor/tools/paste/index.ts')
+            const { copy } = await import('/src/editor/commands/copy/index.ts')
+            const { pasteAtPosition } = await import('/src/editor/tools/paste/index.ts')
             copy.execute()
             await pasteAtPosition(0, beatOffset, { ctrl: false, shift: false })
         }, beatOffset)
@@ -1293,19 +1076,15 @@ test.describe('a lone time scale placed on a pair replaces both', () => {
     test('dragged with the select tool', async ({ page }) => {
         await selectTimeScales(page, 6)
         const { from, to } = await page.evaluate(async () => {
-            const { history, point, appImport } = window.editorTest
-            const { beatToTime } = await appImport<typeof import('../../src/state/integrals/bpms')>(
-                '/src/state/integrals/bpms.ts',
-            )
+            const { history, point } = window.editorTest
+            const { beatToTime } = await import('/src/state/integrals/bpms.ts')
             const { bpms, selectedEntities } = history.state.value
             const lane = selectedEntities[0]!.hitbox!.lane
             // Beat 6 plays after the tempo change at 4.
             return { from: point(lane, beatToTime(bpms, 6) * 2), to: point(lane, 4) }
         })
         await page.evaluate(async () => {
-            const { toolName } = await window.editorTest.appImport<
-                typeof import('../../src/editor/tools/state')
-            >('/src/editor/tools/state.ts')
+            const { toolName } = await import('/src/editor/tools/state.ts')
             toolName.value = 'select'
         })
         await page.mouse.move(from.x, from.y)
@@ -1339,10 +1118,8 @@ test.describe('Select moves of BPM changes and time scales', () => {
     ) =>
         page.evaluate(
             async ({ kind, objects, beatOffset, at }) => {
-                const { show, fixtures, history, store, view, appImport } = window.editorTest
-                const select = await appImport<typeof import('../../src/editor/tools/select')>(
-                    '/src/editor/tools/select.ts',
-                )
+                const { show, fixtures, history, store, view } = window.editorTest
+                const select = await import('/src/editor/tools/select.ts')
                 const valueOf = (entity: object) =>
                     (entity as Record<string, number>)[
                         { bpm: 'bpm', timeScale: 'timeScale', cameraEventJoint: 'cameraLeft' }[kind]

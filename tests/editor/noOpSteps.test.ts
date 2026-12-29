@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import type { NoteObject } from '../../src/chart/note'
 import { sameChart } from '../../src/history/sameChart'
 import { canUndo, isPristine, pushState, resetStates, state } from '../../src/history/stack'
 import { stateFromRecords, toRecords } from '../../src/local/records/records'
@@ -9,37 +8,14 @@ import { createSlideId } from '../../src/state/entities/slides'
 import { addNote, removeNote } from '../../src/state/mutations/slides/note'
 import { createTransaction } from '../../src/state/transaction'
 import { initialLife, initialStep, noteAdd } from '../helpers/historySteps'
-import { add, baseState, edits, entityAt, groupId, kinds, stageId } from './sameBeatKinds'
+import { note as chartNote } from './chartFixture'
+import { add, baseState, edits, entityAt, kinds } from './sameBeatKinds'
 
 // An action whose result equals the chart it started from adds no History step.
 // Equal means the same stored records in the same order, so a rebuilt entity with
 // the same values is no change, and a reorder of same-beat objects is one.
 
-const note = (beat: number, left = 0): NoteObject => ({
-    groupId: groupId(1),
-    stageId: stageId(1),
-    beat,
-    elevation: 0,
-    noteStyle: 'default',
-    connectorStyle: 'default',
-    noteType: 'default',
-    isAttached: false,
-    left,
-    size: 3,
-    isCritical: false,
-    flickDirection: 'none',
-    isFake: false,
-    sfx: 'default',
-    isConnectorSeparator: false,
-    connectorType: 'active',
-    connectorEase: 'linear',
-    connectorIsFake: false,
-    connectorActiveIsCritical: false,
-    connectorGuideAlpha: 1,
-    connectorLayer: 'top',
-    connectorIsPassThrough: false,
-    connectorPresentation: 'default',
-})
+const note = (beat: number, left = 0) => chartNote(beat, left, { elevation: 0, size: 3 })
 
 const withNote = (base: State, beat: number, left = 0) =>
     edits(base, (transaction) => addNote(transaction, createSlideId(), note(beat, left)))

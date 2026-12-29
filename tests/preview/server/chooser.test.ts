@@ -15,7 +15,7 @@ import {
     type ServerStrings,
 } from '../../../src/preview/assets/server/text'
 import type { AssetChoice, AssetType } from '../../../src/preview/assets/types'
-import { rawZip, scpEntries, utf8, wav, type NamedEntry, type ScpOptions } from '../files/fixtures'
+import { rawZip, scpMultiEntries, wav, type ScpOptions } from '../files/fixtures'
 import { createFakeServer, filesFromEntries, json, type FakeAnswer } from './fakeServer'
 
 const en = (
@@ -27,25 +27,6 @@ const number = (value: number) => new Intl.NumberFormat('en').format(value)
 
 // The chooser's From a Server view: listing, paging, search, "Also use
 // … from this server", Use.
-
-const merge = (items: [AssetType, ScpOptions?][]) => {
-    const entries = new Map<string, NamedEntry>()
-    for (const [type, options] of items)
-        for (const entry of scpEntries(type, options)) {
-            const before = entries.get(entry.name as string)
-            if (before && (entry.name as string).endsWith('/list')) {
-                const list = JSON.parse(new TextDecoder().decode(before.data)) as {
-                    items: unknown[]
-                }
-                const more = JSON.parse(new TextDecoder().decode(entry.data)) as {
-                    items: unknown[]
-                }
-                list.items.push(...more.items)
-                entries.set(entry.name as string, { ...entry, data: utf8(JSON.stringify(list)) })
-            } else entries.set(entry.name as string, entry)
-        }
-    return [...entries.values()]
-}
 
 const named = (name: string, title: string): ScpOptions => ({ name, title })
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
@@ -64,7 +45,7 @@ const setup = (
     } = {},
 ) => {
     const server = createFakeServer({
-        files: filesFromEntries(merge(items), options.info),
+        files: filesFromEntries(scpMultiEntries(items), options.info),
         handler: options.handler,
     })
     const store = createMemoryStore()
@@ -447,49 +428,33 @@ test('a quick search replaces the list, drops a selection it removed, and an emp
     assert.equal(new URL(server.requests.at(-1)!.url).searchParams.has('keywords'), false)
 })
 
-test('only the newest search shows', async () => {
-    const releases = new Map<string, () => void>()
-    const { deps, server } = setup([], {
-        handler: (url) =>
-            url.pathname === '/api/sonolus/info' ? { body: json({ title: 'Race' }) } : undefined,
-    })
-    const real = server.fetch
-    const delayed = (url: string, init?: Parameters<typeof real>[1]) => {
-        const keywords = new URL(url).searchParams.get('keywords')
-        if (!keywords) return real(url, init)
-        return new Promise<Response>((resolve) => {
-            releases.set(keywords, () =>
-                resolve(
-                    new Response(
-                        JSON.stringify({
-                            pageCount: 1,
-                            items: [{ name: keywords, title: keywords }],
-                        }),
-                    ),
-                ),
-            )
-            init?.signal?.addEventListener('abort', () =>
-                resolve(new Response('{}', { status: 500 })),
-            )
-        })
-    }
+test('only the newest search shows, even if an earlier one finishes last', async () => {
+    const { deps, server } = setup([])
     const base = deps('skin')
-    const chooser = createServerChooser('skin', {
-        ...base,
-        client: createServerClient({ fetch: delayed, language: () => 'en' }),
-    })
+    const slow = deferred()
+    let slowSignal: AbortSignal | undefined
+    const list: typeof base.client.list = async (address, type, query, signal) => {
+        const name = query?.keywords
+        if (!name) return base.client.list(address, type, query, signal)
+        if (name === 'slow') {
+            // A result already read can still arrive after cancellation.
+            slowSignal = signal
+            await slow.promise
+        }
+        const item = { name, title: name, author: '', thumbnail: undefined }
+        return { items: [item], next: undefined }
+    }
+    const chooser = createServerChooser('skin', { ...base, client: { ...base.client, list } })
     chooser.address.value = server.base
     await chooser.connect()
+    const names = () => chooser.items.value.map((item) => item.name)
     const first = chooser.search('slow')
-    const second = chooser.search('fast')
-    await settle()
-    releases.get('fast')?.()
-    releases.get('slow')?.()
-    await Promise.all([first, second])
-    assert.deepEqual(
-        chooser.items.value.map((item) => item.name),
-        ['fast'],
-    )
+    await chooser.search('fast')
+    assert.equal(slowSignal?.aborted, true)
+    assert.deepEqual(names(), ['fast'])
+    slow.resolve()
+    await first
+    assert.deepEqual(names(), ['fast'])
     assert.equal(chooser.loading.value, false)
 })
 

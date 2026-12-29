@@ -11,36 +11,13 @@ import { createSlideId } from '../../src/state/entities/slides'
 import { addBpm } from '../../src/state/mutations/bpm'
 import { addNote, removeNote } from '../../src/state/mutations/slides/note'
 import { initialStep, noteAdd } from '../helpers/historySteps'
-import { baseState, edits, groupId, stageId } from './sameBeatKinds'
+import { note as chartNote } from './chartFixture'
+import { baseState, edits } from './sameBeatKinds'
 
 // An edit whose result the editor would refuse to reopen does not happen: stored sessions are
 // rebuilt through the same checks as a file.
 
-const note = (beat: number, left = 0, size = 3): NoteObject => ({
-    groupId: groupId(1),
-    stageId: stageId(1),
-    beat,
-    elevation: 0,
-    noteStyle: 'default',
-    connectorStyle: 'default',
-    noteType: 'default',
-    isAttached: false,
-    left,
-    size,
-    isCritical: false,
-    flickDirection: 'none',
-    isFake: false,
-    sfx: 'default',
-    isConnectorSeparator: false,
-    connectorType: 'active',
-    connectorEase: 'linear',
-    connectorIsFake: false,
-    connectorActiveIsCritical: false,
-    connectorGuideAlpha: 1,
-    connectorLayer: 'top',
-    connectorIsPassThrough: false,
-    connectorPresentation: 'default',
-})
+const note = (beat: number, left = 0, size = 3) => chartNote(beat, left, { elevation: 0, size })
 
 const start = (first: State) => resetStates({ isDirty: false, step: initialStep(), state: first })
 

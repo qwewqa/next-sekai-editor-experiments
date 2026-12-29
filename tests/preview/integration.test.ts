@@ -12,36 +12,14 @@ import { renderPreviewFrame } from '../../src/preview/engine/render'
 import type { PreviewRenderer } from '../../src/preview/gl'
 import { resolveSkin, type Sprite } from '../../src/preview/skin'
 import { createState } from '../../src/state'
+import { note as makeNote } from '../helpers/note'
+import { rendererStubs } from '../helpers/previewRenderer'
 
 const groupId = 1 as GroupId
 const stageId = 1 as StageId
 const noteSpeed = 1
 
-const note = (overrides: Partial<NoteObject> = {}): NoteObject => ({
-    groupId,
-    stageId,
-    beat: 4,
-    noteType: 'default',
-    isAttached: false,
-    left: -1,
-    size: 2,
-    isCritical: false,
-    flickDirection: 'none',
-    isFake: false,
-    noteStyle: 'default',
-    connectorStyle: 'default',
-    sfx: 'default',
-    isConnectorSeparator: false,
-    connectorType: 'active',
-    connectorEase: 'linear',
-    connectorIsFake: false,
-    connectorActiveIsCritical: false,
-    connectorGuideAlpha: 1,
-    connectorLayer: 'top',
-    connectorIsPassThrough: false,
-    connectorPresentation: 'default',
-    ...overrides,
-})
+const note = (overrides: Partial<NoteObject> = {}) => makeNote(4, overrides)
 
 const chart = (overrides: Partial<Chart> = {}): Chart => ({
     initialLife: 1000,
@@ -80,11 +58,8 @@ const renderSprite = (
     let beginCount = 0
     let flushCount = 0
     const renderer: PreviewRenderer = {
+        ...rendererStubs,
         maxViewportSize: { width: 1920, height: 1080 },
-        setTexture() {},
-        reserveTexture() {},
-        setTextureRegion() {},
-        readPixels: () => new Uint8Array(),
         begin() {
             beginCount++
         },
@@ -94,8 +69,6 @@ const renderSprite = (
         flush() {
             flushCount++
         },
-        isContextLost: () => false,
-        dispose() {},
     }
 
     renderPreviewFrame(
