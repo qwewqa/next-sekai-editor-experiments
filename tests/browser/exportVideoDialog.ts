@@ -4,9 +4,7 @@ import { wav } from './levelInfoFiles'
 export const holdVideoBgm = async (page: Page, fails = false) => {
     await page.evaluate(
         async ({ bytes, fails }) => {
-            const { configureHeldBgm, decodeBgmData } = await window.editorTest.appImport<
-                typeof import('../../src/editor/media/heldBgm')
-            >('/src/editor/media/heldBgm.ts')
+            const { configureHeldBgm, decodeBgmData } = await import('/src/editor/media/heldBgm.ts')
             const gate = new Promise<void>((resolve) => {
                 Reflect.set(window, 'releaseBgmDecode', resolve)
             })
@@ -43,32 +41,14 @@ export const holdVideoBgm = async (page: Page, fails = false) => {
 export const requestVideoDialog = async (page: Page, presses = 1, bgmWaitMs?: number) =>
     page.evaluate(
         async ({ presses, bgmWaitMs }) => {
-            const { appImport } = window.editorTest
-            const { openExportVideo } = await appImport<
-                typeof import('../../src/editor/exportVideo/open')
-            >('/src/editor/exportVideo/open.ts')
-            const { pageEnv } = await appImport<typeof import('../../src/editor/exportVideo/env')>(
-                '/src/editor/exportVideo/env.ts',
-            )
-            const { takeStoppedExports } = await appImport<
-                typeof import('../../src/editor/exportVideo/recovery')
-            >('/src/editor/exportVideo/recovery.ts')
-            const { modals } =
-                await appImport<typeof import('../../src/modals')>('/src/modals/index.ts')
+            const { openExportVideo } = await import('/src/editor/exportVideo/open.ts')
+            const { pageEnv } = await import('/src/editor/exportVideo/env.ts')
+            const { takeStoppedExports } = await import('/src/editor/exportVideo/recovery.ts')
+            const { modals } = await import('/src/modals/index.ts')
+            const { createExportWorker } = await import('/tests/helpers/exportVideo.ts')
             const calls: Promise<void>[] = []
             for (let i = 0; i < presses; i++)
-                calls.push(
-                    openExportVideo(
-                        pageEnv(
-                            () =>
-                                new Worker('/src/editor/exportVideo/export.worker.ts', {
-                                    type: 'module',
-                                }),
-                        ),
-                        undefined,
-                        bgmWaitMs,
-                    ),
-                )
+                calls.push(openExportVideo(pageEnv(createExportWorker), undefined, bgmWaitMs))
             Reflect.set(window, 'videoOpenCalls', Promise.all(calls))
             // With no stopped exports, this resolves after the opening check.
             await takeStoppedExports()
@@ -80,9 +60,7 @@ export const requestVideoDialog = async (page: Page, presses = 1, bgmWaitMs?: nu
 export const releaseVideoBgm = (page: Page) =>
     page.evaluate(async () => {
         ;(Reflect.get(window, 'releaseBgmDecode') as () => void)()
-        const { settleHeldBgm } = await window.editorTest.appImport<
-            typeof import('../../src/editor/media/heldBgm')
-        >('/src/editor/media/heldBgm.ts')
+        const { settleHeldBgm } = await import('/src/editor/media/heldBgm.ts')
         await settleHeldBgm()
     })
 
@@ -92,12 +70,7 @@ type DialogOptions = Parameters<
 
 export const openVideoDialog = async (page: Page, options: DialogOptions = {}) => {
     await page.evaluate(async (options) => {
-        const path = '/src/editor/exportVideo/test.ts'
-        const { openExportVideoTest } = window.editorTest
-            ? await window.editorTest.appImport<typeof import('../../src/editor/exportVideo/test')>(
-                  path,
-              )
-            : ((await import(path)) as typeof import('../../src/editor/exportVideo/test'))
+        const { openExportVideoTest } = await import('/src/editor/exportVideo/test.ts')
         await openExportVideoTest(options)
     }, options)
     const dialog = videoDialog(page)

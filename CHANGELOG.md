@@ -3,6 +3,7 @@
 ## Unreleased
 
 - New charts start at Beat 1.
+- Clicking outside Level Info no longer closes it during edits.
 - On some systems with software graphics, starting Detect soon after opening Timing Editor is less likely to freeze the interface or drop beat clicks.
 - Default vertical zoom scales once with window width. Dragged objects snap across short steps before barlines, and touch taps are less likely to become holds.
 - Starting a new chart or switching sessions stops playback. BGM and offset changes now take effect during playback. Hit and hold sounds also update when notes or timing change from edits, Undo, Redo or viewing earlier steps in History.

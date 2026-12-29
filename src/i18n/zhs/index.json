@@ -2765,6 +2765,7 @@
     "check": "检查",
     "tagsPlaceholder": "用逗号分隔",
     "editCover": "在封面编辑器中编辑",
+    "emptyPreview": "暂无预览音频。如需加载完整歌曲，请使用“打开”。",
     "makePreview": "从背景音乐生成…",
     "notLoaded": "未加载",
     "discard": "要放弃对关卡信息的更改吗？"

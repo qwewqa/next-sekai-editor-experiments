@@ -1,17 +1,22 @@
 <script setup lang="ts">
-import { provide, useSlots } from 'vue'
+import { provide, useSlots, useTemplateRef } from 'vue'
 import { i18n } from '../../i18n'
 import BaseModal from '../BaseModal.vue'
 import { stackLongValuesKey } from './fieldLayout'
+import { guardDraft } from './guardDraft'
 
 // Long values go below their label, as in Settings.
 provide(stackLongValuesKey, true)
 
 const slots = useSlots()
 
-defineProps<{
+const props = defineProps<{
     title: string
+    hasChanges?: () => boolean
 }>()
+
+const form = useTemplateRef<HTMLFormElement>('form')
+const guard = guardDraft(form, props.hasChanges)
 
 defineEmits<{
     submit: []
@@ -21,7 +26,12 @@ defineEmits<{
 
 <template>
     <BaseModal :title @close="$emit('close')">
-        <form @submit.prevent="$emit('submit')">
+        <form
+            ref="form"
+            v-bind="guard"
+            @modalcancel="$emit('close')"
+            @submit.prevent="$emit('submit')"
+        >
             <div class="flex flex-col gap-3">
                 <slot />
             </div>

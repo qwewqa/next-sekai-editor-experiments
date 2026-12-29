@@ -14,13 +14,9 @@ const boot = async (page: Page) => {
 /** Opens the Custom Division form and keeps its answer in `window.answers`. */
 const open = async (page: Page) => {
     await page.evaluate(async () => {
-        const { showModal } =
-            await window.editorTest.appImport<typeof import('../../src/modals/index')>(
-                '/src/modals/index.ts',
-            )
-        const { default: Modal } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands/divisions/CustomDivisionModal.vue')
-        >('/src/editor/commands/divisions/CustomDivisionModal.vue')
+        const { showModal } = await import('/src/modals/index.ts')
+        const { default: Modal } =
+            await import('/src/editor/commands/divisions/CustomDivisionModal.vue')
         const answers: string[] = []
         Reflect.set(window, 'answers', answers)
         void showModal(Modal, {}).then((answer) => answers.push(String(answer)))

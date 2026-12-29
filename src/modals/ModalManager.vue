@@ -6,6 +6,7 @@ import { cardInDialog, noticeCard, notification, quickInDialog } from '../editor
 import NoticeRegion from '../editor/NoticeRegion.vue'
 import QuickNotice from '../editor/QuickNotice.vue'
 import { focusLost } from '../utils/focusFallback'
+import { draftHoldsTyping } from './form/guardDraft'
 import { focusOpener, openerShown, rememberOpener, type Opener } from './openerFocus'
 
 const regularModals = computed(() => modals.filter((modal) => modal.presentation !== 'tool'))
@@ -56,7 +57,8 @@ const onBackdropDown = (event: PointerEvent) => {
     const dialog = event.currentTarget as HTMLElement
     downOnBackdrop = event.target === dialog
     upOnBackdrop = false
-    keepOpen = downOnBackdrop && !!dialog.querySelector('[data-modal-busy]')
+    keepOpen =
+        downOnBackdrop && (!!dialog.querySelector('[data-modal-busy]') || draftHoldsTyping(dialog))
 }
 const onBackdropUp = (event: PointerEvent) => {
     if (!event.isPrimary) return

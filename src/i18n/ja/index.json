@@ -2765,6 +2765,7 @@
     "check": "チェック",
     "tagsPlaceholder": "カンマ区切り",
     "editCover": "ジャケットエディターで編集",
+    "emptyPreview": "プレビュー音源なし。曲全体は「ファイルを開く」から読み込めます。",
     "makePreview": "BGMから作成…",
     "notLoaded": "未読み込み",
     "discard": "譜面情報の変更を破棄しますか？"

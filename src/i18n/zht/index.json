@@ -2765,6 +2765,7 @@
     "check": "檢查",
     "tagsPlaceholder": "以逗號分隔",
     "editCover": "在封面編輯器中編輯",
+    "emptyPreview": "尚無預覽音訊。如需載入完整歌曲，請使用「開啟」。",
     "makePreview": "從 BGM 產生…",
     "notLoaded": "未載入",
     "discard": "要捨棄對關卡資訊的變更嗎？"

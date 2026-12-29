@@ -2765,6 +2765,7 @@
     "check": "Vérifier",
     "tagsPlaceholder": "Séparés par des virgules",
     "editCover": "Modifier la couverture",
+    "emptyPreview": "Aucun extrait. Pour le morceau entier, utilisez Ouvrir.",
     "makePreview": "Créer à partir de la musique…",
     "notLoaded": "non chargé",
     "discard": "Abandonner les modifications des informations du niveau ?"

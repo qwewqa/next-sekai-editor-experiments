@@ -6,6 +6,7 @@ import {
     flushed,
     notice,
     pressSave,
+    prompts,
     queuePicks,
     readFile,
     rows,
@@ -50,8 +51,7 @@ const pick = async (
 
 const levelInfoOf = (page: Page) =>
     page.evaluate(async () => {
-        const { liveState } =
-            (await import('/src/history/stack.ts')) as typeof import('../../src/history/stack')
+        const { liveState } = await import('/src/history/stack.ts')
         const { levelInfo, initialLife } = liveState.value
         return JSON.parse(JSON.stringify({ ...levelInfo, initialLife })) as Record<string, unknown>
     })
@@ -60,8 +60,7 @@ const levelInfoOf = (page: Page) =>
 const pickBgm = async (page: Page, buffer: Buffer) => {
     await page.evaluate(async (base64) => {
         const bytes = Uint8Array.from(atob(base64), (value) => value.charCodeAt(0))
-        const { changeBgm } =
-            (await import('/src/editor/commands/bgm/index.ts')) as typeof import('../../src/editor/commands/bgm')
+        const { changeBgm } = await import('/src/editor/commands/bgm/index.ts')
         void changeBgm(new File([bytes], 'bgm.wav', { type: 'audio/wav' }))
     }, buffer.toString('base64'))
     const bgmDialog = page.getByRole('dialog', { name: 'BGM', exact: true })
@@ -73,8 +72,7 @@ const pickBgm = async (page: Page, buffer: Buffer) => {
 /** Steps the stack holds: Undo reaches each one. */
 const undoable = (page: Page) =>
     page.evaluate(async () => {
-        const { canUndo } =
-            (await import('/src/history/stack.ts')) as typeof import('../../src/history/stack')
+        const { canUndo } = await import('/src/history/stack.ts')
         return canUndo.value
     })
 
@@ -82,10 +80,8 @@ const undoable = (page: Page) =>
 const holds = (page: Page, file: Buffer) =>
     page.evaluate(async (base64) => {
         const bytes = Uint8Array.from(atob(base64), (value) => value.charCodeAt(0))
-        const { captureMedia } =
-            (await import('/src/local/media.ts')) as typeof import('../../src/local/media')
-        const { heldItem } =
-            (await import('/src/local/heldMedia.ts')) as typeof import('../../src/local/heldMedia')
+        const { captureMedia } = await import('/src/local/media.ts')
+        const { heldItem } = await import('/src/local/heldMedia.ts')
         const { meta } = await captureMedia(
             bytes.buffer,
             { name: 'any.png', type: 'image/png' },
@@ -187,7 +183,15 @@ test('Escape with changes asks, Keep Editing keeps them, and without changes it 
     await expect(dialog(page)).toHaveCount(0)
 
     await openLevelInfo(page)
-    await type(field(form, 'Title'), 'Changed')
+    const title = field(form, 'Title')
+    await title.focus()
+    expect(await prompts(page)).toBe(false)
+    await title.fill('Changed')
+    expect(await prompts(page)).toBe(true)
+    // Pressing the backdrop commits the field before the click reaches the dialog.
+    await page.mouse.click(8, 8)
+    await expect(title).toHaveValue('Changed')
+    expect(await prompts(page)).toBe(true)
     const ask = page.getByRole('dialog', { name: 'Discard Changes to Level Info?', exact: true })
     for (const leave of ['Escape', 'Close']) {
         if (leave === 'Escape') await page.keyboard.press('Escape')
@@ -202,6 +206,7 @@ test('Escape with changes asks, Keep Editing keeps them, and without changes it 
     await page.keyboard.press('Escape')
     await confirmWhenReady(ask.getByRole('button', { name: 'Discard', exact: true }), ask)
     await expect(page.getByRole('dialog')).toHaveCount(0)
+    expect(await prompts(page)).toBe(false)
     expect((await levelInfoOf(page)).title).toBe('')
     expect(await undoable(page)).toBe(false)
 })
@@ -216,15 +221,13 @@ test('one Apply that changes the title and Initial Life is one step, and Undo re
     await expect(dialog(page)).toHaveCount(0)
     expect(await levelInfoOf(page)).toMatchObject({ title: 'Coconut', initialLife: 700 })
     const operation = await page.evaluate(async () => {
-        const { headStep } =
-            (await import('/src/history/stack.ts')) as typeof import('../../src/history/stack')
+        const { headStep } = await import('/src/history/stack.ts')
         return (headStep.value?.operation as { id: string } | undefined)?.id
     })
     expect(operation).toBe('nse.levelInfo.set')
 
     await page.evaluate(async () => {
-        const { undoState } =
-            (await import('/src/history/stack.ts')) as typeof import('../../src/history/stack')
+        const { undoState } = await import('/src/history/stack.ts')
         undoState()
     })
     await expect.poll(() => levelInfoOf(page)).toMatchObject({ title: '', initialLife: 1000 })
@@ -236,12 +239,9 @@ test("Play on the Preview Audio stops the chart's playback and keeps its positio
 }) => {
     await pickBgm(page, wav(2))
     await page.evaluate(async () => {
-        const { settings } =
-            (await import('/src/settings.ts')) as typeof import('../../src/settings')
-        const { view } =
-            (await import('/src/editor/view.ts')) as typeof import('../../src/editor/view')
-        const { startOrStopPlayer } =
-            (await import('/src/editor/player.ts')) as typeof import('../../src/editor/player')
+        const { settings } = await import('/src/settings.ts')
+        const { view } = await import('/src/editor/view.ts')
+        const { startOrStopPlayer } = await import('/src/editor/player.ts')
         settings.playStartPosition = 'cursor'
         settings.playFollow = false
         view.cursorTime = 0
@@ -249,16 +249,11 @@ test("Play on the Preview Audio stops the chart's playback and keeps its positio
     })
     const playing = () =>
         page.evaluate(async () => {
-            const { isPlaying } =
-                (await import('/src/player.ts')) as typeof import('../../src/player')
+            const { isPlaying } = await import('/src/player.ts')
             return isPlaying.value
         })
     const cursor = () =>
-        page.evaluate(
-            async () =>
-                ((await import('/src/editor/view.ts')) as typeof import('../../src/editor/view'))
-                    .view.cursorTime,
-        )
+        page.evaluate(async () => (await import('/src/editor/view.ts')).view.cursorTime)
     await expect.poll(playing).toBe(true)
     await expect.poll(cursor).toBeGreaterThan(0)
 
@@ -385,10 +380,8 @@ test('a cover that is not loaded says so, and the same file brings it back witho
     // A state that names a cover nothing holds, as after the bytes were cleared elsewhere.
     await page.evaluate(async (base64) => {
         const bytes = Uint8Array.from(atob(base64), (value) => value.charCodeAt(0))
-        const { captureMedia } =
-            (await import('/src/local/media.ts')) as typeof import('../../src/local/media')
-        const { liveState, replaceState } =
-            (await import('/src/history/stack.ts')) as typeof import('../../src/history/stack')
+        const { captureMedia } = await import('/src/local/media.ts')
+        const { liveState, replaceState } = await import('/src/history/stack.ts')
         const { meta } = await captureMedia(
             bytes.buffer,
             { name: 'cover.png', type: 'image/png' },

@@ -1,22 +1,9 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { confirmWhenReady } from './confirmWhenReady'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { expectNoPageErrors, openEditor } from './editorFixture'
 
-const runtimeErrors = new WeakMap<Page, string[]>()
-
-test.beforeEach(async ({ page }) => {
-    const errors: string[] = []
-    runtimeErrors.set(page, errors)
-    page.on('pageerror', (error) => errors.push(error.message))
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
-
-test.afterEach(async ({ page }) => {
-    expect(runtimeErrors.get(page)).toEqual([])
-})
+test.beforeEach(({ page }) => openEditor(page))
+test.afterEach(({ page }) => expectNoPageErrors(page))
 
 /** Loads the notes fixture with the given group names. */
 const seedGroups = (page: Page, names: string[], dynamicStages = true) =>
@@ -1032,87 +1019,91 @@ test('deleting the authoring target leaves no dangling target', async ({ page })
 })
 
 for (const [device, options] of Object.entries(viewports)) {
-    test(`${device} bands, rows and columns follow the shared metrics`, async ({ browser }) => {
-        const context = await browser.newContext(options)
-        const page = await context.newPage()
-        await page.addInitScript(installCanvasCounters)
-        await page.goto('/')
-        await expect(page.locator('canvas.editor-chart')).toBeVisible()
-        await page.evaluate(installEditorFixture)
-        await seedGroups(page, ['Default', 'Other group', 'Third'])
-        const panel = await openGroups(page)
-        const coarse = device === 'phone'
+    test.describe(() => {
+        test.use(options)
 
-        const band = (await panel.locator('.manager-band').boundingBox())!
-        expect(band.height).toBe(48)
-        expect(
-            await panel
-                .locator('.manager-all .manager-label')
-                .evaluate((e) => [getComputedStyle(e).fontWeight, getComputedStyle(e).fontSize]),
-        ).toEqual(['700', '16px'])
-        const rows = await panel
-            .locator('.manager-entry')
-            .evaluateAll((elements) =>
-                elements.map((element) => element.getBoundingClientRect().top),
+        test(`${device} bands, rows and columns follow the shared metrics`, async ({ page }) => {
+            await seedGroups(page, ['Default', 'Other group', 'Third'])
+            const panel = await openGroups(page)
+            const coarse = device === 'phone'
+
+            const band = (await panel.locator('.manager-band').boundingBox())!
+            expect(band.height).toBe(48)
+            expect(
+                await panel
+                    .locator('.manager-all .manager-label')
+                    .evaluate((e) => [
+                        getComputedStyle(e).fontWeight,
+                        getComputedStyle(e).fontSize,
+                    ]),
+            ).toEqual(['700', '16px'])
+            const rows = await panel
+                .locator('.manager-entry')
+                .evaluateAll((elements) =>
+                    elements.map((element) => element.getBoundingClientRect().top),
+                )
+            expect(rows[1]! - rows[0]!).toBe(44)
+
+            // The All count shares the entries' trailing column.
+            await panel.getByRole('button', { name: 'Hide Third', exact: true }).click()
+            const allMeta = (await panel.locator('.manager-all .manager-meta').boundingBox())!
+            const entryMeta = (await panel
+                .locator('.manager-entry .manager-meta')
+                .first()
+                .boundingBox())!
+            expect(
+                Math.abs(allMeta.x + allMeta.width - (entryMeta.x + entryMeta.width)),
+            ).toBeLessThan(1)
+            // Partly visible collections get their own eye glyph (with a minus
+            // badge) beside the count, and the eye shows everything.
+            const allEye = panel.locator('.manager-all .manager-eye')
+            await expect(allEye).toHaveAttribute('aria-label', 'Show All Groups')
+            await expect(allEye.locator('mask')).toHaveCount(1)
+            await allEye.click()
+            await expect(allEye.locator('mask')).toHaveCount(0)
+
+            // The eye column lines up across the band, the rows (touch handles sit
+            // at the trailing edge) and the Add item's plus.
+            const centerX = async (locator: Locator) => {
+                const box = (await locator.boundingBox())!
+                return box.x + box.width / 2
+            }
+            const eye = await centerX(allEye)
+            expect(
+                Math.abs(
+                    (await centerX(panel.locator('.manager-entry .manager-eye').first())) - eye,
+                ),
+            ).toBeLessThan(1)
+            expect(Math.abs((await centerX(panel.locator('.manager-add svg'))) - eye)).toBeLessThan(
+                1,
             )
-        expect(rows[1]! - rows[0]!).toBe(44)
+            // And its label starts on the name column.
+            const addLabel = (await panel.locator('.manager-add > span').last().boundingBox())!
+            const nameText = await panel
+                .locator('.manager-entry .manager-label')
+                .first()
+                .evaluate((element) => {
+                    const range = document.createRange()
+                    range.selectNodeContents(element)
+                    return range.getBoundingClientRect().x
+                })
+            const addText = await panel
+                .locator('.manager-add > span')
+                .last()
+                .evaluate((element) => {
+                    const range = document.createRange()
+                    range.selectNodeContents(element)
+                    return range.getBoundingClientRect().x
+                })
+            expect(addLabel.width).toBeGreaterThan(0)
+            expect(Math.abs(addText - nameText)).toBeLessThan(1)
+            if (coarse)
+                await expect(panel.locator('.manager-entry .manager-grip').first()).toBeVisible()
 
-        // The All count shares the entries' trailing column.
-        await panel.getByRole('button', { name: 'Hide Third', exact: true }).click()
-        const allMeta = (await panel.locator('.manager-all .manager-meta').boundingBox())!
-        const entryMeta = (await panel
-            .locator('.manager-entry .manager-meta')
-            .first()
-            .boundingBox())!
-        expect(Math.abs(allMeta.x + allMeta.width - (entryMeta.x + entryMeta.width))).toBeLessThan(
-            1,
-        )
-        // Partly visible collections get their own eye glyph (with a minus
-        // badge) beside the count, and the eye shows everything.
-        const allEye = panel.locator('.manager-all .manager-eye')
-        await expect(allEye).toHaveAttribute('aria-label', 'Show All Groups')
-        await expect(allEye.locator('mask')).toHaveCount(1)
-        await allEye.click()
-        await expect(allEye.locator('mask')).toHaveCount(0)
-
-        // The eye column lines up across the band, the rows (touch handles sit
-        // at the trailing edge) and the Add item's plus.
-        const centerX = async (locator: Locator) => {
-            const box = (await locator.boundingBox())!
-            return box.x + box.width / 2
-        }
-        const eye = await centerX(allEye)
-        expect(
-            Math.abs((await centerX(panel.locator('.manager-entry .manager-eye').first())) - eye),
-        ).toBeLessThan(1)
-        expect(Math.abs((await centerX(panel.locator('.manager-add svg'))) - eye)).toBeLessThan(1)
-        // And its label starts on the name column.
-        const addLabel = (await panel.locator('.manager-add > span').last().boundingBox())!
-        const nameText = await panel
-            .locator('.manager-entry .manager-label')
-            .first()
-            .evaluate((element) => {
-                const range = document.createRange()
-                range.selectNodeContents(element)
-                return range.getBoundingClientRect().x
-            })
-        const addText = await panel
-            .locator('.manager-add > span')
-            .last()
-            .evaluate((element) => {
-                const range = document.createRange()
-                range.selectNodeContents(element)
-                return range.getBoundingClientRect().x
-            })
-        expect(addLabel.width).toBeGreaterThan(0)
-        expect(Math.abs(addText - nameText)).toBeLessThan(1)
-        if (coarse)
-            await expect(panel.locator('.manager-entry .manager-grip').first()).toBeVisible()
-
-        // Without a count, the band gives its whole width to the title.
-        await expect(panel.locator('.manager-all .manager-slot')).toHaveCount(0)
-        await expect(panel.locator('.manager-all .manager-icon-spacer')).toHaveCount(0)
-        await context.close()
+            // Without a count, the band gives its whole width to the title.
+            await expect(panel.locator('.manager-all .manager-slot')).toHaveCount(0)
+            await expect(panel.locator('.manager-all .manager-icon-spacer')).toHaveCount(0)
+        })
     })
 }
 
@@ -1340,13 +1331,7 @@ test('Escape in a menu leaves the elevation editor open', async ({ page }) => {
     const panel = await openGroups(page)
     const elevation = (action: 'open' | 'isOpen') =>
         page.evaluate(async (action) => {
-            const url =
-                performance
-                    .getEntriesByType('resource')
-                    .map((entry) => new URL(entry.name))
-                    .find((entry) => entry.pathname === '/src/editor/elevation/state.ts')?.href ??
-                '/src/editor/elevation/state.ts'
-            const state = (await import(url)) as typeof import('../../src/editor/elevation/state')
+            const state = await import('/src/editor/elevation/state.ts')
             if (action === 'open') state.openElevationEditor(3)
             return state.isElevationEditorOpen.value
         }, action)
@@ -1767,9 +1752,7 @@ test('Select Objects on a hidden group keeps the selection', async ({ page }) =>
     await expect(page.getByRole('menuitem', { name: 'Select Objects' })).toBeDisabled()
     await page.keyboard.press('Escape')
     const count = await page.evaluate(async () => {
-        const { selectOwned } = await window.editorTest.appImport<
-            typeof import('../../src/editor/workspace/manager/objects')
-        >('/src/editor/workspace/manager/objects.ts')
+        const { selectOwned } = await import('/src/editor/workspace/manager/objects.ts')
         return selectOwned('groupId', 2)
     })
     expect(count).toBe(0)
@@ -1817,9 +1800,7 @@ test('Select Objects leaves out objects of hidden types', async ({ page }) => {
     await expect(selectObjects).toBeDisabled()
     await page.keyboard.press('Escape')
     const count = await page.evaluate(async () => {
-        const { selectOwned } = await window.editorTest.appImport<
-            typeof import('../../src/editor/workspace/manager/objects')
-        >('/src/editor/workspace/manager/objects.ts')
+        const { selectOwned } = await import('/src/editor/workspace/manager/objects.ts')
         return selectOwned('groupId', 1)
     })
     expect(count).toBe(0)

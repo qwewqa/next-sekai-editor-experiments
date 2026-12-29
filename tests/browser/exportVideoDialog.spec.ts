@@ -15,6 +15,7 @@ import {
 } from './exportVideoDialog'
 import { resource } from './previewResourceFixture'
 import { pickMarkerOf } from './saveFlows'
+import { visibleLines } from './visibleLines'
 
 const boot = async (page: Page) => {
     await page.route('**/resource/skin.scp*', (route) => route.fulfill({ body: resource('skins') }))
@@ -339,7 +340,16 @@ test('the everyday path reaches Ready, downloads and closes', async ({ page }) =
         await page.evaluate(() => window.editorTest.settings.exportVideoLastFinished?.resolution),
     ).toBe(720)
     expect(await page.evaluate(() => window.editorTest.settings.exportVideoLastStopped)).toBeNull()
-    await expect(dialog.locator('[data-export-ready]')).toContainText('Ready ·')
+    const ready = dialog.locator('[data-export-ready]')
+    await expect(ready).toContainText('Ready ·')
+    // Leave room for the status or the size on each line.
+    await ready.evaluate((el) => {
+        el.style.maxWidth = '4rem'
+    })
+    const lines = await ready.evaluate(visibleLines)
+    expect(lines).toHaveLength(2)
+    expect(lines[0]).toBe('Ready')
+    for (const line of lines) expect(line).not.toMatch(/^·|·$/)
     const download = dialog.locator('[data-export-download]')
     await expect(download).toBeFocused()
     // Ready is persistent: Escape does nothing.
@@ -347,9 +357,7 @@ test('the everyday path reaches Ready, downloads and closes', async ({ page }) =
     await expect(dialog).toBeVisible()
     // A failed download says so until the next attempt.
     await page.evaluate(async () => {
-        const { webVideoOutput } = await window.editorTest.appImport<
-            typeof import('../../src/platform/webVideoOutput')
-        >('/src/platform/webVideoOutput.ts')
+        const { webVideoOutput } = await import('/src/platform/webVideoOutput.ts')
         const deliver = webVideoOutput.deliver
         webVideoOutput.deliver = () => {
             webVideoOutput.deliver = deliver
@@ -398,10 +406,7 @@ test('Close in Ready asks before discarding a video that was not downloaded', as
 
 test('failed cleanup releases the page-close warning and closes the dialog', async ({ page }) => {
     await page.evaluate(async () => {
-        const { platform } =
-            await window.editorTest.appImport<typeof import('../../src/platform')>(
-                '/src/platform/index.ts',
-            )
+        const { platform } = await import('/src/platform/index.ts')
         const onCloseRequested = platform.onCloseRequested.bind(platform)
         Reflect.set(window, 'exportCloseGuards', 0)
         platform.onCloseRequested = (handler) => {
@@ -476,10 +481,8 @@ test('a finished picked file says where it went, and a change returns to the sum
     const dialog = await open(page, { route: 'done', picker: true })
     // The pick's marker, as a pick session leaves it for the export to end.
     const chainId = await page.evaluate(async () => {
-        const { environment } =
-            (await import('/src/editor/save/binding.ts')) as typeof import('../../src/editor/save/binding')
-        const { markPick } =
-            (await import('/src/local/pickMarker.ts')) as typeof import('../../src/local/pickMarker')
+        const { environment } = await import('/src/editor/save/binding.ts')
+        const { markPick } = await import('/src/local/pickMarker.ts')
         const chainId = environment()!.chainId
         markPick(chainId, 'video')
         return chainId
@@ -903,14 +906,9 @@ for (const action of ['finish', 'reset', 'stop'] as const)
         await expect(dialog).toHaveCount(0)
 
         await page.evaluate(async (action) => {
-            const { settings, resetSettings } =
-                await window.editorTest.appImport<typeof import('../../src/settings')>(
-                    '/src/settings.ts',
-                )
+            const { settings, resetSettings } = await import('/src/settings.ts')
             const { finishedVideoExport, rememberedVideoChoices } =
-                await window.editorTest.appImport<
-                    typeof import('../../src/editor/exportVideo/recovery')
-                >('/src/editor/exportVideo/recovery.ts')
+                await import('/src/editor/exportVideo/recovery.ts')
             if (action === 'reset') await resetSettings()
             else {
                 settings.exportVideoResolution = 720
@@ -980,10 +978,7 @@ for (const reset of ['defaults', 'settings'])
             await dialog.getByRole('button', { name: 'Reset to Defaults', exact: true }).click()
         } else {
             await page.evaluate(async () => {
-                const { resetSettings } =
-                    await window.editorTest.appImport<typeof import('../../src/settings')>(
-                        '/src/settings.ts',
-                    )
+                const { resetSettings } = await import('/src/settings.ts')
                 await resetSettings()
             })
         }
@@ -1018,10 +1013,8 @@ for (const reset of ['defaults', 'settings'])
 
 test('while peeking, the line names the step as the peek bar does', async ({ page }) => {
     await page.evaluate(async () => {
-        const { history, appImport } = window.editorTest
-        const { peekedSession } = await appImport<
-            typeof import('../../src/editor/history/selection')
-        >('/src/editor/history/selection.ts')
+        const { history } = window.editorTest
+        const { peekedSession } = await import('/src/editor/history/selection.ts')
         history.peek.value = { source: 'test', state: history.liveState.value }
         peekedSession.value = {
             name: 'coconut',
@@ -1049,6 +1042,9 @@ for (const { name, width, height, form, fit } of [
         await page.setViewportSize({ width, height })
         const dialog = await open(page)
         await expect(dialog.locator('[data-export-form]')).toHaveAttribute('data-export-form', form)
+        const summary = dialog.locator('[data-export-summary]')
+        await expect(summary).toBeVisible()
+        for (const line of await summary.evaluate(visibleLines)) expect(line).not.toMatch(/^·|·$/)
         const setIn = dialog.locator('[data-export-set-in]')
         if (fit === 'names') await expect(setIn).toHaveText('Set In')
         else if (fit === 'icons') await expect(setIn).toHaveAttribute('aria-label', 'Set In')

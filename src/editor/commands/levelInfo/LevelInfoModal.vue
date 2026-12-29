@@ -1,11 +1,22 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, provide, ref, shallowReactive, useId, watch } from 'vue'
+import {
+    computed,
+    onBeforeUnmount,
+    provide,
+    ref,
+    shallowReactive,
+    useId,
+    useTemplateRef,
+    watch,
+} from 'vue'
+import { bgm } from '../../../history/live'
 import { i18n } from '../../../i18n'
 import { showModal } from '../../../modals'
 import BaseModal from '../../../modals/BaseModal.vue'
 import { showChoice } from '../../../modals/choice'
 import BaseField from '../../../modals/form/BaseField.vue'
 import { stackLongValuesKey } from '../../../modals/form/fieldLayout'
+import { guardDraft } from '../../../modals/form/guardDraft'
 import { providePropertyDescriptions } from '../../../modals/form/propertyDescription'
 import InitialLifeField from '../../../modals/form/InitialLifeField.vue'
 import OptionalNumberField from '../../../modals/form/OptionalNumberField.vue'
@@ -63,6 +74,9 @@ providePropertyDescriptions(true)
 // cloned to the storage worker.
 const draft = shallowReactive<Draft>({ ...props.opening })
 const dirty = computed(() => changedFields(props.opening, draft).length > 0)
+
+const form = useTemplateRef<HTMLFormElement>('form')
+const guard = guardDraft(form, props.readOnly ? undefined : () => dirty.value)
 
 // --- Picks held for this dialog. A pick the tab did not hold before stays held only while the
 // draft or the opening values name it, or after Apply; the rest is released.
@@ -137,6 +151,8 @@ const coverLine = computed(() =>
 const preview = useMedia(() => draft.preview)
 const previewLine = computed(() => {
     const ref = draft.preview
+    if (!ref && !props.readOnly && !bgm.value.meta && !bgm.value.buffer)
+        return i18n.value.levelInfo.emptyPreview
     if (!ref) return i18n.value.modals.form.notSet
     const name = inlineName(ref.filename) || i18n.value.historyChanges.fields.previewAudio
     return preview.status.value === 'absent' ? `${name} · ${i18n.value.levelInfo.notLoaded}` : name
@@ -237,8 +253,9 @@ const buttonClass = 'btn btn-secondary h-9 min-w-24 max-w-full truncate rounded-
 <template>
     <BaseModal :title="i18n.commands.properties.title" @close="leave">
         <form
+            ref="form"
             data-level-info
-            :data-modal-busy="!readOnly && dirty ? '' : undefined"
+            v-bind="guard"
             @submit.prevent="submit"
             @modalcancel="leave"
         >

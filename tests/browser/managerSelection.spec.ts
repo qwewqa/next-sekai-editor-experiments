@@ -1,105 +1,13 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { readFileSync } from 'node:fs'
+import { fill } from '../../src/utils/interpolate'
 import { confirmKeyWhenReady, confirmWhenReady } from './confirmWhenReady'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { expectNoPageErrors, openEditor } from './editorFixture'
+import { locales, messagesFor, setLocale } from './localeFixture'
+import { nameButton, panel, seedGroups, tree, undo, type Seed } from './managerGroups'
 
-const runtimeErrors = new WeakMap<Page, string[]>()
+test.beforeEach(({ page }) => openEditor(page))
 
-test.beforeEach(async ({ page }) => {
-    const errors: string[] = []
-    runtimeErrors.set(page, errors)
-    page.on('pageerror', (error) => errors.push(error.message))
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
-
-test.afterEach(async ({ page }) => {
-    expect(runtimeErrors.get(page)).toEqual([])
-})
-
-type Seed = [name: string, folder?: string][]
-
-/**
- * Loads the notes fixture with these groups, in folders by name; the first two
- * own the notes. Empty folders go at the end.
- */
-const seedGroups = (page: Page, groups: Seed, emptyFolders: string[] = []) =>
-    page.evaluate(
-        ({ groups, emptyFolders }) => {
-            const { history, view, fixtures, settings } = window.editorTest
-            const chart = structuredClone(fixtures.notes)
-            chart.isDynamicStages = true
-            const folderIds = new Map<string, number>()
-            const folderOf = (name: string) => {
-                let id = folderIds.get(name)
-                if (id === undefined) folderIds.set(name, (id = 9000 + folderIds.size))
-                return id
-            }
-            chart.groups = new Map(
-                groups.map(([name, folder], i) => [
-                    (i < 2 ? i + 1 : 1000 + i) as never,
-                    folder === undefined ? { name } : { name, folderId: folderOf(folder) as never },
-                ]),
-            )
-            for (const name of emptyFolders) folderOf(name)
-            chart.groupFolders = new Map(
-                [...folderIds].map(([name, id]) => [
-                    id as never,
-                    { name, index: emptyFolders.includes(name) ? Infinity : 0 },
-                ]),
-            )
-            history.resetState(false, chart, 0, { sourceName: 'selection.json' })
-            view.groupId = undefined
-            view.stageId = undefined
-            view.groupVisibility = new Map()
-            view.stageVisibility = new Map()
-            settings.showGroups = true
-        },
-        { groups, emptyFolders },
-    )
-
-/** The groups as a compact tree: `name` or `[Folder: a b]`. */
-const tree = (page: Page) =>
-    page.evaluate(() => {
-        const { groups, groupFolders } = window.editorTest.history.state.value
-        const parts: string[] = []
-        let open: number | undefined
-        const close = () => {
-            if (open !== undefined) parts[parts.length - 1] += ']'
-            open = undefined
-        }
-        const emptyAt = new Map<number, string[]>()
-        const used = new Set([...groups.values()].flatMap(({ folderId }) => folderId ?? []))
-        for (const [id, folder] of groupFolders)
-            if (!used.has(id))
-                emptyAt.set(folder.index, [...(emptyAt.get(folder.index) ?? []), folder.name])
-        let index = 0
-        for (const { name, folderId } of groups.values()) {
-            for (const empty of emptyAt.get(index) ?? []) {
-                close()
-                parts.push(`[${empty}:]`)
-            }
-            index++
-            if (folderId !== open) {
-                close()
-                if (folderId !== undefined) {
-                    parts.push(`[${groupFolders.get(folderId)?.name}: ${name}`)
-                    open = folderId
-                    continue
-                }
-            } else if (folderId !== undefined) {
-                parts[parts.length - 1] += ` ${name}`
-                continue
-            }
-            parts.push(name)
-        }
-        close()
-        for (const [at, names] of emptyAt)
-            if (at >= index) for (const n of names) parts.push(`[${n}:]`)
-        return parts.join(' ')
-    })
+test.afterEach(({ page }) => expectNoPageErrors(page))
 
 const state = (page: Page) =>
     page.evaluate(() => {
@@ -111,13 +19,6 @@ const state = (page: Page) =>
                 .filter(([, value]) => value === 'hidden')
                 .map(([id]) => name(id)),
         }
-    })
-
-const panel = (page: Page) => page.locator('#workspace-panel-groups')
-
-const nameButton = (scope: Locator, name: string) =>
-    scope.locator('.manager-name').filter({
-        has: scope.page().locator('.manager-label', { hasText: new RegExp(`^${name}$`) }),
     })
 
 const row = (scope: Locator, name: string) =>
@@ -135,8 +36,6 @@ const checked = (scope: Locator) =>
                     check.closest('.manager-row')?.querySelector('.manager-label')?.textContent,
             ),
         )
-
-const undo = (page: Page) => page.evaluate(() => window.editorTest.history.undoState())
 
 const historyLength = (page: Page) =>
     page.evaluate(() => {
@@ -566,10 +465,7 @@ test('bulk visibility stays locked during isolation and an open menu follows ret
     expect((await state(page)).hidden).toEqual(saved)
 
     await page.evaluate(async () => {
-        const { groupScope } =
-            await window.editorTest.appImport<typeof import('../../src/editor/scope')>(
-                '/src/editor/scope.ts',
-            )
+        const { groupScope } = await import('/src/editor/scope.ts')
         groupScope.focusAll()
     })
     await expect(menu.getByRole('menuitem', { name: 'Hide Selected' })).toBeEnabled()
@@ -1054,7 +950,6 @@ test('a long band count widens its column and the name gives way', async ({ page
 })
 
 // The count gives up its words before the bar gives up its visibility button.
-const locales = ['en', 'fr', 'ja', 'ko', 'tr', 'zhs', 'zht']
 for (const [device, viewport, mobile, dock, worded] of [
     ['desktop', { width: 1600, height: 1000 }, false, undefined, locales],
     ['336px dock', { width: 1600, height: 1000 }, false, 336, ['en', 'ko', 'tr']],
@@ -1064,18 +959,21 @@ for (const [device, viewport, mobile, dock, worded] of [
     test.describe(`${device} selection bar`, () => {
         test.use({ viewport, isMobile: mobile, hasTouch: mobile })
 
-        for (const locale of locales) {
-            test(`${locale} shortens its count before dropping the visibility button`, async ({
+        // Keep the 336px cases individually selectable for the two CI exclusions.
+        const batches = dock === 336 ? locales.map((locale) => [locale]) : [locales]
+        for (const batch of batches) {
+            const name = batch.length === 1 ? batch[0] : 'each locale'
+            test(`${name} shortens its count before dropping the visibility button`, async ({
                 page,
             }) => {
                 await seedGroups(page, seed)
                 await page.evaluate(
                     ({ locale, dock }) => {
                         const { settings } = window.editorTest
-                        settings.locale = locale as never
+                        settings.locale = locale
                         if (dock !== undefined) settings.leftDockWidth = dock
                     },
-                    { locale, dock },
+                    { locale: batch[0]!, dock },
                 )
                 const list = panel(page)
                 const bar = list.locator('.manager-selection-bar')
@@ -1090,42 +988,49 @@ for (const [device, viewport, mobile, dock, worded] of [
                     }
                 }
                 const count = bar.locator('.manager-selection-count')
-                await expect(count).toContainText('3')
-                await expect
-                    .poll(() => count.evaluate((span) => span.scrollWidth <= span.clientWidth))
-                    .toBe(true)
-                const panelBox = (await list.boundingBox())!
-                for (const button of await bar.getByRole('button').all()) {
-                    const box = (await button.boundingBox())!
-                    expect(box.x + box.width).toBeLessThanOrEqual(panelBox.x + panelBox.width)
-                }
-                // Labels that fit beside the visibility button keep their words; the
-                // rest show the number, titled in full, and keep the button.
-                const full = (await bar.locator('[role="status"]').textContent())!
-                if ((worded as readonly string[]).includes(locale)) {
-                    await expect(count).toHaveText(full)
-                    await expect(count).not.toHaveAttribute('title')
-                } else {
-                    await expect(count).toHaveText('3')
-                    await expect(count).toHaveAttribute('title', full)
-                }
-                const visibility = bar.locator('.manager-bulk-visibility')
-                if (dock !== 260) {
-                    await expect(visibility).toBeVisible()
-                    return
-                }
-                // Too narrow even for the number beside it: the action stays in More.
-                await expect(visibility).toHaveCount(0)
-                await bar.locator('.manager-bulk-more').click()
-                const messages = JSON.parse(
-                    readFileSync(
-                        new URL(`../../src/i18n/${locale}/index.json`, import.meta.url),
-                        'utf8',
-                    ),
-                ) as { workspace: { manager: { hideSelected: string } } }
-                await expect(page.getByRole('menuitem').first()).toContainText(
-                    messages.workspace.manager.hideSelected,
-                )
+                for (const locale of batch)
+                    await test.step(locale, async () => {
+                        await setLocale(page, locale)
+                        const messages = messagesFor(locale).workspace.manager
+                        const full = fill(messages.selecting, [3], locale)
+                        await expect(bar.getByRole('status')).toHaveText(full)
+                        await expect
+                            .poll(() =>
+                                count.evaluate((span) => span.scrollWidth <= span.clientWidth),
+                            )
+                            .toBe(true)
+                        const panelBox = (await list.boundingBox())!
+                        for (const button of await bar.getByRole('button').all()) {
+                            const box = (await button.boundingBox())!
+                            expect(box.x + box.width).toBeLessThanOrEqual(
+                                panelBox.x + panelBox.width,
+                            )
+                        }
+                        // Labels that fit beside the visibility button keep their words; the
+                        // rest show the number, titled in full, and keep the button.
+                        if ((worded as readonly string[]).includes(locale)) {
+                            await expect(count).toHaveText(full)
+                            await expect(count).not.toHaveAttribute('title')
+                        } else {
+                            await expect(count).toHaveText('3')
+                            await expect(count).toHaveAttribute('title', full)
+                        }
+                        const visibility = bar.locator('.manager-bulk-visibility')
+                        if (dock !== 260) {
+                            await expect(visibility).toBeVisible()
+                            await expect(visibility).toHaveAccessibleName(messages.hideSelected)
+                            return
+                        }
+                        // Too narrow even for the number beside it: the action stays in More.
+                        await expect(visibility).toHaveCount(0)
+                        await bar.locator('.manager-bulk-more').click()
+                        const menu = page.getByRole('menu')
+                        await expect(menu.getByRole('menuitem').first()).toContainText(
+                            messages.hideSelected,
+                        )
+                        await page.keyboard.press('Escape')
+                        await expect(menu).toHaveCount(0)
+                    })
             })
         }
     })
@@ -1616,9 +1521,7 @@ test('Ctrl+A anywhere in the list selects every row, never switching tools', asy
     const bar = list.locator('.manager-selection-bar')
     const tool = () =>
         page.evaluate(async () => {
-            const { toolName } = await window.editorTest.appImport<
-                typeof import('../../src/editor/tools/state')
-            >('/src/editor/tools/state.ts')
+            const { toolName } = await import('/src/editor/tools/state.ts')
             return toolName.value
         })
     const before = await tool()
@@ -1699,9 +1602,7 @@ test('All Groups keeps the hidden state of deleted rows for undo', async ({ page
     await expect(row(list, 'Drums').locator('.manager-eye')).toHaveAccessibleName('Hide Drums')
 
     await page.evaluate(async () => {
-        const { groupAll } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands/groups/groupAll')
-        >('/src/editor/commands/groups/groupAll.ts')
+        const { groupAll } = await import('/src/editor/commands/groups/groupAll.ts')
         groupAll.execute()
     })
     await expect(list.locator('.manager-all .manager-meta')).toHaveText('5/6')

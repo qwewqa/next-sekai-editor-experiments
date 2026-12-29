@@ -2765,6 +2765,7 @@
         "check": "Check",
         "tagsPlaceholder": "Separated by commas",
         "editCover": "Edit in Cover Editor",
+        "emptyPreview": "No preview clip. For the full song, use Open.",
         "makePreview": "Make from BGM…",
         "notLoaded": "not loaded",
         "discard": "Discard Changes to Level Info?"

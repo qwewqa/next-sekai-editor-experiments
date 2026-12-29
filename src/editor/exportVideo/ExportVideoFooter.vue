@@ -5,6 +5,7 @@ import { i18n } from '../../i18n'
 import { inlineName } from '../../utils/inlineName'
 import { interpolateRaw } from '../../utils/interpolate'
 import { formatSize } from '../../utils/size'
+import SeparatedText from '../SeparatedText.vue'
 import WaitBar from '../workspace/WaitBar.vue'
 import { formatClipTime } from './clipTime'
 import type { ExportDialog } from './dialog'
@@ -32,8 +33,7 @@ const strings = computed(() => i18n.value.exportVideo)
 const phase = d.phase
 const exportLabel = computed(() => (props.picker ? strings.value.export : strings.value.exportNow))
 
-// --- The summary: each item whole with the separator after it, so a line breaks between items
-// and never starts with a separator.
+// Drop the frame rate and shorten the resolution before wrapping the summary.
 const about = (text: string) => interpolateRaw(strings.value.about, text)
 const formatName = computed(() => (d.format.value === 'webm' ? 'WebM' : 'MP4'))
 const tail = computed(() => [
@@ -118,10 +118,8 @@ const barValue = computed(() =>
 const doneText = computed(() => {
     const outcome = d.outcome.value
     if (outcome?.kind !== 'done') return undefined
-    return {
-        name: interpolateRaw(strings.value.exported, inlineName(outcome.name)),
-        sizeText: outcome.size === undefined ? undefined : formatSize(outcome.size),
-    }
+    const name = interpolateRaw(strings.value.exported, inlineName(outcome.name))
+    return outcome.size === undefined ? name : [name, formatSize(outcome.size)]
 })
 const ready = computed(() => (d.outcome.value?.kind === 'ready' ? d.outcome.value : undefined))
 // Always Download, after a failure of the save picker or its file.
@@ -185,14 +183,11 @@ const button = 'export-hit btn relative h-9 min-w-24 max-w-full rounded-full px-
                     </p>
                     <WaitBar :value="barValue" :labelledby="`${ids}-stage`" />
                 </div>
-                <p v-else-if="doneText" class="text-sm" data-export-done>
-                    <span class="wrap-anywhere">{{ doneText.name }}</span
-                    ><span v-if="doneText.sizeText" class="whitespace-nowrap">
-                        · {{ doneText.sizeText }}</span
-                    >
+                <p v-else-if="doneText" class="text-sm wrap-anywhere" data-export-done>
+                    <SeparatedText :text="doneText" />
                 </p>
                 <p v-else-if="ready" class="text-sm" data-export-ready>
-                    {{ strings.ready }} · {{ formatSize(ready.size) }}
+                    <SeparatedText :text="[strings.ready, formatSize(ready.size)]" />
                 </p>
             </div>
             <p
@@ -200,13 +195,7 @@ const button = 'export-hit btn relative h-9 min-w-24 max-w-full rounded-full px-
                 class="text-sm tabular-nums"
                 data-export-summary
             >
-                <template v-for="(item, index) in summary" :key="index"
-                    >{{ index ? ' ' : ''
-                    }}<span class="whitespace-nowrap"
-                        >{{ item
-                        }}<template v-if="index < summary.length - 1">{{ ' ·' }}</template></span
-                    ></template
-                >
+                <SeparatedText :text="summary" />
             </p>
         </div>
         <template v-if="ready">

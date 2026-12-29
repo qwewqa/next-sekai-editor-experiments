@@ -2765,6 +2765,7 @@
     "check": "검사",
     "tagsPlaceholder": "쉼표로 구분",
     "editCover": "커버 편집기에서 편집",
+    "emptyPreview": "미리보기 없음. 전체 곡은 ‘열기’로 불러오세요.",
     "makePreview": "배경음으로 만들기…",
     "notLoaded": "불러오지 않음",
     "discard": "레벨 정보의 변경 내용을 버릴까요?"
