@@ -4,12 +4,12 @@ import { themes } from '../../src/themes'
 // Chrome on Android can darken pages itself while the system is dark (auto dark mode), and the
 // editor's themes opt out of it. Chromium's emulation of that mode stands in for the phone.
 
-// A white raised button in Light, which Chrome turns dark.
-const button = (page: Page) => page.locator('[data-editor-toolbar] button[title="Undo"]')
+// The icon covers both the ink and the button face, clear of the antialiased edge.
+const undoIcon = (page: Page) => page.locator('[data-editor-toolbar] button[title="Undo"] svg')
 
 // The startup notice casts a shadow over Undo until it closes.
 const buttonShot = (page: Page) =>
-    button(page).screenshot({ style: '[data-notice-card] { visibility: hidden }' })
+    undoIcon(page).screenshot({ style: '[data-notice-card] { visibility: hidden }' })
 
 /** A light-scheme element's `Canvas` background is white unless the browser darkens it. */
 const autoDarkActive = (page: Page) =>
@@ -33,7 +33,7 @@ for (const theme of themes)
         await expect(page.locator('canvas.editor-chart')).toBeVisible()
         await expect(page.locator('[data-startup-gate]')).toBeHidden()
         await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
-        await expect(button(page)).toBeVisible()
+        await expect(undoIcon(page)).toBeVisible()
         const before = await buttonShot(page)
 
         const cdp = await page.context().newCDPSession(page)
