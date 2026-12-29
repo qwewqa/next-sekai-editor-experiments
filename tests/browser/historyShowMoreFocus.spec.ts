@@ -61,14 +61,10 @@ const pressMore = async (page: Page, button: Locator, remaining: boolean) => {
 
 const openDetails = async (page: Page, kind: 'steps' | 'recovery') => {
     await page.evaluate(async (kind) => {
-        const { appImport, historySteps } = window.editorTest
+        const { historySteps } = window.editorTest
         const [{ openOperationDetails }, { captureOperationRecipe }] = await Promise.all([
-            appImport<typeof import('../../src/editor/history/operationDetails')>(
-                '/src/editor/history/operationDetails.ts',
-            ),
-            appImport<typeof import('../../src/history/operationPresentation')>(
-                '/src/history/operationPresentation/index.ts',
-            ),
+            import('/src/editor/history/operationDetails.ts'),
+            import('/src/history/operationPresentation/index.ts'),
         ])
         const step = (name: string) =>
             historySteps.editStep(historySteps.futureFixtureOperation(name, {}, name))
@@ -119,15 +115,11 @@ const openDetails = async (page: Page, kind: 'steps' | 'recovery') => {
 
 const openProperties = async (page: Page, mode: 'rows' | 'items') => {
     await page.evaluate(async (mode) => {
-        const { appImport, history, historySteps, settings } = window.editorTest
+        const { history, historySteps, settings } = window.editorTest
         const [{ captureOperationRecipe }, peek, selection] = await Promise.all([
-            appImport<typeof import('../../src/history/operationPresentation')>(
-                '/src/history/operationPresentation/index.ts',
-            ),
-            appImport<typeof import('../../src/history/peek')>('/src/history/peek.ts'),
-            appImport<typeof import('../../src/editor/history/selection')>(
-                '/src/editor/history/selection.ts',
-            ),
+            import('/src/history/operationPresentation/index.ts'),
+            import('/src/history/peek.ts'),
+            import('/src/editor/history/selection.ts'),
         ])
         settings.dimUnchangedObjects = true
         const live = history.liveState.value

@@ -1,24 +1,12 @@
 import { expect, test, type Page } from '@playwright/test'
 import { notes, point, setup, type Brief, type Layout } from './crossStageSlide'
-import { installCanvasCounters, installEditorFixture, useTool } from './editorFixture'
+import { expectNoPageErrors, openEditor, useTool } from './editorFixture'
 
 // An attached tick moved past its slide's head or tail moves as the note it becomes, from where
 // gameplay drew it (as detaching keeps it), and its preview shows exactly where it drops.
-const errors = new WeakMap<Page, string[]>()
+test.beforeEach(({ page }) => openEditor(page))
 
-test.beforeEach(async ({ page }) => {
-    const pageErrors: string[] = []
-    errors.set(page, pageErrors)
-    page.on('pageerror', (error) => pageErrors.push(error.message))
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
-
-test.afterEach(async ({ page }) => {
-    expect(errors.get(page)).toEqual([])
-})
+test.afterEach(({ page }) => expectNoPageErrors(page))
 
 const stored = ({ beat, left, size, elevation, attached }: Brief) => ({
     beat,
@@ -84,10 +72,9 @@ const expectUndoRedo = async (page: Page, before: Brief[], after: Brief[]) => {
 // The tick detached where gameplay draws it, as Properties Attached off does.
 const detachInPlace = (page: Page, beats: number[]) =>
     page.evaluate(async (beats) => {
-        const { history, store, appImport } = window.editorTest
-        const { editSelectedEditableEntities } = await appImport<
-            typeof import('../../src/editor/sidebars/default')
-        >('/src/editor/sidebars/default/index.ts')
+        const { history, store } = window.editorTest
+        const { editSelectedEditableEntities } =
+            await import('/src/editor/sidebars/default/index.ts')
         history.replaceState({
             ...history.state.value,
             selectedEntities: [...store.getAllEntities()].filter(
@@ -111,54 +98,35 @@ for (const layout of ['basic', 'composed'] as const) {
         })
 
         for (const tool of ['select', 'note', 'slide'] as const) {
-            for (const [end, beat] of [
-                ['tail', 7],
-                ['head', 1],
-            ] as const) {
-                test(`${tool}: a tick dragged past the ${end} keeps its gameplay place`, async ({
-                    page,
-                }) => {
+            test(`${tool} keeps ticks on the path through the tail and in place beyond either end`, async ({
+                page,
+            }) => {
+                for (const beat of [7, 1, 6]) {
                     await setup(page, layout)
                     await useTool(page, tool)
                     const before = await notes(page)
                     const [tick] = await stageOne(page, 4)
                     const preview = await drag(page, centre(layout, tick!), 4, 0, beat - 4)
-                    const after = await notes(page)
                     const [moved] = await stageOne(page, beat)
-                    // Nothing is detached; the flag stays.
-                    expect(stored(moved!)).toEqual(landed(beat))
-                    if (layout === 'composed')
+                    // The tail keeps its slot after the tick, so the tick takes the path's lane there.
+                    const expected =
+                        beat === 6
+                            ? { beat, left: -4, size: 3, elevation: 0, attached: true }
+                            : landed(beat)
+                    expect(stored(moved!), `beat ${beat}`).toEqual(expected)
+                    if (beat !== 6 && layout === 'composed')
                         expect(moved!.drawn).toEqual({ left: -1.25, size: 2.5 })
-                    expect(preview).toEqual([stored(moved!)])
-                    await expectUndoRedo(page, before, after)
-                })
-            }
-
-            test(`${tool}: a tick dropped on the tail's beat stays on the path`, async ({
-                page,
-            }) => {
-                await setup(page, layout)
-                await useTool(page, tool)
-                const [tick] = await stageOne(page, 4)
-                const preview = await drag(page, centre(layout, tick!), 4, 0, 2)
-                const [moved] = await stageOne(page, 6)
-                // The tail keeps its slot after the tick, so the tick takes the path's lane there.
-                expect(stored(moved!)).toEqual({
-                    beat: 6,
-                    left: -4,
-                    size: 3,
-                    elevation: 0,
-                    attached: true,
-                })
-                expect(preview).toEqual([stored(moved!)])
+                    expect(preview, `beat ${beat}`).toEqual([stored(moved!)])
+                    if (beat !== 6) await expectUndoRedo(page, before, await notes(page))
+                }
             })
         }
 
         for (const tool of ['select', 'note'] as const) {
-            for (const snapping of ['absolute', 'relative'] as const) {
-                test(`${tool}: a ${snapping} sideways drag past the tail moves it as a note there`, async ({
-                    page,
-                }) => {
+            test(`${tool} snaps a tick dragged sideways past the tail like a detached note`, async ({
+                page,
+            }) => {
+                for (const snapping of ['absolute', 'relative'] as const) {
                     const run = async (detached: boolean) => {
                         await setup(page, layout)
                         await page.evaluate((snapping) => {
@@ -173,10 +141,10 @@ for (const layout of ['basic', 'composed'] as const) {
                     }
                     const attached = await run(false)
                     const detached = await run(true)
-                    expect(attached.moved).toEqual({ ...detached.moved, attached: true })
-                    expect(attached.preview).toEqual([attached.moved])
-                })
-            }
+                    expect(attached.moved, snapping).toEqual({ ...detached.moved, attached: true })
+                    expect(attached.preview, snapping).toEqual([attached.moved])
+                }
+            })
         }
 
         test('a selected tick carried past the tail by another note moves as a note', async ({
@@ -314,11 +282,8 @@ for (const layout of ['basic', 'composed'] as const) {
 
             const previewed = (page: Page) =>
                 page.evaluate(async () => {
-                    const { history, appImport } = window.editorTest
-                    const edit =
-                        await appImport<typeof import('../../src/preview/edit')>(
-                            '/src/preview/edit.ts',
-                        )
+                    const { history } = window.editorTest
+                    const edit = await import('/src/preview/edit.ts')
                     if (!edit.previewEdit.value) return
                     return [...edit.getPreviewState(history.state.value).store.slides.note.values()]
                         .flat()
@@ -332,11 +297,10 @@ for (const layout of ['basic', 'composed'] as const) {
                         }))
                 })
 
-            for (const [end, beat] of [
-                ['tail', 7],
-                ['head', 1],
-            ] as const) {
-                test(`a Beat past the ${end} keeps the tick in place`, async ({ page }) => {
+            test('Beat keeps a tick on the path inside a slide and in place beyond either end', async ({
+                page,
+            }) => {
+                for (const beat of [7, 1, 5]) {
                     await setup(page, layout)
                     await page.evaluate(() => {
                         window.editorTest.settings.showSidebar = true
@@ -350,31 +314,20 @@ for (const layout of ['basic', 'composed'] as const) {
                     await field.fill(String(shown + beat - 4))
                     await field.press('Enter')
                     await expect.poll(async () => (await stageOne(page, beat)).length).toBe(1)
-                    const after = await notes(page)
                     const [moved] = await stageOne(page, beat)
-                    // A Beat edit keeps stored lanes, as for any note.
-                    expect(stored(moved!)).toEqual({ ...landed(beat), left: -5.25 })
-                    await expectUndoRedo(page, before, after)
-                })
-            }
-
-            test('a Beat that stays inside keeps the tick on the path', async ({ page }) => {
-                await setup(page, layout)
-                await page.evaluate(() => {
-                    window.editorTest.settings.showSidebar = true
-                })
-                const [tick] = await stageOne(page, 4)
-                await page.keyboard.press('f')
-                await click(page, centre(layout, tick!), 4)
-                const field = beatField(page)
-                const shown = Number(await field.inputValue())
-                await field.fill(String(shown + 1))
-                await field.press('Enter')
-                await expect.poll(async () => (await stageOne(page, 5)).length).toBe(1)
-                const [moved] = await stageOne(page, 5)
-                expect(stored(moved!)).toMatchObject({ attached: true, elevation: 0 })
-                // Still interpolated on the path: three quarters of the way from head to tail.
-                expect(moved!.size).toBe(2.75)
+                    if (beat === 5) {
+                        // Three quarters of the way from head to tail.
+                        expect(stored(moved!)).toMatchObject({ attached: true, elevation: 0 })
+                        expect(moved!.size).toBe(2.75)
+                    } else {
+                        // A Beat edit keeps stored lanes, as for any note.
+                        expect(stored(moved!), `beat ${beat}`).toEqual({
+                            ...landed(beat),
+                            left: -5.25,
+                        })
+                        await expectUndoRedo(page, before, await notes(page))
+                    }
+                }
             })
 
             test('a Mixed Beat step past the tail previews and keeps the tick in place', async ({
@@ -412,13 +365,9 @@ test('basic: a camera joint moved with a tick taken past the tail shifts as the 
 }) => {
     await setup(page, 'basic')
     await page.evaluate(async () => {
-        const { history, fixtures, appImport } = window.editorTest
-        const { createTransaction } = await appImport<typeof import('../../src/state/transaction')>(
-            '/src/state/transaction.ts',
-        )
-        const { addCameraEventJoint } = await appImport<
-            typeof import('../../src/state/mutations/events/camera')
-        >('/src/state/mutations/events/camera.ts')
+        const { history, fixtures } = window.editorTest
+        const { createTransaction } = await import('/src/state/transaction.ts')
+        const { addCameraEventJoint } = await import('/src/state/mutations/events/camera.ts')
         const source = history.state.value
         const transaction = createTransaction(source)
         const [camera] = addCameraEventJoint(transaction, {

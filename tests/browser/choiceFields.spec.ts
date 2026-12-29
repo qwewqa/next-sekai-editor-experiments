@@ -102,14 +102,7 @@ test.describe('roomy panel', () => {
 
         const brush = () =>
             page.evaluate(async () => {
-                const pathname = '/src/editor/tools/brush/index.ts'
-                // Live module URL, so the state-owning module is not imported twice.
-                const url =
-                    performance
-                        .getEntriesByType('resource')
-                        .map((entry) => entry.name)
-                        .find((name) => new URL(name).pathname === pathname) ?? pathname
-                const module = (await import(url)) as typeof import('../../src/editor/tools/brush')
+                const module = await import('/src/editor/tools/brush/index.ts')
                 return module.brushProperties.value.timeScaleTransition ?? null
             })
         await group.getByRole('radio', { name: 'Scroll', exact: true }).click()

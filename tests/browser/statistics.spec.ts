@@ -1,6 +1,12 @@
 import { expect, test, type Page } from '@playwright/test'
 import en from '../../src/i18n/en/index.json' with { type: 'json' }
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import {
+    installCanvasCounters,
+    installEditorFixture,
+    openEditor,
+    pauseClock,
+} from './editorFixture'
+import { devTest } from './server'
 
 const CATEGORIES = ['tap', 'flick', 'release', 'trace', 'traceFlick', 'tick', 'damage']
 
@@ -21,10 +27,7 @@ const zoomOut = (page: Page) => dialog(page).locator('[data-statistics-zoom-out]
 // 1, a trace at 1.5, a damage note at 3 and a fake tap at 4.
 const start = async (page: Page, viewport = { width: 1440, height: 900 }) => {
     await page.setViewportSize(viewport)
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(() => {
         const { fixtures, show } = window.editorTest
         const chart = structuredClone(fixtures.interaction)
@@ -170,10 +173,7 @@ test('rows crossed on the way open nothing, and moving from row to row keeps one
     await start(page)
     await open(page)
     await recordOpens(page)
-    // One fixed time well ahead, so a stall before it cannot make the pause go backwards.
-    const pause = new Date('2100-01-01T00:00:00Z')
-    await page.clock.setFixedTime(pause)
-    await page.clock.pauseAt(pause)
+    await pauseClock(page)
     // The mouse crosses Tap and Flick to rest on Release.
     for (const name of ['tap', 'flick', 'release']) await row(page, name).hover()
     await page.clock.runFor(450)
@@ -396,44 +396,47 @@ for (const viewport of [
     { width: 1280, height: 800 },
     { width: 390, height: 844 },
 ])
-    test(`at ${viewport.width} px the figure bubble keeps each label and its value on one line, whatever order the stylesheets load in`, async ({
-        page,
-    }) => {
-        await start(page, viewport)
-        await open(page)
-        const average = dialog(page).locator('[data-statistics-figure="average"] button')
-        // On the phone the figures are below the fold, and a scroll closes the bubble.
-        await average.scrollIntoViewIfNeeded()
-        await page.evaluate(
-            () =>
-                new Promise((resolve) =>
-                    requestAnimationFrame(() => requestAnimationFrame(resolve)),
-                ),
-        )
-        await average.click()
-        await expect(bubble(page).locator('dt')).toHaveText(['Tap & Flick', 'All'])
-        await expect(bubble(page)).not.toHaveClass(/invisible/)
-        // index.css moved after the components' sheets: the layout must not depend on their order.
-        const lines = await page.evaluate(() => {
-            const sheet = document.querySelector('style[data-vite-dev-id$="/src/index.css"]')
-            if (!sheet) throw new Error('No index.css')
-            document.head.append(sheet)
-            const element = document.querySelector('[data-statistics-bubble]')!
-            const lineHeight = parseFloat(getComputedStyle(element).lineHeight)
-            const boxes = [...element.children].map((child) => child.getBoundingClientRect())
-            return boxes
-                .filter((_, i) => i % 2 === 0)
-                .map((label, i) => {
-                    const value = boxes[i * 2 + 1]!
-                    return {
-                        oneLine: label.height <= lineHeight && value.height <= lineHeight,
-                        sameLine: label.top === value.top,
-                        valueRight: value.left >= label.right,
-                    }
-                })
-        })
-        expect(lines).toEqual(Array(2).fill({ oneLine: true, sameLine: true, valueRight: true }))
-    })
+    devTest(
+        `at ${viewport.width} px the figure bubble keeps each label and its value on one line, whatever order the stylesheets load in`,
+        async ({ page }) => {
+            await start(page, viewport)
+            await open(page)
+            const average = dialog(page).locator('[data-statistics-figure="average"] button')
+            // On the phone the figures are below the fold, and a scroll closes the bubble.
+            await average.scrollIntoViewIfNeeded()
+            await page.evaluate(
+                () =>
+                    new Promise((resolve) =>
+                        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+                    ),
+            )
+            await average.click()
+            await expect(bubble(page).locator('dt')).toHaveText(['Tap & Flick', 'All'])
+            await expect(bubble(page)).not.toHaveClass(/invisible/)
+            // index.css moved after the components' sheets: the layout must not depend on their order.
+            const lines = await page.evaluate(() => {
+                const sheet = document.querySelector('style[data-vite-dev-id$="/src/index.css"]')
+                if (!sheet) throw new Error('No index.css')
+                document.head.append(sheet)
+                const element = document.querySelector('[data-statistics-bubble]')!
+                const lineHeight = parseFloat(getComputedStyle(element).lineHeight)
+                const boxes = [...element.children].map((child) => child.getBoundingClientRect())
+                return boxes
+                    .filter((_, i) => i % 2 === 0)
+                    .map((label, i) => {
+                        const value = boxes[i * 2 + 1]!
+                        return {
+                            oneLine: label.height <= lineHeight && value.height <= lineHeight,
+                            sameLine: label.top === value.top,
+                            valueRight: value.left >= label.right,
+                        }
+                    })
+            })
+            expect(lines).toEqual(
+                Array(2).fill({ oneLine: true, sameLine: true, valueRight: true }),
+            )
+        },
+    )
 
 test('the readout follows the mouse on the label line, and the plot stays in place', async ({
     page,
@@ -529,10 +532,7 @@ test('a pen press pins the readout, as a touch does', async ({ page }) => {
 // A minute of taps at 120 BPM, one a beat, with a burst of sixteenths at beat 40.
 const startLong = async (page: Page, viewport = { width: 1440, height: 600 }) => {
     await page.setViewportSize(viewport)
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(() => {
         const { fixtures, show } = window.editorTest
         const chart = structuredClone(fixtures.interaction)

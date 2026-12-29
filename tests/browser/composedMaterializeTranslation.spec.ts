@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 // Split Slide, Combine into Slide and Make Vertical detach a tick of a slide across translated
 // stages where gameplay draws it, in both layouts.
@@ -9,10 +9,7 @@ test.beforeEach(async ({ page }) => {
     const pageErrors: string[] = []
     errors.set(page, pageErrors)
     page.on('pageerror', (error) => pageErrors.push(error.message))
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
 })
 
 test.afterEach(async ({ page }) => {
@@ -121,9 +118,8 @@ const notes = (page: Page) =>
 // The Composed lane of the note at the beat, whichever layout is shown.
 const drawn = (page: Page, beat: number) =>
     page.evaluate(async (beat) => {
-        const { appImport, history } = window.editorTest
-        const { createComposedLayout } =
-            await appImport<typeof import('../../src/editor/composed')>('/src/editor/composed.ts')
+        const { history } = window.editorTest
+        const { createComposedLayout } = await import('/src/editor/composed.ts')
         const source = history.state.value
         const note = [...source.store.slides.note.values()]
             .flat()

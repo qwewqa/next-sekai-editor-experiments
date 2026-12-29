@@ -1,15 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor, settle } from './editorFixture'
 
 test.use({ viewport: { width: 1920, height: 1080 } })
-
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
 
 /** One note at beat 8, lane 0, shown `fraction` of the way down the chart. */
 const showNote = (page: Page, fraction: number) =>
@@ -36,10 +28,7 @@ const beats = (page: Page) =>
     page.evaluate(() => window.editorTest.snapshot().notes.map(({ beat }) => beat))
 
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await settle(page)
     await page.keyboard.press('a')
 })
@@ -165,8 +154,8 @@ test('a drag starting in the left pan zone keeps the view still until it goes de
 /** Each frame's vertical pan rate for 0.3 s, in pane heights a second on the editor's clock. */
 const panRates = (page: Page) =>
     page.evaluate(async () => {
-        const { appImport, nextTick, settings, view } = window.editorTest
-        const { time } = await appImport<typeof import('../../src/time')>('/src/time.ts')
+        const { nextTick, settings, view } = window.editorTest
+        const { time } = await import('/src/time.ts')
         const frame = () =>
             new Promise<void>((resolve) =>
                 requestAnimationFrame(() => void nextTick().then(() => resolve())),

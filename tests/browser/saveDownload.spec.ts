@@ -297,7 +297,8 @@ test('opening the download with work since the Save makes a new chain, and the w
     await expect(page.getByRole('button', { name: /^Reopen/ })).toBeVisible()
     expect(await chainCount(page)).toBe(2)
     expect((await chainOf(page)).chainId).not.toBe(saved.chainId)
-    // The edit after the Save is in the chain left.
+    // Reopen waits for the previous session to finish writing.
+    expect(await page.evaluate(() => window.nseFlushTest!.flusher.outgoing)).toBe(true)
     const { entries } = await rows(page, ['entries'])
     const left = entries!
         .map((row) => row.value)

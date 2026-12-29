@@ -1,38 +1,38 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture, modKey } from './editorFixture'
+import { installEditorFixture, modKey, openEditor, useKeyboardPlatform } from './editorFixture'
 import { confirmReset } from './resetConfirm'
 
+// Alt binds a chord on Linux. Option types a character on Apple keyboards.
+const altChord = test.extend({
+    page: async ({ page }, use) => {
+        await useKeyboardPlatform(page, 'Linux')
+        await use(page)
+    },
+})
+
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.mouse.click(700, 400)
 })
 
 const toolName = (page: Page) =>
     page.evaluate(async () => {
-        const { toolName } = await window.editorTest.appImport<
-            typeof import('../../src/editor/tools/state')
-        >('/src/editor/tools/state.ts')
+        const { toolName } = await import('/src/editor/tools/state.ts')
         return toolName.value
     })
 
 const setTool = (page: Page, name: string) =>
     page.evaluate(async (name) => {
-        const { toolName } = await window.editorTest.appImport<
-            typeof import('../../src/editor/tools/state')
-        >('/src/editor/tools/state.ts')
+        const { toolName } = await import('/src/editor/tools/state.ts')
         toolName.value = name as never
     }, name)
 
 /** Makes every note critical in one undoable edit. */
 const edit = (page: Page) =>
     page.evaluate(async () => {
-        const { history, store, appImport } = window.editorTest
-        const { editSelectedEditableEntities } = await appImport<
-            typeof import('../../src/editor/sidebars/default')
-        >('/src/editor/sidebars/default/index.ts')
+        const { history, store } = window.editorTest
+        const { editSelectedEditableEntities } =
+            await import('/src/editor/sidebars/default/index.ts')
         history.replaceState({
             ...history.state.value,
             selectedEntities: [...store.getAllEntities()].filter((e) => e.type === 'note'),
@@ -71,7 +71,7 @@ test.describe('chords', () => {
         })
     }
 
-    test('Ctrl+C keeps copying selected page text', { tag: '@smoke' }, async ({ page }) => {
+    test('Copy keeps the selected page text', { tag: '@smoke' }, async ({ page }) => {
         await page.evaluate(() => {
             const text = document.body.appendChild(document.createElement('p'))
             text.textContent = 'Note Speed'
@@ -90,9 +90,7 @@ test.describe('chords', () => {
         expect(await lastDefault(page)).toBe(true)
     })
 
-    test('with page text selected, Ctrl+C and Ctrl+X leave selected objects alone', async ({
-        page,
-    }) => {
+    test('with page text selected, Copy and Cut leave selected objects alone', async ({ page }) => {
         const notes = await page.evaluate(() => {
             const { history, store } = window.editorTest
             // Firefox grants no clipboard permissions to tests, so writes are recorded instead.
@@ -120,9 +118,9 @@ test.describe('chords', () => {
                     ).length,
             )
 
-        await page.keyboard.press('Control+c')
+        await page.keyboard.press(`${modKey}+c`)
         await expect(page.locator('p[data-copied]')).toHaveAttribute('data-copied', 'Note Speed')
-        await page.keyboard.press('Control+x')
+        await page.keyboard.press(`${modKey}+x`)
         await expect(page.locator('p[data-cut]')).toHaveCount(1)
         await page.waitForTimeout(100)
         expect(await page.evaluate(() => document.body.dataset.written)).toBeUndefined()
@@ -162,9 +160,7 @@ test.describe('chords', () => {
             .toContain('"entities"')
     })
 
-    test('a new object selection drops selected page text, so Ctrl+C copies the objects', async ({
-        page,
-    }) => {
+    test('a new object selection clears the text selection before copying', async ({ page }) => {
         await page.evaluate(() => {
             // Firefox grants no clipboard permissions to tests, so the write is recorded instead.
             Object.defineProperty(navigator.clipboard, 'writeText', {
@@ -193,7 +189,7 @@ test.describe('chords', () => {
             })
         await selectNotes()
         expect(await page.evaluate(() => getSelection()?.isCollapsed)).toBe(true)
-        await page.keyboard.press('Control+c')
+        await page.keyboard.press(`${modKey}+c`)
         await expect
             .poll(() => page.evaluate(() => document.body.dataset.copied))
             .toContain('"entities"')
@@ -203,7 +199,7 @@ test.describe('chords', () => {
             delete document.body.dataset.copied
             getSelection()?.selectAllChildren(document.getElementById('text')!)
         })
-        await page.keyboard.press('Control+c')
+        await page.keyboard.press(`${modKey}+c`)
         await expect(page.locator('#text')).toHaveAttribute('data-copied', 'Note Speed')
         await page.waitForTimeout(100)
         expect(await page.evaluate(() => document.body.dataset.copied)).toBeUndefined()
@@ -324,9 +320,7 @@ test.describe('chords', () => {
     }) => {
         await logDefaults(page)
         const opened = page.evaluate(async () => {
-            const { levelInfo } = await window.editorTest.appImport<
-                typeof import('../../src/editor/commands/levelInfo')
-            >('/src/editor/commands/levelInfo/index.ts')
+            const { levelInfo } = await import('/src/editor/commands/levelInfo/index.ts')
             await levelInfo.execute()
         })
         await expect(page.getByRole('dialog', { name: 'Level Info' })).toBeVisible()
@@ -348,7 +342,7 @@ test.describe('chords', () => {
         expect(await lastDefault(page)).toBe(false)
     })
 
-    test('Alt+N in a select never runs the plain n binding', async ({ page }) => {
+    altChord('Alt+N in a select never runs the plain n binding', async ({ page }) => {
         await page.evaluate(() => {
             const { settings } = window.editorTest
             settings.keyboardShortcuts = { ...settings.keyboardShortcuts, slide: 'n' }
@@ -367,22 +361,25 @@ test.describe('chords', () => {
         expect(await toolName(page)).toBe('select')
     })
 
-    test('a chord bound to Alt+S never runs the plain s binding in a select', async ({ page }) => {
-        await page.evaluate(() => {
-            const { settings } = window.editorTest
-            settings.keyboardShortcuts = { ...settings.keyboardShortcuts, timeScale: 'Alt+s' }
-            const select = document.createElement('select')
-            select.id = 'probe-select'
-            select.innerHTML = '<option>One</option>'
-            document.body.append(select)
-        })
-        await setTool(page, 'select')
-        await page.locator('#probe-select').focus()
-        await page.keyboard.press('Alt+s')
-        expect(await toolName(page)).not.toBe('slide')
-    })
+    altChord(
+        'a chord bound to Alt+S never runs the plain s binding in a select',
+        async ({ page }) => {
+            await page.evaluate(() => {
+                const { settings } = window.editorTest
+                settings.keyboardShortcuts = { ...settings.keyboardShortcuts, timeScale: 'Alt+s' }
+                const select = document.createElement('select')
+                select.id = 'probe-select'
+                select.innerHTML = '<option>One</option>'
+                document.body.append(select)
+            })
+            await setTool(page, 'select')
+            await page.locator('#probe-select').focus()
+            await page.keyboard.press('Alt+s')
+            expect(await toolName(page)).not.toBe('slide')
+        },
+    )
 
-    test('a chord binding wins over the plain key it shares', async ({ page }) => {
+    altChord('a chord binding wins over the plain key it shares', async ({ page }) => {
         await page.evaluate(() => {
             const { settings } = window.editorTest
             settings.keyboardShortcuts = {
@@ -476,14 +473,7 @@ test.describe('chords', () => {
 
     test('Space and Enter on a focused button press only the button', async ({ page }) => {
         const isPlaying = () =>
-            page.evaluate(
-                async () =>
-                    (
-                        await window.editorTest.appImport<typeof import('../../src/player')>(
-                            '/src/player.ts',
-                        )
-                    ).isPlaying.value,
-            )
+            page.evaluate(async () => (await import('/src/player.ts')).isPlaying.value)
         await page.evaluate(() => {
             const { settings } = window.editorTest
             settings.keyboardShortcuts = { ...settings.keyboardShortcuts, help: 'Enter' }
@@ -564,14 +554,7 @@ test.describe('tool dialogs', () => {
         await page.keyboard.press('Space')
         await expect(toggle).not.toHaveValue(shown)
         expect(
-            await page.evaluate(
-                async () =>
-                    (
-                        await window.editorTest.appImport<typeof import('../../src/player')>(
-                            '/src/player.ts',
-                        )
-                    ).isPlaying.value,
-            ),
+            await page.evaluate(async () => (await import('/src/player.ts')).isPlaying.value),
         ).toBe(false)
 
         // A click on the chart leaves the dialog open and gives the keys back.
@@ -591,9 +574,8 @@ test.describe('tool dialogs', () => {
         await page.keyboard.press('Escape')
         await page.evaluate(async () => {
             // The context menu's Edit Properties action.
-            const { focusSelectionProperties } = await window.editorTest.appImport<
-                typeof import('../../src/editor/editSelectionProperties')
-            >('/src/editor/editSelectionProperties.ts')
+            const { focusSelectionProperties } =
+                await import('/src/editor/editSelectionProperties.ts')
             await focusSelectionProperties(true)
         })
         const size = dialog(page)
@@ -603,10 +585,7 @@ test.describe('tool dialogs', () => {
         await size.fill('5')
         const preview = () =>
             page.evaluate(async () => {
-                const { previewEdit } =
-                    await window.editorTest.appImport<typeof import('../../src/preview/edit')>(
-                        '/src/preview/edit.ts',
-                    )
+                const { previewEdit } = await import('/src/preview/edit.ts')
                 return !!previewEdit.value
             })
         expect(await preview()).toBe(true)
@@ -764,14 +743,17 @@ test.describe('Save from the preview', () => {
                 ),
         )
 
-    test('a Preview Settings field holding typing keeps the browser default out and saves nothing', async ({
+    test('Ctrl+S in Preview Settings leaves a pending edit for Escape to cancel', async ({
         page,
     }) => {
         const field = page.locator('.preview-controls input[type="number"]').first()
+        const before = await field.inputValue()
         await field.click()
         await page.keyboard.type('3')
         expect(await pressSave(field)).toBe(true)
         await expect(page.getByRole('dialog')).toHaveCount(0)
+        await field.press('Escape')
+        await expect(field).toHaveValue(before)
     })
 
     test('a Preview Settings field showing its committed value saves', async ({ page }) => {
@@ -924,14 +906,12 @@ test.describe('saved shortcuts', () => {
 
 test('held toggle keys act once while held movement keys repeat', async ({ page }) => {
     const result = await page.evaluate(async () => {
-        const { view, appImport, settings, nextTick } = window.editorTest
+        const { view, settings, nextTick } = window.editorTest
         // Pressing a tool's key again with the sidebar shown cycles its presets.
         settings.showSidebar = true
         await nextTick()
-        const { isPlaying } = await appImport<typeof import('../../src/player')>('/src/player.ts')
-        const { defaultNotePropertiesPresetIndex } = await appImport<
-            typeof import('../../src/editor/tools/note')
-        >('/src/editor/tools/note/index.ts')
+        const { isPlaying } = await import('/src/player.ts')
+        const { defaultNotePropertiesPresetIndex } = await import('/src/editor/tools/note/index.ts')
         const hold = (key: string) => {
             for (const repeat of [false, true, true, true])
                 dispatchEvent(new KeyboardEvent('keydown', { key, repeat, bubbles: true }))
@@ -942,9 +922,7 @@ test('held toggle keys act once while held movement keys repeat', async ({ page 
         const snapping = view.snapping
         hold('i')
         hold('a')
-        const { commands } = await appImport<typeof import('../../src/editor/commands')>(
-            '/src/editor/commands/index.ts',
-        )
+        const { commands } = await import('/src/editor/commands/index.ts')
         let scrolls = 0
         const scroll = commands.scrollUp.execute
         commands.scrollUp.execute = () => {
@@ -971,10 +949,7 @@ test('held toggle keys act once while held movement keys repeat', async ({ page 
 
 test('held elevation, brush and flip keys act once while undo repeats', async ({ page }) => {
     const counts = await page.evaluate(async () => {
-        const { appImport } = window.editorTest
-        const { commands } = await appImport<typeof import('../../src/editor/commands')>(
-            '/src/editor/commands/index.ts',
-        )
+        const { commands } = await import('/src/editor/commands/index.ts')
         const names = ['elevation', 'brush', 'flip', 'flipVertical', 'undo'] as const
         const counts = { elevation: 0, brush: 0, flip: 0, flipVertical: 0, undo: 0 }
         const executes = names.map((name) => commands[name].execute)
@@ -1002,10 +977,8 @@ test('held elevation, brush and flip keys act once while undo repeats', async ({
 
 test('held Combine Notes and Make Vertical keys act once', async ({ page }) => {
     const counts = await page.evaluate(async () => {
-        const { appImport, settings } = window.editorTest
-        const { commands } = await appImport<typeof import('../../src/editor/commands')>(
-            '/src/editor/commands/index.ts',
-        )
+        const { settings } = window.editorTest
+        const { commands } = await import('/src/editor/commands/index.ts')
         const shortcuts = settings.keyboardShortcuts
         const counts = { combineNotes: 0, makeVertical: 0 }
         for (const [name, key] of [
@@ -1076,10 +1049,8 @@ test('the commands that repeat when held all repeat', async ({ page }) => {
         'stageNext',
     ] as const
     const counts = await page.evaluate(async (names) => {
-        const { appImport, settings } = window.editorTest
-        const { commands } = await appImport<typeof import('../../src/editor/commands')>(
-            '/src/editor/commands/index.ts',
-        )
+        const { settings } = window.editorTest
+        const { commands } = await import('/src/editor/commands/index.ts')
         const shortcuts = settings.keyboardShortcuts
         const counts: Record<string, number> = {}
         for (const name of names) {

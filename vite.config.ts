@@ -85,7 +85,8 @@ export default defineConfig(({ mode }) => ({
         format: 'iife',
     },
     plugins: [
-        tailwindcss(),
+        // The browser test build reads theme colors in the same form as the dev server.
+        tailwindcss(mode === 'development' ? { optimize: false } : undefined),
         vue(),
         // Dev only: the nse-next samples for `?seedSample=` (scripts/samples.mjs).
         samplesPlugin(root),
@@ -127,23 +128,22 @@ export default defineConfig(({ mode }) => ({
             // A script that blocks the page adds the fonts from their bytes, which a font face takes
             // at once, so no text is laid out in a fallback font first.
             configureServer(server) {
-                server.middlewares.use('/__test-font.js', (_req, res) => {
-                    const faces = [
-                        ['400', 'Regular'],
-                        ['600', 'Semibold'],
-                        ['700', 'Bold'],
-                    ].map(
-                        ([weight, name]) =>
-                            `add(${weight}, '${readFileSync(resolve(root, `tests/fonts/selawik/Selawik-${name}.ttf`)).toString('base64')}')`,
-                    )
-                    res.setHeader('Content-Type', 'text/javascript')
-                    res.end(
-                        `const add = (weight, text) => {
+                const faces = [
+                    ['400', 'Regular'],
+                    ['600', 'Semibold'],
+                    ['700', 'Bold'],
+                ].map(
+                    ([weight, name]) =>
+                        `add(${weight}, '${readFileSync(resolve(root, `tests/fonts/selawik/Selawik-${name}.ttf`)).toString('base64')}')`,
+                )
+                const script = `const add = (weight, text) => {
                             const bytes = Uint8Array.from(atob(text), (char) => char.charCodeAt(0))
                             document.fonts.add(new FontFace('Selawik', bytes, { weight: String(weight) }))
                         }
-                        ${faces.join(';')}`,
-                    )
+                        ${faces.join(';')}`
+                server.middlewares.use('/__test-font.js', (_req, res) => {
+                    res.setHeader('Content-Type', 'text/javascript')
+                    res.end(script)
                 })
             },
             transformIndexHtml: () => [

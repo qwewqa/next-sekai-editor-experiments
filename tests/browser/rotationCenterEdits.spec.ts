@@ -1,13 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { StageTransformEventObject } from '../../src/chart/events/stage/transform'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 /** Shows the event fixture with its first transform event centered on the screen, selected. */
 const showCentered = (page: Page) =>
@@ -51,10 +46,8 @@ test('Flip negates the center X offset beside the rotation and the X translation
 }) => {
     await showCentered(page)
     const flipped = await page.evaluate(async () => {
-        const { history, appImport } = window.editorTest
-        const { commands } = await appImport<typeof import('../../src/editor/commands')>(
-            '/src/editor/commands/index.ts',
-        )
+        const { history } = window.editorTest
+        const { commands } = await import('/src/editor/commands/index.ts')
         await commands.flip.execute()
         const { xTranslation, rotation, rotationCenter, centerXOffset, centerYOffset } = history
             .state.value.selectedEntities[0] as StageTransformEventObject
@@ -67,7 +60,7 @@ test('Flip counts a transform event whose only mirrored value is its center X of
     page,
 }) => {
     const operation = await page.evaluate(async () => {
-        const { fixtures, show, history, store, appImport } = window.editorTest
+        const { fixtures, show, history, store } = window.editorTest
         const [first, second, ...rest] = fixtures.events.stageTransformEvents
         show({
             ...fixtures.events,
@@ -85,9 +78,7 @@ test('Flip counts a transform event whose only mirrored value is its center X of
                     entity.type === 'stageTransformEventJoint' && beats.includes(entity.beat),
             ),
         })
-        const { commands } = await appImport<typeof import('../../src/editor/commands')>(
-            '/src/editor/commands/index.ts',
-        )
+        const { commands } = await import('/src/editor/commands/index.ts')
         await commands.flip.execute()
         return history.headStep.value?.operation
     })
@@ -101,13 +92,9 @@ test('a flipped paste negates the center X offset as Flip does', async ({ page, 
     await context.grantPermissions(['clipboard-read', 'clipboard-write'])
     await showCentered(page)
     const pasted = await page.evaluate(async () => {
-        const { history, appImport } = window.editorTest
-        const { commands } = await appImport<typeof import('../../src/editor/commands')>(
-            '/src/editor/commands/index.ts',
-        )
-        const { pasteAtPosition } = await appImport<typeof import('../../src/editor/tools/paste')>(
-            '/src/editor/tools/paste/index.ts',
-        )
+        const { history } = window.editorTest
+        const { commands } = await import('/src/editor/commands/index.ts')
+        const { pasteAtPosition } = await import('/src/editor/tools/paste/index.ts')
         await commands.copy.execute()
         const centers: Center[] = []
         for (const shift of [false, true]) {
@@ -126,10 +113,9 @@ test('a new transform event takes each center field from the tool, else the sele
 }) => {
     await showCentered(page)
     const created = await page.evaluate(async () => {
-        const { history, view, point, appImport } = window.editorTest
-        const { stageTransformEvent, defaultStageTransformEventProperties } = await appImport<
-            typeof import('../../src/editor/tools/events/stage/transform')
-        >('/src/editor/tools/events/stage/transform/index.ts')
+        const { history, view, point } = window.editorTest
+        const { stageTransformEvent, defaultStageTransformEventProperties } =
+            await import('/src/editor/tools/events/stage/transform/index.ts')
         const modifiers = { ctrl: false, shift: false }
         // An empty spot: the fixture's transform events are at beats 4, 9 and 14.
         const { x, y } = point(0, 11)

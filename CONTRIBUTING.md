@@ -9,7 +9,7 @@ npm ci
 npm run dev
 ```
 
-Frontend work, `npm run build:native` and `npm run check:native-bundle` need nothing else, and no Rust.
+The frontend, `npm run build:native` and `npm run check:native-bundle` run without Rust. Install `uv` for `npm test`. Before running the Chromium tests for the first time, run `npx playwright install chromium`.
 
 Coding agents: see [AGENTS.md](AGENTS.md).
 
@@ -20,6 +20,7 @@ One frontend is built twice: `npm run build` for the web and `npm run build:nati
 | What | Where | In which build |
 | --- | --- | --- |
 | Editor, sessions, storage, writer, ZIP, UI | `src/` | Both |
+| Timing Editor and [tempo detection](docs/timing-editor.md) | `src/editor/timing/`, `src/editor/commands/timing/`, `src/tempoDetect/`, `src/timingClicks.ts` | Both |
 | The platform interface and detection | `src/platform/index.ts`, `detect.ts` | Both |
 | The web implementation | `src/platform/web.ts` | Web, through `#platform` |
 | The native implementation | `src/platform/native/` | Native only, through `#platform`'s `native` condition |
@@ -94,31 +95,67 @@ The art is CC0 and must be original. The generator scripts are MIT. `REUSE.toml`
 
 ## Tests
 
+For a local check, `npm test` skips `*.slow.test.ts` and `*.slow.test.mjs`. Use `npm run test:full` to include them. The same distinction applies to `npm run check` and `npm run check:full`.
+
 CI runs these (`.github/workflows/check.yml`):
 
 - `npm run check-type`, `npm run check-lint` and `npm run check-format`.
-- `npm test`, in a job of its own beside the other checks: the unit suites, including the Built-in asset pipeline, licensing and citation tests. They run in UTC and US English on every machine: `tests/setup/utc.mjs` sets both before any test file loads, so they need no environment variables. Shared code that depends on a capability is tested with both capability sets: inject `createMockPlatform({ capabilities: { ... } })` with `setPlatformForTests` once per set, and restore it afterwards. The Built-in pipeline test compares the committed Built-in files with a rebuild, as `npm run check:builtin-assets` does.
+- `npm run test:full` runs the unit suites, including the Built-in asset pipeline, licensing and citation tests. They run in UTC and US English on every machine: `tests/setup/utc.mjs` sets both before any test file loads, so they need no environment variables. Shared code that depends on a capability is tested with both capability sets: inject `createMockPlatform({ capabilities: { ... } })` with `setPlatformForTests` once per set, and restore it afterwards. The Built-in pipeline test compares the committed Built-in files with a rebuild, as `npm run check:builtin-assets` does.
 - `uv run python -I tools/nxsp_check.py tests/local/nxsp/golden-v1/*.nxsp tests/zip/plan-conformance-v1/*/expected.nxsp tests/native/fixtures/nxsp-v1/*.nxsp tests/fixtures/web-storage-v1/*.nxsp`: the independent checker over the `.nxsp` fixtures. It needs `uv`.
 - `node scripts/check-nxsp-legacy.mjs`: the same checker, in reader mode, over the project files of the test deployment named in "Formats" below (`tests/local/nxsp/legacy-test20f/`). Each must open in full, with nothing reported.
 - `npm run test:release`: the release scripts and the changelog format.
 - `npm run build:native` then `npm run check:native-bundle`.
-- `npm run test:compatibility` in Firefox, WebKit and mobile WebKit. These jobs run beside the checks above, in Playwright's image for the locked version (`mcr.microsoft.com/playwright:v<version>-noble`), which holds the browsers and their system packages. A test checks that the image's version matches `package-lock.json`, so a Playwright upgrade also changes the `container` of every browser job in `.github/workflows`. The storage specs run in shards, and only the core of them: the ones in `coreStorageSpecs` in `playwright.compatibility.config.ts`. A new storage spec goes in that list unless it is slow. The slow ones (`startupSessions` and `openProject`) run in `.github/workflows/browsers-full.yml` together with the core, every night, on a push to a `ci/` branch and when started by hand: `gh workflow run browsers-full.yml --ref main`. A run stops after four failed browser tests, and a newer push to a branch or pull request cancels the older run.
+- The specs in `tests/browser/formats` in Chromium.
+- Selected [compatibility projects](playwright.compatibility.config.ts) in Firefox, WebKit and mobile WebKit. Run `npm run test:compatibility` locally to include `firefox-history` and `webkit-history`.
+
+Check runs the storage specs in `coreStorageSpecs` in shards. Put new storage specs there unless they are slow. [Browsers Full](.github/workflows/browsers-full.yml) adds `startupSessions`, `openProject` and `webStorageV1`. It runs the storage tests nightly, on a push to a `ci/` branch or by hand with `gh workflow run browsers-full.yml --ref main`. In CI, each compatibility job stops after four failed tests.
+
+Browser jobs use the Playwright image for the locked version (`mcr.microsoft.com/playwright:v<version>-noble`). A test compares the image version with `package-lock.json`. When you upgrade Playwright, update the `container` of each browser job in `.github/workflows`.
 
 A change under `infra/` or `src/analytics/`, or to an infra workflow, also runs `.github/workflows/infra-check.yml`: `cfn-lint`, `infra/check_templates.py`, `shellcheck`, and a contract test of the real Umami and PostgreSQL images. Run the first three locally as `infra/README.md` shows.
 
-Also:
+Write a native test for changes to the native implementation, the filesystem, the OS or the Rust side. Shared tests use the mock platform and need no Rust.
 
-- A native test is needed for anything that touches the native implementation, the filesystem, the OS or the Rust side. Shared tests use the mock platform and need no Rust.
-- `npm run test:browser`: CI runs the Playwright specs in Chromium, and the specs in `previewHostSpecs` (`playwright.config.ts`) again in the worker host (`chromium-worker`), in Browsers Full, in shards, every night and when started by hand (a push to a `ci/` branch runs the storage set only). The nightly run does nothing when a nightly or a manual run has already passed on the head commit of `main`. On CI, Playwright gives tests longer timeouts and retries a failed test up to twice; a test that passes on a retry is reported as flaky, and the run's summary lists every flaky test and failure in one table (`scripts/flaky-report.mjs`). Every page a spec opens draws the app's text in Selawik (`tests/fonts/`), which has the metrics of Segoe UI, and runs in the `en-US` locale and the UTC time zone, so the specs pass on any machine; CJK text falls back to the machine's own font, so specs on it check fit, never exact widths. CI leaves out the tests listed in `ciExclusions` in `playwright.config.ts`, each with its reason; they still run in `npm run test:browser`, and the nightly Browsers Full run runs them once each in a job that does not block (`NSE_RUN_EXCLUDED=1`), whose summary lists the ones that pass now. `npm run test:browser` runs those, then the timing specs alone (`npm run test:timing`). The timing specs hold real-time budgets that a shared runner without a GPU cannot meet, so CI skips them; run them locally before a release. Run the ones for your area with `npx playwright test <spec> --project=chromium`, and for a preview change also with `--project=chromium-worker`. Many need the preview assets (README).
-- Run a new or changed Playwright spec three times before you merge it (`--repeat-each=3`). Fix a test that passed only on a retry; do not ignore it.
-- `npm run test:production`: the production build's specs, after `npm run build:release`.
-- `npm run test:compatibility`: Firefox, WebKit and mobile WebKit (README, "Browser compatibility").
+### Browser tests
+
+For a quick check, run `npm run test:browser:smoke`. It opens, edits and previews charts. It also checks the Save dialog and plays a Fit preview at phone width. Many specs need the [preview assets](README.md).
+
+For a change to one area, run its specs by path. For example, to check [the Timing Editor](docs/timing-editor.md#checks), run
+
+```sh
+npx playwright test tests/browser/timingEditor.spec.ts tests/browser/timingDetectInference.spec.ts --project=chromium --repeat-each=3
+```
+
+Run each new or changed spec three times before merging it. Fix a test that passes only on a retry. For a Preview change, also run the affected files in [`previewHostSpecs`](playwright.config.ts) with `--project=chromium-worker`. This project draws the preview in a worker. Tag a test of controls shared by both hosts `@previewMain` to run it just once.
+
+`npm run test:browser` runs the Chromium projects in parallel. It then runs [`timingSpecs`](playwright.config.ts) alone, even if an earlier test failed. The timing project measures elapsed time, so run it locally with one worker and no other tests running. Use `npm run test:timing` before a release. For example, repeat the render pacing spec with `npm run test:timing -- tests/browser/renderPacing.spec.ts --repeat-each=3`.
+
+A path passed to `npm run test:browser` filters only the parallel run. To run just one spec, use `npx playwright test` as above.
+
+For concurrent runs with the default Playwright config, set a different `PLAYWRIGHT_PORT` for each. Local runs with a port override write traces and failure screenshots to `test-results-<port>/`.
+
+The parallel run builds the app modules once in memory. The browser loads them from `localhost`. In `page.evaluate`, use the module's full path, as in `await import('/src/settings.ts')`. TypeScript checks the path. Both test servers use the same URL for imports from the app and the tests. If a bundled page imports a new helper directly, add its path to [the test server](scripts/serve-browser-tests.mjs). For a test that inspects individual imports, Vite styles or the heap, use [`devTest`](tests/browser/server.ts). It runs the main host on regular Vite at `127.0.0.1`.
+
+- Reproduce a failure from the parallel run with `NSE_TEST_BUNDLE=1 npx playwright test <spec> --project='chromium*'`.
+- Restart the bundled run after editing the app. For reruns in Playwright UI, use `npx playwright test --ui` with `NSE_TEST_BUNDLE` unset.
+- Compare with the regular server using `npx playwright test <spec> --project=chromium`. Set `NSE_TEST_BUNDLE=0` for the full run on that server.
+- With `NSE_DEV_CSP=1`, tests run on regular Vite with the development Content Security Policy enabled.
+- On macOS the default Chromium projects use Metal locally, including direct runs and `test:timing`. A few specs set their own renderer. Set `NSE_SOFTWARE_GL=1` to use the same software renderer as CI.
+- Use `npm run test:production` after `npm run build:release`. For Firefox, WebKit and mobile WebKit, use `npm run test:compatibility` (README, "Browser compatibility").
+
+Specs use the `en-US` locale and UTC. Selawik in `tests/fonts/` has the metrics of Segoe UI. CJK text falls back to the machine's own font, so check that it fits and avoid exact widths.
+
+### Browsers Full
+
+The [workflow](.github/workflows/browsers-full.yml) splits Chromium tests across runners every night and on manual runs. A push to a `ci/` branch runs only the storage tests. The nightly run skips a commit on `main` if a nightly or manual run has already passed on it.
+
+CI allows longer timeouts and retries a failure up to twice. [The summary](scripts/flaky-report.mjs) lists failures and tests that passed on a retry. See `ciExclusions` in `playwright.config.ts` for each test CI leaves out and why. These still run locally. A separate nightly job (`NSE_RUN_EXCLUDED=1`) runs them once each and lists the ones that now pass. Its result does not block the workflow.
 
 ## Formats
 
-Stored formats change only through the rules in [docs/format-versioning.md](docs/format-versioning.md): readers before writers, the lowest version that holds the content, and its checklist. Until v0.6.0 ships they change in place at v1. One explicit exception preserves reading project files written by test deployment `20f5883341e5410eb08611a65c4ba7ca631627e7`; it adds no version bump or stored-data migration. New writes use the current gzip/package layout. The versioning guide defines the boundary and its separate immutable reader corpus.
+Stored formats change only through the rules in [docs/format-versioning.md](docs/format-versioning.md): readers before writers, the lowest version that holds the content, and its checklist. Version 1 has been frozen since v0.6.0. One explicit exception preserves reading project files written by test deployment `20f5883341e5410eb08611a65c4ba7ca631627e7`; it adds no version bump or stored-data migration. New writes use the current gzip/package layout. The versioning guide defines the boundary and its separate immutable reader corpus.
 
-- After v0.6.0 ships, readers before writers. A release that can read format N+1 ships at least one release before the first that writes it, and the writer's release notes say which version is needed. The level model counts: a new archetype, field or choice value raises `levelVersion`.
+- A release that can read format N+1 ships at least one release before the first that writes it, and the writer's release notes say which version is needed. The level model counts: a new archetype, field or choice value raises `levelVersion`.
 - Never write what you do not understand. A newer `patch`, an `x` value, an `extra` key or a `cache/` entry opens normally. Other content a build does not read opens the file as an unbound separate copy. Save asks where; choosing the original replaces it with the content the editor understood. Newer data in browser storage opens read-only or is not read.
 - Every stored file carries a version, and every new format or field goes into the format table in the same change.
 - Fixtures are committed, one per format version, and every self-test reads them. See the notes in the code next to each format.

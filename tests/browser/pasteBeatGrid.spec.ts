@@ -1,13 +1,10 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor, settle } from './editorFixture'
 
 // A paste onto a grid beat lands exactly on it, though a + (b - a) can miss b by float noise.
 
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(() => {
         Object.defineProperty(navigator.clipboard, 'writeText', {
             configurable: true,
@@ -19,14 +16,6 @@ test.beforeEach(async ({ page }) => {
         })
     })
 })
-
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
 
 // 4/3 + (10/3 - 4/3) is 3.333333333333333, not 10/3.
 const from = 4 / 3
@@ -63,10 +52,7 @@ const copyAtThird = async (page: Page, layout: 'basic' | 'composed') => {
     await expect
         .poll(() =>
             page.evaluate(async () => {
-                const { clipboardEntry } =
-                    await window.editorTest.appImport<typeof import('../../src/clipboard')>(
-                        '/src/clipboard/index.ts',
-                    )
+                const { clipboardEntry } = await import('/src/clipboard/index.ts')
                 return clipboardEntry.value?.data?.beat
             }),
         )
@@ -87,9 +73,7 @@ for (const layout of ['basic', 'composed'] as const) {
     }) => {
         await copyAtThird(page, layout)
         await page.evaluate(async () => {
-            const { switchToolTo } = await window.editorTest.appImport<
-                typeof import('../../src/editor/tools')
-            >('/src/editor/tools/index.ts')
+            const { switchToolTo } = await import('/src/editor/tools/index.ts')
             switchToolTo('paste')
         })
         const target = await page.evaluate((to) => window.editorTest.point(4, to), to)
@@ -112,19 +96,14 @@ for (const layout of ['basic', 'composed'] as const) {
     }) => {
         await copyAtThird(page, layout)
         const target = await page.evaluate(async (to) => {
-            const { appImport, nextTick } = window.editorTest
-            const { openElevationEditor, elevationBeat } = await appImport<
-                typeof import('../../src/editor/elevation/state')
-            >('/src/editor/elevation/state.ts')
+            const { nextTick } = window.editorTest
+            const { openElevationEditor, elevationBeat } =
+                await import('/src/editor/elevation/state.ts')
             openElevationEditor(to)
             await nextTick()
-            const { switchToolTo } = await appImport<typeof import('../../src/editor/tools')>(
-                '/src/editor/tools/index.ts',
-            )
+            const { switchToolTo } = await import('/src/editor/tools/index.ts')
             switchToolTo('paste')
-            const scene = await appImport<typeof import('../../src/editor/elevation/scene')>(
-                '/src/editor/elevation/scene.ts',
-            )
+            const scene = await import('/src/editor/elevation/scene.ts')
             const layout = scene.elevationLayout.value
             const box = document.querySelector('.elevation-canvas')!.getBoundingClientRect()
             return {

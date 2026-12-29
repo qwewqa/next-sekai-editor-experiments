@@ -1,13 +1,10 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 const panel = (page: Page) => page.locator('#workspace-panel-properties')
 
 const open = async (page: Page) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(async () => {
         const { history, store, nextTick, fixtures, settings } = window.editorTest
         const chart = structuredClone(fixtures.interaction)

@@ -30,13 +30,8 @@ const pushStep = (page: Page) =>
 /** Opens an information dialog named `name`; `window.dialogsClosed` counts how often each one resolved. */
 const openInfo = (page: Page, name: string) =>
     page.evaluate(async (name) => {
-        const { showModal } =
-            await window.editorTest.appImport<typeof import('../../src/modals/index')>(
-                '/src/modals/index.ts',
-            )
-        const { default: InfoModal } = await window.editorTest.appImport<
-            typeof import('../../src/modals/InfoModal.vue')
-        >('/src/modals/InfoModal.vue')
+        const { showModal } = await import('/src/modals/index.ts')
+        const { default: InfoModal } = await import('/src/modals/InfoModal.vue')
         const closed = (Reflect.get(window, 'dialogsClosed') ?? {}) as Record<string, number>
         Reflect.set(window, 'dialogsClosed', closed)
         closed[name] = 0
@@ -50,9 +45,7 @@ const closedCounts = (page: Page) =>
 
 const modalCount = async (page: Page) => {
     const { modals } = await page.evaluate(() =>
-        window.editorTest
-            .appImport<typeof import('../../src/modals/index')>('/src/modals/index.ts')
-            .then(({ modals }) => ({ modals: modals.length })),
+        import('/src/modals/index.ts').then(({ modals }) => ({ modals: modals.length })),
     )
     return modals
 }
@@ -257,13 +250,8 @@ test('Escape returns focus to the opener once, before the next key', async ({ pa
 /** Opens a persistent information dialog named `name`, and counts its native `close` events. */
 const openPersistent = async (page: Page, name: string) => {
     await page.evaluate(async (name) => {
-        const { showModal } =
-            await window.editorTest.appImport<typeof import('../../src/modals/index')>(
-                '/src/modals/index.ts',
-            )
-        const { default: InfoModal } = await window.editorTest.appImport<
-            typeof import('../../src/modals/InfoModal.vue')
-        >('/src/modals/InfoModal.vue')
+        const { showModal } = await import('/src/modals/index.ts')
+        const { default: InfoModal } = await import('/src/modals/InfoModal.vue')
         const closed = (Reflect.get(window, 'dialogsClosed') ?? {}) as Record<string, number>
         Reflect.set(window, 'dialogsClosed', closed)
         closed[name] = 0
@@ -429,10 +417,7 @@ const chartInert = (page: Page) =>
 
 const setPersistent = (page: Page, value: boolean) =>
     page.evaluate(async (value) => {
-        const { modals } =
-            await window.editorTest.appImport<typeof import('../../src/modals/index')>(
-                '/src/modals/index.ts',
-            )
+        const { modals } = await import('/src/modals/index.ts')
         modals[0]!.persistent = value
         await window.editorTest.nextTick()
     }, value)

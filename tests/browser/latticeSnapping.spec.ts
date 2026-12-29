@@ -1,12 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 type Tool = 'select' | 'note' | 'slide'
 type NoteSpec = { beat: number; left: number; size?: number; isAttached?: boolean; stage?: 1 | 2 }
@@ -43,7 +38,7 @@ type Load = {
 
 const load = (page: Page, options: Load) =>
     page.evaluate(async (o) => {
-        const { show, fixtures, view, settings, history, appImport } = window.editorTest
+        const { show, fixtures, view, settings, history } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
         const pivot = fixtures.events.stagePivotEvents[0]!
         const camera = fixtures.events.cameraEvents[0]!
@@ -99,9 +94,7 @@ const load = (page: Page, options: Load) =>
         settings.maxLane = 0
         settings.pps = 100
         if (o.beatDisplay) settings.beatDisplay = o.beatDisplay
-        const { switchToolTo } = await appImport<typeof import('../../src/editor/tools')>(
-            '/src/editor/tools/index.ts',
-        )
+        const { switchToolTo } = await import('/src/editor/tools/index.ts')
         switchToolTo(o.tool)
         if (o.tool !== 'select' || !o.select) return
         const source = history.state.value
@@ -140,12 +133,9 @@ type Stored = { beat: number; left: number; shown: number; stageId: number; isAt
 // Notes by beat, with their displayed left; from the scene the canvas draws, or the chart.
 const notes = (page: Page, scene = false) =>
     page.evaluate(async (scene) => {
-        const { history, appImport } = window.editorTest
-        const { sceneState } = await appImport<typeof import('../../src/editor/sceneState')>(
-            '/src/editor/sceneState.ts',
-        )
-        const { createComposedLayout } =
-            await appImport<typeof import('../../src/editor/composed')>('/src/editor/composed.ts')
+        const { history } = window.editorTest
+        const { sceneState } = await import('/src/editor/sceneState.ts')
+        const { createComposedLayout } = await import('/src/editor/composed.ts')
         const { view } = window.editorTest
         const source = scene ? sceneState.value : history.state.value
         const layout =
@@ -168,11 +158,8 @@ const notes = (page: Page, scene = false) =>
 const lattice = (page: Page, beat: number, stage = 1) =>
     page.evaluate(
         async ({ beat, stage }) => {
-            const { history, appImport } = window.editorTest
-            const { createComposedLayout } =
-                await appImport<typeof import('../../src/editor/composed')>(
-                    '/src/editor/composed.ts',
-                )
+            const { history } = window.editorTest
+            const { createComposedLayout } = await import('/src/editor/composed.ts')
             const layout = createComposedLayout(history.state.value)
             return {
                 offset: layout.offset(stage as never, beat),
@@ -188,10 +175,7 @@ const expectOnGrid = (lanes: number) =>
 
 const canUndo = (page: Page) =>
     page.evaluate(async () => {
-        const { canUndo } =
-            await window.editorTest.appImport<typeof import('../../src/history')>(
-                '/src/history/index.ts',
-            )
+        const { canUndo } = await import('/src/history/index.ts')
         return canUndo.value
     })
 
@@ -199,10 +183,8 @@ const canUndo = (page: Page) =>
 const at = (page: Page, lane: number, beat: number) =>
     page.evaluate(
         async ({ lane, beat }) => {
-            const { view, settings, history, appImport } = window.editorTest
-            const { beatToTime } = await appImport<typeof import('../../src/state/integrals/bpms')>(
-                '/src/state/integrals/bpms.ts',
-            )
+            const { view, settings, history } = window.editorTest
+            const { beatToTime } = await import('/src/state/integrals/bpms.ts')
             return {
                 x: view.x + view.w * (0.5 + (lane - view.lane) / settings.width),
                 y:
@@ -285,14 +267,9 @@ for (const tool of tools) {
             // Where the pointer grabs the note changes the noise; every press lands the same.
             const lefts = await page.evaluate(
                 async ({ tool, from, to }) => {
-                    const { history, point, appImport } = window.editorTest
-                    const { tools } = await appImport<typeof import('../../src/editor/tools')>(
-                        '/src/editor/tools/index.ts',
-                    )
-                    const { createComposedLayout } =
-                        await appImport<typeof import('../../src/editor/composed')>(
-                            '/src/editor/composed.ts',
-                        )
+                    const { history, point } = window.editorTest
+                    const { tools } = await import('/src/editor/tools/index.ts')
+                    const { createComposedLayout } = await import('/src/editor/composed.ts')
                     const source = history.state.value
                     const note = [...source.store.slides.note.values()].flat()[0]!
                     const shown = createComposedLayout(source).notePosition(note).left
@@ -366,10 +343,7 @@ test('Select: every note moves by the grabbed one, also when it lands exactly on
     expect(
         await page.evaluate(
             async ({ grabbed, other, event }) => {
-                const { toMovedBeat } =
-                    await window.editorTest.appImport<typeof import('../../src/editor/view')>(
-                        '/src/editor/view.ts',
-                    )
+                const { toMovedBeat } = await import('/src/editor/view.ts')
                 return [
                     toMovedBeat(grabbed, 1) === event,
                     toMovedBeat(grabbed, toMovedBeat(other, 1) - other) === event,
@@ -408,10 +382,8 @@ test('Select: a note moved by another onto an off-grid stage event on a bar line
     })
     // Placed there through the bar grid.
     const placed = await page.evaluate(async (event) => {
-        const { history, view, appImport } = window.editorTest
-        const { snapBeat, toBeatGrid } = await appImport<
-            typeof import('../../src/state/integrals/grid')
-        >('/src/state/integrals/grid.ts')
+        const { history, view } = window.editorTest
+        const { snapBeat, toBeatGrid } = await import('/src/state/integrals/grid.ts')
         return snapBeat(toBeatGrid(history.state.value.bpms), event + 0.1, view.division)
     }, event)
     expect(placed).toBe(event)
@@ -446,10 +418,8 @@ test('Select: with a BPM change in the moved stretch, the lattice is judged at t
     })
     // The committed grid's line nearest 6: quarters from 2.3, so 6.05.
     const line = await page.evaluate(async () => {
-        const { history, view, appImport } = window.editorTest
-        const { snapBeat, toBeatGrid } = await appImport<
-            typeof import('../../src/state/integrals/grid')
-        >('/src/state/integrals/grid.ts')
+        const { history, view } = window.editorTest
+        const { snapBeat, toBeatGrid } = await import('/src/state/integrals/grid.ts')
         return snapBeat(toBeatGrid(history.state.value.bpms), 6, view.division)
     })
     expect(line).toBeCloseTo(6.05, 9)
@@ -461,14 +431,10 @@ test('Select: with a BPM change in the moved stretch, the lattice is judged at t
     await page.mouse.up()
     const [moved] = await notes(page)
     const result = await page.evaluate(async (beat) => {
-        const { history, view, appImport } = window.editorTest
-        const { getComposedLattice } = await appImport<
-            typeof import('../../src/editor/composedView')
-        >('/src/editor/composedView.ts')
-        const { isLatticeMoved } =
-            await appImport<typeof import('../../src/editor/snapping')>('/src/editor/snapping.ts')
-        const { undoState } =
-            await appImport<typeof import('../../src/history')>('/src/history/index.ts')
+        const { history, view } = window.editorTest
+        const { getComposedLattice } = await import('/src/editor/composedView.ts')
+        const { isLatticeMoved } = await import('/src/editor/snapping.ts')
+        const { undoState } = await import('/src/history/index.ts')
         const dropped = history.state.value
         const to = getComposedLattice(1 as never, beat, dropped)
         undoState()
@@ -601,14 +567,10 @@ test('Select: a lane division change with the same ghosts rebuilds the preview',
         time: 3,
     })
     const left = await page.evaluate(async () => {
-        const { history, view, point, appImport } = window.editorTest
-        const { select } = await appImport<typeof import('../../src/editor/tools/select')>(
-            '/src/editor/tools/select.ts',
-        )
-        const { previewEdit } =
-            await appImport<typeof import('../../src/preview/edit')>('/src/preview/edit.ts')
-        const { createComposedLayout } =
-            await appImport<typeof import('../../src/editor/composed')>('/src/editor/composed.ts')
+        const { history, view, point } = window.editorTest
+        const { select } = await import('/src/editor/tools/select.ts')
+        const { previewEdit } = await import('/src/preview/edit.ts')
+        const { createComposedLayout } = await import('/src/editor/composed.ts')
         const source = history.state.value
         const note = [...source.store.slides.note.values()].flat()[0]!
         const shown = createComposedLayout(source).notePosition(note).left + 1
@@ -863,12 +825,9 @@ test('Select: an attached slide end and a tick taken past its end snap on their 
 
 test('the forced snap and the moved beat it is judged at', async ({ page }) => {
     const result = await page.evaluate(async () => {
-        const { view, appImport } = window.editorTest
-        const { moveLane } = await appImport<typeof import('../../src/editor/tools/utils')>(
-            '/src/editor/tools/utils.ts',
-        )
-        const { toMovedBeat } =
-            await appImport<typeof import('../../src/editor/view')>('/src/editor/view.ts')
+        const { view } = window.editorTest
+        const { moveLane } = await import('/src/editor/tools/utils.ts')
+        const { toMovedBeat } = await import('/src/editor/view.ts')
         view.laneDivision = 1
         view.laneSnapping = 'absolute'
         view.division = 10

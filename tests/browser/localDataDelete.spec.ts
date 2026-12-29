@@ -116,8 +116,7 @@ const seed = async (page: Page, options: LoadOptions = {}) => {
 
 const openLocalData = async (page: Page) => {
     await page.evaluate(async () => {
-        const { openSettings } =
-            (await import('/src/editor/settings/openSettings.ts')) as typeof import('../../src/editor/settings/openSettings')
+        const { openSettings } = await import('/src/editor/settings/openSettings.ts')
         void openSettings('localData')
     })
     await expect(page.locator('[data-local-data-actions]')).toBeVisible()
@@ -383,8 +382,7 @@ test('Local Data shows the total at once, from the read after startup', async ({
         .poll(
             () =>
                 page.evaluate(async () => {
-                    const { browserStorage } =
-                        (await import('/src/editor/settings/storageLine.ts')) as typeof import('../../src/editor/settings/storageLine')
+                    const { browserStorage } = await import('/src/editor/settings/storageLine.ts')
                     return browserStorage.value?.total?.usage
                 }),
             { timeout: 15_000 },
@@ -514,12 +512,8 @@ test('a bound key and the command list open it too, and a second run while one i
     await expect(page.locator('[data-delete-sessions]')).toHaveCount(0)
     // Two runs in one tick: the second finds the first reading, before any dialog stands.
     await page.evaluate(async () => {
-        const { commands } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands')
-        >('/src/editor/commands/index.ts')
-        const { runCommand } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands/runCommand')
-        >('/src/editor/commands/runCommand.ts')
+        const { commands } = await import('/src/editor/commands/index.ts')
+        const { runCommand } = await import('/src/editor/commands/runCommand.ts')
         void runCommand(commands.deleteSessions, 'button')
         void runCommand(commands.deleteSessions, 'button')
     })

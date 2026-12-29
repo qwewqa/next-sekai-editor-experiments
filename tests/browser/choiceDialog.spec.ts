@@ -1,14 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor, pauseClock } from './editorFixture'
 
 // The shared choice dialog: order, default focus, guards, stacking, danger styling.
-
-const boot = async (page: Page) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-}
 
 type Shape = 'replace' | 'destructive' | 'described' | 'long'
 
@@ -16,10 +9,7 @@ type Shape = 'replace' | 'destructive' | 'described' | 'long'
 const open = (page: Page, shape: Shape, title = 'Changed on Disk') =>
     page.evaluate(
         async ({ shape, title }) => {
-            const { showChoice } =
-                await window.editorTest.appImport<typeof import('../../src/modals/choice')>(
-                    '/src/modals/choice.ts',
-                )
+            const { showChoice } = await import('/src/modals/choice.ts')
             const answers = (Reflect.get(window, 'answers') ?? []) as unknown[]
             Reflect.set(window, 'answers', answers)
             const record = (answer: unknown) => answers.push(`${title}:${String(answer)}`)
@@ -96,7 +86,7 @@ const settle = (page: Page) => page.waitForTimeout(400)
 test('buttons run Cancel, the other choices, then the safe default on the right, which has focus', async ({
     page,
 }) => {
-    await boot(page)
+    await openEditor(page)
     await open(page, 'replace')
     await expect(dialog(page)).toBeVisible()
     expect(await names(page)).toEqual(['Cancel', 'Replace', 'Save as a Separate File'])
@@ -134,7 +124,7 @@ test('buttons run Cancel, the other choices, then the safe default on the right,
 test('when Cancel is the safe default it is rightmost and focused, with the danger button to its left', async ({
     page,
 }) => {
-    await boot(page)
+    await openEditor(page)
     await open(page, 'destructive')
     expect(await names(page)).toEqual(['Delete', 'Cancel'])
     await expect(dialog(page).getByRole('button', { name: 'Cancel' })).toBeFocused()
@@ -144,7 +134,7 @@ test('when Cancel is the safe default it is rightmost and focused, with the dang
 })
 
 test('Escape, × and an outside press all cancel', async ({ page }) => {
-    await boot(page)
+    await openEditor(page)
     await open(page, 'replace', 'One')
     await expect(dialog(page)).toBeVisible()
     await page.keyboard.press('Escape')
@@ -165,13 +155,10 @@ test('Escape, × and an outside press all cancel', async ({ page }) => {
 test('a press within 300 ms of opening is ignored, and one after it works', async ({ page }) => {
     // The clock is stopped once the page is up, so no real time passes between opening and pressing.
     await page.clock.install()
-    await boot(page)
-    await page.clock.pauseAt(new Date(Date.now() + 60_000))
+    await openEditor(page)
+    await pauseClock(page)
     await page.evaluate(async () => {
-        const { showChoice } =
-            await window.editorTest.appImport<typeof import('../../src/modals/choice')>(
-                '/src/modals/choice.ts',
-            )
+        const { showChoice } = await import('/src/modals/choice.ts')
         Reflect.set(window, 'answers', [])
         void showChoice({
             title: () => 'Guard',
@@ -193,12 +180,9 @@ test('a press within 300 ms of opening is ignored, and one after it works', asyn
 })
 
 test('a dialog never has the close button focused, even for the first frame', async ({ page }) => {
-    await boot(page)
+    await openEditor(page)
     const first = await page.evaluate(async () => {
-        const { showChoice } =
-            await window.editorTest.appImport<typeof import('../../src/modals/choice')>(
-                '/src/modals/choice.ts',
-            )
+        const { showChoice } = await import('/src/modals/choice.ts')
         void showChoice({
             title: () => 'First Frame',
             choices: [{ value: 'go', label: () => 'Go', default: true }],
@@ -215,7 +199,7 @@ test('a dialog never has the close button focused, even for the first frame', as
 })
 
 test('a held Enter does not confirm: repeats are ignored', async ({ page }) => {
-    await boot(page)
+    await openEditor(page)
     // Enter goes down before the dialog opens, as the press that opened it would.
     await page.keyboard.down('Enter')
     await open(page, 'replace')
@@ -238,7 +222,7 @@ test('a held Enter does not confirm: repeats are ignored', async ({ page }) => {
 test('a choice with a description shows it under its button, and the default is on top', async ({
     page,
 }) => {
-    await boot(page)
+    await openEditor(page)
     await open(page, 'described')
     await expect(dialog(page)).toBeVisible()
     const replace = dialog(page).getByRole('button', { name: 'Replace' })
@@ -263,7 +247,7 @@ test.describe('on a phone', () => {
     test('buttons stack with the safe default on top and Cancel last, at 36 px', async ({
         page,
     }) => {
-        await boot(page)
+        await openEditor(page)
         await open(page, 'replace')
         await expect(dialog(page)).toBeVisible()
         expect(await names(page)).toEqual(['Save as a Separate File', 'Replace', 'Cancel'])
@@ -292,7 +276,7 @@ test.describe('on a phone', () => {
 })
 
 test('long labels stack the buttons on a wide screen too', async ({ page }) => {
-    await boot(page)
+    await openEditor(page)
     await page.setViewportSize({ width: 700, height: 800 })
     await open(page, 'long')
     await expect(dialog(page)).toBeVisible()
@@ -315,7 +299,7 @@ test('long labels stack the buttons on a wide screen too', async ({ page }) => {
 test('dialogs stack: the later one answers first, and Escape closes only the top', async ({
     page,
 }) => {
-    await boot(page)
+    await openEditor(page)
     await open(page, 'replace', 'First')
     await expect(dialog(page)).toBeVisible()
     await open(page, 'replace', 'Second')
@@ -334,12 +318,9 @@ test('dialogs stack: the later one answers first, and Escape closes only the top
 })
 
 test('a dialog without exactly one safe default is refused', async ({ page }) => {
-    await boot(page)
+    await openEditor(page)
     const errors = await page.evaluate(async () => {
-        const { arrangeChoices } =
-            await window.editorTest.appImport<typeof import('../../src/modals/choice')>(
-                '/src/modals/choice.ts',
-            )
+        const { arrangeChoices } = await import('/src/modals/choice.ts')
         const attempt = (run: () => unknown) => {
             try {
                 run()

@@ -1,29 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { expectNoPageErrors, openEditor, settle } from './editorFixture'
 
-const pageErrors = new WeakMap<Page, string[]>()
-
-test.beforeEach(async ({ page }) => {
-    const errors: string[] = []
-    pageErrors.set(page, errors)
-    page.on('pageerror', (error) => errors.push(error.message))
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
-
-test.afterEach(({ page }) => {
-    expect(pageErrors.get(page), 'uncaught browser errors').toEqual([])
-})
-
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
+test.beforeEach(({ page }) => openEditor(page))
+test.afterEach(({ page }) => expectNoPageErrors(page))
 
 // The fixture's 120 BPM, below beat 0 too.
 const point = (page: Page, lane: number, beat: number) =>
@@ -188,11 +167,9 @@ for (const layout of ['basic', 'composed'] as const)
             ])
 
             const { labelEnd, boxEnd } = await page.evaluate(async () => {
-                const { view, settings, history, appImport } = window.editorTest
+                const { view, settings, history } = window.editorTest
                 // Where the chart draws the label, and at what size.
-                const { BPM_LABEL } = await appImport<
-                    typeof import('../../src/state/entities/bpm')
-                >('/src/state/entities/bpm.ts')
+                const { BPM_LABEL } = await import('/src/state/entities/bpm.ts')
                 const entity = history.state.value.selectedEntities[0]!
                 const lanePx = view.w / settings.width
                 const ctx = document.createElement('canvas').getContext('2d')!
@@ -206,10 +183,8 @@ for (const layout of ['basic', 'composed'] as const)
 
             // Pointing at the label's last figure selects its change.
             await page.evaluate(async () => {
-                const { appImport, history } = window.editorTest
-                const { switchToolTo } = await appImport<typeof import('../../src/editor/tools')>(
-                    '/src/editor/tools/index.ts',
-                )
+                const { history } = window.editorTest
+                const { switchToolTo } = await import('/src/editor/tools/index.ts')
                 switchToolTo('select')
                 history.replaceState({ ...history.state.value, selectedEntities: [] })
             })

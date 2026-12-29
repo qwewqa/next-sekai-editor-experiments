@@ -1,11 +1,8 @@
 import { expect, test } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(() => {
         const { show, fixtures, view, settings } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
@@ -35,10 +32,8 @@ for (const includeEvents of [false, true]) {
         page,
     }) => {
         const result = await page.evaluate(async (includeEvents) => {
-            const { history, store, appImport } = window.editorTest
-            const { flip } = await appImport<typeof import('../../src/editor/commands/flip')>(
-                '/src/editor/commands/flip/index.ts',
-            )
+            const { history, store } = window.editorTest
+            const { flip } = await import('/src/editor/commands/flip/index.ts')
             const selected = [...store.getAllEntities()].filter(
                 (entity) =>
                     entity.type === 'note' ||
@@ -68,10 +63,8 @@ test('vertical flip preserves authored lanes across changing pivots and reverses
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { history, appImport } = window.editorTest
-        const { flipVertical } = await appImport<
-            typeof import('../../src/editor/commands/flipVertical')
-        >('/src/editor/commands/flipVertical/index.ts')
+        const { history } = window.editorTest
+        const { flipVertical } = await import('/src/editor/commands/flipVertical/index.ts')
         history.replaceState({
             ...history.state.value,
             selectedEntities: [...history.state.value.store.slides.note.values()].flat(),
@@ -96,7 +89,7 @@ test('make vertical uses authored coordinates and existing attachment materializ
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { history, fixtures, show, view, appImport } = window.editorTest
+        const { history, fixtures, show, view } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
         const pivot = fixtures.events.stagePivotEvents[0]!
         const transform = fixtures.events.stageTransformEvents[0]!
@@ -136,9 +129,7 @@ test('make vertical uses authored coordinates and existing attachment materializ
                 }))
         }
         const before = positions()
-        const { makeVertical } = await appImport<
-            typeof import('../../src/editor/commands/makeVertical')
-        >('/src/editor/commands/makeVertical/index.ts')
+        const { makeVertical } = await import('/src/editor/commands/makeVertical/index.ts')
         makeVertical.execute()
         const after = positions()
         history.undoState()
@@ -157,7 +148,7 @@ test('unchanged transforms of cross-stage attached notes preserve the state snap
     page,
 }) => {
     const unchanged = await page.evaluate(async () => {
-        const { history, fixtures, show, view, appImport } = window.editorTest
+        const { history, fixtures, show, view } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
         const pivot = fixtures.events.stagePivotEvents[0]!
         show(
@@ -179,9 +170,7 @@ test('unchanged transforms of cross-stage attached notes preserve the state snap
         const notes = [...history.state.value.store.slides.note.values()].flat()
         history.replaceState({ ...history.state.value, selectedEntities: notes })
         const source = history.state.value
-        const { scaleSelection } = await appImport<
-            typeof import('../../src/state/operations/scaleSelection')
-        >('/src/state/operations/scaleSelection.ts')
+        const { scaleSelection } = await import('/src/state/operations/scaleSelection.ts')
         return scaleSelection(source, notes, 'width', 1) === source
     })
     expect(unchanged).toBe(true)

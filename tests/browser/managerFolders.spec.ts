@@ -1,108 +1,11 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import type { LevelDataEntity } from '@sonolus/core'
 import { confirmWhenReady } from './confirmWhenReady'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { expectNoPageErrors, openEditor } from './editorFixture'
+import { nameButton, panel, seedGroups, tree, undo } from './managerGroups'
 
-const runtimeErrors = new WeakMap<Page, string[]>()
+test.beforeEach(({ page }) => openEditor(page))
 
-test.beforeEach(async ({ page }) => {
-    const errors: string[] = []
-    runtimeErrors.set(page, errors)
-    page.on('pageerror', (error) => errors.push(error.message))
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
-
-test.afterEach(async ({ page }) => {
-    expect(runtimeErrors.get(page)).toEqual([])
-})
-
-type Seed = [name: string, folder?: string][]
-
-/**
- * Loads the notes fixture with these groups, in folders by name. The first two
- * groups own the fixture's notes. Folders sit at their first member, or at the
- * end when empty.
- */
-const seedGroups = (page: Page, groups: Seed, emptyFolders: string[] = []) =>
-    page.evaluate(
-        ({ groups, emptyFolders }) => {
-            const { history, view, fixtures, settings } = window.editorTest
-            const chart = structuredClone(fixtures.notes)
-            chart.isDynamicStages = true
-            const folderIds = new Map<string, number>()
-            const folderOf = (name: string) => {
-                let id = folderIds.get(name)
-                if (id === undefined) folderIds.set(name, (id = 9000 + folderIds.size))
-                return id
-            }
-            chart.groups = new Map(
-                groups.map(([name, folder], i) => [
-                    (i < 2 ? i + 1 : 1000 + i) as never,
-                    folder === undefined ? { name } : { name, folderId: folderOf(folder) as never },
-                ]),
-            )
-            for (const name of emptyFolders) folderOf(name)
-            chart.groupFolders = new Map(
-                [...folderIds].map(([name, id]) => [
-                    id as never,
-                    { name, index: emptyFolders.includes(name) ? Infinity : 0 },
-                ]),
-            )
-            history.resetState(false, chart, 0, { sourceName: 'folders.json' })
-            view.groupId = undefined
-            view.stageId = undefined
-            view.groupVisibility = new Map()
-            view.stageVisibility = new Map()
-            settings.showGroups = true
-        },
-        { groups, emptyFolders },
-    )
-
-/** The groups as a compact tree: `name` or `[Folder: a b]`. */
-const tree = (page: Page) =>
-    page.evaluate(() => {
-        const { groups, groupFolders } = window.editorTest.history.state.value
-        const parts: string[] = []
-        let open: number | undefined
-        const close = () => {
-            if (open !== undefined) parts[parts.length - 1] += ']'
-            open = undefined
-        }
-        const emptyAt = new Map<number, string[]>()
-        const used = new Set([...groups.values()].flatMap(({ folderId }) => folderId ?? []))
-        for (const [id, folder] of groupFolders)
-            if (!used.has(id))
-                emptyAt.set(folder.index, [...(emptyAt.get(folder.index) ?? []), folder.name])
-        let index = 0
-        for (const { name, folderId } of groups.values()) {
-            for (const empty of emptyAt.get(index) ?? []) {
-                close()
-                parts.push(`[${empty}:]`)
-            }
-            index++
-            if (folderId !== open) {
-                close()
-                if (folderId !== undefined) {
-                    parts.push(`[${groupFolders.get(folderId)?.name}: ${name}`)
-                    open = folderId
-                    continue
-                }
-            } else if (folderId !== undefined) {
-                parts[parts.length - 1] += ` ${name}`
-                continue
-            }
-            parts.push(name)
-        }
-        close()
-        for (const [at, names] of emptyAt)
-            if (at >= index) for (const n of names) parts.push(`[${n}:]`)
-        return parts.join(' ')
-    })
-
-const panel = (page: Page) => page.locator('#workspace-panel-groups')
+test.afterEach(({ page }) => expectNoPageErrors(page))
 
 /** A viewport short enough for the lists to scroll, once the page lays out at its size. */
 const shortViewport = async (page: Page) => {
@@ -113,11 +16,6 @@ const shortViewport = async (page: Page) => {
         () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
     )
 }
-
-const nameButton = (scope: Locator, name: string) =>
-    scope.locator('.manager-name').filter({
-        has: scope.page().locator('.manager-label', { hasText: new RegExp(`^${name}$`) }),
-    })
 
 const folderRow = (page: Page, name: string) =>
     panel(page)
@@ -134,241 +32,6 @@ const entryRow = (page: Page, name: string) =>
         })
 
 const canUndo = (page: Page) => page.evaluate(() => window.editorTest.history.canUndo.value)
-
-const undo = (page: Page) => page.evaluate(() => window.editorTest.history.undoState())
-
-test.describe('level data', () => {
-    const entities = (extra: LevelDataEntity[]): LevelDataEntity[] => [
-        { archetype: 'Initialization', data: [{ name: 'initialLife', value: 1000 }] },
-        {
-            archetype: '#BPM_CHANGE',
-            data: [
-                { name: '#BEAT', value: 0 },
-                { name: '#BPM', value: 60 },
-            ],
-        },
-        ...extra,
-    ]
-    const group = (name: string, editorName: string, folder?: string): LevelDataEntity => ({
-        archetype: '#TIMESCALE_GROUP',
-        name,
-        data: [
-            { name: 'editorName', ref: editorName },
-            ...(folder === undefined ? [] : [{ name: 'editorFolder', ref: folder }]),
-        ],
-    })
-    const folder = (
-        name: string,
-        editorName: string,
-        index?: number,
-        parent?: string,
-    ): LevelDataEntity => ({
-        archetype: 'EditorGroupFolder',
-        name,
-        data: [
-            { name: 'editorName', ref: editorName },
-            ...(index === undefined ? [] : [{ name: 'editorIndex', value: index }]),
-            ...(parent === undefined ? [] : [{ name: 'editorFolder', ref: parent }]),
-        ],
-    })
-
-    /** Parses, saves and parses again, returning both trees and the saved entities. */
-    const roundTrip = (page: Page, input: LevelDataEntity[], folders = true) =>
-        page.evaluate(
-            async ({ input, folders }) => {
-                const { parseLevelDataChart } = await import('/src/chart/parse/levelData/index.ts')
-                const { serializeToLevelDataEntities } =
-                    await import('/src/levelData/entities/serialize/index.ts')
-                const { buildFolderTree } = await import('/src/chart/folders.ts')
-                const { createState } = await import('/src/state/index.ts')
-                const show = (chart: ReturnType<typeof parseLevelDataChart>) =>
-                    buildFolderTree(chart.groups, chart.groupFolders ?? new Map())
-                        .map((item) =>
-                            item.type === 'entry'
-                                ? chart.groups.get(item.id)?.name
-                                : `[${chart.groupFolders?.get(item.id)?.name}: ${item.members
-                                      .map((id) => chart.groups.get(id)?.name)
-                                      .join(' ')}]`,
-                        )
-                        .join(' ')
-                const chart = parseLevelDataChart(input)
-                const state = createState(chart, 0)
-                const output = serializeToLevelDataEntities(
-                    state.initialLife,
-                    state.isDynamicStages,
-                    state.store,
-                    state.groups,
-                    state.stages,
-                    folders
-                        ? { groups: state.groupFolders, stages: state.stageFolders }
-                        : undefined,
-                )
-                return {
-                    before: show(chart),
-                    after: show(parseLevelDataChart(output)),
-                    stageFolders: chart.stageFolders?.size ?? 0,
-                    output,
-                }
-            },
-            { input, folders },
-        )
-
-    test('folders, members and empty folders round-trip', async ({ page }) => {
-        const result = await roundTrip(
-            page,
-            entities([
-                group('g0', 'Default'),
-                group('g1', 'Lead', 'f0'),
-                group('g2', 'Bass'),
-                group('g3', 'Echo', 'f0'),
-                folder('f0', 'Verse', 1),
-                folder('f1', 'Empty', 3),
-            ]),
-        )
-        // Members gather at the folder's first member.
-        expect(result.before).toBe('Default [Verse: Lead Echo] Bass [Empty: ]')
-        expect(result.after).toBe(result.before)
-
-        const folders = result.output.filter(
-            (entity): entity is LevelDataEntity => entity.archetype === 'EditorGroupFolder',
-        )
-        expect(folders.map((entity) => entity.data)).toEqual([
-            [
-                { name: 'editorName', ref: 'Verse' },
-                { name: 'editorIndex', value: 1 },
-            ],
-            [
-                { name: 'editorName', ref: 'Empty' },
-                { name: 'editorIndex', value: 4 },
-            ],
-        ])
-        const refs = result.output
-            .filter((entity) => entity.archetype === '#TIMESCALE_GROUP')
-            .map((entity) => entity.data.find((data) => data.name === 'editorFolder'))
-        expect(refs).toEqual([
-            undefined,
-            { name: 'editorFolder', ref: folders[0]?.name },
-            { name: 'editorFolder', ref: folders[0]?.name },
-            undefined,
-        ])
-    })
-
-    test('blank group and folder names load as default names', async ({ page }) => {
-        const result = await roundTrip(
-            page,
-            entities([
-                group('g0', 'Default'),
-                group('g1', '', 'f0'),
-                group('g2', '  '),
-                folder('f0', ' '),
-            ]),
-        )
-        expect(result.before).toBe('Default [f0: #1] #2')
-    })
-
-    test('levels without folders and clipboard data carry no folder data', async ({ page }) => {
-        const plain = await roundTrip(page, entities([group('g0', 'Default'), group('g1', 'Lead')]))
-        const clipboard = await roundTrip(
-            page,
-            entities([group('g0', 'Default'), group('g1', 'Lead', 'f0'), folder('f0', 'Verse')]),
-            false,
-        )
-        for (const { output } of [plain, clipboard])
-            expect(
-                output.some(
-                    (entity) =>
-                        entity.archetype.startsWith('Editor') ||
-                        entity.data.some((data) => data.name === 'editorFolder'),
-                ),
-            ).toBe(false)
-    })
-
-    test('nested folders from a later version flatten into their top-level ancestor', async ({
-        page,
-    }) => {
-        const result = await roundTrip(
-            page,
-            entities([
-                group('g0', 'Default'),
-                group('g1', 'Lead', 'inner'),
-                group('g2', 'Bass', 'outer'),
-                group('g3', 'Deep', 'deepest'),
-                folder('outer', 'Song', 1),
-                folder('inner', 'Verse', 1, 'outer'),
-                folder('deepest', 'Bar', 1, 'inner'),
-                // A cycle neither hangs nor loses its members.
-                folder('x', 'X', 9, 'y'),
-                folder('y', 'Y', 9, 'x'),
-                group('g4', 'Loop', 'x'),
-            ]),
-        )
-        expect(result.before).toBe('Default [Song: Lead Bass Deep] [X: Loop]')
-    })
-
-    test('stage folders exist only with dynamic stages', async ({ page }) => {
-        const stageFolder: LevelDataEntity = {
-            archetype: 'EditorStageFolder',
-            name: 's',
-            data: [{ name: 'editorName', ref: 'Stages' }],
-        }
-        const off = await roundTrip(page, entities([group('g0', 'Default'), stageFolder]))
-        expect(off.stageFolders).toBe(0)
-        const on = await roundTrip(
-            page,
-            entities([
-                group('g0', 'Default'),
-                {
-                    archetype: 'Stage',
-                    name: 'st',
-                    data: [
-                        { name: 'editorName', ref: 'Main' },
-                        { name: 'fromStart', value: 1 },
-                        { name: 'untilEnd', value: 1 },
-                        { name: 'editorFolder', ref: 's' },
-                    ],
-                },
-                stageFolder,
-            ]),
-        )
-        expect(on.stageFolders).toBe(1)
-        expect(on.output.filter((entity) => entity.archetype === 'EditorStageFolder')).toHaveLength(
-            1,
-        )
-        expect(
-            on.output
-                .find((entity) => entity.archetype === 'Stage')
-                ?.data.some((data) => data.name === 'editorFolder'),
-        ).toBe(true)
-    })
-
-    test('saving and reopening keeps folders', async ({ page }) => {
-        await seedGroups(
-            page,
-            [['Default'], ['Lead', 'Verse'], ['Echo', 'Verse'], ['Bass']],
-            ['Empty'],
-        )
-        const reopened = await page.evaluate(async () => {
-            const { serializeToLevelData } = await import('/src/levelData/serialize.ts')
-            const { parseLevelDataChart } = await import('/src/chart/parse/levelData/index.ts')
-            const { history } = window.editorTest
-            const state = history.state.value
-            const data = serializeToLevelData(
-                state.initialLife,
-                state.isDynamicStages,
-                0,
-                state.store,
-                state.groups,
-                state.stages,
-                { groups: state.groupFolders, stages: state.stageFolders },
-            )
-            history.resetState(false, parseLevelDataChart(data.entities), 0, {
-                sourceName: 'reopened.json',
-            })
-        })
-        expect(reopened).toBeUndefined()
-        expect(await tree(page)).toBe('Default [Verse: Lead Echo] Bass [Empty:]')
-    })
-})
 
 test('folders show their members indented, collapse without an edit, and count objects', async ({
     page,
@@ -415,8 +78,27 @@ test('folders show their members indented, collapse without an edit, and count o
     await expect(entryRow(page, 'Lead')).toHaveClass(/manager-row-current/)
 })
 
-test('an empty folder controls no member list', async ({ page }) => {
-    await seedGroups(page, [['Default'], ['Lead', 'Verse']], ['Empty'])
+test('reopening keeps folders and only populated ones control member lists', async ({ page }) => {
+    await seedGroups(page, [['Default'], ['Lead', 'Verse'], ['Echo', 'Verse'], ['Bass']], ['Empty'])
+    await page.evaluate(async () => {
+        const { serializeToLevelData } = await import('/src/levelData/serialize.ts')
+        const { parseLevelDataChart } = await import('/src/chart/parse/levelData/index.ts')
+        const { history } = window.editorTest
+        const state = history.state.value
+        const data = serializeToLevelData(
+            state.initialLife,
+            state.isDynamicStages,
+            0,
+            state.store,
+            state.groups,
+            state.stages,
+            { groups: state.groupFolders, stages: state.stageFolders },
+        )
+        history.resetState(false, parseLevelDataChart(data.entities), 0, {
+            sourceName: 'reopened.json',
+        })
+    })
+    expect(await tree(page)).toBe('Default [Verse: Lead Echo] Bass [Empty:]')
     const empty = folderRow(page, 'Empty').locator('.manager-name')
     await expect(empty).toHaveAttribute('aria-expanded', 'true')
     await expect(empty).not.toHaveAttribute('aria-controls')
@@ -649,12 +331,8 @@ test('a dialog opening over a row drag cancels it, as it does a chart drag', asy
     await page.mouse.move(x, verse.y + verse.height / 2, { steps: 10 })
     await expect(panel(page).locator('.manager-row-dragging')).toHaveCount(1)
     await page.evaluate(async () => {
-        const { appImport } = window.editorTest
-        const { showModal } =
-            await appImport<typeof import('../../src/modals')>('/src/modals/index.ts')
-        const { default: ConfirmModal } = await appImport<{
-            default: typeof import('../../src/modals/ConfirmModal.vue').default
-        }>('/src/modals/ConfirmModal.vue')
+        const { showModal } = await import('/src/modals/index.ts')
+        const { default: ConfirmModal } = await import('/src/modals/ConfirmModal.vue')
         void showModal(ConfirmModal, { title: () => 'Dialog', message: () => 'Body' })
     })
     const dialog = page.getByRole('dialog', { name: 'Dialog', exact: true })
@@ -719,12 +397,8 @@ test('in the Manage Groups dialog, leaving the window or another dialog opening 
     // A dialog over the one hosting the list cancels it too.
     await startDrag()
     await page.evaluate(async () => {
-        const { appImport } = window.editorTest
-        const { showModal } =
-            await appImport<typeof import('../../src/modals')>('/src/modals/index.ts')
-        const { default: ConfirmModal } = await appImport<{
-            default: typeof import('../../src/modals/ConfirmModal.vue').default
-        }>('/src/modals/ConfirmModal.vue')
+        const { showModal } = await import('/src/modals/index.ts')
+        const { default: ConfirmModal } = await import('/src/modals/ConfirmModal.vue')
         void showModal(ConfirmModal, { title: () => 'Dialog', message: () => 'Body' })
     })
     const nested = page.getByRole('dialog', { name: 'Dialog', exact: true })
@@ -772,6 +446,8 @@ test('a drag stops scrolling at the last row', async ({ page }) => {
         ...Array.from({ length: 20 }, (_, i): [string] => [`Part ${i + 1}`]),
     ])
     const list = panel(page).locator('.manager-entries')
+    // Add moves out of the list after the first measurement, changing the scroll height.
+    await expect(list).toHaveClass(/manager-entries-floating/)
     const end = await list.evaluate((element) => element.scrollHeight - element.clientHeight)
     const bounds = (await list.boundingBox())!
     const part = (await nameButton(panel(page), 'Part 1').boundingBox())!
@@ -837,45 +513,44 @@ test('a drag at the list edge scrolls 480px a second, adding up small steps, wit
         ['Default'],
         ...Array.from({ length: 30 }, (_, i): [string] => [`Part ${i + 1}`]),
     ])
-    // The edge scroll's frames run by hand, on a clock that moves only with them once frozen.
-    await page.evaluate(() => {
-        const probe = window as unknown as { freeze: () => void; frame: (ms: number) => void }
-        const request = window.requestAnimationFrame
-        const now = performance.now.bind(performance)
-        let clock: number | undefined
-        let pending: FrameRequestCallback | undefined
-        performance.now = () => clock ?? now()
-        window.requestAnimationFrame = (callback) => {
-            if (callback.name !== 'edgeScroll') return request(callback)
-            pending = callback
-            return -1
-        }
-        probe.freeze = () => (clock = now())
-        probe.frame = (ms) => {
-            clock = clock! + ms
-            const callback = pending
-            pending = undefined
-            callback?.(clock)
-        }
-    })
     const list = panel(page).locator('.manager-entries')
     const scrollTop = () => list.evaluate((element) => element.scrollTop)
-    const frame = async (ms: number, count = 1) => {
-        const before = await scrollTop()
-        for (let i = 0; i < count; i++)
-            await page.evaluate(
-                (ms) => (window as unknown as { frame: (ms: number) => void }).frame(ms),
-                ms,
-            )
-        return (await scrollTop()) - before
-    }
     const bounds = (await list.boundingBox())!
     const part = (await nameButton(panel(page), 'Part 1').boundingBox())!
     await page.mouse.move(part.x + 60, part.y + part.height / 2)
     await page.mouse.down()
     await page.mouse.move(part.x + 60, bounds.y + bounds.height - 40, { steps: 10 })
     expect(await scrollTop()).toBe(0)
-    await page.evaluate(() => (window as unknown as { freeze: () => void }).freeze())
+    // Freeze just before entering the edge. Each step runs the callbacks for one frame.
+    const clock = await list.evaluateHandle((element) => {
+        const pending = new Map<number, FrameRequestCallback>()
+        const cancel = window.cancelAnimationFrame.bind(window)
+        let now = performance.now()
+        let id = 0
+        performance.now = () => now
+        window.requestAnimationFrame = (callback) => {
+            pending.set(--id, callback)
+            return id
+        }
+        window.cancelAnimationFrame = (id) => {
+            if (id < 0) pending.delete(id)
+            else cancel(id)
+        }
+        return async (ms: number, count: number) => {
+            const before = element.scrollTop
+            for (let i = 0; i < count; i++) {
+                now += ms
+                for (const [id, callback] of [...pending]) {
+                    if (!pending.delete(id)) continue
+                    callback(now)
+                    await window.editorTest.nextTick()
+                }
+            }
+            return element.scrollTop - before
+        }
+    })
+    const frame = (ms: number, count = 1) =>
+        clock.evaluate((step, args) => step(args.ms, args.count), { ms, count })
     // Reaching the edge takes one 60 fps step: 8px.
     await page.mouse.move(part.x + 60, bounds.y + bounds.height - 10)
     expect(await scrollTop()).toBeCloseTo(8, 0)
@@ -1099,18 +774,13 @@ test('undoing a delete brings hidden groups and stages back hidden', async ({ pa
     await seedGroups(page, [['Default'], ['Lead', 'Verse'], ['Fill', 'Verse'], ['Outro']])
     const scope = (action?: 'group' | 'stage') =>
         page.evaluate(async (action) => {
-            const { appImport, history, nextTick } = window.editorTest
-            const { groupScope, stageScope } =
-                await appImport<typeof import('../../src/editor/scope')>('/src/editor/scope.ts')
+            const { history, nextTick } = window.editorTest
+            const { groupScope, stageScope } = await import('/src/editor/scope.ts')
             if (action === 'group') {
-                const { deleteGroup } = await appImport<
-                    typeof import('../../src/editor/workspace/manager/groups')
-                >('/src/editor/workspace/manager/groups.ts')
+                const { deleteGroup } = await import('/src/editor/workspace/manager/groups.ts')
                 deleteGroup(1003 as never)
             } else if (action === 'stage') {
-                const { deleteStage } = await appImport<
-                    typeof import('../../src/editor/workspace/manager/stages')
-                >('/src/editor/workspace/manager/stages.ts')
+                const { deleteStage } = await import('/src/editor/workspace/manager/stages.ts')
                 deleteStage(2 as never)
             }
             await nextTick()
@@ -1124,9 +794,7 @@ test('undoing a delete brings hidden groups and stages back hidden', async ({ pa
             ]
         }, action)
     await page.evaluate(async () => {
-        const { appImport } = window.editorTest
-        const { groupScope, stageScope } =
-            await appImport<typeof import('../../src/editor/scope')>('/src/editor/scope.ts')
+        const { groupScope, stageScope } = await import('/src/editor/scope.ts')
         groupScope.setSomeShown([2, 1003] as never[], false)
         stageScope.setShown(2 as never, false)
     })

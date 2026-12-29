@@ -1,4 +1,5 @@
-import { expect, test } from '@playwright/test'
+import { expect } from '@playwright/test'
+import { devTest as test } from './server'
 
 // Modules on an import cycle evaluate fine whichever one a page loads first.
 for (const pathname of ['/src/utils/interpolate.ts', '/src/editor/workspace/manager/folders.ts'])

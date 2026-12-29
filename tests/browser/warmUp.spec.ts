@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 import { executePlan, planNxsp } from '../../src/local/nxsp'
 import { fresh } from '../local/nxsp/chain'
 import {
@@ -13,6 +13,7 @@ import {
     submitSave,
     writeFile,
 } from './saveFlows'
+import { devTest as test } from './server'
 
 // A tab left open across a deploy, or one without a connection, cannot load the Save code. The
 // code loads in the background once startup is over (the warm-up); a press that finds it missing
@@ -48,8 +49,7 @@ test('Save and Save As… say so when their code does not load, and change nothi
     expect(await sessionOf(page)).toEqual(before)
 
     await page.evaluate(async () => {
-        const { saveAs } =
-            (await import('/src/editor/commands/saveAs/index.ts')) as typeof import('../../src/editor/commands/saveAs')
+        const { saveAs } = await import('/src/editor/commands/saveAs/index.ts')
         await saveAs.execute()
     })
     await expect(notice(page).filter({ hasText: failed })).toBeVisible()
@@ -100,8 +100,7 @@ test('the warm-up loads the History code before first use, and opening History f
     await page.waitForTimeout(500)
     const before = modules.length
     await page.evaluate(async () => {
-        const { openHistoryDialog } =
-            (await import('/src/editor/history/openHistory.ts')) as typeof import('../../src/editor/history/openHistory')
+        const { openHistoryDialog } = await import('/src/editor/history/openHistory.ts')
         void openHistoryDialog('timeline')
     })
     await expect(page.getByRole('dialog')).toBeVisible()
@@ -150,8 +149,7 @@ test('Preview Assets says so when its code does not load', async ({ page }) => {
     await page.route('**/PreviewAssetsModal.vue*', (route) => route.abort())
     await start(page)
     await page.evaluate(async () => {
-        const { showPreviewAssets } =
-            (await import('/src/editor/commands/previewAssets/modal.ts')) as typeof import('../../src/editor/commands/previewAssets/modal')
+        const { showPreviewAssets } = await import('/src/editor/commands/previewAssets/modal.ts')
         await showPreviewAssets()
     })
     await expect(notice(page).filter({ hasText: failed })).toBeVisible()
@@ -162,9 +160,8 @@ test('Open says so when the code for a package does not load', async ({ page }) 
     await page.route('**/commands/open/packageFlow.ts*', (route) => route.abort())
     await start(page)
     await page.evaluate(async () => {
-        const { buildZip } = (await import('/src/zip/index.ts')) as typeof import('../../src/zip')
-        const { openPicked } =
-            (await import('/src/editor/commands/open/index.ts')) as typeof import('../../src/editor/commands/open')
+        const { buildZip } = await import('/src/zip/index.ts')
+        const { openPicked } = await import('/src/editor/commands/open/index.ts')
         const zip = await buildZip([
             { name: 'sonolus/skins/list', method: 'store', data: new TextEncoder().encode('{}') },
         ])

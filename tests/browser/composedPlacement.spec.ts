@@ -1,14 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
-
-const errors = new WeakMap<Page, string[]>()
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
+import { expectNoPageErrors, openEditor, settle } from './editorFixture'
 
 const seed = async (
     page: Page,
@@ -61,19 +52,8 @@ const startDrag = async (
     await settle(page)
 }
 
-test.beforeEach(async ({ page }) => {
-    const runtimeErrors: string[] = []
-    errors.set(page, runtimeErrors)
-    page.on('pageerror', (error) => runtimeErrors.push(error.message))
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
-
-test.afterEach(async ({ page }) => {
-    expect(errors.get(page)).toEqual([])
-})
+test.beforeEach(({ page }) => openEditor(page))
+test.afterEach(({ page }) => expectNoPageErrors(page))
 
 for (const [tool, shortcut] of [
     ['note', 'a'],
@@ -101,13 +81,9 @@ for (const [tool, shortcut] of [
     test(`${tool}: copied and isolated stages determine creation coordinates`, async ({ page }) => {
         await seed(page)
         await page.evaluate(async (tool) => {
-            const { history, appImport } = window.editorTest
-            const { createTransaction } = await appImport<
-                typeof import('../../src/state/transaction')
-            >('/src/state/transaction.ts')
-            const { editSelectedNote } = await appImport<
-                typeof import('../../src/state/operations/note')
-            >('/src/state/operations/note.ts')
+            const { history } = window.editorTest
+            const { createTransaction } = await import('/src/state/transaction.ts')
+            const { editSelectedNote } = await import('/src/state/operations/note.ts')
             const transaction = createTransaction(history.state.value)
             const original = [...history.state.value.store.slides.note.values()].flat()[0]!
             const selected = editSelectedNote(transaction, original, {
@@ -115,14 +91,10 @@ for (const [tool, shortcut] of [
             })
             history.replaceState(transaction.commit(selected))
             if (tool === 'note') {
-                const { defaultNoteProperties } = await appImport<
-                    typeof import('../../src/editor/tools/note')
-                >('/src/editor/tools/note/index.ts')
+                const { defaultNoteProperties } = await import('/src/editor/tools/note/index.ts')
                 defaultNoteProperties.value = { copyProperties: true }
             } else {
-                const { defaultSlideProperties } = await appImport<
-                    typeof import('../../src/editor/tools/slide')
-                >('/src/editor/tools/slide/index.ts')
+                const { defaultSlideProperties } = await import('/src/editor/tools/slide/index.ts')
                 defaultSlideProperties.value = { copyProperties: true }
             }
         }, tool)

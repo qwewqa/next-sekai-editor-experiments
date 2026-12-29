@@ -1,33 +1,35 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { NativeOperation } from '../../src/history/operations'
+import type { Entity } from '../../src/state/entities'
 import { confirmKeyWhenReady, confirmWhenReady } from './confirmWhenReady'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
+import { wav } from './levelInfoFiles'
 
 declare global {
     interface Window {
         managerOperations: NativeOperation[]
+        managerModules: {
+            groups: typeof import('../../src/editor/workspace/manager/groups')
+            stages: typeof import('../../src/editor/workspace/manager/stages')
+        }
+        managerBefore: Set<Entity>
         managerWaveforms: { created: string[]; revoked: string[] }
         managerDeleteFocusCalls: number
     }
 }
 
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(async () => {
         const { history, fixtures } = window.editorTest
+        const groups = await import('/src/editor/workspace/manager/groups.ts')
+        const stages = await import('/src/editor/workspace/manager/stages.ts')
+        window.managerModules = { groups, stages }
         const chart = structuredClone(fixtures.notes)
         chart.isDynamicStages = true
         history.resetState(false, chart, 0, { sourceName: 'manager-operations.json' })
-        const { onHistoryAction } =
-            await window.editorTest.appImport<typeof import('../../src/history/actions')>(
-                '/src/history/actions.ts',
-            )
-        const { decodeOperation } = await window.editorTest.appImport<
-            typeof import('../../src/history/operations')
-        >('/src/history/operations/index.ts')
+        const { onHistoryAction } = await import('/src/history/actions.ts')
+        const { decodeOperation } = await import('/src/history/operations/index.ts')
         window.managerOperations = []
         onHistoryAction((action) => {
             if (action.kind !== 'edit') return
@@ -41,34 +43,12 @@ test.beforeEach(async ({ page }) => {
 
 const operations = (page: Page) => page.evaluate(() => window.managerOperations)
 
-const audioBytes = (sample: number) => {
-    const samples = 2205
-    const data = Buffer.alloc(44 + samples * 2)
-    data.write('RIFF', 0)
-    data.writeUInt32LE(data.length - 8, 4)
-    data.write('WAVEfmt ', 8)
-    data.writeUInt32LE(16, 16)
-    data.writeUInt16LE(1, 20)
-    data.writeUInt16LE(1, 22)
-    data.writeUInt32LE(44100, 24)
-    data.writeUInt32LE(88200, 28)
-    data.writeUInt16LE(2, 32)
-    data.writeUInt16LE(16, 34)
-    data.write('data', 36)
-    data.writeUInt32LE(samples * 2, 40)
-    for (let index = 0; index < samples; index++)
-        data.writeInt16LE(index % 2 ? sample : -sample, 44 + index * 2)
-    return data.toString('base64')
-}
-
-const pickBgm = async (page: Page, sample: number) => {
+const pickBgm = async (page: Page, tone: number) => {
     await page.evaluate(async (base64) => {
         const bytes = Uint8Array.from(atob(base64), (value) => value.charCodeAt(0))
-        const { changeBgm } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands/bgm')
-        >('/src/editor/commands/bgm/index.ts')
+        const { changeBgm } = await import('/src/editor/commands/bgm/index.ts')
         void changeBgm(new File([bytes], 'same.wav', { type: 'audio/wav' }))
-    }, audioBytes(sample))
+    }, wav(0.05, tone).toString('base64'))
     const dialog = page.getByRole('dialog')
     await expect(dialog).toHaveCount(1)
     await expect(dialog.locator('input[type="button"]')).toHaveValue(/\d/)
@@ -79,14 +59,9 @@ for (const domain of ['group', 'stage'] as const) {
     test(`${domain}: creation captures the actual destination and valid gathered count`, async ({
         page,
     }) => {
-        const result = await page.evaluate(async (domain) => {
-            const { appImport, history } = window.editorTest
-            const groups = await appImport<
-                typeof import('../../src/editor/workspace/manager/groups')
-            >('/src/editor/workspace/manager/groups.ts')
-            const stages = await appImport<
-                typeof import('../../src/editor/workspace/manager/stages')
-            >('/src/editor/workspace/manager/stages.ts')
+        const result = await page.evaluate((domain) => {
+            const { history } = window.editorTest
+            const { groups, stages } = window.managerModules
             const model = domain === 'group' ? groups.groupManager : stages.stageManager
             const folders = model.folders!
             const folder = folders.create()
@@ -130,14 +105,9 @@ for (const domain of ['group', 'stage'] as const) {
     test(`${domain}: overlapping folder duplication counts actual owners and preserves nested objects`, async ({
         page,
     }) => {
-        const result = await page.evaluate(async (domain) => {
-            const { history, appImport } = window.editorTest
-            const groups = await appImport<
-                typeof import('../../src/editor/workspace/manager/groups')
-            >('/src/editor/workspace/manager/groups.ts')
-            const stages = await appImport<
-                typeof import('../../src/editor/workspace/manager/stages')
-            >('/src/editor/workspace/manager/stages.ts')
+        const result = await page.evaluate((domain) => {
+            const { history } = window.editorTest
+            const { groups, stages } = window.managerModules
             const model = domain === 'group' ? groups.groupManager : stages.stageManager
             if (model.entries().length < 2) model.add()
             const ids = model
@@ -189,14 +159,9 @@ for (const domain of ['group', 'stage'] as const) {
     test(`${domain}: deletion counts removed originals while retaining a replacement baseline`, async ({
         page,
     }) => {
-        const result = await page.evaluate(async (domain) => {
-            const { history, appImport } = window.editorTest
-            const groups = await appImport<
-                typeof import('../../src/editor/workspace/manager/groups')
-            >('/src/editor/workspace/manager/groups.ts')
-            const stages = await appImport<
-                typeof import('../../src/editor/workspace/manager/stages')
-            >('/src/editor/workspace/manager/stages.ts')
+        const result = await page.evaluate((domain) => {
+            const { history } = window.editorTest
+            const { groups, stages } = window.managerModules
             const model = domain === 'group' ? groups.groupManager : stages.stageManager
             const before = model.entries()
             const notesBefore = [...history.state.value.store.slides.note.values()].flat().length
@@ -228,14 +193,8 @@ for (const domain of ['group', 'stage'] as const) {
     test(`${domain}: folder gathering, moves and ungrouping describe executed changes`, async ({
         page,
     }) => {
-        const result = await page.evaluate(async (domain) => {
-            const { appImport } = window.editorTest
-            const groups = await appImport<
-                typeof import('../../src/editor/workspace/manager/groups')
-            >('/src/editor/workspace/manager/groups.ts')
-            const stages = await appImport<
-                typeof import('../../src/editor/workspace/manager/stages')
-            >('/src/editor/workspace/manager/stages.ts')
+        const result = await page.evaluate((domain) => {
+            const { groups, stages } = window.managerModules
             const model = domain === 'group' ? groups.groupManager : stages.stageManager
             if (model.entries().length < 2) model.add()
             const ids = model
@@ -281,11 +240,9 @@ for (const domain of ['group', 'stage'] as const) {
 
 for (const changed of ['rename', 'reset', 'peekRoundTrip'] as const) {
     test(`a folder confirmation permanently cancels after ${changed}`, async ({ page }) => {
-        const target = await page.evaluate(async () => {
-            const { appImport, history } = window.editorTest
-            const { groupFolderOps } = await appImport<
-                typeof import('../../src/editor/workspace/manager/groups')
-            >('/src/editor/workspace/manager/groups.ts')
+        const target = await page.evaluate(() => {
+            const { history } = window.editorTest
+            const { groupFolderOps } = window.managerModules.groups
             const id = [...history.state.value.groups.keys()][0]!
             const folder = groupFolderOps.create(new Set([id]))
             window.managerOperations = []
@@ -298,12 +255,10 @@ for (const changed of ['rename', 'reset', 'peekRoundTrip'] as const) {
         const message = prompt.locator('div.overflow-y-auto > div').first()
         const shown = { title: await title.innerText(), message: await message.innerText() }
         await page.evaluate(
-            async ({ changed, id }) => {
-                const { appImport, history, fixtures } = window.editorTest
+            ({ changed, id }) => {
+                const { history, fixtures } = window.editorTest
                 if (changed === 'rename') {
-                    const { renameGroup } = await appImport<
-                        typeof import('../../src/editor/workspace/manager/groups')
-                    >('/src/editor/workspace/manager/groups.ts')
+                    const { renameGroup } = window.managerModules.groups
                     renameGroup(id as never, 'Changed while confirming')
                 } else if (changed === 'reset') {
                     history.resetState(false, structuredClone(fixtures.notes), 0, {
@@ -340,37 +295,32 @@ for (const domain of ['group', 'stage'] as const) {
     test(`${domain}: incremental properties accept own edits then close on target replacement`, async ({
         page,
     }) => {
-        await page.evaluate(async (domain) => {
-            const { appImport } = window.editorTest
-            const groups = await appImport<
-                typeof import('../../src/editor/workspace/manager/groups')
-            >('/src/editor/workspace/manager/groups.ts')
-            const stages = await appImport<
-                typeof import('../../src/editor/workspace/manager/stages')
-            >('/src/editor/workspace/manager/stages.ts')
+        await page.evaluate((domain) => {
+            const { groups, stages } = window.managerModules
             const model = domain === 'group' ? groups.groupManager : stages.stageManager
             void model.openProperties(model.entries()[0]!.id as never)
             window.managerOperations = []
         }, domain)
         const dialog = page.getByRole('dialog')
         const name = dialog.getByRole('textbox', { name: 'Name', exact: true })
+        // Confirm an unchanged name first. The next two real edits must each add a single step.
+        await name.focus()
+        await name.press('Enter')
+        await expect(name).not.toBeFocused()
+        expect(await operations(page)).toEqual([])
         await name.fill('First own edit')
-        await name.press('Tab')
+        await name.press('Enter')
         await name.fill('Second own edit')
         await name.press('Tab')
         await expect.poll(async () => (await operations(page)).length).toBe(2)
         await expect(dialog).toBeVisible()
-        await page.evaluate(async (domain) => {
-            const { appImport, history } = window.editorTest
+        await page.evaluate((domain) => {
+            const { history } = window.editorTest
             if (domain === 'group') {
-                const { renameGroup } = await appImport<
-                    typeof import('../../src/editor/workspace/manager/groups')
-                >('/src/editor/workspace/manager/groups.ts')
+                const { renameGroup } = window.managerModules.groups
                 renameGroup([...history.state.value.groups.keys()][0]!, 'External replacement')
             } else {
-                const { renameStage } = await appImport<
-                    typeof import('../../src/editor/workspace/manager/stages')
-                >('/src/editor/workspace/manager/stages.ts')
+                const { renameStage } = window.managerModules.stages
                 renameStage([...history.state.value.stages.keys()][0]!, 'External replacement')
             }
         }, domain)
@@ -384,17 +334,13 @@ for (const domain of ['group', 'stage'] as const) {
 
 test('an Initial Life dialog keeps a chart edit made while it was open', async ({ page }) => {
     await page.evaluate(async () => {
-        const { levelInfo } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands/levelInfo')
-        >('/src/editor/commands/levelInfo/index.ts')
+        const { levelInfo } = await import('/src/editor/commands/levelInfo/index.ts')
         void levelInfo.execute()
     })
     const dialog = page.getByRole('dialog')
     await dialog.getByRole('spinbutton', { name: 'Initial Life', exact: true }).fill('123')
-    const groups = await page.evaluate(async () => {
-        const { addGroup } = await window.editorTest.appImport<
-            typeof import('../../src/editor/workspace/manager/groups')
-        >('/src/editor/workspace/manager/groups.ts')
+    const groups = await page.evaluate(() => {
+        const { addGroup } = window.managerModules.groups
         addGroup()
         window.managerOperations = []
         return window.editorTest.history.liveState.value.groups.size
@@ -417,11 +363,11 @@ test('an Initial Life dialog keeps a chart edit made while it was open', async (
 test('same-basename BGM picks remain file operations and compound changes preserve offsets', async ({
     page,
 }) => {
-    await (await pickBgm(page, 1000)).getByRole('button', { name: 'Confirm', exact: true }).click()
+    await (await pickBgm(page, 5)).getByRole('button', { name: 'Confirm', exact: true }).click()
     const firstHash = await page.evaluate(
         () => window.editorTest.history.state.value.bgm.meta?.hash,
     )
-    const second = await pickBgm(page, 2000)
+    const second = await pickBgm(page, 7)
     await second
         .getByRole('spinbutton', { name: 'Offset (ms)', exact: true })
         .fill('123.456789012345')
@@ -465,22 +411,20 @@ test('stale BGM submits release only newly picked waveforms and keep history-own
             revoked.call(URL, url)
         }
     })
-    await (await pickBgm(page, 1000)).getByRole('button', { name: 'Confirm', exact: true }).click()
+    await (await pickBgm(page, 5)).getByRole('button', { name: 'Confirm', exact: true }).click()
     const opening = await page.evaluate(() => ({
         images: [...window.editorTest.history.state.value.bgm.waveform!.images],
         hash: window.editorTest.history.state.value.bgm.meta!.hash,
     }))
     expect(opening.images.length).toBeGreaterThan(0)
-    const second = await pickBgm(page, 2000)
+    const second = await pickBgm(page, 7)
     const pending = await page.evaluate(
         (images) => window.managerWaveforms.created.filter((url) => !images.includes(url)),
         opening.images,
     )
     expect(pending.length).toBeGreaterThan(0)
-    await page.evaluate(async () => {
-        const { addGroup } = await window.editorTest.appImport<
-            typeof import('../../src/editor/workspace/manager/groups')
-        >('/src/editor/workspace/manager/groups.ts')
+    await page.evaluate(() => {
+        const { addGroup } = window.managerModules.groups
         addGroup()
         window.managerOperations = []
     })
@@ -501,10 +445,8 @@ test('stale BGM submits release only newly picked waveforms and keep history-own
         .getByRole('dialog')
         .getByRole('spinbutton', { name: 'Offset (ms)', exact: true })
         .fill('50')
-    await page.evaluate(async () => {
-        const { addGroup } = await window.editorTest.appImport<
-            typeof import('../../src/editor/workspace/manager/groups')
-        >('/src/editor/workspace/manager/groups.ts')
+    await page.evaluate(() => {
+        const { addGroup } = window.managerModules.groups
         addGroup()
         window.managerOperations = []
     })
@@ -527,12 +469,10 @@ test('bulk Delete cannot remove a selection changed while its confirmation is op
     await panel.locator('.manager-bulk-delete').click()
     const dialog = page.getByRole('dialog')
     await expect(dialog).toBeVisible()
-    const before = await page.evaluate(async () => {
-        const { history, appImport } = window.editorTest
+    const before = await page.evaluate(() => {
+        const { history } = window.editorTest
         const id = [...history.state.value.groups.keys()][0]!
-        const { renameGroup } = await appImport<
-            typeof import('../../src/editor/workspace/manager/groups')
-        >('/src/editor/workspace/manager/groups.ts')
+        const { renameGroup } = window.managerModules.groups
         renameGroup(id, 'Changed while confirming')
         window.managerOperations = []
         return [...history.state.value.groups.keys()]
@@ -548,11 +488,9 @@ test('Initial Life still opens read-only while peeking and cannot commit its dia
     page,
 }) => {
     await page.evaluate(async () => {
-        const { history, appImport } = window.editorTest
+        const { history } = window.editorTest
         history.peek.value = { source: {}, state: history.liveState.value }
-        const { levelInfo } = await appImport<typeof import('../../src/editor/commands/levelInfo')>(
-            '/src/editor/commands/levelInfo/index.ts',
-        )
+        const { levelInfo } = await import('/src/editor/commands/levelInfo/index.ts')
         void levelInfo.execute()
     })
     const dialog = page.getByRole('dialog')
@@ -573,13 +511,9 @@ test('a missing folder removal returns false without changing chart state or rec
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { history, appImport } = window.editorTest
-        const { groupFolderOps } = await appImport<
-            typeof import('../../src/editor/workspace/manager/groups')
-        >('/src/editor/workspace/manager/groups.ts')
-        const { stageFolderOps } = await appImport<
-            typeof import('../../src/editor/workspace/manager/stages')
-        >('/src/editor/workspace/manager/stages.ts')
+        const { history } = window.editorTest
+        const { groupFolderOps } = window.managerModules.groups
+        const { stageFolderOps } = window.managerModules.stages
         const before = history.liveState.value
         const missing = 999999 as never
         return {
@@ -597,11 +531,9 @@ for (const outcome of ['cancel', 'reset', 'membershipChanged'] as const) {
     test(`keyboard folder removal ${outcome} does not refocus a manager row or delete unconfirmed owners`, async ({
         page,
     }) => {
-        const member = await page.evaluate(async () => {
-            const { history, appImport, settings } = window.editorTest
-            const { groupFolderOps } = await appImport<
-                typeof import('../../src/editor/workspace/manager/groups')
-            >('/src/editor/workspace/manager/groups.ts')
+        const member = await page.evaluate(() => {
+            const { history, settings } = window.editorTest
+            const { groupFolderOps } = window.managerModules.groups
             const id = [...history.liveState.value.groups.keys()][0]!
             groupFolderOps.create(new Set([id]))
             settings.showGroups = true
@@ -616,15 +548,13 @@ for (const outcome of ['cancel', 'reset', 'membershipChanged'] as const) {
         await expect(dialog).toBeVisible()
         const before = await page.evaluate(
             async ({ outcome, member }) => {
-                const { history, fixtures, appImport, nextTick } = window.editorTest
+                const { history, fixtures, nextTick } = window.editorTest
                 if (outcome === 'reset') {
                     history.resetState(false, structuredClone(fixtures.notes), 0, {
                         sourceName: 'replacement.json',
                     })
                 } else if (outcome === 'membershipChanged') {
-                    const { groupFolderOps } = await appImport<
-                        typeof import('../../src/editor/workspace/manager/groups')
-                    >('/src/editor/workspace/manager/groups.ts')
+                    const { groupFolderOps } = window.managerModules.groups
                     const folder = [...history.liveState.value.groupFolders.keys()][0]!
                     const newcomer = [...history.liveState.value.groups.keys()].find(
                         (id) => id !== member,
@@ -677,11 +607,8 @@ for (const outcome of ['cancel', 'reset', 'membershipChanged'] as const) {
 test('named operations retain literal historical names after later rename and delete', async ({
     page,
 }) => {
-    const result = await page.evaluate(async () => {
-        const { appImport } = window.editorTest
-        const { addGroup, renameGroup, deleteGroup } = await appImport<
-            typeof import('../../src/editor/workspace/manager/groups')
-        >('/src/editor/workspace/manager/groups.ts')
+    const result = await page.evaluate(() => {
+        const { addGroup, renameGroup, deleteGroup } = window.managerModules.groups
         const id = addGroup()
         const literal = '12{1}$&<b>🎵'
         renameGroup(id, literal)
@@ -708,22 +635,29 @@ test('named operations retain literal historical names after later rename and de
 test('Force Note Speed clear is typed absence through the real properties field', async ({
     page,
 }) => {
-    await page.evaluate(async () => {
-        const { history, appImport } = window.editorTest
+    await page.evaluate(() => {
+        const { history } = window.editorTest
         const id = [...history.state.value.groups.keys()][0]!
-        const { openGroupProperties } = await appImport<
-            typeof import('../../src/editor/workspace/manager/groups')
-        >('/src/editor/workspace/manager/groups.ts')
+        const { openGroupProperties } = window.managerModules.groups
         void openGroupProperties(id)
     })
     const dialog = page.getByRole('dialog')
     const field = dialog.getByRole('spinbutton', { name: 'Force Note Speed', exact: true })
+    await field.fill('9')
+    await field.press('Enter')
+    await expect.poll(() => operations(page)).toHaveLength(1)
+    // Confirming the same speed again adds no step.
+    await field.fill('9')
+    await field.press('Enter')
+    await expect(field).not.toBeFocused()
+    expect(await operations(page)).toHaveLength(1)
     await field.fill('8.123456789')
     await field.press('Tab')
-    await expect.poll(async () => (await operations(page)).length).toBe(1)
+    await expect.poll(() => operations(page)).toHaveLength(2)
     await field.fill('')
     await field.press('Tab')
     const captured = await operations(page)
+    expect(captured).toHaveLength(3)
     expect(captured.at(-1)).toMatchObject({
         id: 'nse.owner.set',
         data: {
@@ -736,15 +670,16 @@ test('Force Note Speed clear is typed absence through the real properties field'
             () => [...window.editorTest.history.state.value.groups.values()][0]!.forceNoteSpeed,
         ),
     ).toBeUndefined()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    expect(await operations(page)).toHaveLength(3)
 })
 
 test('Initial Life command and BGM dialog capture exact accepted before and after values', async ({
     page,
 }) => {
     await page.evaluate(async () => {
-        const { levelInfo } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands/levelInfo')
-        >('/src/editor/commands/levelInfo/index.ts')
+        const { levelInfo } = await import('/src/editor/commands/levelInfo/index.ts')
         void levelInfo.execute()
     })
     const dialog = page.getByRole('dialog')
@@ -765,38 +700,110 @@ test('Initial Life command and BGM dialog capture exact accepted before and afte
     expect(await page.evaluate(() => window.editorTest.history.state.value.bgm.offset)).toBe(1e-11)
 })
 
+// The cascades: what an entry owns goes and comes with it, and Step Details lists exactly that.
+// The chart has two of everything, each group holding half of the time scales, and stage 1 all
+// of the stage events (the fixture puts them there). Counts come from the chart's own entities
+// before and after, so the recorded objects are checked against what really left or arrived.
+
+const loadEvents = (page: Page) =>
+    page.evaluate(() => {
+        const { history, fixtures } = window.editorTest
+        history.resetState(false, structuredClone(fixtures.events), 0, {
+            sourceName: 'manager-cascades.json',
+        })
+        window.managerOperations = []
+    })
+
+// Compare identities in the real grid. Replacing an unrelated entity must show up too.
+const nativeCounts = (page: Page, which: 'before' | 'gone' | 'added') =>
+    page.evaluate(async (which) => {
+        const { store } = window.editorTest
+        const now = store.getAllEntities()
+        const gridNotes = new Set([...now].filter((entity) => entity.type === 'note'))
+        for (const slide of store.store.value.slides.note.values())
+            for (const note of slide)
+                if (!gridNotes.delete(note))
+                    throw new Error('Slide note repeated or missing from the grid')
+        if (gridNotes.size) throw new Error('Grid note missing from the slides')
+
+        if (which === 'before') {
+            window.managerBefore = now
+            return {}
+        }
+        const before = window.managerBefore
+        const { countNativeEntities } = await import('/src/state/operations/historyReceipts.ts')
+        const removed = which === 'gone'
+        const source = removed ? before : now
+        const other = removed ? now : before
+        return countNativeEntities([...source].filter((entity) => !other.has(entity)))
+    }, which)
+
+const stageEvents = {
+    stageMaskEvent: 4,
+    stagePivotEvent: 4,
+    stageStyleEvent: 4,
+    stageTransformEvent: 4,
+}
+
 for (const domain of ['group', 'stage'] as const) {
-    test(`${domain}: confirmed folder deletion removes only its owners and records folder scope`, async ({
+    test(`${domain}: deleting an entry records only the objects it owned`, async ({ page }) => {
+        await loadEvents(page)
+        await nativeCounts(page, 'before')
+        await page.evaluate((domain) => {
+            const { groups, stages } = window.managerModules
+            const model = domain === 'group' ? groups.groupManager : stages.stageManager
+            model.removeMany(new Set([1 as never]))
+        }, domain)
+        const gone = await nativeCounts(page, 'gone')
+        expect(gone).toEqual(
+            domain === 'group' ? { note: 2, timeScale: 2 } : { note: 2, ...stageEvents },
+        )
+        const [operation] = await operations(page)
+        expect(operation).toMatchObject({
+            id: 'nse.owner.delete',
+            data: { domain, removed: { [domain]: 1 } },
+        })
+        expect(operation!.data).toHaveProperty('objects', gone)
+    })
+
+    test(`${domain}: confirming a folder deletion records its members and their objects`, async ({
         page,
     }) => {
-        const before = await page.evaluate(async (domain) => {
-            const { appImport } = window.editorTest
-            const groups = await appImport<
-                typeof import('../../src/editor/workspace/manager/groups')
-            >('/src/editor/workspace/manager/groups.ts')
-            const stages = await appImport<
-                typeof import('../../src/editor/workspace/manager/stages')
-            >('/src/editor/workspace/manager/stages.ts')
+        await loadEvents(page)
+        const folder = await page.evaluate((domain) => {
+            const { groups, stages } = window.managerModules
             const model = domain === 'group' ? groups.groupManager : stages.stageManager
             const ids = model.entries().map(({ id }) => id as never)
             const folder = model.folders.create(new Set(ids))
             window.managerOperations = []
-            void model.folders.remove(folder)
-            return { folder, owners: ids.length }
+            return folder
         }, domain)
-        await confirmWhenReady(
-            page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }),
-            page.getByRole('dialog'),
+        await nativeCounts(page, 'before')
+        await page.evaluate(
+            ({ domain, folder }) => {
+                const { groups, stages } = window.managerModules
+                const model = domain === 'group' ? groups.groupManager : stages.stageManager
+                void model.folders.remove(folder)
+            },
+            { domain, folder },
         )
-        await expect.poll(async () => (await operations(page)).length).toBe(1)
-        expect((await operations(page))[0]).toMatchObject({
+        const dialog = page.getByRole('dialog')
+        await confirmWhenReady(dialog.getByRole('button', { name: 'Delete', exact: true }), dialog)
+        await expect.poll(() => operations(page)).toHaveLength(1)
+        const gone = await nativeCounts(page, 'gone')
+        expect(gone).toEqual(
+            domain === 'group' ? { note: 2, timeScale: 4 } : { note: 2, ...stageEvents },
+        )
+        const [operation] = await operations(page)
+        expect(operation).toMatchObject({
             id: 'nse.owner.delete',
             data: {
                 domain,
-                target: { kind: `${domain}Folder`, id: before.folder },
-                removed: { [domain]: before.owners, [`${domain}Folder`]: 1 },
+                target: { kind: `${domain}Folder`, id: folder },
+                removed: { [domain]: 2, [`${domain}Folder`]: 1 },
             },
         })
+        expect(operation!.data).toHaveProperty('objects', gone)
         expect(
             await page.evaluate((domain) => {
                 const state = window.editorTest.history.state.value
@@ -808,179 +815,18 @@ for (const domain of ['group', 'stage'] as const) {
             }, domain),
         ).toEqual({ owners: 1, folders: 0, notes: 0 })
     })
-}
-
-// The cascades: what an entry owns goes and comes with it, and Step Details lists exactly that.
-// The chart has two of everything, each group holding half of the time scales, and stage 1 all
-// of the stage events (the fixture puts them there). Counts come from the chart's own entities
-// before and after, so the recorded objects are checked against what really left or arrived.
-
-type Counts = Record<string, number>
-
-const loadEvents = (page: Page) =>
-    page.evaluate(() => {
-        const { history, fixtures } = window.editorTest
-        history.resetState(false, structuredClone(fixtures.events), 0, {
-            sourceName: 'manager-cascades.json',
-        })
-        window.managerOperations = []
-    })
-
-/** The state's native entities by kind: remembered ('before'), or compared with what was. */
-const nativeCounts = (page: Page, which: 'before' | 'gone' | 'added') =>
-    page.evaluate(async (which) => {
-        const { history, appImport } = window.editorTest
-        const receipts = await appImport<
-            typeof import('../../src/state/operations/historyReceipts')
-        >('/src/state/operations/historyReceipts.ts')
-        const types = [
-            'bpm',
-            'timeScale',
-            'cameraEventJoint',
-            'stageMaskEventJoint',
-            'stagePivotEventJoint',
-            'stageStyleEventJoint',
-            'stageTransformEventJoint',
-        ] as const
-        const all = (state: typeof history.state.value) => {
-            const found = new Set<object>()
-            for (const notes of state.store.slides.note.values())
-                for (const note of notes) found.add(note)
-            for (const type of types)
-                for (const bucket of state.store.grid[type].values())
-                    for (const entity of bucket) found.add(entity)
-            return found
-        }
-        const remembered = window as unknown as { cascadeBefore?: Set<object> }
-        if (which === 'before') {
-            remembered.cascadeBefore = all(history.state.value)
-            return {}
-        }
-        const now = all(history.state.value)
-        const before = remembered.cascadeBefore!
-        const entities =
-            which === 'gone'
-                ? [...before].filter((entity) => !now.has(entity))
-                : [...now].filter((entity) => !before.has(entity))
-        return { ...receipts.countNativeEntities(entities as never) } as Record<string, number>
-    }, which)
-
-const stageEvents = {
-    stageMaskEvent: 4,
-    stagePivotEvent: 4,
-    stageStyleEvent: 4,
-    stageTransformEvent: 4,
-}
-
-test('group deletion records its notes and time scales, and nothing it did not own', async ({
-    page,
-}) => {
-    await loadEvents(page)
-    await nativeCounts(page, 'before')
-    await page.evaluate(async () => {
-        const { appImport } = window.editorTest
-        const { groupManager } = await appImport<
-            typeof import('../../src/editor/workspace/manager/groups')
-        >('/src/editor/workspace/manager/groups.ts')
-        groupManager.removeMany(new Set([1 as never]))
-    })
-    const gone: Counts = await nativeCounts(page, 'gone')
-    expect(gone).toEqual({ note: 2, timeScale: 2 })
-    const [operation] = await operations(page)
-    expect(operation).toMatchObject({
-        id: 'nse.owner.delete',
-        data: { domain: 'group', removed: { group: 1 } },
-    })
-    expect(operation!.data).toHaveProperty('objects', gone)
-})
-
-test('stage deletion records its notes and stage events, and no camera event', async ({ page }) => {
-    await loadEvents(page)
-    await nativeCounts(page, 'before')
-    await page.evaluate(async () => {
-        const { appImport } = window.editorTest
-        const { stageManager } = await appImport<
-            typeof import('../../src/editor/workspace/manager/stages')
-        >('/src/editor/workspace/manager/stages.ts')
-        stageManager.removeMany(new Set([1 as never]))
-    })
-    const gone: Counts = await nativeCounts(page, 'gone')
-    expect(gone).toEqual({ note: 2, ...stageEvents })
-    const [operation] = await operations(page)
-    expect(operation).toMatchObject({
-        id: 'nse.owner.delete',
-        data: { domain: 'stage', removed: { stage: 1 } },
-    })
-    expect(operation!.data).toHaveProperty('objects', gone)
-})
-
-for (const domain of ['group', 'stage'] as const) {
-    test(`${domain}: deleting a folder with members records every member's objects`, async ({
-        page,
-    }) => {
-        await loadEvents(page)
-        await page.evaluate(async (domain) => {
-            const { appImport } = window.editorTest
-            const groups = await appImport<
-                typeof import('../../src/editor/workspace/manager/groups')
-            >('/src/editor/workspace/manager/groups.ts')
-            const stages = await appImport<
-                typeof import('../../src/editor/workspace/manager/stages')
-            >('/src/editor/workspace/manager/stages.ts')
-            const model = domain === 'group' ? groups.groupManager : stages.stageManager
-            const ids = model.entries().map(({ id }) => id as never)
-            const folder = model.folders.create(new Set(ids))
-            window.managerOperations = []
-            ;(window as unknown as { cascadeFolder: number }).cascadeFolder = folder
-        }, domain)
-        await nativeCounts(page, 'before')
-        await page.evaluate(async (domain) => {
-            const { appImport } = window.editorTest
-            const groups = await appImport<
-                typeof import('../../src/editor/workspace/manager/groups')
-            >('/src/editor/workspace/manager/groups.ts')
-            const stages = await appImport<
-                typeof import('../../src/editor/workspace/manager/stages')
-            >('/src/editor/workspace/manager/stages.ts')
-            const model = domain === 'group' ? groups.groupManager : stages.stageManager
-            void model.folders.remove(
-                (window as unknown as { cascadeFolder: number }).cascadeFolder as never,
-            )
-        }, domain)
-        await confirmWhenReady(
-            page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }),
-            page.getByRole('dialog'),
-        )
-        await expect.poll(async () => (await operations(page)).length).toBe(1)
-        const gone: Counts = await nativeCounts(page, 'gone')
-        expect(gone).toEqual(
-            domain === 'group' ? { note: 2, timeScale: 4 } : { note: 2, ...stageEvents },
-        )
-        const [operation] = await operations(page)
-        expect(operation).toMatchObject({
-            id: 'nse.owner.delete',
-            data: { domain, removed: { [domain]: 2, [`${domain}Folder`]: 1 } },
-        })
-        expect(operation!.data).toHaveProperty('objects', gone)
-    })
 
     test(`${domain}: duplicating an entry records the copies of everything it owns`, async ({
         page,
     }) => {
         await loadEvents(page)
         await nativeCounts(page, 'before')
-        await page.evaluate(async (domain) => {
-            const { appImport } = window.editorTest
-            const groups = await appImport<
-                typeof import('../../src/editor/workspace/manager/groups')
-            >('/src/editor/workspace/manager/groups.ts')
-            const stages = await appImport<
-                typeof import('../../src/editor/workspace/manager/stages')
-            >('/src/editor/workspace/manager/stages.ts')
+        await page.evaluate((domain) => {
+            const { groups, stages } = window.managerModules
             const model = domain === 'group' ? groups.groupManager : stages.stageManager
             model.folders.duplicateMany([1 as never], [])
         }, domain)
-        const added: Counts = await nativeCounts(page, 'added')
+        const added = await nativeCounts(page, 'added')
         expect(added).toEqual(
             domain === 'group' ? { note: 2, timeScale: 2 } : { note: 2, ...stageEvents },
         )
@@ -1000,14 +846,8 @@ test('every owner operation id comes out of a manager producer, known and decode
 }) => {
     await loadEvents(page)
     const result = await page.evaluate(async () => {
-        const { appImport } = window.editorTest
-        const groups = await appImport<typeof import('../../src/editor/workspace/manager/groups')>(
-            '/src/editor/workspace/manager/groups.ts',
-        )
-        const { operationCodecs } = await appImport<typeof import('../../src/history/operations')>(
-            '/src/history/operations/index.ts',
-        )
-        const model = groups.groupManager
+        const { operationCodecs } = await import('/src/history/operations/index.ts')
+        const model = window.managerModules.groups.groupManager
         const ids = model.entries().map(({ id }) => id as never)
         window.managerOperations = []
         model.add()
@@ -1038,14 +878,10 @@ test('every owner operation id comes out of a manager producer, known and decode
 test('renaming to the same name pushes no step, for a group, a stage and their folders', async ({
     page,
 }) => {
-    const result = await page.evaluate(async () => {
-        const { history, appImport } = window.editorTest
-        const groupsModule = await appImport<
-            typeof import('../../src/editor/workspace/manager/groups')
-        >('/src/editor/workspace/manager/groups.ts')
-        const stagesModule = await appImport<
-            typeof import('../../src/editor/workspace/manager/stages')
-        >('/src/editor/workspace/manager/stages.ts')
+    const result = await page.evaluate(() => {
+        const { history } = window.editorTest
+        const groupsModule = window.managerModules.groups
+        const stagesModule = window.managerModules.stages
         const groupId = [...history.state.value.groups.keys()][0]!
         const stageId = [...history.state.value.stages.keys()][0]!
         const groupFolder = groupsModule.groupFolderOps.create(new Set([groupId]))
@@ -1072,60 +908,4 @@ test('renaming to the same name pushes no step, for a group, a stage and their f
     })
     expect(result.unchanged).toEqual({ sameOf: true, count: 0 })
     expect(result.after).toBe(1)
-})
-
-test('confirming the Group or Stage Properties dialog with no change pushes no step', async ({
-    page,
-}) => {
-    const open = (kind: 'group' | 'stage') =>
-        page.evaluate(async (kind) => {
-            const { appImport, history } = window.editorTest
-            const { showModal } =
-                await appImport<typeof import('../../src/modals')>('/src/modals/index.ts')
-            const group = kind === 'group'
-            const { default: Modal } = group
-                ? await appImport<{ default: never }>(
-                      '/src/editor/commands/manageGroups/manageGroups/groupProperties/GroupPropertiesModal.vue',
-                  )
-                : await appImport<{ default: never }>(
-                      '/src/editor/commands/manageStages/manageStages/stageProperties/StagePropertiesModal.vue',
-                  )
-            window.managerOperations = []
-            const ids = [
-                ...(group ? history.state.value.groups : history.state.value.stages).keys(),
-            ]
-            void showModal(
-                Modal as never,
-                (group ? { groupId: ids[0] } : { stageId: ids[0] }) as never,
-            )
-        }, kind)
-    await open('group')
-    const dialog = page.locator('dialog[open]')
-    const name = dialog.getByRole('textbox', { name: 'Name', exact: true })
-    const speed = dialog.getByRole('spinbutton')
-    await speed.fill('9')
-    await page.keyboard.press('Enter')
-    await expect.poll(() => operations(page).then((list) => list.length)).toBe(1)
-    // The same name and the same speed again, confirmed.
-    await name.focus()
-    await page.keyboard.press('Enter')
-    await speed.fill('9')
-    await page.keyboard.press('Enter')
-    await expect(speed).not.toBeFocused()
-    expect(await operations(page)).toHaveLength(1)
-    await page.keyboard.press('Escape')
-    await expect(dialog).toHaveCount(0)
-    await open('stage')
-    const stageName = dialog.getByRole('textbox', { name: 'Name', exact: true })
-    await stageName.focus()
-    await page.keyboard.press('Enter')
-    await expect(stageName).not.toBeFocused()
-    await page.keyboard.press('Escape')
-    await expect(dialog).toHaveCount(0)
-    expect(await operations(page)).toEqual([])
-    // A sentinel after the checks: a real change in the stage dialog is recorded.
-    await open('stage')
-    await stageName.fill('Changed')
-    await page.keyboard.press('Enter')
-    await expect.poll(() => operations(page).then((list) => list.length)).toBe(1)
 })

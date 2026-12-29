@@ -1,21 +1,12 @@
 import { expect, test, type Page } from '@playwright/test'
-import {
-    installCanvasCounters,
-    installEditorFixture,
-    touchInput,
-    useTool,
-    type TouchInput,
-} from './editorFixture'
+import { openEditor, touchInput, useTool, type TouchInput } from './editorFixture'
 
 test.use({ hasTouch: true })
 
 let touch: TouchInput
 
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     touch = await touchInput(page)
     await showNotes(page)
     await useTool(page, 'select')
@@ -99,9 +90,7 @@ const twoTap = async (page: Page) => {
 
 const command = (page: Page, name: 'play' | 'stop' | 'jumpUp') =>
     page.evaluate(async (name) => {
-        const { commands } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands')
-        >('/src/editor/commands/index.ts')
+        const { commands } = await import('/src/editor/commands/index.ts')
         await commands[name].execute()
     }, name)
 
@@ -111,10 +100,8 @@ const selectedCount = (page: Page) =>
 /** The touch marker, the input, and the hover labels: whether shown, their line's time and their beat. */
 const markerState = (page: Page) =>
     page.evaluate(async () => {
-        const { view, settings, appImport } = window.editorTest
-        const { hoverLabelCenter } = await appImport<typeof import('../../src/editor/edgeLabels')>(
-            '/src/editor/edgeLabels.ts',
-        )
+        const { view, settings } = window.editorTest
+        const { hoverLabelCenter } = await import('/src/editor/edgeLabels.ts')
         const labels = document.querySelector('.editor-hover-labels')!
         return {
             marker: view.touchMarker && { ...view.touchMarker },
@@ -131,13 +118,9 @@ const markerState = (page: Page) =>
 /** The beat label's text at a beat. */
 const beatLabel = (page: Page, beat: number) =>
     page.evaluate(async (beat) => {
-        const { settings, appImport } = window.editorTest
-        const { formatBeatPosition } = await appImport<
-            typeof import('../../src/editor/beatDisplay')
-        >('/src/editor/beatDisplay.ts')
-        const { drawnBpms } = await appImport<typeof import('../../src/editor/sceneState')>(
-            '/src/editor/sceneState.ts',
-        )
+        const { settings } = window.editorTest
+        const { formatBeatPosition } = await import('/src/editor/beatDisplay.ts')
+        const { drawnBpms } = await import('/src/editor/sceneState.ts')
         return formatBeatPosition(drawnBpms.value, beat, settings.beatDisplay, true)
     }, beat)
 
@@ -179,9 +162,7 @@ test('a tap on empty space marks the cursor it placed, over the edge labels unde
         .toEqual(await shownAt(page, { kind: 'cursor', beat: top }, top / 2))
     expect(
         await page.evaluate(async () => {
-            const { coveredEdgeLabels } = await window.editorTest.appImport<
-                typeof import('../../src/editor/edgeLabels')
-            >('/src/editor/edgeLabels.ts')
+            const { coveredEdgeLabels } = await import('/src/editor/edgeLabels.ts')
             return coveredEdgeLabels.value.top
         }),
     ).toEqual({ time: true, beat: true })
@@ -430,13 +411,9 @@ test('playback hides the marker, and stopping shows it again', async ({ page }) 
 test('a BPM change hides a cursor marker; a note marker keeps its beat', async ({ page }) => {
     const addBpm = () =>
         page.evaluate(async () => {
-            const { history, appImport } = window.editorTest
-            const { createTransaction } = await appImport<
-                typeof import('../../src/state/transaction')
-            >('/src/state/transaction.ts')
-            const { addBpm } = await appImport<typeof import('../../src/state/mutations/bpm')>(
-                '/src/state/mutations/bpm.ts',
-            )
+            const { history } = window.editorTest
+            const { createTransaction } = await import('/src/state/transaction.ts')
+            const { addBpm } = await import('/src/state/mutations/bpm.ts')
             const transaction = createTransaction(history.state.value)
             addBpm(transaction, { beat: 1, bpm: 60 })
             history.pushState(
@@ -482,9 +459,7 @@ test('Elevation pane gestures and its beat steps leave a cursor marker', async (
     await useTool(page, 'select')
     // The pane shows the notes at the cursor's beat.
     const row = await page.evaluate(async () => {
-        const { elevationLayout } = await window.editorTest.appImport<
-            typeof import('../../src/editor/elevation/scene')
-        >('/src/editor/elevation/scene.ts')
+        const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
         const [row] = elevationLayout.value.rows
         return row && { x: row.x, y: row.y }
     })
@@ -513,10 +488,8 @@ test('a tap in the Elevation pane keeps a note marker', async ({ page }) => {
     await useTool(page, 'select')
     // The other note's row.
     const row = await page.evaluate(async () => {
-        const { history, appImport } = window.editorTest
-        const { elevationLayout } = await appImport<
-            typeof import('../../src/editor/elevation/scene')
-        >('/src/editor/elevation/scene.ts')
+        const { history } = window.editorTest
+        const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
         const selected: unknown[] = history.state.value.selectedEntities
         const row = elevationLayout.value.rows.find(({ note }) => !selected.includes(note))
         return row && { x: row.x, y: row.y }
@@ -572,13 +545,8 @@ test('a context menu Paste marks the beat it pastes at', async ({ page }) => {
         .toEqual(await shownAt(page, { kind: 'entity', beat: 2 }, 1))
     const target = await point(page, 0, 4)
     const pasted = await page.evaluate(async (target) => {
-        const { appImport } = window.editorTest
-        const { copy } = await appImport<typeof import('../../src/editor/commands/copy')>(
-            '/src/editor/commands/copy/index.ts',
-        )
-        const { pasteAtContextPosition } = await appImport<
-            typeof import('../../src/editor/contextMenuPaste')
-        >('/src/editor/contextMenuPaste.ts')
+        const { copy } = await import('/src/editor/commands/copy/index.ts')
+        const { pasteAtContextPosition } = await import('/src/editor/contextMenuPaste.ts')
         Object.defineProperty(navigator.clipboard, 'writeText', {
             configurable: true,
             value: async () => undefined,
@@ -640,7 +608,7 @@ test('under a scaling preview that retimes, a cursor marker labels the beat the 
 }, testInfo) => {
     // Beat 4 is 1.5 seconds in; scaled by 2 from beat 1, the 240 BPM runs to beat 5, which is then at 1.5 seconds.
     await page.evaluate(async () => {
-        const { fixtures, show, history, view, appImport, nextTick } = window.editorTest
+        const { fixtures, show, history, view, nextTick } = window.editorTest
         show(
             {
                 ...fixtures.interaction,
@@ -653,8 +621,7 @@ test('under a scaling preview that retimes, a cursor marker labels the beat the 
             },
             1.5,
         )
-        const { focusViewAtBeat } =
-            await appImport<typeof import('../../src/editor/view')>('/src/editor/view.ts')
+        const { focusViewAtBeat } = await import('/src/editor/view.ts')
         view.input = 'touch'
         focusViewAtBeat(4)
         history.replaceState({
@@ -670,17 +637,12 @@ test('under a scaling preview that retimes, a cursor marker labels the beat the 
         .toEqual(await shownAt(page, { kind: 'cursor', beat: 4 }, 1.5))
 
     await page.evaluate(async () => {
-        const { appImport } = window.editorTest
-        const { scaleBeat } = await appImport<
-            typeof import('../../src/editor/commands/scaleSelection')
-        >('/src/editor/commands/scaleSelection/index.ts')
+        const { scaleBeat } = await import('/src/editor/commands/scaleSelection/index.ts')
         void scaleBeat.execute()
     })
     await expect(page.locator('.scaling-panel')).toBeVisible()
     await page.evaluate(async () => {
-        const { setScalingFactor } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands/scaleSelection/session')
-        >('/src/editor/commands/scaleSelection/session.ts')
+        const { setScalingFactor } = await import('/src/editor/commands/scaleSelection/session.ts')
         setScalingFactor(2)
     })
     await expect
@@ -705,10 +667,9 @@ test('focus jumps use a strict two-full-viewport threshold, including near chart
 }) => {
     await settle(page)
     const result = await page.evaluate(async () => {
-        const { view, settings, appImport } = window.editorTest
-        const { focusView } =
-            await appImport<typeof import('../../src/editor/view')>('/src/editor/view.ts')
-        const { times } = await appImport<typeof import('../../src/editor')>('/src/editor/index.ts')
+        const { view, settings } = window.editorTest
+        const { focusView } = await import('/src/editor/view.ts')
+        const { times } = await import('/src/editor/index.ts')
         const span = view.h / settings.pps
         const saved = {
             time: view.time,
@@ -795,11 +756,9 @@ test('focus preserves an in-view pending scroll, supersedes distant targets, and
 }) => {
     await settle(page)
     const result = await page.evaluate(async () => {
-        const { view, settings, appImport } = window.editorTest
-        const { focusView, scrollViewYBy } =
-            await appImport<typeof import('../../src/editor/view')>('/src/editor/view.ts')
-        const { stepPreviewTime } =
-            await appImport<typeof import('../../src/editor/player')>('/src/editor/player.ts')
+        const { view, settings } = window.editorTest
+        const { focusView, scrollViewYBy } = await import('/src/editor/view.ts')
+        const { stepPreviewTime } = await import('/src/editor/player.ts')
         const span = view.h / settings.pps
         const saved = { time: view.time, cursorTime: view.cursorTime, scrollingY: view.scrollingY }
         const playFollow = settings.playFollow
@@ -913,12 +872,9 @@ test('long cursor and entity focus jumps preserve touch markers and separate cur
 }) => {
     await tap(page, 0, 4)
     const cursor = await page.evaluate(async () => {
-        const { view, settings, appImport } = window.editorTest
-        const { focusViewAtBeat } =
-            await appImport<typeof import('../../src/editor/view')>('/src/editor/view.ts')
-        const { audioPreviewRequest } = await appImport<
-            typeof import('../../src/editor/audioPreview')
-        >('/src/editor/audioPreview.ts')
+        const { view, settings } = window.editorTest
+        const { focusViewAtBeat } = await import('/src/editor/view.ts')
+        const { audioPreviewRequest } = await import('/src/editor/audioPreview.ts')
         const before = audioPreviewRequest.value
         const beat = 2 * Math.ceil((10 * view.h) / settings.pps + 4)
         focusViewAtBeat(beat)
@@ -939,12 +895,10 @@ test('long cursor and entity focus jumps preserve touch markers and separate cur
         .toEqual(await shownAt(page, { kind: 'cursor', beat: cursor.beat }, cursor.time))
 
     const entity = await page.evaluate(async () => {
-        const { view, appImport } = window.editorTest
-        const { focusEntityAtBeat } =
-            await appImport<typeof import('../../src/editor/view')>('/src/editor/view.ts')
-        const { audioPreviewRequest, beginAudioPreviewInteraction } = await appImport<
-            typeof import('../../src/editor/audioPreview')
-        >('/src/editor/audioPreview.ts')
+        const { view } = window.editorTest
+        const { focusEntityAtBeat } = await import('/src/editor/view.ts')
+        const { audioPreviewRequest, beginAudioPreviewInteraction } =
+            await import('/src/editor/audioPreview.ts')
         beginAudioPreviewInteraction()
         focusEntityAtBeat(8)
         const request = audioPreviewRequest.value

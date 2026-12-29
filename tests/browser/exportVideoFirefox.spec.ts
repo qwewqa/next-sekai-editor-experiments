@@ -1,5 +1,7 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
+import type { VideoFormat } from '../../src/exportVideo/codecs'
+import { pcm16Wav } from '../helpers/wav'
 import { installEditorFixture } from './editorFixture'
 import {
     openVideoDialog,
@@ -11,9 +13,8 @@ import {
 import { wav } from './levelInfoFiles'
 import { resource } from './previewResourceFixture'
 
-// Firefox has no save picker, so the file is staged in OPFS and the Ready state's Download
-// delivers it. It makes WebM, because it has no AAC encoder and its H.264 output fails the trial
-// encode. Firefox is slower than Chromium, so the clips are three seconds or shorter.
+// Without a save picker, the file is staged in OPFS until Download. The clips with sound use
+// WebM. Without sound, Automatic can use MP4 if the H.264 trial succeeds.
 const frameRate = 30
 const threeSeconds = 3 * frameRate
 
@@ -35,9 +36,7 @@ test.beforeEach(async ({ page }) => {
 /** Decodes a WAV file as the editor does for a BGM and makes it the chart's BGM. */
 const setBgm = (page: Page, bytes: number[]) =>
     page.evaluate(async (bytes) => {
-        const { decodeBgmData } = await window.editorTest.appImport<
-            typeof import('../../src/editor/media/heldBgm')
-        >('/src/editor/media/heldBgm.ts')
+        const { decodeBgmData } = await import('/src/editor/media/heldBgm.ts')
         const decoded = await decodeBgmData(new Uint8Array(bytes).buffer)
         const { history } = window.editorTest
         history.replaceState({ ...history.state.value, bgm: { offset: 0, ...decoded } })
@@ -57,7 +56,7 @@ const openClip = async (
     return dialog
 }
 
-const finish = async (page: Page, testInfo: TestInfo) => {
+const finish = async (page: Page, testInfo: TestInfo, format: VideoFormat = 'webm') => {
     const dialog = videoDialog(page)
     // Export waits for the trial encodes, which are slow while other tests encode.
     await expect(videoExportButton(page)).toBeEnabled({ timeout: 60_000 })
@@ -66,21 +65,22 @@ const finish = async (page: Page, testInfo: TestInfo) => {
     const downloading = page.waitForEvent('download')
     await dialog.locator('[data-export-download]').click()
     const download = await downloading
-    expect(download.suggestedFilename()).toMatch(/\.webm$/)
-    const path = testInfo.outputPath('export.webm')
+    const extension = '.' + format
+    expect(download.suggestedFilename().endsWith(extension)).toBe(true)
+    const path = testInfo.outputPath('export' + extension)
     await download.saveAs(path)
     const bytes = await readFile(path)
     // The download comes from the staged file, not a fallback held in memory.
-    const staged = await page.evaluate(async () => {
+    const staged = await page.evaluate(async (extension) => {
         const directory = await (
             await navigator.storage.getDirectory()
         ).getDirectoryHandle('export-video')
         const sizes: number[] = []
         for await (const [name, handle] of directory.entries())
-            if (name.endsWith('.webm') && handle.kind === 'file')
+            if (name.endsWith(extension) && handle.kind === 'file')
                 sizes.push((await (handle as FileSystemFileHandle).getFile()).size)
         return sizes
-    })
+    }, extension)
     expect(staged).toEqual([bytes.length])
     const media = await page.evaluate(
         async (bytes) => {
@@ -91,22 +91,27 @@ const finish = async (page: Page, testInfo: TestInfo) => {
     )
     await dialog.locator('[data-export-close]').click()
     await expect(dialog).toHaveCount(0)
+    expect(media.format).toBe(format === 'mp4' ? 'MP4' : 'WebM')
     return media
 }
 
 type Media = Awaited<ReturnType<typeof finish>>
 
 const expectVideo = (media: Media, frames = threeSeconds) => {
-    expect(media.format).toBe('WebM')
-    expect(media.videoCodec).toBe('vp9')
+    expect(media.videoCodec).toBe(media.format === 'MP4' ? 'avc' : 'vp9')
     expect(media.width).toBe(1280)
     expect(media.height).toBe(720)
     expect(media.frames).toBe(frames)
     expect(media.firstVideo).toBe(0)
     // WebM timestamps are whole milliseconds.
     expect(Math.abs(media.videoEnd - frames / frameRate)).toBeLessThan(0.0011)
-    // Firefox's VP9 encoder converts with BT.601 limited range, whatever it reports.
-    expect(media.colorSpace).toMatchObject({ matrix: 'smpte170m', fullRange: false })
+    if (media.format === 'WebM') {
+        // Firefox's VP9 encoder converts with BT.601 limited range.
+        expect(media.colorSpace).toMatchObject({ matrix: 'smpte170m', fullRange: false })
+    } else {
+        expect(['bt709', 'smpte170m']).toContain(media.colorSpace?.matrix)
+        expect(typeof media.colorSpace?.fullRange).toBe('boolean')
+    }
 }
 
 const expectAudio = (media: Media, frames = threeSeconds) => {
@@ -151,9 +156,7 @@ test.describe('Export Video on Firefox', () => {
     test('a chart whose BGM is a silent file exports a silent audio track', async ({
         page,
     }, testInfo) => {
-        const silent = wav(12)
-        silent.fill(0, 44)
-        await setBgm(page, [...silent])
+        await setBgm(page, [...pcm16Wav(8000, 12 * 8000)])
         // At 32 frames, the Opus packets end less than the pre-skip after the clip.
         const dialog = await openClip(page, { frames: 32 })
         await dialog.getByRole('switch', { name: 'SFX' }).click()
@@ -164,21 +167,22 @@ test.describe('Export Video on Firefox', () => {
         expect(media.audio?.peak).toBeLessThan(1e-4)
     })
 
-    test('no BGM and SFX off exports a WebM with no audio track from Automatic', async ({
+    test('Automatic uses the available format without an audio track when BGM and SFX are off', async ({
         page,
     }, testInfo) => {
         const dialog = await openClip(page, { format: 'automatic' })
         await expect(dialog.getByRole('switch', { name: 'BGM', exact: true })).toBeDisabled()
         await dialog.getByRole('switch', { name: 'SFX' }).click()
         await expect(dialog.getByRole('switch', { name: 'SFX' })).not.toBeChecked()
-        // The trial encodes of the three H.264 profiles take a few seconds in Firefox.
         await expect(videoExportButton(page)).toBeEnabled({ timeout: 60_000 })
-        await expect(
-            dialog
-                .getByRole('combobox', { name: 'Format', exact: true })
-                .getByRole('option', { name: 'MP4' }),
-        ).toBeDisabled()
-        const media = await finish(page, testInfo)
+        const mp4 = dialog
+            .getByRole('combobox', { name: 'Format', exact: true })
+            .getByRole('option', { name: 'MP4' })
+        const format = (await mp4.isEnabled()) ? 'mp4' : 'webm'
+        await expect(dialog.locator('[data-export-summary]')).toContainText(
+            format === 'mp4' ? 'MP4' : 'WebM',
+        )
+        const media = await finish(page, testInfo, format)
         expectVideo(media)
         expect(media.trackCount).toBe(1)
         expect(media.audio).toBeUndefined()

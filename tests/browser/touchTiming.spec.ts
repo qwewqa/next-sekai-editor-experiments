@@ -1,20 +1,12 @@
 import { expect, test, type Page } from '@playwright/test'
-import {
-    installCanvasCounters,
-    installEditorFixture,
-    touchInput,
-    type TouchInput,
-} from './editorFixture'
+import { openEditor, touchInput, type TouchInput } from './editorFixture'
 
 test.use({ hasTouch: true })
 
 let touch: TouchInput
 
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     touch = await touchInput(page)
 })
 

@@ -11,13 +11,10 @@ test('mixed note edits remain visible before commit and preserve equal-beat orde
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { appImport, fixtures, history, show } = window.editorTest
-        const { createTransaction } = await appImport<typeof import('../../src/state/transaction')>(
-            '/src/state/transaction.ts',
-        )
-        const { addNote, replaceNote, removeNote } = await appImport<
-            typeof import('../../src/state/mutations/slides/note')
-        >('/src/state/mutations/slides/note.ts')
+        const { fixtures, history, show } = window.editorTest
+        const { createTransaction } = await import('/src/state/transaction.ts')
+        const { addNote, replaceNote, removeNote } =
+            await import('/src/state/mutations/slides/note.ts')
         const base = fixtures.interaction.slides[0]![0]!
         show({
             ...fixtures.interaction,
@@ -81,13 +78,10 @@ test('large replacement and forward deletion batches retain source state and liv
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { appImport, fixtures, history, show } = window.editorTest
-        const { createTransaction } = await appImport<typeof import('../../src/state/transaction')>(
-            '/src/state/transaction.ts',
-        )
-        const { addNote, replaceNote, removeNote } = await appImport<
-            typeof import('../../src/state/mutations/slides/note')
-        >('/src/state/mutations/slides/note.ts')
+        const { fixtures, history, show } = window.editorTest
+        const { createTransaction } = await import('/src/state/transaction.ts')
+        const { addNote, replaceNote, removeNote } =
+            await import('/src/state/mutations/slides/note.ts')
         const base = fixtures.interaction.slides[0]![0]!
         show({
             ...fixtures.interaction,
@@ -168,13 +162,10 @@ test('recreated slides keep map order and canonical attached identities remain e
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { appImport, fixtures, history, show } = window.editorTest
-        const { createTransaction } = await appImport<typeof import('../../src/state/transaction')>(
-            '/src/state/transaction.ts',
-        )
-        const { addNote, replaceNote, removeNote } = await appImport<
-            typeof import('../../src/state/mutations/slides/note')
-        >('/src/state/mutations/slides/note.ts')
+        const { fixtures, history, show } = window.editorTest
+        const { createTransaction } = await import('/src/state/transaction.ts')
+        const { addNote, replaceNote, removeNote } =
+            await import('/src/state/mutations/slides/note.ts')
         const base = fixtures.interaction.slides[0]![0]!
         show({
             ...fixtures.interaction,

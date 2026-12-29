@@ -1,18 +1,15 @@
 import { expect, test } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 for (const layout of ['basic', 'composed'] as const)
     for (const selectNote of [true, false])
         test(`${layout}: width scaling ${selectNote ? 'grabs a selected note edge above its pivot' : 'skips an unselected note above a selected pivot'}`, async ({
             page,
         }) => {
-            await page.addInitScript(installCanvasCounters)
-            await page.goto('/')
-            await expect(page.locator('canvas.editor-chart')).toBeVisible()
-            await page.evaluate(installEditorFixture)
+            await openEditor(page)
             const before = await page.evaluate(
                 async ({ layout, selectNote }) => {
-                    const { fixtures, show, view, settings, history, appImport } = window.editorTest
+                    const { fixtures, show, view, settings, history } = window.editorTest
                     const base = fixtures.interaction.slides[0]![0]!
                     show(
                         {
@@ -68,9 +65,8 @@ for (const layout of ['basic', 'composed'] as const)
                         ...source,
                         selectedEntities: [...pivots, ...transforms, ...(selectNote ? notes : [])],
                     })
-                    const { scaleWidth } = await appImport<
-                        typeof import('../../src/editor/commands/scaleSelection')
-                    >('/src/editor/commands/scaleSelection/index.ts')
+                    const { scaleWidth } =
+                        await import('/src/editor/commands/scaleSelection/index.ts')
                     void scaleWidth.execute()
                     return { left: notes[0]!.left, size: notes[0]!.size }
                 },
@@ -94,9 +90,8 @@ for (const layout of ['basic', 'composed'] as const)
             await page.mouse.move(points.to.x, points.to.y, { steps: 4 })
             await page.mouse.up()
             const preview = await page.evaluate(async () => {
-                const { history, appImport } = window.editorTest
-                const { getPreviewState } =
-                    await appImport<typeof import('../../src/preview/edit')>('/src/preview/edit.ts')
+                const { history } = window.editorTest
+                const { getPreviewState } = await import('/src/preview/edit.ts')
                 const source = getPreviewState(history.state.value)
                 const note = [...source.store.slides.note.values()].flat()[0]!
                 const pivot = [...source.store.grid.stagePivotEventJoint.values()].flatMap(
@@ -105,10 +100,7 @@ for (const layout of ['basic', 'composed'] as const)
                 const transform = [...source.store.grid.stageTransformEventJoint.values()].flatMap(
                     (bucket) => [...bucket],
                 )[0]
-                const { createComposedLayout } =
-                    await appImport<typeof import('../../src/editor/composed')>(
-                        '/src/editor/composed.ts',
-                    )
+                const { createComposedLayout } = await import('/src/editor/composed.ts')
                 const position = createComposedLayout(source).notePosition(note)
                 return {
                     left: note.left,

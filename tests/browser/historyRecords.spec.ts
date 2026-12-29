@@ -1,23 +1,16 @@
 import { expect, test, type Page } from '@playwright/test'
 import { confirmWhenReady } from './confirmWhenReady'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 // What History records for an edit: collateral removals and additions,
 // the one id for one result, the default events Dynamic Stages adds, and where a level came from.
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 const headOperation = (page: Page) =>
     page.evaluate(async () => {
-        const { history, appImport } = window.editorTest
-        const { decodeOperation } = await appImport<typeof import('../../src/history/operations')>(
-            '/src/history/operations/index.ts',
-        )
+        const { history } = window.editorTest
+        const { decodeOperation } = await import('/src/history/operations/index.ts')
         const step = history.headStep.value
         if (!step) throw new Error('Missing emitted step')
         const decoded = decodeOperation(step.operation)
@@ -51,14 +44,12 @@ test('Flip Vertical records the BPM it replaced at a destination', async ({ page
     // The BPM at 2 and the note at 6 swap places; the unselected BPM at 6 is in the way.
     await showBpms(page, [2, 6], 6)
     await page.evaluate(async () => {
-        const { history, store, appImport } = window.editorTest
+        const { history, store } = window.editorTest
         const entities = [...store.getAllEntities()]
         const moving = entities.find((entity) => entity.type === 'bpm' && entity.beat === 2)!
         const note = entities.find((entity) => entity.type === 'note')!
         history.replaceState({ ...history.state.value, selectedEntities: [moving, note] })
-        const { flipVertical } = await appImport<
-            typeof import('../../src/editor/commands/flipVertical')
-        >('/src/editor/commands/flipVertical/index.ts')
+        const { flipVertical } = await import('/src/editor/commands/flipVertical/index.ts')
         flipVertical.execute()
     })
     const operation = await headOperation(page)
@@ -86,7 +77,7 @@ test('Flip Vertical records the BPM it replaced at a destination', async ({ page
 test('Flip Vertical of the initial BPM records that it was kept at beat 0', async ({ page }) => {
     await showBpms(page, [], 4)
     await page.evaluate(async () => {
-        const { history, store, appImport } = window.editorTest
+        const { history, store } = window.editorTest
         const entities = [...store.getAllEntities()]
         history.replaceState({
             ...history.state.value,
@@ -95,9 +86,7 @@ test('Flip Vertical of the initial BPM records that it was kept at beat 0', asyn
                 entities.find((entity) => entity.type === 'note')!,
             ],
         })
-        const { flipVertical } = await appImport<
-            typeof import('../../src/editor/commands/flipVertical')
-        >('/src/editor/commands/flipVertical/index.ts')
+        const { flipVertical } = await import('/src/editor/commands/flipVertical/index.ts')
         flipVertical.execute()
     })
     expect(await headOperation(page)).toMatchObject({
@@ -112,10 +101,8 @@ test('the Select tool records a BPM moved onto an occupied beat as a replacement
     await showBpms(page, [2, 4], undefined)
     const selectDrag = (page: Page) =>
         page.evaluate(async () => {
-            const { history, store, point, appImport } = window.editorTest
-            const { tools, switchToolTo } = await appImport<
-                typeof import('../../src/editor/tools')
-            >('/src/editor/tools/index.ts')
+            const { history, store, point } = window.editorTest
+            const { tools, switchToolTo } = await import('/src/editor/tools/index.ts')
             const moving = [...store.getAllEntities()].find(
                 (entity) => entity.type === 'bpm' && entity.beat === 2,
             )!
@@ -143,11 +130,9 @@ test('the Select tool records a BPM moved onto an occupied beat as a replacement
 
 test('Dynamic Stages records the default events it adds', async ({ page }) => {
     await page.evaluate(async () => {
-        const { show, fixtures, appImport } = window.editorTest
+        const { show, fixtures } = window.editorTest
         show({ ...fixtures.interaction, slides: [], isDynamicStages: false })
-        const { requestDynamicStages } = await appImport<
-            typeof import('../../src/history/dynamicStages')
-        >('/src/history/dynamicStages.ts')
+        const { requestDynamicStages } = await import('/src/history/dynamicStages.ts')
         ;(window as unknown as { outcome: Promise<string> }).outcome = requestDynamicStages()
     })
     const dialog = page.getByRole('dialog')
@@ -169,14 +154,10 @@ test('a level opened or imported says where it came from, and a recovery says so
     page,
 }) => {
     const origins = await page.evaluate(async () => {
-        const { history, fixtures, appImport } = window.editorTest
-        const { openState, resetImportedState } =
-            await appImport<typeof import('../../src/history')>('/src/history/index.ts')
-        const { captureName, decodeOperation } = await appImport<
-            typeof import('../../src/history/operations')
-        >('/src/history/operations/index.ts')
-        const { createState } =
-            await appImport<typeof import('../../src/state')>('/src/state/index.ts')
+        const { history, fixtures } = window.editorTest
+        const { openState, resetImportedState } = await import('/src/history/index.ts')
+        const { captureName, decodeOperation } = await import('/src/history/operations/index.ts')
+        const { createState } = await import('/src/state/index.ts')
         const operation = () => {
             const step = history.headStep.value!
             const decoded = decodeOperation(step.operation)

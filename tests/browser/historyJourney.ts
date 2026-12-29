@@ -63,9 +63,8 @@ import { installEditorFixture, installTestPlatform, useTool, waitForStartup } fr
  * `opts.when` limits it to calls whose second argument has these fields (for example
  * `{ before: 12 }`).
  *
- * After `reloadAndWait`, `window.editorTest` holds history, store, historySteps, settings, view,
- * nextTick and appImport only (the fixture's `show`, `fixtures` and `point` would replace the
- * restored session).
+ * After `reloadAndWait`, the history and view helpers are available. The full fixture calls `show()`
+ * and would replace the restored session.
  */
 
 export { closePage } from './editorFixture'
@@ -99,10 +98,7 @@ const errorDetail = async (page: Page, message: ConsoleMessage) => {
             ),
         )
         const state = await page.evaluate(async () => {
-            const { storageWorker } =
-                await window.editorTest.appImport<typeof import('../../src/local/start')>(
-                    '/src/local/start.ts',
-                )
+            const { storageWorker } = await import('/src/local/start.ts')
             return {
                 storing: storageWorker?.status,
                 estimate: await navigator.storage.estimate(),
@@ -186,7 +182,6 @@ export const load = async (page: Page, opts: LoadOptions = {}) => {
     if (opts.viewport) await page.setViewportSize(opts.viewport)
     await page.addInitScript(
         ({ prefix, storage, local, sidebar }) => {
-            performance.setResourceTimingBufferSize(5000)
             localStorage.setItem('nse.test.storage', JSON.stringify(storage))
             localStorage.setItem(`${prefix}showPreview`, 'false')
             localStorage.setItem(`${prefix}showSidebar`, String(sidebar))
@@ -229,21 +224,12 @@ export const reloadAndWait = async (page: Page) => {
  * reload restored. Evaluated in the page.
  */
 export const installReloaded = async () => {
-    const moduleUrls = new Map(
-        performance
-            .getEntriesByType('resource')
-            .map((entry) => [new URL(entry.name).pathname, entry.name]),
-    )
-    const resolve = (pathname: string) => moduleUrls.get(pathname) ?? pathname
-    const appImport = <T>(pathname: string): Promise<T> => import(resolve(pathname))
-    const history = await appImport<typeof import('../../src/history')>('/src/history/index.ts')
-    const store = await appImport<typeof import('../../src/history/store')>('/src/history/store.ts')
-    const historySteps = await appImport<typeof import('../helpers/historySteps')>(
-        '/tests/helpers/historySteps.ts',
-    )
-    const { settings } = await appImport<typeof import('../../src/settings')>('/src/settings.ts')
-    const { view } = await appImport<typeof import('../../src/editor/view')>('/src/editor/view.ts')
-    const { nextTick } = await appImport<typeof import('../helpers/vue')>('/tests/helpers/vue.ts')
+    const history = await import('/src/history/index.ts')
+    const store = await import('/src/history/store.ts')
+    const historySteps = await import('/tests/helpers/historySteps.ts')
+    const { settings } = await import('/src/settings.ts')
+    const { view } = await import('/src/editor/view.ts')
+    const { nextTick } = await import('/tests/helpers/vue.ts')
     settings.mouseSmoothScrolling = false
     settings.dragToPanX = false
     settings.dragToPanY = false
@@ -259,7 +245,6 @@ export const installReloaded = async () => {
         settings,
         view,
         nextTick,
-        appImport,
     } as unknown as typeof window.editorTest
 }
 
@@ -334,10 +319,7 @@ export const timelineRead = (page: Page, surface: Surface = 'dialog') =>
 
 const peekState = (page: Page) =>
     page.evaluate(async () => {
-        const peek =
-            await window.editorTest.appImport<typeof import('../../src/history/peek')>(
-                '/src/history/peek.ts',
-            )
+        const peek = await import('/src/history/peek.ts')
         return {
             peeking: peek.isPeeking.value,
             requested: peek.peekedKey.value ?? null,
@@ -501,12 +483,9 @@ const pointOf = async (page: Page, { lane, beat }: At) => {
     await settled(page)
     return page.evaluate(
         async ([lane, beat]) => {
-            const { appImport, view, settings } = window.editorTest
-            const { bpms } =
-                await appImport<typeof import('../../src/history/bpms')>('/src/history/bpms.ts')
-            const { beatToTime } = await appImport<typeof import('../../src/state/integrals/bpms')>(
-                '/src/state/integrals/bpms.ts',
-            )
+            const { view, settings } = window.editorTest
+            const { bpms } = await import('/src/history/bpms.ts')
+            const { beatToTime } = await import('/src/state/integrals/bpms.ts')
             return {
                 x: view.x + view.w * (0.5 + (lane - view.lane) / settings.width),
                 y: view.y + view.h / 2 - (beatToTime(bpms.value, beat) - view.time) * settings.pps,

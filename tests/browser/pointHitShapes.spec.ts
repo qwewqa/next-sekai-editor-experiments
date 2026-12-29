@@ -1,16 +1,11 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { Chart } from '../../src/chart'
-import { installCanvasCounters, installEditorFixture, useTool } from './editorFixture'
+import { openEditor, useTool } from './editorFixture'
 
 // A press takes the object whose primary hit shape holds it, by the hit model's precedence:
 // event and time-scale markers have shapes too. Flick arrows are decoration.
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 type Build =
     | 'arrow'
@@ -140,9 +135,7 @@ const selected = (page: Page) => page.evaluate(() => window.editorTest.snapshot(
 const hits = (page: Page, point: { x: number; y: number }, type?: 'note') =>
     page.evaluate(
         async ({ point, type }) => {
-            const utils = await window.editorTest.appImport<
-                typeof import('../../src/editor/tools/utils')
-            >('/src/editor/tools/utils.ts')
+            const utils = await import('/src/editor/tools/utils.ts')
             return (
                 type
                     ? utils.pointHitsOfType(type, point.x, point.y).hits
@@ -303,7 +296,7 @@ test('Elevation Editor: a press on a flick arrow under a higher row takes the ro
     page,
 }) => {
     await page.evaluate(async () => {
-        const { show, fixtures, settings, appImport } = window.editorTest
+        const { show, fixtures, settings } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
         show(
             {
@@ -318,27 +311,18 @@ test('Elevation Editor: a press on a flick arrow under a higher row takes the ro
         settings.showSidebar = false
         settings.showPreview = false
         settings.elevationEditorSideBySide = 'disallow'
-        const { openElevationEditor } = await appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
+        const { openElevationEditor } = await import('/src/editor/elevation/state.ts')
         openElevationEditor(3)
-        const { switchToolTo } = await appImport<typeof import('../../src/editor/tools')>(
-            '/src/editor/tools/index.ts',
-        )
+        const { switchToolTo } = await import('/src/editor/tools/index.ts')
         switchToolTo('select')
     })
     await expect(page.locator('.elevation-canvas')).toBeVisible()
     const point = await page.evaluate(async () => {
-        const { appImport, nextTick } = window.editorTest
-        const { elevationLayout } = await appImport<
-            typeof import('../../src/editor/elevation/scene')
-        >('/src/editor/elevation/scene.ts')
-        const { elevationBounds, elevationViewport } = await appImport<
-            typeof import('../../src/editor/elevation/viewport')
-        >('/src/editor/elevation/viewport.ts')
-        const { editorNavigation } = await appImport<typeof import('../../src/editor/navigation')>(
-            '/src/editor/navigation.ts',
-        )
+        const { nextTick } = window.editorTest
+        const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
+        const { elevationBounds, elevationViewport } =
+            await import('/src/editor/elevation/viewport.ts')
+        const { editorNavigation } = await import('/src/editor/navigation.ts')
         // An elevation unit as wide as a lane.
         editorNavigation.value!.setScaleY(elevationLayout.value.laneScale)
         elevationViewport.center = 2.4

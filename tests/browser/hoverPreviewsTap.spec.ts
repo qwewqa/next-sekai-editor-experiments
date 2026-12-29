@@ -1,18 +1,13 @@
 import { expect, test, type JSHandle, type Page } from '@playwright/test'
 import type { Chart } from '../../src/chart'
 import type { State } from '../../src/state'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 // The hover highlights exactly what a tap there would act on. Each test plays hundreds of hover and tap
 // rounds, so each round takes few round trips.
 test.describe.configure({ timeout: 90_000 })
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 // Three overlapping notes, one beside them in reach, and markers among them; 40 px a lane.
 const showStack = (page: Page) =>
@@ -62,11 +57,9 @@ const read = async (
     options: { of?: 'hovered' | 'selected'; which?: Which; tool?: string; initial?: Baseline },
 ) => {
     const result = await page.evaluate(async ({ of, which, tool, initial }) => {
-        const { view, history, appImport } = window.editorTest
+        const { view, history } = window.editorTest
         if (tool) {
-            const { switchToolTo } = await appImport<typeof import('../../src/editor/tools')>(
-                '/src/editor/tools/index.ts',
-            )
+            const { switchToolTo } = await import('/src/editor/tools/index.ts')
             switchToolTo(tool as never)
         }
         const state = history.state.value
@@ -461,7 +454,7 @@ test('Eraser and Note tool: the hover is what a tap removes or selects, and the 
 test('Elevation Editor: the hover is what a tap selects, cycling', async ({ page }) => {
     test.slow()
     await page.evaluate(async () => {
-        const { show, fixtures, settings, appImport } = window.editorTest
+        const { show, fixtures, settings } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
         show(
             {
@@ -478,29 +471,21 @@ test('Elevation Editor: the hover is what a tap selects, cycling', async ({ page
         settings.showSidebar = false
         settings.showPreview = false
         settings.elevationEditorSideBySide = 'disallow'
-        const { openElevationEditor } = await appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
+        const { openElevationEditor } = await import('/src/editor/elevation/state.ts')
         openElevationEditor(3)
-        const { switchToolTo } = await appImport<typeof import('../../src/editor/tools')>(
-            '/src/editor/tools/index.ts',
-        )
+        const { switchToolTo } = await import('/src/editor/tools/index.ts')
         switchToolTo('select')
     })
     await expect(page.locator('.elevation-canvas')).toBeVisible()
     const initial = await baseline(page)
     const { grid, anchors } = await page.evaluate(async () => {
-        const { appImport, nextTick } = window.editorTest
+        const { nextTick } = window.editorTest
         await nextTick()
         await new Promise<void>((resolve) =>
             requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
         )
-        const { elevationLayout } = await appImport<
-            typeof import('../../src/editor/elevation/scene')
-        >('/src/editor/elevation/scene.ts')
-        const { elevationBounds } = await appImport<
-            typeof import('../../src/editor/elevation/viewport')
-        >('/src/editor/elevation/viewport.ts')
+        const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
+        const { elevationBounds } = await import('/src/editor/elevation/viewport.ts')
         const layout = elevationLayout.value
         const middle = layout.rows.find((row) => row.note.elevation === 2.1)!
         const isolated = layout.rows.find((row) => row.note.left === 2.3)!
@@ -612,7 +597,7 @@ test("Select: with a joint selected, the hover on a chain-mate's marker over a n
     page,
 }) => {
     await page.evaluate(async () => {
-        const { show, fixtures, appImport } = window.editorTest
+        const { show, fixtures } = window.editorTest
         const events = fixtures.events
         const pivot = { ...events.stagePivotEvents[0]!, pivotLane: 0 }
         show(
@@ -632,9 +617,7 @@ test("Select: with a joint selected, the hover on a chain-mate's marker over a n
             },
             2,
         )
-        const { switchToolTo } = await appImport<typeof import('../../src/editor/tools')>(
-            '/src/editor/tools/index.ts',
-        )
+        const { switchToolTo } = await import('/src/editor/tools/index.ts')
         switchToolTo('select')
     })
     const spot = await page.evaluate(() => window.editorTest.point(0, 4))

@@ -98,10 +98,7 @@ const rowFor = (page: Page, title: string): Locator =>
 
 const peekedLife = (page: Page) =>
     page.evaluate(async () => {
-        const { peek } =
-            await window.editorTest.appImport<typeof import('../../src/history/stack')>(
-                '/src/history/stack.ts',
-            )
+        const { peek } = await import('/src/history/stack.ts')
         return peek.value?.state.initialLife
     })
 
@@ -110,10 +107,9 @@ const peekBar = (page: Page) => page.locator('[data-peek-bar]')
 /** Whether the shown state, the live one and what playback reads have the BGM's audio. */
 const audioOf = (page: Page) =>
     page.evaluate(async () => {
-        const { appImport } = window.editorTest
         const [{ peek, liveState }, { playbackBgm }] = await Promise.all([
-            appImport<typeof import('../../src/history/stack')>('/src/history/stack.ts'),
-            appImport<typeof import('../../src/history/bgm')>('/src/history/bgm.ts'),
+            import('/src/history/stack.ts'),
+            import('/src/history/bgm.ts'),
         ])
         return {
             peeked: peek.value ? !!peek.value.state.bgm.buffer : undefined,
@@ -284,9 +280,7 @@ test("a session's peek entered from a step's peek dims nothing and plays no BGM"
     await flush(page)
     const dimmed = () =>
         page.evaluate(async () => {
-            const { undimmed } = await window.editorTest.appImport<
-                typeof import('../../src/editor/history/changes')
-            >('/src/editor/history/changes.ts')
+            const { undimmed } = await import('/src/editor/history/changes.ts')
             const strip = document.querySelector<HTMLCanvasElement>('[data-minimap] canvas')
             return { chart: !!undimmed.value, strip: strip?.style.opacity }
         })
@@ -732,9 +726,7 @@ test("Edits Here stays on through a session's peek and goes back to All when ano
     await expect(banner).toContainText(`${messages.history.filterHere} · `)
     const filter = () =>
         page.evaluate(async () => {
-            const { historyFilter } = await window.editorTest.appImport<
-                typeof import('../../src/editor/history/state')
-            >('/src/editor/history/state.ts')
+            const { historyFilter } = await import('/src/editor/history/state.ts')
             return historyFilter.value
         })
 
@@ -866,8 +858,7 @@ for (const [code, line, button, label] of [
         await edit(page, { title: 'Beta', life: 980 })
         // The first write fails, and the resulting file cannot be read.
         await page.evaluate(async (code) => {
-            const module =
-                (await import('/src/platform/index.ts')) as typeof import('../../src/platform')
+            const module = await import('/src/platform/index.ts')
             const own = module.platform
             let failed = false
             let unreadable = false

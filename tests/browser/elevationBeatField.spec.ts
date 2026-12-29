@@ -1,23 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { expectNoPageErrors, openEditor, settle } from './editorFixture'
 
-const errors = new WeakMap<Page, string[]>()
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
 const elevationBeat = (page: Page) =>
-    page.evaluate(
-        async () =>
-            (
-                await window.editorTest.appImport<
-                    typeof import('../../src/editor/elevation/state')
-                >('/src/editor/elevation/state.ts')
-            ).elevationBeat.value,
-    )
+    page.evaluate(async () => (await import('/src/editor/elevation/state.ts')).elevationBeat.value)
 const setUp = (page: Page, division: number, bpms = [0]) =>
     page.evaluate(
         ({ division, bpms }) => {
@@ -30,19 +15,9 @@ const setUp = (page: Page, division: number, bpms = [0]) =>
         { division, bpms },
     )
 
-test.beforeEach(async ({ page }) => {
-    const pageErrors: string[] = []
-    errors.set(page, pageErrors)
-    page.on('pageerror', (error) => pageErrors.push(error.message))
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
-test.afterEach(async ({ page }) => {
-    expect(errors.get(page)).toEqual([])
-})
+test.afterEach(({ page }) => expectNoPageErrors(page))
 
 // Each case: the beats Next Beat steps to from beat 7, as shown.
 for (const { name, division, bpms, shown } of [
@@ -141,6 +116,7 @@ test('the Beat field fits a long beat in the narrowest layout, beside the chart'
     page,
 }) => {
     await page.setViewportSize({ width: 320, height: 812 })
+    await settle(page)
     await setUp(page, 16)
     await page.evaluate(() => {
         window.editorTest.settings.elevationEditorSideBySide = 'allow'

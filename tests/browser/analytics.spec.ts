@@ -1,11 +1,4 @@
-import {
-    expect,
-    test,
-    type BrowserContext,
-    type Page,
-    type Request,
-    type Route,
-} from '@playwright/test'
+import { expect, type BrowserContext, type Page, type Request, type Route } from '@playwright/test'
 import { isValidEvent } from '../../src/analytics/catalogue'
 import type { Item } from '../../src/analytics/sender'
 import { confirmWhenReady } from './confirmWhenReady'
@@ -13,6 +6,7 @@ import {
     installCanvasCounters,
     installEditorFixture,
     isSwiftShaderPerfNoise,
+    pauseClock,
     seedLongRpcTimeout,
     waitForStartup,
 } from './editorFixture'
@@ -27,6 +21,7 @@ import { wav } from './levelInfoFiles'
 import { resource } from './previewResourceFixture'
 import { confirmReset } from './resetConfirm'
 import { edit, notice, pressSave, readFile, start, submitSave } from './saveFlows'
+import { devTest as test } from './server'
 
 // Usage statistics against a mock endpoint: a Playwright route that answers as Umami's batch
 // route does. The dev server has no analytics target, so each page points the statistics at the
@@ -112,6 +107,8 @@ const installAnalytics = (page: Page, { signal, holdStartup }: Boot = {}) =>
     )
 
 const boot = async (page: Page, { signal, holdStartup }: Boot = {}) => {
+    // The client loads after the default 250 entries have filled up.
+    await page.addInitScript(() => performance.setResourceTimingBufferSize(5000))
     await page.addInitScript(installCanvasCounters)
     await installAnalytics(page, { signal, holdStartup })
     await page.goto('/')
@@ -301,8 +298,7 @@ for (const outcome of ['done', 'cancelled', 'failed'] as const)
 const builtInCommandNames = async (page: Page) =>
     new Set(
         await page.evaluate(async () => {
-            const names =
-                (await import('/src/editor/commands/names.ts')) as typeof import('../../src/editor/commands/names')
+            const names = await import('/src/editor/commands/names.ts')
             return [...names.builtInCommandNames]
         }),
     )
@@ -559,8 +555,7 @@ test("no request names the chart, its files or the saved file's size, and every 
     await page.evaluate(
         async ({ name, base64 }) => {
             const bytes = Uint8Array.from(atob(base64), (value) => value.charCodeAt(0))
-            const { changeBgm } =
-                (await import('/src/editor/commands/bgm/index.ts')) as typeof import('../../src/editor/commands/bgm')
+            const { changeBgm } = await import('/src/editor/commands/bgm/index.ts')
             void changeBgm(new File([bytes], name, { type: 'audio/wav' }))
         },
         { name: `${CANARY}.wav`, base64: wav(1).toString('base64') },
@@ -661,10 +656,8 @@ test('the settings snapshot reports where each panel is placed and which are sho
 }) => {
     await start(page)
     const snapshots = await page.evaluate(async () => {
-        const { settings } =
-            (await import('/src/settings.ts')) as typeof import('../../src/settings')
-        const { settingsSnapshot } =
-            (await import('/src/analytics/snapshot.ts')) as typeof import('../../src/analytics/snapshot')
+        const { settings } = await import('/src/settings.ts')
+        const { settingsSnapshot } = await import('/src/analytics/snapshot.ts')
         const take = () => settingsSnapshot(false, false)
         Object.assign(settings, {
             showGroups: null,
@@ -698,10 +691,8 @@ test('the settings snapshot reports where each panel is placed and which are sho
 test('the touch settings snapshot adds the touch options', async ({ page }) => {
     await start(page)
     const snapshot = await page.evaluate(async () => {
-        const { settings } =
-            (await import('/src/settings.ts')) as typeof import('../../src/settings')
-        const { settingsSnapshot } =
-            (await import('/src/analytics/snapshot.ts')) as typeof import('../../src/analytics/snapshot')
+        const { settings } = await import('/src/settings.ts')
+        const { settingsSnapshot } = await import('/src/analytics/snapshot.ts')
         settings.previewShowCombo = true
         return settingsSnapshot(true, false)
     })
@@ -739,8 +730,7 @@ test('a Save records its outcome, and a chart with objects is counted once saved
         .poll(
             () =>
                 page.evaluate(async () => {
-                    const tally =
-                        (await import('/src/analytics/tally.ts')) as typeof import('../../src/analytics/tally')
+                    const tally = await import('/src/analytics/tally.ts')
                     return !tally.isBusy() && !tally.hasCharts()
                 }),
             { timeout: 60_000 },
@@ -802,32 +792,37 @@ test('opening History and its Recent Sessions tab are counted as features', asyn
     context,
 }) => {
     const { batches } = await mock(context)
+    await page.addInitScript(() => performance.setResourceTimingBufferSize(5000))
     await installAnalytics(page)
     await start(page)
     await interact(page)
+    // A second storage event is due only if the list loads after the first storage check.
+    // Wait for the client to start and for the browser to answer its two queries.
+    const waitForStorage = () =>
+        page.evaluate(async () => {
+            await navigator.storage.estimate()
+            await navigator.storage.persisted()
+        })
+    await expect.poll(() => clientLoaded(page), { timeout: 15_000 }).toBe(3)
+    await clientImported(page)
+    await waitForStorage()
     await page.keyboard.press('Shift+H')
     const dialog = page.locator('[data-history-surface="dialog"]')
     await expect(dialog).toBeVisible()
     await page.getByRole('tab', { name: /Sessions/ }).click()
     await expect(dialog.getByText('Recent Sessions').first()).toBeVisible()
-    // Wait for the list's count, then for the browser's storage answers, which the client asked
-    // for first: its second `storage` event is queued by then.
+    // Wait for the count and the second storage check before sending the batch.
     await expect
         .poll(() =>
             page.evaluate(async () => {
-                const { recentSessionCount } =
-                    (await import('/src/local/startup/events.ts')) as typeof import('../../src/local/startup/events')
+                const { recentSessionCount } = await import('/src/local/startup/events.ts')
                 return recentSessionCount.value !== undefined
             }),
         )
         .toBe(true)
-    await page.evaluate(async () => {
-        await navigator.storage.estimate()
-        await navigator.storage.persisted()
-    })
+    await waitForStorage()
     await firstSend(page, batches)
     expect(dataOf(batches[0] ?? [], 'features')).toEqual({ historyDialog: 1, recentTab: 1 })
-    // The sessions count is known once Recent Sessions has read its list: `storage` goes again with it.
     const storage = (batches[0] ?? [])
         .filter((item) => item.payload.name === 'storage')
         .map((item) => item.payload.data)
@@ -841,10 +836,8 @@ test('a preview host or render scale that changed and came back within one tick 
 }) => {
     await start(page)
     const { first, mixed, steady } = await page.evaluate(async () => {
-        const { startField } =
-            (await import('/src/analytics/field.ts')) as typeof import('../../src/analytics/field')
-        const { settings } =
-            (await import('/src/settings.ts')) as typeof import('../../src/settings')
+        const { startField } = await import('/src/analytics/field.ts')
+        const { settings } = await import('/src/settings.ts')
         const field = startField()
         field.measures()
         // Everything below runs in one task, so Vue's queued watchers have not run yet.
@@ -868,8 +861,7 @@ test('a preview host or render scale that changed and came back within one tick 
 /** Changes settings in the page. */
 const setSettings = (page: Page, values: Record<string, unknown>) =>
     page.evaluate(async (values) => {
-        const { settings } =
-            (await import('/src/settings.ts')) as typeof import('../../src/settings')
+        const { settings } = await import('/src/settings.ts')
         Object.assign(settings, values)
     }, values)
 
@@ -896,10 +888,9 @@ const holdLayoutClock = async (
         ...values,
     })
     await expect(page.locator('[data-workspace-dock="left"]')).toBeVisible()
-    await page.clock.pauseAt(new Date(Date.now() + 60_000))
+    await pauseClock(page)
     await page.evaluate(async () => {
-        const { startField } =
-            (await import('/src/analytics/field.ts')) as typeof import('../../src/analytics/field')
+        const { startField } = await import('/src/analytics/field.ts')
         ;(window as unknown as { layoutField: unknown }).layoutField = startField()
     })
 }
@@ -1076,8 +1067,7 @@ test.describe('with the agreement dialog', () => {
 
     const agreementState = (page: Page) =>
         page.evaluate(async () => {
-            const { agreementState } =
-                (await import('/src/editor/agreement/agreement.ts')) as typeof import('../../src/editor/agreement/agreement')
+            const { agreementState } = await import('/src/editor/agreement/agreement.ts')
             return agreementState.value
         })
 

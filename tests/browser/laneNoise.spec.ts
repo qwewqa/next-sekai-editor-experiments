@@ -1,17 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { expectNoPageErrors, openEditor, settle } from './editorFixture'
 
 // Lanes and sizes computed from others drop float noise near the grid; finer values keep theirs.
-
-const runtimeErrors = new WeakMap<Page, string[]>()
-
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
 
 const seed = async (page: Page, left: number, size: number) => {
     await page.evaluate(
@@ -62,19 +52,11 @@ const drag = async (page: Page, from: number, to: number) => {
 }
 
 test.beforeEach(async ({ page }) => {
-    const errors: string[] = []
-    runtimeErrors.set(page, errors)
-    page.on('pageerror', (error) => errors.push(error.message))
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await settle(page)
 })
 
-test.afterEach(async ({ page }) => {
-    expect(runtimeErrors.get(page)).toEqual([])
-})
+test.afterEach(({ page }) => expectNoPageErrors(page))
 
 test('Flip gives clean lanes on the grid', async ({ page }) => {
     // -(0.1 + 0.2) is -0.30000000000000004.
@@ -122,10 +104,9 @@ test('select drags by a tenth of a lane leave clean lanes and sizes', async ({ p
 test('paste offsets leave clean lanes', async ({ page }) => {
     await seed(page, 0.2, 0.1)
     const moved = await page.evaluate(async () => {
-        const { appImport, store } = window.editorTest
-        const { toBasicPasteLanes, toMovedNoteObject } = await appImport<
-            typeof import('../../src/editor/tools/paste/index')
-        >('/src/editor/tools/paste/index.ts')
+        const { store } = window.editorTest
+        const { toBasicPasteLanes, toMovedNoteObject } =
+            await import('/src/editor/tools/paste/index.ts')
         const entity = [...store.getAllEntities()].find((e) => e.type === 'note')!
         return [false, true].map((flip) => {
             const lanes = toBasicPasteLanes([entity], undefined, 0, 0.1, flip)
@@ -152,10 +133,9 @@ test('values an edit leaves where they were stay exact', async ({ page }) => {
     // A paste at the copied lane keeps the lane.
     await seed(page, left, size)
     const pasted = await page.evaluate(async () => {
-        const { appImport, store } = window.editorTest
-        const { toBasicPasteLanes, toMovedNoteObject } = await appImport<
-            typeof import('../../src/editor/tools/paste/index')
-        >('/src/editor/tools/paste/index.ts')
+        const { store } = window.editorTest
+        const { toBasicPasteLanes, toMovedNoteObject } =
+            await import('/src/editor/tools/paste/index.ts')
         const entity = [...store.getAllEntities()].find((e) => e.type === 'note')!
         const lanes = toBasicPasteLanes([entity], undefined, 2.5, 2.5, false)
         const { left, size } = toMovedNoteObject(entity as never, lanes, 5)
@@ -225,11 +205,7 @@ test('a resize dragged out and back leaves a noisy edge exact, adding no undo st
     for (const tool of ['note', 'slide', 'select'] as const) {
         await page.evaluate(
             (tool) =>
-                window.editorTest
-                    .appImport<typeof import('../../src/editor/tools')>(
-                        '/src/editor/tools/index.ts',
-                    )
-                    .then(({ switchToolTo }) => switchToolTo(tool)),
+                import('/src/editor/tools/index.ts').then(({ switchToolTo }) => switchToolTo(tool)),
             tool,
         )
         const [start, away] = await page.evaluate(
@@ -305,11 +281,9 @@ for (const { kind, tool } of [
         for (const name of [tool, 'select'] as const) {
             await page.evaluate(
                 (name) =>
-                    window.editorTest
-                        .appImport<typeof import('../../src/editor/tools')>(
-                            '/src/editor/tools/index.ts',
-                        )
-                        .then(({ switchToolTo }) => switchToolTo(name)),
+                    import('/src/editor/tools/index.ts').then(({ switchToolTo }) =>
+                        switchToolTo(name),
+                    ),
                 name,
             )
             const [start, away] = await page.evaluate(

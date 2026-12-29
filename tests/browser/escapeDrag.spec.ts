@@ -1,19 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { CommandName } from '../../src/editor/commands'
 import { confirmWhenReady } from './confirmWhenReady'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { expectNoPageErrors, openEditor, settle } from './editorFixture'
 
 // Escape during a drag cancels only the drag; the release after it does nothing.
-
-const pageErrors = new WeakMap<Page, string[]>()
-
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
 
 const snapshot = (page: Page) => page.evaluate(() => window.editorTest.snapshot())
 const point = (page: Page, lane: number, beat: number) =>
@@ -99,13 +89,7 @@ const cancelDrag = async (
 }
 
 test.beforeEach(async ({ page }) => {
-    const errors: string[] = []
-    pageErrors.set(page, errors)
-    page.on('pageerror', (error) => errors.push(error.message))
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(() => {
         window.editorTest.settings.mouseSecondaryTool = 'selectContextMenu'
     })
@@ -114,9 +98,7 @@ test.beforeEach(async ({ page }) => {
     expect((await snapshot(page)).notes.map(({ beat }) => beat)).toEqual([3, 5, 7, 9])
 })
 
-test.afterEach(({ page }) => {
-    expect(pageErrors.get(page), 'uncaught browser errors').toEqual([])
-})
+test.afterEach(({ page }) => expectNoPageErrors(page))
 
 test('Escape cancels a Select move of the selection', async ({ page }) => {
     await command(page, 'select')

@@ -1,13 +1,10 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { installCanvasCounters, installEditorFixture, openEditor } from './editorFixture'
 
 const panel = (page: Page) => page.locator('#workspace-panel-properties')
 
 const open = async (page: Page, locale: string) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(async (locale) => {
         const { settings, history, store, nextTick, fixtures, show } = window.editorTest
         Object.assign(settings, { locale, showSidebar: true, rightDockWidth: 260 })
@@ -69,10 +66,7 @@ test('Preview Settings labels make room for a phrase rather than break inside it
     page,
 }) => {
     await page.setViewportSize({ width: 1280, height: 800 })
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(async () => {
         const { settings, nextTick, fixtures, show } = window.editorTest
         Object.assign(settings, { locale: 'ja', showSidebar: true, showPreview: true })
@@ -149,17 +143,19 @@ test('Japanese Preview Settings show in a dock just tall enough for two thirds o
 })
 
 test('Korean labels too long for two lines by word still break between words', async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 844 })
+    await page.setViewportSize({ width: 344, height: 844 })
     await open(page, 'ko')
     await page.keyboard.press(',')
     const dialog = page.getByRole('dialog')
     await expect(dialog).toBeVisible()
-    // Not "스테이지 마스크 이 / 벤트 표시 여부 전환".
+    const label = '스테이지 마스크 이벤트 표시 여부 전환'
+    // The font decides which words fit. A break inside a word adds a space when rejoined.
     await expect
-        .poll(() =>
-            lines(page, '스테이지 마스크 이벤트 표시 여부 전환', '.form-field-text', dialog),
-        )
-        .toEqual(['스테이지 마스크', '이벤트 표시 여부', '전환'])
+        .poll(async () => {
+            const rows = await lines(page, label, '.form-field-text', dialog)
+            return [rows.length, rows.join(' ')]
+        })
+        .toEqual([3, label])
 })
 
 for (const [locale, command, label] of [

@@ -6,14 +6,11 @@ import {
     seedLongRpcTimeout,
     touchInput,
     useTool,
-    type TouchInput,
 } from './editorFixture'
 
 // The Paste tool reads the system clipboard on a press too, as a hover does for the mouse.
 
 test.use({ hasTouch: true })
-
-let touch: TouchInput
 
 test.beforeEach(async ({ page }) => {
     await page.addInitScript(installCanvasCounters)
@@ -21,7 +18,6 @@ test.beforeEach(async ({ page }) => {
     await page.goto('/')
     await expect(page.locator('canvas.editor-chart')).toBeVisible()
     await page.evaluate(installEditorFixture)
-    touch = await touchInput(page)
 })
 
 type Clip = {
@@ -136,8 +132,7 @@ test('a touch tap reads the clipboard once and pastes what it holds now', async 
     await copyElsewhere(page)
     const before = await reads(page)
     const { x, y } = await point(page, 0, 6)
-    await touch('touchStart', [[x, y]])
-    await touch('touchEnd', [])
+    await page.touchscreen.tap(x, y)
     await expect.poll(() => pasted(page)).toEqual([2])
     expect(await reads(page)).toBe(before + 1)
 })
@@ -149,8 +144,7 @@ test('a touch tap waits for a slow read', async ({ page }) => {
     await hold(page)
     const before = await reads(page)
     const { x, y } = await point(page, 0, 6)
-    await touch('touchStart', [[x, y]])
-    await touch('touchEnd', [])
+    await page.touchscreen.tap(x, y)
     await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)))
     expect(await pasted(page)).toEqual([])
     await release(page)
@@ -170,8 +164,7 @@ test('a touch tap waits at most 15 s for a read, then pastes what was last read'
     await page.clock.install()
     const tap = async (beat: number) => {
         const { x, y } = await point(page, 0, beat)
-        await touch('touchStart', [[x, y]])
-        await touch('touchEnd', [])
+        await page.touchscreen.tap(x, y)
     }
     await tap(6)
     await page.clock.fastForward(14000)
@@ -193,6 +186,7 @@ test('a touch drag reads the clipboard as it presses and pastes what it holds no
     await copyElsewhere(page)
     const before = await reads(page)
     const { x, y } = await point(page, 0, 6)
+    const touch = await touchInput(page)
     await touch('touchStart', [[x, y]])
     for (let step = 1; step <= 4; step++) await touch('touchMove', [[x + step * 10, y]])
     // The ghost is the new copy.
@@ -279,20 +273,15 @@ const clickWaiting = async (page: Page, beat: number, beforeWait?: () => Promise
 
 const waiting = (page: Page) =>
     page.evaluate(async () => {
-        const { hasWaitingPaste } = await window.editorTest.appImport<
-            typeof import('../../src/editor/tools/paste')
-        >('/src/editor/tools/paste/index.ts')
+        const { hasWaitingPaste } = await import('/src/editor/tools/paste/index.ts')
         return hasWaitingPaste()
     })
 
 const pasteEffects = (page: Page) =>
     page.evaluate(async () => {
-        const { history, view, snapshot, appImport } = window.editorTest
-        const { loadedStates } =
-            await appImport<typeof import('../../src/history/stack')>('/src/history/stack.ts')
-        const { notification } = await appImport<typeof import('../../src/editor/notification')>(
-            '/src/editor/notification.ts',
-        )
+        const { history, view, snapshot } = window.editorTest
+        const { loadedStates } = await import('/src/history/stack.ts')
+        const { notification } = await import('/src/editor/notification.ts')
         return {
             notes: snapshot().notes,
             step: history.headStep.value,
@@ -309,15 +298,14 @@ for (const boundary of ['noteUndoRedo', 'peekRoundTrip', 'replacedStack'] as con
         await clickWaiting(page, 6, async () => {
             if (boundary !== 'noteUndoRedo') return
             await page.evaluate(async () => {
-                const { editSelectedEditableEntities } = await window.editorTest.appImport<
-                    typeof import('../../src/editor/sidebars/default')
-                >('/src/editor/sidebars/default/index.ts')
+                const { editSelectedEditableEntities } =
+                    await import('/src/editor/sidebars/default/index.ts')
                 editSelectedEditableEntities({ size: 5 })
             })
         })
         await expect.poll(() => waiting(page)).toBe(true)
         const sameReferences = await page.evaluate(async (boundary) => {
-            const { history, appImport } = window.editorTest
+            const { history } = window.editorTest
             const before = history.state.value
             if (boundary === 'noteUndoRedo') {
                 history.undoState()
@@ -326,10 +314,7 @@ for (const boundary of ['noteUndoRedo', 'peekRoundTrip', 'replacedStack'] as con
                 history.peek.value = { source: 'clipboard-read-test', state: before }
                 history.peek.value = undefined
             } else {
-                const { resetStates } =
-                    await appImport<typeof import('../../src/history/stack')>(
-                        '/src/history/stack.ts',
-                    )
+                const { resetStates } = await import('/src/history/stack.ts')
                 resetStates({ isDirty: false, step: history.headStep.value!, state: before })
             }
             return history.state.value === before
@@ -349,9 +334,7 @@ for (const boundary of ['toolRoundTrip', 'cancelledDrag'] as const)
         await expect.poll(() => waiting(page)).toBe(true)
         if (boundary === 'toolRoundTrip') {
             await page.evaluate(async () => {
-                const { switchToolTo } = await window.editorTest.appImport<
-                    typeof import('../../src/editor/tools')
-                >('/src/editor/tools/index.ts')
+                const { switchToolTo } = await import('/src/editor/tools/index.ts')
                 switchToolTo('select')
                 switchToolTo('paste')
             })
@@ -364,9 +347,8 @@ for (const boundary of ['toolRoundTrip', 'cancelledDrag'] as const)
             await expect
                 .poll(() =>
                     page.evaluate(async () => {
-                        const { isDragging } = await window.editorTest.appImport<
-                            typeof import('../../src/editor/controls/gestures/recognizers/drag')
-                        >('/src/editor/controls/gestures/recognizers/drag.ts')
+                        const { isDragging } =
+                            await import('/src/editor/controls/gestures/recognizers/drag.ts')
                         return isDragging.value
                     }),
                 )
@@ -389,15 +371,13 @@ type SlotGate = { finish: () => void; baseLife: number }
  */
 const unloadedPreviousSlot = (page: Page, change: 'notes' | 'level') =>
     page.evaluate(async (change) => {
-        const { history, historySteps, appImport } = window.editorTest
-        const stack =
-            await appImport<typeof import('../../src/history/stack')>('/src/history/stack.ts')
+        const { history, historySteps } = window.editorTest
+        const stack = await import('/src/history/stack.ts')
         const base = history.state.value
         let head = { ...base, initialLife: base.initialLife + 1 }
         if (change === 'notes') {
-            const { editSelectedEditableEntities } = await appImport<
-                typeof import('../../src/editor/sidebars/default')
-            >('/src/editor/sidebars/default/index.ts')
+            const { editSelectedEditableEntities } =
+                await import('/src/editor/sidebars/default/index.ts')
             editSelectedEditableEntities({ size: 5 })
             head = history.state.value
         }
@@ -454,9 +434,7 @@ test('selection and metadata edits including a metadata Undo/Redo preserve the s
     await clickWaiting(page, 6)
     await expect.poll(() => waiting(page)).toBe(true)
     const metadata = page.evaluate(async () => {
-        const { levelInfo } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands/levelInfo')
-        >('/src/editor/commands/levelInfo/index.ts')
+        const { levelInfo } = await import('/src/editor/commands/levelInfo/index.ts')
         await levelInfo.execute()
     })
     const dialog = page.getByRole('dialog')
@@ -500,10 +478,8 @@ test('selection and metadata edits including a metadata Undo/Redo preserve the s
 test('the clipboard wait ends before a valid Dynamic Stages enable and Paste', async ({ page }) => {
     await clickWaiting(page, 6, async () => {
         await page.evaluate(async () => {
-            const { show, fixtures, history, appImport } = window.editorTest
-            const { copy } = await appImport<typeof import('../../src/editor/commands/copy')>(
-                '/src/editor/commands/copy/index.ts',
-            )
+            const { show, fixtures, history } = window.editorTest
+            const { copy } = await import('/src/editor/commands/copy/index.ts')
             show(
                 {
                     ...fixtures.interaction,
@@ -524,8 +500,7 @@ test('the clipboard wait ends before a valid Dynamic Stages enable and Paste', a
                 ],
             })
             copy.execute()
-            const { clipboardEntry } =
-                await appImport<typeof import('../../src/clipboard')>('/src/clipboard/index.ts')
+            const { clipboardEntry } = await import('/src/clipboard/index.ts')
             if (clipboardEntry.value?.data?.chart.cameraEvents.length !== 1)
                 throw new Error('Expected a copied native event')
             show({ ...fixtures.interaction, isDynamicStages: false, slides: [] }, 1.1)
@@ -607,8 +582,7 @@ test('further Paste taps while a paste waits for a read are ignored', async ({ p
     await page.getByRole('menuitem', { name: 'Paste', exact: true }).click()
     await useTool(page, 'paste')
     const tap = await point(page, 0, 8)
-    await touch('touchStart', [[tap.x, tap.y]])
-    await touch('touchEnd', [])
+    await page.touchscreen.tap(tap.x, tap.y)
     await page.clock.fastForward(15100)
     await expect.poll(() => pastedBeats(page)).toEqual([6])
     await release(page)
@@ -641,9 +615,7 @@ test("the context menu's Paste while a click waits on the same read pastes nothi
 const secondaryToolState = (page: Page) =>
     page.evaluate(async () => {
         const { toolName, secondarySwitchBack, toolChoiceRevision } =
-            await window.editorTest.appImport<typeof import('../../src/editor/tools/state')>(
-                '/src/editor/tools/state.ts',
-            )
+            await import('/src/editor/tools/state.ts')
         return {
             effective: toolName.value,
             base: secondarySwitchBack.value ?? toolName.value,
@@ -679,14 +651,10 @@ for (const restore of [true, false])
     }) => {
         const initial = await pressSecondaryWhileWaiting(page)
         await page.evaluate(async (restore) => {
-            const { cancelMouseControls } = await window.editorTest.appImport<
-                typeof import('../../src/editor/controls/mouse')
-            >('/src/editor/controls/mouse.ts')
+            const { cancelMouseControls } = await import('/src/editor/controls/mouse.ts')
             cancelMouseControls(restore)
             if (restore) {
-                const { paste } = await window.editorTest.appImport<
-                    typeof import('../../src/editor/commands/paste')
-                >('/src/editor/commands/paste/index.ts')
+                const { paste } = await import('/src/editor/commands/paste/index.ts')
                 paste.execute()
             }
         }, restore)
@@ -714,9 +682,7 @@ test('an explicit Select command during its temporary override abandons the pend
 }) => {
     const initial = await pressSecondaryWhileWaiting(page)
     await page.evaluate(async () => {
-        const { select } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands/select')
-        >('/src/editor/commands/select/index.ts')
+        const { select } = await import('/src/editor/commands/select/index.ts')
         select.execute()
     })
     expect(await secondaryToolState(page)).toMatchObject({
@@ -748,9 +714,8 @@ test('an actual secondary drag still abandons the waiting Paste while its base t
     await expect
         .poll(() =>
             page.evaluate(async () => {
-                const { isDragging } = await window.editorTest.appImport<
-                    typeof import('../../src/editor/controls/gestures/recognizers/drag')
-                >('/src/editor/controls/gestures/recognizers/drag.ts')
+                const { isDragging } =
+                    await import('/src/editor/controls/gestures/recognizers/drag.ts')
                 return isDragging.value
             }),
         )
@@ -793,11 +758,9 @@ test('a click where the mouse hovered waits for that read, however long it has r
 test('an Elevation Editor Paste tap waits at most 15 s for a read', async ({ page }) => {
     await setup(page)
     await page.evaluate(async () => {
-        const { settings, appImport } = window.editorTest
+        const { settings } = window.editorTest
         settings.elevationEditorSideBySide = 'disallow'
-        const { openElevationEditor } = await appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
+        const { openElevationEditor } = await import('/src/editor/elevation/state.ts')
         openElevationEditor(6)
     })
     const canvas = page.locator('.elevation-canvas')
@@ -816,11 +779,9 @@ test('an Elevation Editor Paste tap waits at most 15 s for a read', async ({ pag
 test('an Elevation beat away and back cannot revive a waiting Paste tap', async ({ page }) => {
     await setup(page)
     await page.evaluate(async () => {
-        const { settings, appImport } = window.editorTest
+        const { settings } = window.editorTest
         settings.elevationEditorSideBySide = 'disallow'
-        const { openElevationEditor } = await appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
+        const { openElevationEditor } = await import('/src/editor/elevation/state.ts')
         openElevationEditor(6)
     })
     const canvas = page.locator('.elevation-canvas')
@@ -831,9 +792,7 @@ test('an Elevation beat away and back cannot revive a waiting Paste tap', async 
     await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)
     await expect.poll(() => waiting(page)).toBe(true)
     await page.evaluate(async () => {
-        const { elevationBeat } = await window.editorTest.appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
+        const { elevationBeat } = await import('/src/editor/elevation/state.ts')
         elevationBeat.value = 8
         elevationBeat.value = 6
     })
@@ -867,11 +826,9 @@ test('an Elevation Editor Paste drag while a tap waits for a read lands, and the
 }) => {
     await setup(page)
     await page.evaluate(async () => {
-        const { settings, appImport } = window.editorTest
+        const { settings } = window.editorTest
         settings.elevationEditorSideBySide = 'disallow'
-        const { openElevationEditor } = await appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
+        const { openElevationEditor } = await import('/src/editor/elevation/state.ts')
         openElevationEditor(6)
     })
     const canvas = page.locator('.elevation-canvas')

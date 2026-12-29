@@ -1,12 +1,7 @@
 import { expect, test } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 type Drag = {
     tool: 'note' | 'slide'
@@ -19,7 +14,7 @@ type Drag = {
 
 const drag = (page: import('@playwright/test').Page, input: Drag) =>
     page.evaluate(async ({ tool, layout, pivot, from, to }) => {
-        const { fixtures, show, view, point, history, appImport } = window.editorTest
+        const { fixtures, show, view, point, history } = window.editorTest
         const event = fixtures.events.stagePivotEvents[0]!
         const stageId = fixtures.interaction.slides[0]![0]!.stageId
         show(
@@ -45,12 +40,8 @@ const drag = (page: import('@playwright/test').Page, input: Drag) =>
         view.division = 1
         view.laneDivision = 1
         view.laneSnapping = 'absolute'
-        const { tools } = await appImport<typeof import('../../src/editor/tools')>(
-            '/src/editor/tools/index.ts',
-        )
-        const { getComposedNoteOffset } = await appImport<
-            typeof import('../../src/editor/composedView')
-        >('/src/editor/composedView.ts')
+        const { tools } = await import('/src/editor/tools/index.ts')
+        const { getComposedNoteOffset } = await import('/src/editor/composedView.ts')
         const modifiers = { ctrl: false, shift: false }
         const start = point(...from)
         const end = point(...to)

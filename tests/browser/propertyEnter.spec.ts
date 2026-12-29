@@ -1,21 +1,16 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(async () => {
-        const { show, fixtures, settings, history, store, appImport } = window.editorTest
+        const { show, fixtures, settings, history, store } = window.editorTest
         show({ ...fixtures.interaction, isDynamicStages: true }, 3)
         settings.showSidebar = true
         settings.showPreview = false
         settings.propertiesSection = 'selection'
         settings.propertiesCollapsed = ['tool', 'view']
-        const { switchToolTo } = await appImport<typeof import('../../src/editor/tools')>(
-            '/src/editor/tools/index.ts',
-        )
+        const { switchToolTo } = await import('/src/editor/tools/index.ts')
         switchToolTo('note')
         history.replaceState({
             ...history.state.value,
@@ -28,10 +23,8 @@ test.beforeEach(async ({ page }) => {
 
 const state = (page: Page) =>
     page.evaluate(async () => {
-        const { history, appImport } = window.editorTest
-        const { toolName } = await appImport<typeof import('../../src/editor/tools/state')>(
-            '/src/editor/tools/state.ts',
-        )
+        const { history } = window.editorTest
+        const { toolName } = await import('/src/editor/tools/state.ts')
         return {
             tool: toolName.value,
             selected: history.state.value.selectedEntities.length,
@@ -41,9 +34,7 @@ const state = (page: Page) =>
 
 const run = (page: Page, name: 'elevation' | 'properties' | 'scaleWidth') =>
     page.evaluate(async (name) => {
-        const { commands } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands')
-        >('/src/editor/commands/index.ts')
+        const { commands } = await import('/src/editor/commands/index.ts')
         void commands[name].execute()
     }, name)
 
@@ -148,12 +139,10 @@ test('name and optional-number property fields finish on Enter and reject invali
     page,
 }) => {
     await page.evaluate(async () => {
-        const { appImport, history } = window.editorTest
-        const { showModal } =
-            await appImport<typeof import('../../src/modals')>('/src/modals/index.ts')
-        const { default: GroupPropertiesModal } = await appImport<
-            typeof import('../../src/editor/commands/manageGroups/manageGroups/groupProperties/GroupPropertiesModal.vue')
-        >('/src/editor/commands/manageGroups/manageGroups/groupProperties/GroupPropertiesModal.vue')
+        const { history } = window.editorTest
+        const { showModal } = await import('/src/modals/index.ts')
+        const { default: GroupPropertiesModal } =
+            await import('/src/editor/commands/manageGroups/manageGroups/groupProperties/GroupPropertiesModal.vue')
         void showModal(GroupPropertiesModal, {
             groupId: [...history.state.value.groups.keys()][0]!,
         })
@@ -227,9 +216,7 @@ test('Enter retains native dropdown selection and multiline newline behavior', a
     expect((await state(page)).selected).toBe(1)
     // The editor has no multiline property today; ensure shared Enter handling remains single-line.
     await page.evaluate(async () => {
-        const { confirmOnEnter } = await window.editorTest.appImport<
-            typeof import('../../src/modals/form/resync')
-        >('/src/modals/form/resync.ts')
+        const { confirmOnEnter } = await import('/src/modals/form/resync.ts')
         const textarea = document.createElement('textarea')
         textarea.setAttribute('aria-label', 'Multiline regression field')
         textarea.style.cssText = 'position:fixed;top:0;left:0;z-index:9999'

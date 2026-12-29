@@ -1,27 +1,14 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor, settle } from './editorFixture'
 
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
-
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 const openSlide = async (
     page: Page,
     options: { attached: boolean; selected: boolean; layer: 'top' | 'over' },
 ) => {
     await page.evaluate(async ({ attached, selected, layer }) => {
-        const { fixtures, show, settings, history, appImport } = window.editorTest
+        const { fixtures, show, settings, history } = window.editorTest
         const base = {
             ...fixtures.interaction.slides[0]![0]!,
             beat: 3,
@@ -55,9 +42,7 @@ const openSlide = async (
                 .find((note) => note.elevation === 2)!
             history.replaceState({ ...history.state.value, selectedEntities: [middle] })
         }
-        const { openElevationEditor } = await appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
+        const { openElevationEditor } = await import('/src/editor/elevation/state.ts')
         openElevationEditor(3)
     }, options)
     await expect(page.locator('.elevation-canvas')).toBeVisible()
@@ -66,9 +51,7 @@ const openSlide = async (
 
 const middlePixel = (page: Page) =>
     page.evaluate(async () => {
-        const { elevationLayout } = await window.editorTest.appImport<
-            typeof import('../../src/editor/elevation/scene')
-        >('/src/editor/elevation/scene.ts')
+        const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
         const layout = elevationLayout.value
         const row = layout.rows.find((row) => row.note.elevation === 2)!
         const canvas = document.querySelector<HTMLCanvasElement>('.elevation-canvas')!
@@ -139,7 +122,7 @@ for (const attached of [false, true]) {
 test('selected overlapping note paints above an unselected note', async ({ page }) => {
     await openSlide(page, { attached: false, selected: false, layer: 'top' })
     await page.evaluate(async () => {
-        const { fixtures, show, appImport } = window.editorTest
+        const { fixtures, show } = window.editorTest
         const base = {
             ...fixtures.interaction.slides[0]![0]!,
             beat: 3,
@@ -155,9 +138,7 @@ test('selected overlapping note paints above an unselected note', async ({ page 
             },
             3,
         )
-        const { openElevationEditor } = await appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
+        const { openElevationEditor } = await import('/src/editor/elevation/state.ts')
         openElevationEditor(3)
     })
     await settle(page)
@@ -182,9 +163,7 @@ test('creation ghost stays in front of over connectors at its normal translucenc
         await openSlide(page, { attached: true, selected: false, layer })
         await page.keyboard.press('a')
         const local = await page.evaluate(async () => {
-            const { elevationLayout } = await window.editorTest.appImport<
-                typeof import('../../src/editor/elevation/scene')
-            >('/src/editor/elevation/scene.ts')
+            const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
             return { x: elevationLayout.value.xAt(0), y: elevationLayout.value.yAt(1) }
         })
         const box = (await page.locator('.elevation-canvas').boundingBox())!
@@ -193,9 +172,7 @@ test('creation ghost stays in front of over connectors at its normal translucenc
         expect(await page.evaluate(() => window.editorTest.view.entities.creating.length)).toBe(1)
         samples.push(
             await page.evaluate(async () => {
-                const { elevationLayout } = await window.editorTest.appImport<
-                    typeof import('../../src/editor/elevation/scene')
-                >('/src/editor/elevation/scene.ts')
+                const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
                 const layout = elevationLayout.value
                 const note = window.editorTest.view.entities.creating[0]!
                 if (note.type !== 'note') throw new Error('Missing note ghost')

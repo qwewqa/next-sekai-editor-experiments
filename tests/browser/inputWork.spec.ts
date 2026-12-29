@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { Entity } from '../../src/state/entities'
-import { installCanvasCounters, installEditorFixture, useTool } from './editorFixture'
+import { openEditor, useTool } from './editorFixture'
 
 const settle = (page: Page) =>
     page.evaluate(async () => {
@@ -8,22 +8,13 @@ const settle = (page: Page) =>
         await new Promise((resolve) => requestAnimationFrame(resolve))
     })
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 test('hit queries keep full-grid results and order in Basic and Composed', async ({ page }) => {
     const result = await page.evaluate(async () => {
-        const { appImport, fixtures, show, history, view, settings, store } = window.editorTest
-        const { getComposedLayout } = await appImport<
-            typeof import('../../src/editor/composedView')
-        >('/src/editor/composedView.ts')
-        const { beatToTime, timeToBeat } = await appImport<
-            typeof import('../../src/state/integrals/bpms')
-        >('/src/state/integrals/bpms.ts')
+        const { fixtures, show, history, view, settings, store } = window.editorTest
+        const { getComposedLayout } = await import('/src/editor/composedView.ts')
+        const { beatToTime, timeToBeat } = await import('/src/state/integrals/bpms.ts')
         show({ ...fixtures.events, slides: fixtures.connectors.slides, isDynamicStages: true })
         const source = history.state.value
         const all = [...store.getAllEntities()]
@@ -100,12 +91,9 @@ test('hit queries keep full-grid results and order in Basic and Composed', async
 
 test('selected outlines project only selected entities whose scope is shown', async ({ page }) => {
     const result = await page.evaluate(async () => {
-        const { appImport, fixtures, show, history, view, store } = window.editorTest
-        const { createComposedLayout } =
-            await appImport<typeof import('../../src/editor/composed')>('/src/editor/composed.ts')
-        const { visibleSelectedEntities } = await appImport<
-            typeof import('../../src/editor/entities/visible')
-        >('/src/editor/entities/visible.ts')
+        const { fixtures, show, history, view, store } = window.editorTest
+        const { createComposedLayout } = await import('/src/editor/composed.ts')
+        const { visibleSelectedEntities } = await import('/src/editor/entities/visible.ts')
         const base = fixtures.interaction.slides[0]![0]!
         show(
             {
@@ -196,10 +184,9 @@ test('rectangle movement keeps identical selection state and updates entered and
     expect(await page.evaluate(() => window.editorTest.view.selection)).toBeUndefined()
     expect(await page.evaluate(() => window.editorTest.history.canUndo.value)).toBe(false)
     const restored = await page.evaluate(async () => {
-        const { history, appImport } = window.editorTest
-        const { editSelectedEditableEntities } = await appImport<
-            typeof import('../../src/editor/sidebars/default')
-        >('/src/editor/sidebars/default/index.ts')
+        const { history } = window.editorTest
+        const { editSelectedEditableEntities } =
+            await import('/src/editor/sidebars/default/index.ts')
         const before = history.state.value
         editSelectedEditableEntities({ isCritical: true })
         const edited = history.state.value !== before && history.canUndo.value

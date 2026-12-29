@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { expectPreviewHost } from './previewResourceFixture'
 import { bootScaling, errors, factor, open, panel, settle, summary } from './scalingSession'
 
 test.beforeEach(({ page }) => bootScaling(page))
@@ -18,9 +19,7 @@ test('live factor leaves chart history untouched until Apply, with one undo', as
     await expect
         .poll(() => page.evaluate(() => window.previewTest.vertices.length))
         .toBeGreaterThan(0)
-    expect(await page.evaluate(() => window.nsePreviewTest?.host)).toBe(
-        testInfo.project.name === 'chromium-worker' ? 'worker' : 'main',
-    )
+    await expectPreviewHost(page)
     await open(page)
     await page.evaluate(() => {
         window.editorTest.view.cursorTime = 2.4
@@ -70,4 +69,5 @@ test('live factor leaves chart history untouched until Apply, with one undo', as
     expect((await summary(page)).stored.map((note) => note.beat)).toEqual([3, 7, 8])
     await settle(page)
     expect(await page.evaluate(() => window.previewTest.vertices)).toEqual(scaledPreview)
+    await expectPreviewHost(page)
 })

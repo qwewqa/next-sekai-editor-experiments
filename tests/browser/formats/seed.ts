@@ -131,15 +131,11 @@ export const seededContext = async (
     await page.goto('/privacy/')
     const result = await page.evaluate(
         async ({ dump, zip }) => {
-            const { seedDump } =
-                (await import('/src/local/seed.ts')) as typeof import('../../../src/local/seed')
-            const { readDump } =
-                (await import('/src/local/dump.ts')) as typeof import('../../../src/local/dump')
-            const { idbFactory } =
-                (await import('/src/local/kv/idb.ts')) as typeof import('../../../src/local/kv/idb')
+            const { seedDump } = await import('/src/local/seed.ts')
+            const { readDump } = await import('/src/local/dump.ts')
+            const { idbFactory } = await import('/src/local/kv/idb.ts')
             if (zip) {
-                const { seedRawExport } =
-                    (await import('/src/local/seed.ts')) as typeof import('../../../src/local/seed')
+                const { seedRawExport } = await import('/src/local/seed.ts')
                 return seedRawExport(
                     idbFactory(indexedDB),
                     new Blob([new Uint8Array(zip)]),

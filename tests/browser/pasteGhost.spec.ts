@@ -1,22 +1,10 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor, settle } from './editorFixture'
 
 // The paste ghost draws slides as they'll land: connectors, ticks and attached ticks.
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
 const point = (page: Page, lane: number, beat: number) =>
     page.evaluate(({ lane, beat }) => window.editorTest.point(lane, beat), { lane, beat })
 
@@ -54,13 +42,9 @@ const copySlide = async (page: Page, anchor: { lane: number; beat: number }) => 
 /** The ghost's notes with the role each draws as, and its connectors. */
 const ghost = (page: Page) =>
     page.evaluate(async () => {
-        const { appImport, view, history } = window.editorTest
-        const { getNoteVisualType } = await appImport<
-            typeof import('../../src/state/entities/slides/visualType')
-        >('/src/state/entities/slides/visualType.ts')
-        const { pasteGhostInfos } = await appImport<typeof import('../../src/editor/tools/paste')>(
-            '/src/editor/tools/paste/index.ts',
-        )
+        const { view, history } = window.editorTest
+        const { getNoteVisualType } = await import('/src/state/entities/slides/visualType.ts')
+        const { pasteGhostInfos } = await import('/src/editor/tools/paste/index.ts')
         const creating = view.entities.creating
         return {
             notes: creating
@@ -227,9 +211,7 @@ test('a BPM pasted onto a same-beat pair times the ghost as the paste does', asy
 test('the ghost is dropped once a paste lands or the tool changes', async ({ page }) => {
     const hasGhost = () =>
         page.evaluate(async () => {
-            const { pasteGhostInfos } = await window.editorTest.appImport<
-                typeof import('../../src/editor/tools/paste')
-            >('/src/editor/tools/paste/index.ts')
+            const { pasteGhostInfos } = await import('/src/editor/tools/paste/index.ts')
             return pasteGhostInfos() !== undefined
         })
     await copySlide(page, { lane: -3, beat: 2 })
@@ -245,9 +227,7 @@ test('the ghost is dropped once a paste lands or the tool changes', async ({ pag
     await settle(page)
     expect(await hasGhost()).toBe(true)
     await page.evaluate(async () => {
-        const { switchToolTo } = await window.editorTest.appImport<
-            typeof import('../../src/editor/tools')
-        >('/src/editor/tools/index.ts')
+        const { switchToolTo } = await import('/src/editor/tools/index.ts')
         switchToolTo('select')
     })
     expect(await hasGhost()).toBe(false)
@@ -313,17 +293,13 @@ for (const withNote of [true, false])
         page,
     }) => {
         const bpms = await page.evaluate(async (withNote) => {
-            const { show, fixtures, history, view, point, appImport } = window.editorTest
+            const { show, fixtures, history, view, point } = window.editorTest
             Object.defineProperty(navigator.clipboard, 'writeText', {
                 configurable: true,
                 value: async () => undefined,
             })
-            const { copy } = await appImport<typeof import('../../src/editor/commands/copy')>(
-                '/src/editor/commands/copy/index.ts',
-            )
-            const { paste, pasteGhostState } = await appImport<
-                typeof import('../../src/editor/tools/paste')
-            >('/src/editor/tools/paste/index.ts')
+            const { copy } = await import('/src/editor/commands/copy/index.ts')
+            const { paste, pasteGhostState } = await import('/src/editor/tools/paste/index.ts')
             const base = fixtures.interaction.slides[0]![0]!
             const blank = { ...fixtures.interaction, isDynamicStages: true, slides: [] }
             view.layout = 'composed'

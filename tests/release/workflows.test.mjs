@@ -209,6 +209,7 @@ test('browsers-full runs the Chromium suite in shards and leaves the timing spec
         chromium,
         /npx playwright test --project=chromium --project=chromium-worker --shard=\$\{\{ matrix.shard \}\} --workers=4\n/,
     )
+    assert.match(chromium, /NSE_TEST_BUNDLE: '1'/)
     assert.match(chromium, /name: chromium-failures-\$\{\{ strategy.job-index \}\}/)
     // The shards cover the whole suite exactly once.
     const shards = chromium

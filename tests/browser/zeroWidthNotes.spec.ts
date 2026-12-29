@@ -98,12 +98,8 @@ const elevationDrag = async (page: Page, from: number, to: number, elevation: nu
     const point = (lane: number) =>
         page.evaluate(
             async ({ lane, elevation }) => {
-                const { elevationLayout } = await window.editorTest.appImport<
-                    typeof import('../../src/editor/elevation/scene')
-                >('/src/editor/elevation/scene.ts')
-                const { elevationBounds } = await window.editorTest.appImport<
-                    typeof import('../../src/editor/elevation/viewport')
-                >('/src/editor/elevation/viewport.ts')
+                const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
+                const { elevationBounds } = await import('/src/editor/elevation/viewport.ts')
                 return {
                     x: elevationBounds.x + elevationLayout.value.xAt(lane),
                     y: elevationBounds.y + elevationLayout.value.yAt(elevation),
@@ -138,9 +134,7 @@ for (const maxLane of [0, 6]) {
 test('elevation drags add notes as narrow as the setting allows', async ({ page }) => {
     await openElevation(page, 0, 'all')
     await page.evaluate(async () => {
-        const { commands } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands')
-        >('/src/editor/commands/index.ts')
+        const { commands } = await import('/src/editor/commands/index.ts')
         await commands.note1.execute()
     })
     // Out and back to where the drag started.

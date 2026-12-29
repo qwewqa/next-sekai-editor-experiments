@@ -9,10 +9,8 @@ test.beforeEach(async ({ page }) => {
 
 test('duplicating owners keeps the selection in an array of its own', async ({ page }) => {
     const result = await page.evaluate(async () => {
-        const { show, fixtures, history, appImport } = window.editorTest
-        const { duplicateOwned } = await appImport<
-            typeof import('../../src/state/operations/duplicateOwned')
-        >('/src/state/operations/duplicateOwned.ts')
+        const { show, fixtures, history } = window.editorTest
+        const { duplicateOwned } = await import('/src/state/operations/duplicateOwned.ts')
         show(fixtures.interaction)
         const source = history.state.value
         const selected = [...source.store.slides.note.values()].flat().slice(0, 1)

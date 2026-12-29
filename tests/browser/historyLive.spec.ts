@@ -57,9 +57,7 @@ const openPanel = async (page: Page) => {
 
 const source = (page: Page) =>
     page.evaluate(async () => {
-        const source = await window.editorTest.appImport<
-            typeof import('../../src/editor/history/source')
-        >('/src/editor/history/source.ts')
+        const source = await import('/src/editor/history/source.ts')
         const entries = source.entries.value
         return {
             loaded: entries.length,
@@ -202,9 +200,7 @@ test('a refresh that replaces the loaded run takes the Try Again of a failed old
     // A different run replaces the list (as a session change without a reset does): its older
     // pages are unread, so the failure of the old run's page does not carry over.
     await page.evaluate(async () => {
-        const source = await window.editorTest.appImport<
-            typeof import('../../src/editor/history/source')
-        >('/src/editor/history/source.ts')
+        const source = await import('/src/editor/history/source.ts')
         await source.refresh({ replace: true })
     })
     await expect(failed).toHaveCount(0)
@@ -212,10 +208,7 @@ test('a refresh that replaces the loaded run takes the Try Again of a failed old
 
 const peekedKey = (page: Page) =>
     page.evaluate(async () => {
-        const peek =
-            await window.editorTest.appImport<typeof import('../../src/history/peek')>(
-                '/src/history/peek.ts',
-            )
+        const peek = await import('/src/history/peek.ts')
         return peek.isPeeking.value ? (peek.peekedKey.value ?? null) : null
     })
 
@@ -290,9 +283,7 @@ test('Save and Export while peeking leave the peek and the rows where they are',
     await expect
         .poll(() =>
             page.evaluate(async () => {
-                const source = await window.editorTest.appImport<
-                    typeof import('../../src/editor/history/source')
-                >('/src/editor/history/source.ts')
+                const source = await import('/src/editor/history/source.ts')
                 return source.entries.value
                     .filter((entry) => entry.kind === 'save' || entry.kind === 'export')
                     .map((entry) => entry.kind)
@@ -324,9 +315,7 @@ test('Save and Export while peeking leave the peek and the rows where they are',
     await expect
         .poll(() =>
             page.evaluate(async () => {
-                const source = await window.editorTest.appImport<
-                    typeof import('../../src/editor/history/source')
-                >('/src/editor/history/source.ts')
+                const source = await import('/src/editor/history/source.ts')
                 return source.entries.value[0]?.kind
             }),
         )
@@ -384,9 +373,7 @@ test('rows that were shown stay in every frame while pending entries are stored 
     await expect
         .poll(() =>
             page.evaluate(async () => {
-                const source = await window.editorTest.appImport<
-                    typeof import('../../src/editor/history/source')
-                >('/src/editor/history/source.ts')
+                const source = await import('/src/editor/history/source.ts')
                 return source.entries.value.filter((entry) => entry.pending).length
             }),
         )
@@ -416,9 +403,7 @@ const withSource = <T, A>(
 ) =>
     page.evaluate(
         async ([use, arg]) => {
-            const source = await window.editorTest.appImport<
-                typeof import('../../src/editor/history/source')
-            >('/src/editor/history/source.ts')
+            const source = await import('/src/editor/history/source.ts')
             return (await (0, eval)(`(${use})`)(source, arg)) as T
         },
         [use.toString(), arg] as const,
@@ -436,13 +421,8 @@ test('a refresh that began earlier and lands later does not take back what a new
     // The first read of the earlier refresh returns after a gate: it read the stored entries as
     // they are now, and lands after the next refresh has.
     await page.evaluate(async () => {
-        const start =
-            await window.editorTest.appImport<typeof import('../../src/local/start')>(
-                '/src/local/start.ts',
-            )
-        const source = await window.editorTest.appImport<
-            typeof import('../../src/editor/history/source')
-        >('/src/editor/history/source.ts')
+        const start = await import('/src/local/start.ts')
+        const source = await import('/src/editor/history/source.ts')
         const worker = start.storageWorker as unknown as {
             call: (name: string, ...args: unknown[]) => Promise<unknown>
         }
@@ -478,9 +458,7 @@ test('a refresh that began earlier and lands later does not take back what a new
     // The late one lands now. The entries are read at once, before the debounced refresh that
     // would put a lost row back.
     const stored = await page.evaluate(async () => {
-        const source = await window.editorTest.appImport<
-            typeof import('../../src/editor/history/source')
-        >('/src/editor/history/source.ts')
+        const source = await import('/src/editor/history/source.ts')
         const control = window as unknown as { lateRefresh: Promise<void>; releaseLate: () => void }
         control.releaseLate()
         await control.lateRefresh

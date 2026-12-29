@@ -3,14 +3,9 @@ import type { EditorDrawContext } from '../../src/editor/canvas/types'
 import { installCanvasCounters, installEditorFixture } from './editorFixture'
 
 const installActivityProbe = async (layout: 'basic' | 'composed') => {
-    const { appImport, fixtures, history, settings, show, store, view, nextTick } =
-        window.editorTest
-    const { VectorRanges } = await appImport<typeof import('../../src/editor/canvas/vectorRanges')>(
-        '/src/editor/canvas/vectorRanges.ts',
-    )
-    const { switchToolTo } = await appImport<typeof import('../../src/editor/tools')>(
-        '/src/editor/tools/index.ts',
-    )
+    const { fixtures, history, settings, show, store, view, nextTick } = window.editorTest
+    const { VectorRanges } = await import('/src/editor/canvas/vectorRanges.ts')
+    const { switchToolTo } = await import('/src/editor/tools/index.ts')
     const ranges = new Set<InstanceType<typeof VectorRanges>>()
     let context: EditorDrawContext | undefined
     const originalBegin = VectorRanges.prototype.beginFrame

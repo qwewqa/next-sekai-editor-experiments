@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 // An edit that would leave a chart the editor refuses to reopen does not happen.
 
@@ -18,10 +18,7 @@ const placeAt = async (page: Page, beat: number) => {
 }
 
 test('a note placed past the largest beat is not added, and one before it is', async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     const before = (await noteBeats(page)).length
     // The Note tool.
     await page.keyboard.press('a')

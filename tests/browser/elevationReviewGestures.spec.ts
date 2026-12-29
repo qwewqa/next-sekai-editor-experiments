@@ -1,13 +1,10 @@
 import { expect, test } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(async () => {
-        const { fixtures, show, settings, history, appImport } = window.editorTest
+        const { fixtures, show, settings, history } = window.editorTest
         const base = { ...fixtures.interaction.slides[0]![0]!, beat: 3, elevation: 2 }
         show(
             {
@@ -30,13 +27,9 @@ test.beforeEach(async ({ page }) => {
             .flat()
             .find((note) => note.noteStyle === 'blue')!
         history.replaceState({ ...history.state.value, selectedEntities: [blue] })
-        const { openElevationEditor } = await appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
+        const { openElevationEditor } = await import('/src/editor/elevation/state.ts')
         openElevationEditor(3)
-        const { switchToolTo } = await appImport<typeof import('../../src/editor/tools')>(
-            '/src/editor/tools/index.ts',
-        )
+        const { switchToolTo } = await import('/src/editor/tools/index.ts')
         switchToolTo('select')
     })
     await expect(page.locator('.elevation-canvas')).toBeVisible()
@@ -47,9 +40,7 @@ for (const modifier of ['Control', 'Shift']) {
         page,
     }) => {
         const local = await page.evaluate(async () => {
-            const { elevationLayout } = await window.editorTest.appImport<
-                typeof import('../../src/editor/elevation/scene')
-            >('/src/editor/elevation/scene.ts')
+            const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
             const row = elevationLayout.value.rows.find((row) => row.note.noteStyle === 'red')!
             return { x: row.x, y: row.y, delta: elevationLayout.value.laneScale }
         })
@@ -88,14 +79,9 @@ for (const tool of ['select', 'brush'] as const) {
         page,
     }) => {
         const local = await page.evaluate(async (tool) => {
-            const { appImport } = window.editorTest
-            const { switchToolTo } = await appImport<typeof import('../../src/editor/tools')>(
-                '/src/editor/tools/index.ts',
-            )
+            const { switchToolTo } = await import('/src/editor/tools/index.ts')
             switchToolTo(tool)
-            const { elevationLayout } = await appImport<
-                typeof import('../../src/editor/elevation/scene')
-            >('/src/editor/elevation/scene.ts')
+            const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
             const layout = elevationLayout.value
             return {
                 x1: layout.xAt(-6),

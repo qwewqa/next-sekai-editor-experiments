@@ -111,14 +111,11 @@ for (const command of ['copy', 'cut'] as const)
     }) => {
         await context.grantPermissions(['clipboard-read', 'clipboard-write'])
         const result = await page.evaluate(async (command) => {
-            const { history, appImport } = window.editorTest
+            const { history } = window.editorTest
             const notes = [...history.state.value.store.slides.note.values()].flat()
             history.replaceState({ ...history.state.value, selectedEntities: notes })
-            const commands = await appImport<typeof import('../../src/editor/commands')>(
-                '/src/editor/commands/index.ts',
-            )
-            const { clipboardEntry } =
-                await appImport<typeof import('../../src/clipboard')>('/src/clipboard/index.ts')
+            const commands = await import('/src/editor/commands/index.ts')
+            const { clipboardEntry } = await import('/src/clipboard/index.ts')
             await commands.commands[command].execute()
             const slide = clipboardEntry.value?.data?.chart.slides[0] ?? []
             return {

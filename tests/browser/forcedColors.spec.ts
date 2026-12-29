@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 // High contrast drops box shadows and backgrounds; states must show as outlines.
 
@@ -30,10 +30,7 @@ const highlight = (page: Page) =>
 
 test.beforeEach(async ({ page }) => {
     await page.emulateMedia({ forcedColors: 'active' })
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(async () => {
         const { history, store, nextTick, fixtures, settings } = window.editorTest
         const chart = structuredClone(fixtures.interaction)
@@ -530,15 +527,15 @@ for (const colorScheme of ['light', 'dark'] as const)
         // The time and beat labels on it stay light.
         const label = page.locator('.editor-range-labels span').first()
         await expect(label).toBeVisible()
-        // As painted, in RGBA bytes: the computed value may be in any colour space.
-        expect(
-            await label.evaluate((element) => {
-                const context = document.createElement('canvas').getContext('2d')!
-                context.fillStyle = getComputedStyle(element).color
-                context.fillRect(0, 0, 1, 1)
-                return [...context.getImageData(0, 0, 1, 1).data]
-            }),
-        ).toEqual([255, 255, 255, 179])
+        const rgba = await label.evaluate((element) => {
+            const context = document.createElement('canvas').getContext('2d')!
+            context.fillStyle = getComputedStyle(element).color
+            context.fillRect(0, 0, 1, 1)
+            return [...context.getImageData(0, 0, 1, 1).data]
+        })
+        expect(rgba.slice(0, 3)).toEqual([255, 255, 255])
+        // At 70% opacity the alpha byte is 178.5. The canvas may round either way.
+        expect([178, 179]).toContain(rgba[3])
         await page.evaluate(async () => {
             const { commands } = await import('/src/editor/commands/index.ts')
             await commands.elevation.execute()
@@ -588,13 +585,9 @@ test('raised buttons and segment tracks keep their edge, as fields do', async ({
 
 test('Clipboard History entries keep their edge and show keyboard focus', async ({ page }) => {
     await page.evaluate(async () => {
-        const { appImport, nextTick } = window.editorTest
-        const { commands } = await appImport<typeof import('../../src/editor/commands')>(
-            '/src/editor/commands/index.ts',
-        )
-        const { switchToolTo } = await appImport<typeof import('../../src/editor/tools')>(
-            '/src/editor/tools/index.ts',
-        )
+        const { nextTick } = window.editorTest
+        const { commands } = await import('/src/editor/commands/index.ts')
+        const { switchToolTo } = await import('/src/editor/tools/index.ts')
         Object.defineProperty(navigator.clipboard, 'writeText', {
             configurable: true,
             value: async () => undefined,
@@ -666,10 +659,7 @@ test('Select Multiple shows it is on, as the toolbar tool in use', async ({ page
 
     // The Manage Groups dialog.
     await page.evaluate(async () => {
-        const { appImport } = window.editorTest
-        const { showManagerModal } = await appImport<
-            typeof import('../../src/editor/workspace/manager/modal')
-        >('/src/editor/workspace/manager/modal.ts')
+        const { showManagerModal } = await import('/src/editor/workspace/manager/modal.ts')
         showManagerModal('groups')
     })
     const dialog = page.getByRole('dialog')
@@ -786,6 +776,8 @@ test('controls with a resting edge thicken it inward on keyboard focus', async (
 
     await page.locator('.panel-tab', { hasText: 'Groups' }).click()
     const groups = page.locator('#workspace-panel-groups')
+    // The floating buttons replace the ones inside the list after it measures its height.
+    await expect(groups.locator('.manager-entries')).toHaveClass(/manager-entries-floating/)
     await expectThickerOnFocus(groups.locator('.manager-add'))
     await expectThickerOnFocus(groups.locator('.manager-new-folder'))
     await groups.getByRole('button', { name: 'Select Multiple' }).click()

@@ -1,20 +1,12 @@
 import { expect, test, type Page } from '@playwright/test'
-import {
-    installCanvasCounters,
-    installEditorFixture,
-    touchInput,
-    type TouchInput,
-} from './editorFixture'
+import { openEditor, touchInput, type TouchInput } from './editorFixture'
 
 test.use({ hasTouch: true })
 
 let touch: TouchInput
 
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     touch = await touchInput(page)
 })
 
@@ -97,9 +89,7 @@ test('the zone is at most half the pane', async ({ page }) => {
     const { w } = await view(page)
     expect(
         await page.evaluate(async (w) => {
-            const { quickScrollWidth } = await window.editorTest.appImport<
-                typeof import('../../src/editor/quickScroll')
-            >('/src/editor/quickScroll.ts')
+            const { quickScrollWidth } = await import('/src/editor/quickScroll.ts')
             return [quickScrollWidth(w), quickScrollWidth(300)]
         }, w),
     ).toEqual([200, 150])
@@ -112,10 +102,8 @@ test('the strip shows for On, hides for Off, follows touchscreens for Touchscree
     const set = (show: 'on' | 'off' | 'touch', touchScreen = false, width = 32) =>
         page.evaluate(
             async ({ show, touchScreen, width }) => {
-                const { settings, appImport, nextTick } = window.editorTest
-                const { hasTouchScreen } = await appImport<
-                    typeof import('../../src/editor/quickScroll')
-                >('/src/editor/quickScroll.ts')
+                const { settings, nextTick } = window.editorTest
+                const { hasTouchScreen } = await import('/src/editor/quickScroll.ts')
                 hasTouchScreen.value = touchScreen
                 settings.touchQuickScrollShow = show
                 settings.touchQuickScrollWidth = width

@@ -1,14 +1,11 @@
 import { expect, test } from '@playwright/test'
-import { readFileSync } from 'node:fs'
-import english from '../../src/i18n/en/index.json'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
+import { locales, messagesFor, setLocale } from './localeFixture'
 
 test.use({ isMobile: true, hasTouch: true })
 
-for (const locale of ['en', 'fr', 'ja', 'ko', 'tr', 'zhs', 'zht']) {
-    const messages = JSON.parse(
-        readFileSync(new URL(`../../src/i18n/${locale}/index.json`, import.meta.url), 'utf8'),
-    ) as typeof english
+for (const locale of locales) {
+    const messages = messagesFor(locale)
 
     for (const { split, width } of [
         { split: false, width: 375 },
@@ -19,10 +16,7 @@ for (const locale of ['en', 'fr', 'ja', 'ko', 'tr', 'zhs', 'zht']) {
             page,
         }, testInfo) => {
             await page.setViewportSize({ width, height: 812 })
-            await page.addInitScript(installCanvasCounters)
-            await page.goto('/')
-            await expect(page.locator('canvas.editor-chart')).toBeVisible()
-            await page.evaluate(installEditorFixture)
+            await openEditor(page)
             await page.evaluate(
                 ({ locale, split }) => {
                     const { settings, show, fixtures } = window.editorTest
@@ -155,76 +149,82 @@ for (const locale of ['en', 'fr', 'ja', 'ko', 'tr', 'zhs', 'zht']) {
 }
 
 // Field labels may wrap to two lines but are never cut off.
-for (const locale of ['en', 'fr', 'ja', 'ko', 'tr', 'zhs', 'zht']) {
-    for (const { device, viewport } of [
-        { device: 'desktop', viewport: { width: 1600, height: 1000 } },
-        { device: 'phone', viewport: { width: 375, height: 812 } },
-    ]) {
-        test(`${locale} field labels fit on ${device}`, async ({ page }) => {
-            await page.setViewportSize(viewport)
-            await page.addInitScript(installCanvasCounters)
-            await page.goto('/')
-            await expect(page.locator('canvas.editor-chart')).toBeVisible()
-            await page.evaluate(installEditorFixture)
-            const clipped = () =>
-                page
-                    .locator('.form-field-text')
-                    .evaluateAll((labels) =>
-                        labels
-                            .filter((label) => label.scrollHeight > label.clientHeight + 1)
-                            .map((label) => label.textContent),
-                    )
-            const select = (types: string[]) =>
-                page.evaluate(async (types) => {
-                    const { history, store, nextTick } = window.editorTest
-                    history.replaceState({
-                        ...history.state.value,
-                        selectedEntities: [...store.getAllEntities()].filter((entity) =>
-                            types.includes(entity.type),
-                        ),
-                    })
-                    await nextTick()
-                }, types)
-            await page.evaluate((locale) => {
-                const { settings, show, fixtures } = window.editorTest
-                settings.locale = locale
-                settings.showSidebar = true
-                settings.propertiesConnectorExpanded = true
-                show(fixtures.events, 3)
-            }, locale)
-            const selection = page.locator('#properties-section-selection')
-            // Every kind at once shows the full, longest labels; one kind the short ones.
-            for (const types of [
-                [
-                    'note',
-                    'bpm',
-                    'timeScale',
-                    'cameraEventJoint',
-                    'stageMaskEventJoint',
-                    'stagePivotEventJoint',
-                    'stageStyleEventJoint',
-                    'stageTransformEventJoint',
-                ],
-                ['cameraEventJoint'],
-            ]) {
-                await select(types)
-                await expect(selection.locator('.form-field-text').first()).toBeAttached()
-                expect(await clipped()).toEqual([])
-            }
-            await page.keyboard.press(',')
-            const dialog = page.getByRole('dialog')
-            await expect(dialog).toBeVisible()
-            // The shortcut rows mount in the frames after the dialog opens.
-            await expect(dialog.locator('[data-settings-section="about"]')).toBeAttached()
-            // Shortcut names wrap beside their icons, which all stay.
-            expect(await clipped()).toEqual([])
-            const icons = page.getByRole('dialog').locator('.form-field-icon')
+for (const { device, viewport } of [
+    { device: 'desktop', viewport: { width: 1600, height: 1000 } },
+    { device: 'phone', viewport: { width: 375, height: 812 } },
+]) {
+    test(`field labels fit on ${device} in every locale`, async ({ page }) => {
+        await page.setViewportSize(viewport)
+        await openEditor(page)
+        const clipped = () =>
+            page
+                .locator('.form-field-text')
+                .evaluateAll((labels) =>
+                    labels
+                        .filter((label) => label.scrollHeight > label.clientHeight + 1)
+                        .map((label) => label.textContent),
+                )
+        const select = (types: string[]) =>
+            page.evaluate(async (types) => {
+                const { history, store, nextTick } = window.editorTest
+                history.replaceState({
+                    ...history.state.value,
+                    selectedEntities: [...store.getAllEntities()].filter((entity) =>
+                        types.includes(entity.type),
+                    ),
+                })
+                await nextTick()
+            }, types)
+        await page.evaluate(() => {
+            const { settings, show, fixtures } = window.editorTest
+            settings.showSidebar = true
+            settings.propertiesConnectorExpanded = true
+            show(fixtures.events, 3)
+        })
+        const selection = page.locator('#properties-section-selection')
+        // Every kind at once shows the full, longest labels; one kind the short ones.
+        for (const types of [
+            [
+                'note',
+                'bpm',
+                'timeScale',
+                'cameraEventJoint',
+                'stageMaskEventJoint',
+                'stagePivotEventJoint',
+                'stageStyleEventJoint',
+                'stageTransformEventJoint',
+            ],
+            ['cameraEventJoint'],
+        ]) {
+            await select(types)
+            for (const locale of locales)
+                await test.step(`${locale}, ${types.join(', ')}`, async () => {
+                    await setLocale(page, locale)
+                    // Both selections show Camera Shift Size, shortened for a camera alone.
+                    await expect(selection.locator('.form-field-text')).toContainText([
+                        messagesFor(locale).modals.form.cameraSize.label,
+                    ])
+                    expect(await clipped()).toEqual([])
+                })
+        }
+        await page.keyboard.press(',')
+        const dialog = page.getByRole('dialog')
+        await expect(dialog).toBeVisible()
+        // The shortcut rows mount in the frames after the dialog opens.
+        await expect(dialog.locator('[data-settings-section="about"]')).toBeAttached()
+        // Shortcut names wrap beside their icons, which all stay.
+        const icons = dialog.locator('.form-field-icon')
+        const total = await icons.count()
+        expect(total).toBeGreaterThan(0)
+        for (const locale of locales) {
+            await setLocale(page, locale)
+            expect(await clipped(), locale).toEqual([])
             const shown = await icons.evaluateAll(
                 (icons) => icons.filter((icon) => icon.getClientRects().length).length,
             )
-            expect(shown).toBe(await icons.count())
-        })
-    }
+            expect(shown, locale).toBe(total)
+        }
+    })
 }
 
 for (const locale of ['fr', 'ja']) {
@@ -232,18 +232,11 @@ for (const locale of ['fr', 'ja']) {
         page,
     }) => {
         await page.setViewportSize({ width: 390, height: 844 })
-        await page.addInitScript(installCanvasCounters)
-        await page.goto('/')
-        await expect(page.locator('canvas.editor-chart')).toBeVisible()
-        await page.evaluate(installEditorFixture)
+        await openEditor(page)
         await page.evaluate(async (locale) => {
-            window.editorTest.settings.locale = locale
-            const url = performance
-                .getEntriesByType('resource')
-                .find(
-                    (entry) => new URL(entry.name).pathname === '/src/editor/commands/index.ts',
-                )!.name
-            const { commands } = (await import(url)) as typeof import('../../src/editor/commands')
+            const { settings } = window.editorTest
+            settings.locale = locale
+            const { commands } = await import('/src/editor/commands/index.ts')
             void commands.bgm.execute()
         }, locale)
         const file = page.getByRole('dialog').locator('input[type="button"]')

@@ -1,15 +1,10 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { Chart } from '../../src/chart'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 // A marker's primary area is its whole hit area: it ranks there when selected or raised.
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 type Build = 'pivots' | 'cameras' | 'closePivots' | 'cameraRow' | 'bpm' | 'timeScales'
 
@@ -17,7 +12,7 @@ type Build = 'pivots' | 'cameras' | 'closePivots' | 'cameraRow' | 'bpm' | 'timeS
 const show = (page: Page, build: Build, width = 16) =>
     page.evaluate(
         async ({ build, width }) => {
-            const { show, fixtures, settings, view, appImport } = window.editorTest
+            const { show, fixtures, settings, view } = window.editorTest
             const base = fixtures.interaction.slides[0]![0]!
             const events = fixtures.events
             const pivot = { ...events.stagePivotEvents[0]!, pivotLane: 0, stageId: 1 as never }
@@ -87,9 +82,7 @@ const show = (page: Page, build: Build, width = 16) =>
             settings.pps = 240
             settings.width = width
             view.lane = 0
-            const { switchToolTo } = await appImport<typeof import('../../src/editor/tools')>(
-                '/src/editor/tools/index.ts',
-            )
+            const { switchToolTo } = await import('/src/editor/tools/index.ts')
             switchToolTo('select')
         },
         { build, width },
@@ -125,10 +118,8 @@ const tap = async (page: Page, lane: number, beat: number) => {
 const hits = (page: Page, lane: number, beat: number) =>
     page.evaluate(
         async ({ lane, beat }) => {
-            const { point, appImport } = window.editorTest
-            const { pointHitsAt } = await appImport<typeof import('../../src/editor/tools/utils')>(
-                '/src/editor/tools/utils.ts',
-            )
+            const { point } = window.editorTest
+            const { pointHitsAt } = await import('/src/editor/tools/utils.ts')
             const at = point(lane, beat)
             return pointHitsAt(at.x, at.y).hits.map((entity) => `${entity.type}:${entity.beat}`)
         },
@@ -213,10 +204,8 @@ const useTool = (
 ) =>
     page.evaluate(
         async ({ tool, stageId, groupId }) => {
-            const { view, appImport, nextTick } = window.editorTest
-            const { switchToolTo } = await appImport<typeof import('../../src/editor/tools')>(
-                '/src/editor/tools/index.ts',
-            )
+            const { view, nextTick } = window.editorTest
+            const { switchToolTo } = await import('/src/editor/tools/index.ts')
             switchToolTo(tool as never)
             view.stageId = stageId as never
             view.groupId = groupId as never
@@ -255,12 +244,7 @@ test("a right press keeps the tool's lift while it switches to Select", async ({
     await page.mouse.down({ button: 'right' })
     expect(
         await page.evaluate(
-            async () =>
-                (
-                    await window.editorTest.appImport<
-                        typeof import('../../src/editor/tools/state')
-                    >('/src/editor/tools/state.ts')
-                ).toolName.value,
+            async () => (await import('/src/editor/tools/state.ts')).toolName.value,
         ),
     ).toBe('select')
     expect((await hits(page, 0.25, 4))[0]).toBe('stagePivotEventJoint:4')

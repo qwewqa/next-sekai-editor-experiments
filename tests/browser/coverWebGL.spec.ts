@@ -1,4 +1,8 @@
-import { expect, test } from '@playwright/test'
+import { expect } from '@playwright/test'
+import { software, devTest as test } from './server'
+
+// Pixel comparisons use the same renderer as CI.
+test.use({ launchOptions: software })
 
 test.beforeEach(async ({ page }) => {
     await page.route('**/__cover-webgl-test', (route) =>
@@ -153,13 +157,7 @@ test('cancelling a tiled cover export closes its active bitmap and stops reading
 }) => {
     const result = await page.evaluate(async () => {
         const { createCoverBlob } = await import('/src/rendering/coverExport.ts')
-        const samplerUrl = performance
-            .getEntriesByType('resource')
-            .map((entry) => entry.name)
-            .find((url) => new URL(url).pathname === '/src/rendering/imageSampling.ts')!
-        const { ImageSampler } = (await import(
-            samplerUrl
-        )) as typeof import('../../src/rendering/imageSampling')
+        const { ImageSampler } = await import('/src/rendering/imageSampling.ts')
         const image = new Image()
         image.src =
             'data:image/svg+xml,' +

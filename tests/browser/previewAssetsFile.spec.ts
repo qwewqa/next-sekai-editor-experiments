@@ -4,7 +4,23 @@ import { mkdirSync } from 'node:fs'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { pngHeader } from '../preview/files/fixtures'
 import { confirmWhenReady } from './confirmWhenReady'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { expectNoPageErrors, installEditorFixture } from './editorFixture'
+import {
+    cancelButton,
+    choices,
+    choose,
+    chooser,
+    chooserItems,
+    chooserProgress,
+    dialog,
+    fallbackLine,
+    open,
+    slot,
+    start,
+    stored,
+    tabOf,
+    useButton,
+} from './previewAssetsChooser'
 import {
     builtinBytes,
     collection,
@@ -17,67 +33,13 @@ import {
     variants,
     type Type,
 } from './previewAssetsPackages'
-import { resource } from './previewResourceFixture'
 
 // The Preview Assets dialog with From a File. With
 // SHOTS_DIR set, each state is also saved there as a screenshot.
 const shotsDir = process.env.SHOTS_DIR
 if (shotsDir) mkdirSync(shotsDir, { recursive: true })
 
-const KEY = 'sonolus-next-sekai-editor.'
-const dialog = (page: Page) => page.locator('dialog[open]')
-const chooser = (page: Page) => dialog(page).locator('[data-asset-chooser]')
-const fallbackLine = (page: Page, type: string) => page.locator(`[data-asset-fallback="${type}"]`)
-
-const start = async (page: Page, seed: Record<string, unknown> = {}) => {
-    const errors: string[] = []
-    page.on('pageerror', (error) => errors.push(error.message))
-    await page.route('**/resource/skin.scp*', (route) => route.fulfill({ body: resource('skins') }))
-    await page.route('**/resource/particle.scp*', (route) =>
-        route.fulfill({ body: resource('particles') }),
-    )
-    await page.addInitScript(installCanvasCounters)
-    await page.addInitScript(
-        ([prefix, seed]) => {
-            if (sessionStorage.getItem('seeded')) return
-            sessionStorage.setItem('seeded', '1')
-            for (const [key, value] of Object.entries(seed as Record<string, unknown>))
-                localStorage.setItem(prefix + key, JSON.stringify(value))
-        },
-        [KEY, seed] as const,
-    )
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-    await page.evaluate(() => {
-        window.editorTest.settings.showPreview = true
-        window.editorTest.settings.previewControls = 'collapsed'
-    })
-    return errors
-}
-
-const open = async (page: Page, tab?: Type | 'stored') => {
-    await page.evaluate(async (tab) => {
-        const { showPreviewAssets } = await import('/src/editor/commands/previewAssets/modal.ts')
-        await showPreviewAssets(tab)
-        await window.editorTest.nextTick()
-    }, tab)
-    await expect(dialog(page)).toHaveAccessibleName('Preview Assets')
-    await expect(
-        dialog(page)
-            .locator('[data-asset-sources], [data-stored-list], [data-stored-empty]')
-            .first(),
-    ).toBeVisible()
-}
-
-const tabOf = (page: Page, type: string) =>
-    dialog(page).locator(`[data-preview-assets-tab="${type}"]`)
-
-type Choice = { source: string; title?: string; name?: string; origin?: string; key?: string }
-const choices = (page: Page) =>
-    page.evaluate(
-        () => window.editorTest.settings.previewAssets as unknown as Record<string, Choice>,
-    )
+test.afterEach(({ page }) => expectNoPageErrors(page))
 
 const shot = async (page: Page, name: string, target?: Locator) => {
     if (!shotsDir) return
@@ -106,32 +68,6 @@ const pick = async (page: Page, name: string, bytes: Uint8Array) => {
     })
 }
 
-const choose = async (page: Page) => {
-    await dialog(page).locator('[data-asset-choose]').click()
-    await expect(chooser(page)).toBeVisible()
-}
-
-const slot = (page: Page, type: string) =>
-    page.evaluate(async (type) => {
-        const { assetSession } = await window.editorTest.appImport<
-            typeof import('../../src/preview/assets')
-        >('/src/preview/assets/index.ts')
-        const slots = assetSession.slots as unknown as Record<
-            string,
-            { value: { state: string; status?: unknown; value?: { title?: string } } }
-        >
-        const { state, status, value } = slots[type]?.value ?? { state: 'none' }
-        return { state, status, title: value?.title }
-    }, type)
-
-const stored = (page: Page) =>
-    page.evaluate(async () => {
-        const { workerStore } = await window.editorTest.appImport<
-            typeof import('../../src/preview/assets/files/store')
-        >('/src/preview/assets/files/store.ts')
-        return await workerStore.list()
-    })
-
 /** Stores a package straight into the store, as an earlier session would have. */
 const store = (
     page: Page,
@@ -139,9 +75,7 @@ const store = (
 ) =>
     page.evaluate(
         async ({ type, name, title, bytes }) => {
-            const { workerStore } = await window.editorTest.appImport<
-                typeof import('../../src/preview/assets/files/store')
-            >('/src/preview/assets/files/store.ts')
+            const { workerStore } = await import('/src/preview/assets/files/store.ts')
             const blob = new Blob([new Uint8Array(bytes)])
             const key = Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) =>
                 byte.toString(16).padStart(2, '0'),
@@ -168,8 +102,8 @@ const importFile = async (page: Page, type: Type, name: string, bytes: Uint8Arra
     await tabOf(page, type).click()
     await choose(page)
     await pick(page, name, bytes)
-    await expect(chooser(page).locator('[data-chooser-use]')).toBeEnabled()
-    await chooser(page).locator('[data-chooser-use]').click()
+    await expect(useButton(page)).toBeEnabled()
+    await useButton(page).click()
     await expect(chooser(page)).toHaveCount(0)
 }
 
@@ -228,14 +162,14 @@ const resourceOf = async (type: Type, field: string) => {
 
 test.describe('From a File', () => {
     test('a skin is picked, used, stored and shown', async ({ page }) => {
-        const errors = await start(page)
+        await start(page)
         await open(page)
         await expect(dialog(page).locator('[data-asset-choose]')).toHaveText('Choose…')
         await choose(page)
         await expect(chooser(page).locator('[data-chooser-title]')).toHaveText('Choose a Skin')
         // Nothing is listed, and Use waits for an item.
         await expect(chooser(page).locator('[data-chooser-list]')).toHaveCount(0)
-        await expect(chooser(page).locator('[data-chooser-use]')).toBeDisabled()
+        await expect(useButton(page)).toBeDisabled()
 
         await pick(
             page,
@@ -247,12 +181,12 @@ test.describe('From a File', () => {
         await expect(item).toContainText('Someone')
         // A lone item is selected already, and Use has focus.
         await expect(item.locator('input')).toBeChecked()
-        await expect(chooser(page).locator('[data-chooser-use]')).toBeFocused()
+        await expect(useButton(page)).toBeFocused()
         await expect(chooser(page).locator('[data-chooser-file-name]')).toHaveText(
             'editor-skin.scp',
         )
 
-        await chooser(page).locator('[data-chooser-use]').click()
+        await useButton(page).click()
         await expect(chooser(page)).toHaveCount(0)
         // The source list shows the new item, selected.
         const row = dialog(page).locator('[data-asset-row^="file:"]')
@@ -275,7 +209,6 @@ test.describe('From a File', () => {
         await expect
             .poll(() => slot(page, 'skin'))
             .toMatchObject({ state: 'ready', status: { active: 'chosen' }, title: 'Neon Skin' })
-        expect(errors).toEqual([])
     })
 
     test('the stored item is still chosen and loads after a reload', async ({ page }) => {
@@ -320,9 +253,7 @@ test.describe('From a File', () => {
         expect(await stored(page)).toHaveLength(4)
         // A file background shows with its image's own aspect ratio when its data has none.
         const background = await page.evaluate(async () => {
-            const { assetSession } = await window.editorTest.appImport<
-                typeof import('../../src/preview/assets')
-            >('/src/preview/assets/index.ts')
+            const { assetSession } = await import('/src/preview/assets/index.ts')
             return assetSession.slots.background.value.value?.aspectRatio
         })
         expect(background).toBeGreaterThan(0)
@@ -348,7 +279,7 @@ test.describe('From a File', () => {
         await expect(also).toContainText('Also use the sound effects “Neon Sounds” from this file')
         await expect(also.locator('input:checked')).toHaveCount(0)
         await also.locator('[data-chooser-also-type="particle"]').check()
-        await chooser(page).locator('[data-chooser-use]').click()
+        await useButton(page).click()
         await expect(chooser(page)).toHaveCount(0)
 
         const now = await choices(page)
@@ -379,15 +310,15 @@ test.describe('From a File', () => {
                 { name: 'c', title: 'Third Skin', author: 'Cy' },
             ]),
         )
-        const items = chooser(page).locator('[data-chooser-item]')
+        const items = chooserItems(page)
         await expect(items).toHaveCount(3)
         await expect(chooser(page).locator('[data-chooser-item] input:checked')).toHaveCount(0)
-        await expect(chooser(page).locator('[data-chooser-use]')).toBeDisabled()
+        await expect(useButton(page)).toBeDisabled()
         // The list has the focus, so the arrow keys work at once.
         await expect(items.first().locator('input')).toBeFocused()
         await items.nth(1).click()
-        await expect(chooser(page).locator('[data-chooser-use]')).toBeEnabled()
-        await chooser(page).locator('[data-chooser-use]').click()
+        await expect(useButton(page)).toBeEnabled()
+        await useButton(page).click()
         await expect(dialog(page).locator('[data-asset-row^="file:"]')).toContainText('Second Skin')
         expect(await stored(page)).toHaveLength(1)
     })
@@ -400,13 +331,13 @@ test.describe('From a File', () => {
         await expect(chooser(page).locator('[data-chooser-empty]')).toHaveText(
             'This file has no skin.',
         )
-        await expect(chooser(page).locator('[data-chooser-use]')).toBeDisabled()
+        await expect(useButton(page)).toBeDisabled()
         // The same file in the Particle tab has its item.
-        await chooser(page).locator('[data-chooser-cancel]').click()
+        await cancelButton(page).click()
         await tabOf(page, 'particle').click()
         await choose(page)
         await pick(page, 'particle.scp', builtinBytes('particle'))
-        await expect(chooser(page).locator('[data-chooser-item]')).toHaveCount(1)
+        await expect(chooserItems(page)).toHaveCount(1)
     })
 
     test('Cancel returns to the source list and leaves the previous choice', async ({ page }) => {
@@ -414,8 +345,8 @@ test.describe('From a File', () => {
         await open(page)
         await choose(page)
         await pick(page, 'neon.scp', await variants('skin', [{ name: 'neon', title: 'Neon Skin' }]))
-        await expect(chooser(page).locator('[data-chooser-item]')).toHaveCount(1)
-        await chooser(page).locator('[data-chooser-cancel]').click()
+        await expect(chooserItems(page)).toHaveCount(1)
+        await cancelButton(page).click()
         await expect(chooser(page)).toHaveCount(0)
         await expect(dialog(page).locator('[data-asset-row="builtin"] input')).toBeChecked()
         expect(await stored(page)).toHaveLength(0)
@@ -474,16 +405,16 @@ test.describe('From a File', () => {
             'sounds.scp',
             await variants('effect', [{ name: 'neon', title: 'Neon Sounds' }]),
         )
-        await chooser(page).locator('[data-chooser-use]').click()
-        await expect(chooser(page).locator('[data-chooser-progress]')).toHaveText(/Storing…/)
-        await expect(chooser(page).locator('[data-chooser-use]')).toBeDisabled()
+        await useButton(page).click()
+        await expect(chooserProgress(page)).toHaveText(/Storing…/)
+        await expect(useButton(page)).toBeDisabled()
 
         // Another tab has its own chooser; this one goes on in the background.
         await tabOf(page, 'skin').click()
         await expect(dialog(page).locator('[data-asset-sources]')).toBeVisible()
         await expect(chooser(page)).toHaveCount(0)
         await tabOf(page, 'effect').click()
-        await expect(chooser(page).locator('[data-chooser-progress]')).toBeVisible()
+        await expect(chooserProgress(page)).toBeVisible()
         await expect(chooser(page)).toHaveCount(0, { timeout: 15_000 })
         await expect(dialog(page).locator('[data-asset-row^="file:"]')).toContainText('Neon Sounds')
         // An open chooser also stays open across tabs.
@@ -505,8 +436,8 @@ test.describe('From a File', () => {
             'sounds.scp',
             await variants('effect', [{ name: 'neon', title: 'Neon Sounds' }]),
         )
-        await chooser(page).locator('[data-chooser-use]').click()
-        await expect(chooser(page).locator('[data-chooser-progress]')).toBeVisible()
+        await useButton(page).click()
+        await expect(chooserProgress(page)).toBeVisible()
         await page.keyboard.press('Escape')
         await expect(dialog(page)).toHaveCount(0)
         // Well past the slowed decoding: nothing was stored and the choice is as it was.
@@ -538,7 +469,7 @@ test.describe('a stored item that is gone', () => {
         await dialog(page).locator('[data-asset-choose-again]').click()
         await expect(chooser(page)).toBeVisible()
         // Cancelling leaves the setting as it was.
-        await chooser(page).locator('[data-chooser-cancel]').click()
+        await cancelButton(page).click()
         expect((await choices(page)).skin).toEqual(fileChoice)
 
         await dialog(page).locator('[data-asset-choose-again]').click()
@@ -547,7 +478,7 @@ test.describe('a stored item that is gone', () => {
             'neon.scp',
             await variants('skin', [{ name: 'neon', title: 'Neon Skin', author: 'Someone' }]),
         )
-        await chooser(page).locator('[data-chooser-use]').click()
+        await useButton(page).click()
         await expect(chooser(page)).toHaveCount(0)
         // The choice is now the stored package, and the reason is gone.
         const now = (await choices(page)).skin
@@ -572,12 +503,8 @@ test.describe('a stored item that is gone', () => {
         // Its bytes go while the choice stays, and the skin loads again, as after a reload.
         await page.evaluate(async (key) => {
             const [{ workerStore }, { assetSession }] = await Promise.all([
-                window.editorTest.appImport<typeof import('../../src/preview/assets/files/store')>(
-                    '/src/preview/assets/files/store.ts',
-                ),
-                window.editorTest.appImport<typeof import('../../src/preview/assets')>(
-                    '/src/preview/assets/index.ts',
-                ),
+                import('/src/preview/assets/files/store.ts'),
+                import('/src/preview/assets/index.ts'),
             ])
             await workerStore.remove(key!)
             assetSession.reload('skin')
@@ -588,7 +515,7 @@ test.describe('a stored item that is gone', () => {
 
         await dialog(page).locator('[data-asset-choose-again]').click()
         await pick(page, 'neon.scp', bytes)
-        await chooser(page).locator('[data-chooser-use]').click()
+        await useButton(page).click()
         await expect(chooser(page)).toHaveCount(0)
         // The package is stored under the choice's key, so the choice itself did not change.
         expect((await choices(page)).skin).toEqual(first)
@@ -789,9 +716,7 @@ test.describe('the Stored tab', () => {
             bytes: await variants('skin', [{ name: 'neon', title: 'Neon Skin' }]),
         })
         await page.evaluate(async () => {
-            const { refreshStored } = await window.editorTest.appImport<
-                typeof import('../../src/preview/assets/files/store')
-            >('/src/preview/assets/files/store.ts')
+            const { refreshStored } = await import('/src/preview/assets/files/store.ts')
             await refreshStored()
         })
         await expect(dialog(page).locator('[data-stored-line]')).toHaveText(
@@ -849,9 +774,7 @@ test.describe('a stored item that is slow to load', () => {
 
         // The store answers slowly for a while.
         await page.evaluate(async () => {
-            const { workerStore } = await window.editorTest.appImport<
-                typeof import('../../src/preview/assets/files/store')
-            >('/src/preview/assets/files/store.ts')
+            const { workerStore } = await import('/src/preview/assets/files/store.ts')
             const get = workerStore.get
             workerStore.get = async (key) => {
                 await new Promise((resolve) => setTimeout(resolve, 2500))
@@ -880,9 +803,8 @@ test.describe('refusing a file', () => {
         await expect(
             chooser(page).locator('[data-chooser-item], [data-chooser-error]').first(),
         ).toBeVisible()
-        if ((await error.count()) === 0) await chooser(page).locator('[data-chooser-use]').click()
+        if ((await error.count()) === 0) await useButton(page).click()
         await expect(error).toHaveText(message)
-        // Nothing was stored.
         await expect(chooser(page)).toBeVisible()
     }
 
@@ -893,23 +815,17 @@ test.describe('refusing a file', () => {
         await choose(page)
 
         const good = await variants('skin', [{ name: 'neon' }])
-        const skinTexture = await resourceOf('skin', 'texture')
-        void skinTexture
         const damaged = 'This file is damaged or is not a Sonolus package.'
 
         await refused(page, good.slice(0, good.length - 12), damaged)
         await refused(page, utf8('not a package'), damaged)
 
         // ZIP64: the same entries with a ZIP64 end record.
-        const { ZipReader } = await import('../../src/zip')
-        const reader = await ZipReader.open(new Blob([new Uint8Array(good)]))
-        const entries = []
-        for (const entry of reader.entries)
-            entries.push({
-                name: entry.name,
-                method: 0 as const,
-                data: await reader.read(entry, { maxSize: 1e8 }),
-            })
+        const entries = [...(await entriesOf(good))].map(([name, data]) => ({
+            name,
+            data,
+            method: 0 as const,
+        }))
         await refused(
             page,
             rawZip(entries, { zip64End: true }),
@@ -999,7 +915,7 @@ test.describe('refusing a file', () => {
         )
 
         // A particle effect over 512 particles.
-        await chooser(page).locator('[data-chooser-cancel]').click()
+        await cancelButton(page).click()
         await tabOf(page, 'particle').click()
         await choose(page)
         const particleData = jsonOf<ParticleData>(await resourceOf('particle', 'data'))
@@ -1012,7 +928,7 @@ test.describe('refusing a file', () => {
         )
 
         // Sound effects without #PERFECT.
-        await chooser(page).locator('[data-chooser-cancel]').click()
+        await cancelButton(page).click()
         await tabOf(page, 'effect').click()
         await choose(page)
         const effectData = jsonOf<EffectData>(await resourceOf('effect', 'data'))
@@ -1033,8 +949,8 @@ test.describe('refusing a file', () => {
         await choose(page)
         await pick(page, 'null-hashes.scp', await patched('skin', { hashes: 'null' }))
         await expect(chooser(page).locator('[data-chooser-error]')).toHaveCount(0)
-        await expect(chooser(page).locator('[data-chooser-item]')).toHaveCount(1)
-        await chooser(page).locator('[data-chooser-use]').click()
+        await expect(chooserItems(page)).toHaveCount(1)
+        await useButton(page).click()
         await expect(chooser(page)).toHaveCount(0)
         expect(await stored(page)).toHaveLength(1)
     })
@@ -1072,14 +988,12 @@ test.describe('looks', () => {
                     }
                 })
                 await pick(page, 'slow.scp', await variants('skin', [{ name: 'slow' }]))
-                await expect(chooser(page).locator('[data-chooser-progress]')).toHaveText(
-                    /Reading file…/,
-                )
+                await expect(chooserProgress(page)).toHaveText(/Reading file…/)
                 await shot(page, name('chooser-reading'), frame)
                 await page.evaluate(() =>
                     (window as unknown as { restoreBlob: () => void }).restoreBlob(),
                 )
-                await chooser(page).locator('[data-chooser-cancel]').click()
+                await cancelButton(page).click()
                 await choose(page)
 
                 // A lone item with the other types of its name offered.
@@ -1095,7 +1009,7 @@ test.describe('looks', () => {
                 await expect(chooser(page).locator('[data-chooser-also] label')).toHaveCount(2)
                 await chooser(page).locator('[data-chooser-also-type="particle"]').check()
                 await shot(page, name('chooser-listed-one'), frame)
-                await chooser(page).locator('[data-chooser-use]').click()
+                await useButton(page).click()
                 await expect(chooser(page)).toHaveCount(0)
                 await shot(page, name('sources-stored'), frame)
 
@@ -1114,11 +1028,11 @@ test.describe('looks', () => {
                         { name: 'c', title: 'Third Skin', author: 'Cy' },
                     ]),
                 )
-                await expect(chooser(page).locator('[data-chooser-item]')).toHaveCount(3)
+                await expect(chooserItems(page)).toHaveCount(3)
                 await shot(page, name('chooser-listed-many'), frame)
                 // Using the first leaves Neon Skin stored but not in use.
                 await chooser(page).locator('[data-chooser-item="a"]').click()
-                await chooser(page).locator('[data-chooser-use]').click()
+                await useButton(page).click()
                 await expect(chooser(page)).toHaveCount(0)
                 await choose(page)
 
@@ -1135,10 +1049,10 @@ test.describe('looks', () => {
                     'big.scp',
                     await patched('skin', { resources: { texture: pngHeader(8192, 8192) } }),
                 )
-                await chooser(page).locator('[data-chooser-use]').click()
+                await useButton(page).click()
                 await expect(chooser(page).locator('[data-chooser-error]')).toContainText('8192')
                 await shot(page, name('chooser-error-size'), frame)
-                await chooser(page).locator('[data-chooser-cancel]').click()
+                await cancelButton(page).click()
 
                 // Working: the sound effects decode slowly, so the progress shows.
                 await tabOf(page, 'effect').click()
@@ -1149,10 +1063,10 @@ test.describe('looks', () => {
                     'sounds.scp',
                     await variants('effect', [{ name: 'neon', title: 'Neon Sounds' }]),
                 )
-                await chooser(page).locator('[data-chooser-use]').click()
-                await expect(chooser(page).locator('[data-chooser-progress]')).toBeVisible()
+                await useButton(page).click()
+                await expect(chooserProgress(page)).toBeVisible()
                 await shot(page, name('chooser-working'), frame)
-                await chooser(page).locator('[data-chooser-cancel]').click()
+                await cancelButton(page).click()
 
                 // A gone file under its row, with Choose Again.
                 await page.evaluate((choice) => {
@@ -1201,7 +1115,7 @@ test.describe('narrow', () => {
                 },
             ]),
         )
-        await expect(chooser(page).locator('[data-chooser-item]')).toHaveCount(1)
+        await expect(chooserItems(page)).toHaveCount(1)
         const fits = (target: Locator) =>
             target.evaluate((element) => ({
                 scrollWidth: element.scrollWidth,
@@ -1209,7 +1123,7 @@ test.describe('narrow', () => {
             }))
         const chooserWidth = await fits(chooser(page))
         expect(chooserWidth.scrollWidth).toBeLessThanOrEqual(chooserWidth.clientWidth)
-        await chooser(page).locator('[data-chooser-use]').click()
+        await useButton(page).click()
         await tabOf(page, 'stored').click()
         const list = await fits(dialog(page).locator('[data-stored-list]'))
         expect(list.scrollWidth).toBeLessThanOrEqual(list.clientWidth)

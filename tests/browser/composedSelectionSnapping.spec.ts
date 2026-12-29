@@ -1,29 +1,17 @@
 import { expect, test } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 for (const mode of ['relative', 'absolute'] as const) {
     test(`${mode} selection snaps the grabbed raw anchor and preserves other notes' raw offsets`, async ({
         page,
     }) => {
         const results = await page.evaluate(async (mode) => {
-            const { fixtures, show, view, settings, history, point, appImport } = window.editorTest
-            const { select } = await appImport<typeof import('../../src/editor/tools/select')>(
-                '/src/editor/tools/select.ts',
-            )
-            const { createComposedLayout } =
-                await appImport<typeof import('../../src/editor/composed')>(
-                    '/src/editor/composed.ts',
-                )
-            const { sceneState } = await appImport<typeof import('../../src/editor/sceneState')>(
-                '/src/editor/sceneState.ts',
-            )
+            const { fixtures, show, view, settings, history, point } = window.editorTest
+            const { select } = await import('/src/editor/tools/select.ts')
+            const { createComposedLayout } = await import('/src/editor/composed.ts')
+            const { sceneState } = await import('/src/editor/sceneState.ts')
             const base = fixtures.interaction.slides[0]![0]!
             const pivot = fixtures.events.stagePivotEvents[0]!
             const transform = fixtures.events.stageTransformEvents[0]!
@@ -158,7 +146,7 @@ test('Composed selection resize snaps one odd-parity edge and applies its raw de
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { fixtures, show, view, history, appImport, point } = window.editorTest
+        const { fixtures, show, view, history, point } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
         const pivot = fixtures.events.stagePivotEvents[0]!
         show(
@@ -183,9 +171,7 @@ test('Composed selection resize snaps one odd-parity edge and applies its raw de
             ...source,
             selectedEntities: [...source.store.slides.note.values()].flat(),
         })
-        const { select } = await appImport<typeof import('../../src/editor/tools/select')>(
-            '/src/editor/tools/select.ts',
-        )
+        const { select } = await import('/src/editor/tools/select.ts')
         const start = point(3.65, 4)
         const end = point(4.27, 6)
         const modifiers = { ctrl: false, shift: false }
@@ -211,13 +197,9 @@ for (const direction of [-1, 1]) {
         page,
     }) => {
         const result = await page.evaluate(async (direction) => {
-            const { fixtures, show, view, settings, history, point, appImport } = window.editorTest
-            const { select } = await appImport<typeof import('../../src/editor/tools/select')>(
-                '/src/editor/tools/select.ts',
-            )
-            const { sceneState } = await appImport<typeof import('../../src/editor/sceneState')>(
-                '/src/editor/sceneState.ts',
-            )
+            const { fixtures, show, view, settings, history, point } = window.editorTest
+            const { select } = await import('/src/editor/tools/select.ts')
+            const { sceneState } = await import('/src/editor/sceneState.ts')
             const base = fixtures.interaction.slides[0]![0]!
             const pivot = fixtures.events.stagePivotEvents[0]!
             const results = []
@@ -274,10 +256,8 @@ test('an attached anchor with no horizontal response keeps the shared raw baseli
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { fixtures, show, view, history, point, appImport } = window.editorTest
-        const { select } = await appImport<typeof import('../../src/editor/tools/select')>(
-            '/src/editor/tools/select.ts',
-        )
+        const { fixtures, show, view, history, point } = window.editorTest
+        const { select } = await import('/src/editor/tools/select.ts')
         const base = fixtures.interaction.slides[0]![0]!
         show(
             {

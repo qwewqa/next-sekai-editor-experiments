@@ -1,31 +1,10 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { expectNoPageErrors, openEditor, settle } from './editorFixture'
 
 // A Slide add at the one selected note's beat goes right after it in its slide, in both editors.
 
-const errors = new WeakMap<Page, string[]>()
-
-test.beforeEach(async ({ page }) => {
-    const pageErrors: string[] = []
-    errors.set(page, pageErrors)
-    page.on('pageerror', (error) => pageErrors.push(error.message))
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
-
-test.afterEach(async ({ page }) => {
-    expect(errors.get(page)).toEqual([])
-})
-
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
+test.beforeEach(({ page }) => openEditor(page))
+test.afterEach(({ page }) => expectNoPageErrors(page))
 
 type Note = {
     beat?: number
@@ -42,8 +21,7 @@ type Note = {
 const seed = (page: Page, notes: Note[], selected: number[], editor = true) =>
     page.evaluate(
         async ({ notes, selected, editor }) => {
-            const { fixtures, show, settings, view, history, appImport, nextTick } =
-                window.editorTest
+            const { fixtures, show, settings, view, history, nextTick } = window.editorTest
             const base = fixtures.interaction.slides[0]![0]!
             show(
                 {
@@ -74,14 +52,10 @@ const seed = (page: Page, notes: Note[], selected: number[], editor = true) =>
                 selectedEntities: selected.map((index) => all[index]!),
             })
             if (editor) {
-                const { openElevationEditor } = await appImport<
-                    typeof import('../../src/editor/elevation/state')
-                >('/src/editor/elevation/state.ts')
+                const { openElevationEditor } = await import('/src/editor/elevation/state.ts')
                 openElevationEditor(3)
             }
-            const { switchToolTo } = await appImport<typeof import('../../src/editor/tools')>(
-                '/src/editor/tools/index.ts',
-            )
+            const { switchToolTo } = await import('/src/editor/tools/index.ts')
             switchToolTo('slide')
             await nextTick()
         },
@@ -92,9 +66,7 @@ const seed = (page: Page, notes: Note[], selected: number[], editor = true) =>
 const at = (page: Page, lane: number, elevation: number) =>
     page.evaluate(
         async ({ lane, elevation }) => {
-            const scene = await window.editorTest.appImport<
-                typeof import('../../src/editor/elevation/scene')
-            >('/src/editor/elevation/scene.ts')
+            const scene = await import('/src/editor/elevation/scene.ts')
             const layout = scene.elevationLayout.value
             const box = document.querySelector('.elevation-canvas')!.getBoundingClientRect()
             return { x: box.x + layout.xAt(lane), y: box.y + layout.yAt(elevation) }
@@ -160,15 +132,10 @@ test('chained Elevation Editor inserts between two same-beat notes keep their or
     // Saved and loaded, the order holds.
     expect(
         await page.evaluate(async () => {
-            const { history, appImport } = window.editorTest
-            const { serializeToLevelData } = await appImport<
-                typeof import('../../src/levelData/serialize')
-            >('/src/levelData/serialize.ts')
-            const { parseLevelDataChart } = await appImport<
-                typeof import('../../src/chart/parse/levelData')
-            >('/src/chart/parse/levelData/index.ts')
-            const { createState } =
-                await appImport<typeof import('../../src/state')>('/src/state/index.ts')
+            const { history } = window.editorTest
+            const { serializeToLevelData } = await import('/src/levelData/serialize.ts')
+            const { parseLevelDataChart } = await import('/src/chart/parse/levelData/index.ts')
+            const { createState } = await import('/src/state/index.ts')
             const s = history.state.value
             const data = serializeToLevelData(
                 s.initialLife,
@@ -233,15 +200,10 @@ test('an Elevation Editor Slide add appends with more than one note selected, or
 /** A pending Properties draft of the selected note: raised to an elevation, or gone. */
 const draft = (page: Page, elevation?: number) =>
     page.evaluate(async (elevation) => {
-        const { history, appImport } = window.editorTest
-        const { setPreviewEdit } =
-            await appImport<typeof import('../../src/preview/edit')>('/src/preview/edit.ts')
-        const { createTransaction } = await appImport<typeof import('../../src/state/transaction')>(
-            '/src/state/transaction.ts',
-        )
-        const { removeNote, replaceNote } = await appImport<
-            typeof import('../../src/state/mutations/slides/note')
-        >('/src/state/mutations/slides/note.ts')
+        const { history } = window.editorTest
+        const { setPreviewEdit } = await import('/src/preview/edit.ts')
+        const { createTransaction } = await import('/src/state/transaction.ts')
+        const { removeNote, replaceNote } = await import('/src/state/mutations/slides/note.ts')
         const source = history.state.value
         const [note] = source.selectedEntities
         if (note?.type !== 'note') throw new Error('No selected note')
@@ -263,10 +225,8 @@ const draft = (page: Page, elevation?: number) =>
 /** The Slide add ghost's new pieces, as head and tail elevations, or lefts. */
 const ghostPieces = (page: Page, key: 'elevation' | 'left' = 'elevation') =>
     page.evaluate(async (key) => {
-        const { view, appImport } = window.editorTest
-        const { slideAddGhost } = await appImport<
-            typeof import('../../src/editor/tools/slide/addPreview')
-        >('/src/editor/tools/slide/addPreview.ts')
+        const { view } = window.editorTest
+        const { slideAddGhost } = await import('/src/editor/tools/slide/addPreview.ts')
         return (
             slideAddGhost(view.entities.creating)?.connectors.map(({ head, tail }) => [
                 head[key],
@@ -322,12 +282,9 @@ test('an Elevation Editor Slide add under a Properties draft lands as its ghost:
     await page.mouse.move(target.x, target.y)
     await settle(page)
     const ghost = await page.evaluate(async () => {
-        const { view, appImport } = window.editorTest
-        const { previewEdit } =
-            await appImport<typeof import('../../src/preview/edit')>('/src/preview/edit.ts')
-        const { slideAddGhost } = await appImport<
-            typeof import('../../src/editor/tools/slide/addPreview')
-        >('/src/editor/tools/slide/addPreview.ts')
+        const { view } = window.editorTest
+        const { previewEdit } = await import('/src/preview/edit.ts')
+        const { slideAddGhost } = await import('/src/editor/tools/slide/addPreview.ts')
         const preview = slideAddGhost(view.entities.creating)
         const notes = preview?.result.store.slides.note.get(preview.landed.slideId) ?? []
         return {
@@ -510,10 +467,8 @@ test('the shared Slide add preview is keyed by the anchor', async ({ page }) => 
     )
     expect(
         await page.evaluate(async () => {
-            const { history, appImport } = window.editorTest
-            const { previewSlideAdd } = await appImport<
-                typeof import('../../src/editor/tools/slide/addPreview')
-            >('/src/editor/tools/slide/addPreview.ts')
+            const { history } = window.editorTest
+            const { previewSlideAdd } = await import('/src/editor/tools/slide/addPreview.ts')
             const source = history.state.value
             const [a, b] = [...source.store.slides.note.values()][0]!
             const object = { ...a!, elevation: 1 }

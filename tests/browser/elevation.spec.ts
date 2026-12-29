@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { expectNoPageErrors, openEditor, settle } from './editorFixture'
 import { outlinePixels, resource } from './previewResourceFixture'
 
 declare global {
@@ -12,14 +12,6 @@ declare global {
     }
 }
 
-const errors = new WeakMap<Page, string[]>()
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
 const expectTool = async (page: Page, name: string, elevation = false) => {
     const toolbar = page.locator(
         `${elevation ? '.elevation-editor' : '.chart-pane'} [data-editor-toolbar]`,
@@ -58,19 +50,10 @@ const notes = (page: Page) =>
     )
 const install = async (page: Page) => {
     await page.evaluate(async () => {
-        const urls = new Map(
-            performance
-                .getEntriesByType('resource')
-                .map((entry) => [new URL(entry.name).pathname, entry.name]),
-        )
         window.elevationTest = {
-            scene: await import(
-                urls.get('/src/editor/elevation/scene.ts') ?? '/src/editor/elevation/scene.ts'
-            ),
-            viewport: await import(
-                urls.get('/src/editor/elevation/viewport.ts') ?? '/src/editor/elevation/viewport.ts'
-            ),
-            preview: await import(urls.get('/src/preview/edit.ts') ?? '/src/preview/edit.ts'),
+            scene: await import('/src/editor/elevation/scene.ts'),
+            viewport: await import('/src/editor/elevation/viewport.ts'),
+            preview: await import('/src/preview/edit.ts'),
         }
     })
 }
@@ -130,13 +113,7 @@ const mouseDrag = async (
 }
 
 test.beforeEach(async ({ page }) => {
-    const pageErrors: string[] = []
-    errors.set(page, pageErrors)
-    page.on('pageerror', (error) => pageErrors.push(error.message))
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(() => {
         const { fixtures, show, view } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
@@ -156,9 +133,7 @@ test.beforeEach(async ({ page }) => {
     await settle(page)
 })
 
-test.afterEach(async ({ page }) => {
-    expect(errors.get(page)).toEqual([])
-})
+test.afterEach(({ page }) => expectNoPageErrors(page))
 
 test.describe('phone elevation scale', () => {
     test.use({
@@ -171,9 +146,7 @@ test.describe('phone elevation scale', () => {
     test('signed and multi-digit numbers align with the grid', async ({ page }, testInfo) => {
         await open(page)
         const labels = await page.evaluate(async () => {
-            const { WebGLDrawContext } = await window.editorTest.appImport<
-                typeof import('../../src/rendering/context')
-            >('/src/rendering/context.ts')
+            const { WebGLDrawContext } = await import('/src/rendering/context.ts')
             const labels = new Map<
                 string,
                 {
@@ -416,9 +389,7 @@ test('Escape side by side deselects, then switches to Select as Deselect does', 
     await expect(page.locator('canvas.editor-chart')).toBeVisible()
     const tool = () =>
         page.evaluate(async () => {
-            const { toolName } = await window.editorTest.appImport<
-                typeof import('../../src/editor/tools/state')
-            >('/src/editor/tools/state.ts')
+            const { toolName } = await import('/src/editor/tools/state.ts')
             return toolName.value
         })
     const selectAll = () =>
@@ -465,9 +436,7 @@ test('Escape side by side deselects on the Select the editor opened on, which cl
     await expect(page.locator('canvas.editor-chart')).toBeVisible()
     const tool = () =>
         page.evaluate(async () => {
-            const { toolName } = await window.editorTest.appImport<
-                typeof import('../../src/editor/tools/state')
-            >('/src/editor/tools/state.ts')
+            const { toolName } = await import('/src/editor/tools/state.ts')
             return toolName.value
         })
     expect(await tool()).toBe('select')
@@ -757,12 +726,8 @@ test('a dialog opening over a body drag cancels it, as it does a chart drag', as
     // The drag previews its edit until the dialog opens.
     expect(await previewing()).toBe(true)
     await page.evaluate(async () => {
-        const { appImport } = window.editorTest
-        const { showModal } =
-            await appImport<typeof import('../../src/modals')>('/src/modals/index.ts')
-        const { default: ConfirmModal } = await appImport<{
-            default: typeof import('../../src/modals/ConfirmModal.vue').default
-        }>('/src/modals/ConfirmModal.vue')
+        const { showModal } = await import('/src/modals/index.ts')
+        const { default: ConfirmModal } = await import('/src/modals/ConfirmModal.vue')
         void showModal(ConfirmModal, { title: () => 'Dialog', message: () => 'Body' })
     })
     const dialog = page.getByRole('dialog', { name: 'Dialog', exact: true })
@@ -1112,10 +1077,9 @@ test('seeking samples off-beat attachment endpoints on filtered stages at the di
         )
     }
     const keptNotes = await page.evaluate(async () => {
-        const { appImport, history, store } = window.editorTest
-        const { editSelectedEditableEntities } = await appImport<
-            typeof import('../../src/editor/sidebars/default')
-        >('/src/editor/sidebars/default/index.ts')
+        const { history, store } = window.editorTest
+        const { editSelectedEditableEntities } =
+            await import('/src/editor/sidebars/default/index.ts')
         const transform = [...store.getAllEntities()].find(
             (entity) => entity.type === 'stageTransformEventJoint' && entity.stageId === 3,
         )!
@@ -1518,14 +1482,7 @@ test('the brush applies note properties within elevation mode', async ({ page })
     await open(page)
     await page.evaluate(async () => {
         window.editorTest.settings.showSidebar = true
-        const urls = new Map(
-            performance
-                .getEntriesByType('resource')
-                .map((entry) => [new URL(entry.name).pathname, entry.name]),
-        )
-        const { brushProperties } = (await import(
-            urls.get('/src/editor/tools/brush/index.ts') ?? '/src/editor/tools/brush/index.ts'
-        )) as typeof import('../../src/editor/tools/brush')
+        const { brushProperties } = await import('/src/editor/tools/brush/index.ts')
         brushProperties.value = { isCritical: true }
     })
     await page.keyboard.press('b')
@@ -2188,9 +2145,7 @@ test('a zero-width note is outlined as wide as its placeholder', async ({ page }
     })
     await open(page)
     const result = await page.evaluate(async () => {
-        const { WebGLDrawContext } = await window.editorTest.appImport<
-            typeof import('../../src/rendering/context')
-        >('/src/rendering/context.ts')
+        const { WebGLDrawContext } = await import('/src/rendering/context.ts')
         const { history, store } = window.editorTest
         const widths: number[] = []
         const strokeRect = WebGLDrawContext.prototype.strokeRect
@@ -2221,18 +2176,15 @@ test('a zero-width note is outlined as wide as its placeholder', async ({ page }
 test('header controls take keys as dock controls do', async ({ page }) => {
     const tool = () =>
         page.evaluate(async () => {
-            const { toolName } = await window.editorTest.appImport<
-                typeof import('../../src/editor/tools/state')
-            >('/src/editor/tools/state.ts')
+            const { toolName } = await import('/src/editor/tools/state.ts')
             return toolName.value
         })
     await open(page)
     const before = await tool()
     await page.evaluate(async () => {
-        const { history, store, appImport } = window.editorTest
-        const { editSelectedEditableEntities } = await appImport<
-            typeof import('../../src/editor/sidebars/default')
-        >('/src/editor/sidebars/default/index.ts')
+        const { history, store } = window.editorTest
+        const { editSelectedEditableEntities } =
+            await import('/src/editor/sidebars/default/index.ts')
         history.replaceState({
             ...history.state.value,
             selectedEntities: [...store.getAllEntities()].filter((e) => e.type === 'note'),
@@ -2295,9 +2247,7 @@ test('names draw after every row, with selected rows last and overlapping highli
     // Bodies and names drawn on the elevation canvas in the next frames, in order.
     const draws = (selectIndex?: number | number[]) =>
         page.evaluate(async (selectIndex) => {
-            const { WebGLDrawContext } = await window.editorTest.appImport<
-                typeof import('../../src/rendering/context')
-            >('/src/rendering/context.ts')
+            const { WebGLDrawContext } = await import('/src/rendering/context.ts')
             const { history, view } = window.editorTest
             // Unselected names show while the view is in use.
             view.lastActive = Number.POSITIVE_INFINITY
@@ -2389,10 +2339,9 @@ test('names draw after every row, with selected rows last and overlapping highli
     // Ordinary overlapping names are intentionally decluttered. Move the side
     // note back onto the original overlapping fixture and test that policy.
     await page.evaluate(async () => {
-        const { appImport, history } = window.editorTest
-        const { editSelectedEditableEntities } = await appImport<
-            typeof import('../../src/editor/sidebars/default')
-        >('/src/editor/sidebars/default/index.ts')
+        const { history } = window.editorTest
+        const { editSelectedEditableEntities } =
+            await import('/src/editor/sidebars/default/index.ts')
         const side = window.elevationTest.scene.elevationLayout.value.rows.find(
             (row) => history.state.value.stages.get(row.note.stageId)?.name === 'Side stage',
         )!
@@ -2423,10 +2372,9 @@ test('Ctrl+Z in the Beat field showing its committed beat undoes the last edit',
 }) => {
     await open(page)
     await page.evaluate(async () => {
-        const { history, store, appImport } = window.editorTest
-        const { editSelectedEditableEntities } = await appImport<
-            typeof import('../../src/editor/sidebars/default')
-        >('/src/editor/sidebars/default/index.ts')
+        const { history, store } = window.editorTest
+        const { editSelectedEditableEntities } =
+            await import('/src/editor/sidebars/default/index.ts')
         history.replaceState({
             ...history.state.value,
             selectedEntities: [...store.getAllEntities()].filter((e) => e.type === 'note'),

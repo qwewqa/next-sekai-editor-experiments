@@ -1,22 +1,23 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
-import { outlinePixels, resource } from './previewResourceFixture'
+import { openEditor } from './editorFixture'
+import { expectPreviewHost, outlinePixels, resource } from './previewResourceFixture'
 
 test.beforeEach(async ({ page }) => {
     await page.route('**/resource/skin.scp*', (route) => route.fulfill({ body: resource('skins') }))
     await page.route('**/resource/particle.scp*', (route) =>
         route.fulfill({ body: resource('particles') }),
     )
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(() => {
         window.editorTest.settings.showPreview = true
     })
     await expect(
         page.locator('.preview-controls').getByText('Note Speed', { exact: true }),
     ).toBeVisible()
+})
+
+test.afterEach(async ({ page }, testInfo) => {
+    if (testInfo.status === 'passed') await expectPreviewHost(page)
 })
 
 test('selected notes highlight at the hit beat without seeking or adding history', async ({

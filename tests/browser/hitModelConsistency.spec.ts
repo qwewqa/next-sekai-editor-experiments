@@ -1,21 +1,16 @@
 import { expect, test } from '@playwright/test'
 import type { Chart } from '../../src/chart'
 import type { Entity } from '../../src/state/entities'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 // The hit model is the ground truth for picking and drawing follows its drawn shapes:
 // this flags where an object's drawn pixels and its drawn hit shape drift apart.
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 test('each object is drawn where its drawn hit shape is, and nowhere else', async ({ page }) => {
     const drift = await page.evaluate(async () => {
-        const { show, fixtures, view, settings, history, appImport } = window.editorTest
+        const { show, fixtures, view, settings, history } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
         const events = fixtures.events
         const timeScale = { ...events.timeScales[0]!, groupId: base.groupId, hideNotes: false }
@@ -60,28 +55,14 @@ test('each object is drawn where its drawn hit shape is, and nowhere else', asyn
         settings.showGroupName = false
         view.lane = 0
 
-        const imp = <T>(path: string) => appImport<T>(path)
-        const notesMod = await imp<typeof import('../../src/editor/canvas/notes')>(
-            '/src/editor/canvas/notes.ts',
-        )
-        const eventsMod = await imp<typeof import('../../src/editor/canvas/events')>(
-            '/src/editor/canvas/events.ts',
-        )
-        const surface = await imp<typeof import('../../src/editor/canvas/surface')>(
-            '/src/editor/canvas/surface.ts',
-        )
-        const labelSprites = await imp<typeof import('../../src/editor/canvas/labelSprites')>(
-            '/src/editor/canvas/labelSprites.ts',
-        )
-        const names = await imp<typeof import('../../src/editor/canvas/names')>(
-            '/src/editor/canvas/names.ts',
-        )
-        const viewMod = await imp<typeof import('../../src/editor/view')>('/src/editor/view.ts')
-        const model =
-            await imp<typeof import('../../src/editor/hitModel')>('/src/editor/hitModel.ts')
-        const { beatToTime } = await imp<typeof import('../../src/state/integrals/bpms')>(
-            '/src/state/integrals/bpms.ts',
-        )
+        const notesMod = await import('/src/editor/canvas/notes.ts')
+        const eventsMod = await import('/src/editor/canvas/events.ts')
+        const surface = await import('/src/editor/canvas/surface.ts')
+        const labelSprites = await import('/src/editor/canvas/labelSprites.ts')
+        const names = await import('/src/editor/canvas/names.ts')
+        const viewMod = await import('/src/editor/view.ts')
+        const model = await import('/src/editor/hitModel.ts')
+        const { beatToTime } = await import('/src/state/integrals/bpms.ts')
         const state = history.state.value
         const bounds = viewMod.viewBox.value
         const scale = view.w / bounds.w

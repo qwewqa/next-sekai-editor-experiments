@@ -1,4 +1,6 @@
 import { expect, type Page } from '@playwright/test'
+import { pcm16Wav } from '../helpers/wav'
+
 // A real imported USC chart keeps this smoke independent of app modules or
 // test-only state hooks. BPM 60 places its note at 250 ms for simple mouse input.
 export const chart = Buffer.from(
@@ -24,27 +26,16 @@ export const chart = Buffer.from(
 
 export const stereoWav = () => {
     const sampleRate = 48000
-    const length = sampleRate * 2
-    const data = Buffer.alloc(44 + length * 4)
-    data.write('RIFF', 0)
-    data.writeUInt32LE(data.length - 8, 4)
-    data.write('WAVEfmt ', 8)
-    data.writeUInt32LE(16, 16)
-    data.writeUInt16LE(1, 20)
-    data.writeUInt16LE(2, 22)
-    data.writeUInt32LE(sampleRate, 24)
-    data.writeUInt32LE(sampleRate * 4, 28)
-    data.writeUInt16LE(4, 32)
-    data.writeUInt16LE(16, 34)
-    data.write('data', 36)
-    data.writeUInt32LE(length * 4, 40)
-    for (let i = 0; i < length; i++) {
-        const t = i / sampleRate
-        const sample = t % 0.5 < 0.1 ? Math.round(Math.sin(t * Math.PI * 2 * 1500) * 12000) : 0
-        data.writeInt16LE(sample, 44 + i * 4)
-        data.writeInt16LE(-sample, 46 + i * 4)
-    }
-    return data
+    return pcm16Wav(
+        sampleRate,
+        sampleRate * 2,
+        (i, channel) => {
+            const t = i / sampleRate
+            const sample = t % 0.5 < 0.1 ? Math.round(Math.sin(t * Math.PI * 2 * 1500) * 12000) : 0
+            return channel === 0 ? sample : -sample
+        },
+        2,
+    )
 }
 
 declare global {

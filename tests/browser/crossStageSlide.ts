@@ -11,11 +11,9 @@ export type Layout = 'basic' | 'composed'
 export const setup = (page: Page, layout: Layout, sameBeat = false, ticks: number[] = []) =>
     page.evaluate(
         async ({ layout, sameBeat, ticks }) => {
-            const { fixtures, show, view, settings, appImport } = window.editorTest
-            const { addToStages } =
-                await appImport<typeof import('../../src/chart/stages')>('/src/chart/stages.ts')
-            const { addToGroups } =
-                await appImport<typeof import('../../src/chart/groups')>('/src/chart/groups.ts')
+            const { fixtures, show, view, settings } = window.editorTest
+            const { addToStages } = await import('/src/chart/stages.ts')
+            const { addToGroups } = await import('/src/chart/groups.ts')
             // The fixture's ids were not minted; move both counters past them.
             while (addToStages(new Map())[0] < 2);
             while (addToGroups(new Map())[0] < 2);
@@ -169,9 +167,8 @@ export type Brief = {
 /** Every note with its Composed (gameplay) lane, sorted by stage then beat. */
 export const notes = (page: Page) =>
     page.evaluate(async () => {
-        const { appImport, history } = window.editorTest
-        const { createComposedLayout } =
-            await appImport<typeof import('../../src/editor/composed')>('/src/editor/composed.ts')
+        const { history } = window.editorTest
+        const { createComposedLayout } = await import('/src/editor/composed.ts')
         const source = history.state.value
         const layout = createComposedLayout(source)
         return [...source.store.slides.note.values()]

@@ -51,16 +51,10 @@ const startBlank = (page: Page) =>
 const edit = (page: Page, kind: 'notes' | 'wholeChart' | 'bgm' | 'third' | 'guides', n = 1) =>
     page.evaluate(
         async ({ kind, n }) => {
-            const { history, appImport } = window.editorTest
-            const { createTransaction } = await appImport<
-                typeof import('../../src/state/transaction')
-            >('/src/state/transaction.ts')
-            const { addNote, replaceNote } = await appImport<
-                typeof import('../../src/state/mutations/slides/note')
-            >('/src/state/mutations/slides/note.ts')
-            const { createSlideId } = await appImport<
-                typeof import('../../src/state/entities/slides')
-            >('/src/state/entities/slides/index.ts')
+            const { history } = window.editorTest
+            const { createTransaction } = await import('/src/state/transaction.ts')
+            const { addNote, replaceNote } = await import('/src/state/mutations/slides/note.ts')
+            const { createSlideId } = await import('/src/state/entities/slides/index.ts')
             const live = () => history.liveState.value
             const note = (beat: number, extra: object = {}) =>
                 ({
@@ -185,17 +179,11 @@ const settled = (page: Page) =>
 /** What the live state hashes to, and its session. */
 const head = (page: Page) =>
     page.evaluate(async () => {
-        const { history, appImport } = window.editorTest
-        const records = await appImport<typeof import('../../src/local/records/records')>(
-            '/src/local/records/records.ts',
-        )
-        const snapshot = await appImport<typeof import('../../src/local/records/snapshot')>(
-            '/src/local/records/snapshot.ts',
-        )
-        const { toHex } =
-            await appImport<typeof import('../../src/local/hash')>('/src/local/hash.ts')
-        const { session } =
-            await appImport<typeof import('../../src/history/session')>('/src/history/session.ts')
+        const { history } = window.editorTest
+        const records = await import('/src/local/records/records.ts')
+        const snapshot = await import('/src/local/records/snapshot.ts')
+        const { toHex } = await import('/src/local/hash.ts')
+        const { session } = await import('/src/history/session.ts')
         const state = history.liveState.value
         return {
             root: toHex(snapshot.encodeSnapshot(records.toRecords(state)).root.hash),

@@ -1,20 +1,13 @@
 import { expect, test, type Page } from '@playwright/test'
 import { confirmWhenReady } from './confirmWhenReady'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 const headOperation = (page: Page) =>
     page.evaluate(async () => {
-        const { history, appImport } = window.editorTest
-        const { decodeOperation } = await appImport<typeof import('../../src/history/operations')>(
-            '/src/history/operations/index.ts',
-        )
+        const { history } = window.editorTest
+        const { decodeOperation } = await import('/src/history/operations/index.ts')
         const step = history.headStep.value
         if (!step) throw new Error('Missing emitted step')
         const decoded = decodeOperation(step.operation)
@@ -24,15 +17,10 @@ const headOperation = (page: Page) =>
 
 const prepareDynamicPaste = (page: Page) =>
     page.evaluate(async () => {
-        const { show, fixtures, history, appImport, view } = window.editorTest
-        const { copy } = await appImport<typeof import('../../src/editor/commands/copy')>(
-            '/src/editor/commands/copy/index.ts',
-        )
-        const { createElevationNote } = await appImport<
-            typeof import('../../src/editor/elevation/actions')
-        >('/src/editor/elevation/actions.ts')
-        const { clipboardEntry } =
-            await appImport<typeof import('../../src/clipboard')>('/src/clipboard/index.ts')
+        const { show, fixtures, history, view } = window.editorTest
+        const { copy } = await import('/src/editor/commands/copy/index.ts')
+        const { createElevationNote } = await import('/src/editor/elevation/actions.ts')
+        const { clipboardEntry } = await import('/src/clipboard/index.ts')
         Object.defineProperty(navigator.clipboard, 'writeText', {
             configurable: true,
             value: async () => undefined,
@@ -69,15 +57,10 @@ const prepareDynamicPaste = (page: Page) =>
 
 const currentEffects = (page: Page) =>
     page.evaluate(async () => {
-        const { history, view, appImport } = window.editorTest
-        const { loadedStates } =
-            await appImport<typeof import('../../src/history/stack')>('/src/history/stack.ts')
-        const { toolName } = await appImport<typeof import('../../src/editor/tools/state')>(
-            '/src/editor/tools/state.ts',
-        )
-        const { notification } = await appImport<typeof import('../../src/editor/notification')>(
-            '/src/editor/notification.ts',
-        )
+        const { history, view } = window.editorTest
+        const { loadedStates } = await import('/src/history/stack.ts')
+        const { toolName } = await import('/src/editor/tools/state.ts')
+        const { notification } = await import('/src/editor/notification.ts')
         const source = history.state.value
         return {
             dynamic: source.isDynamicStages,
@@ -116,9 +99,7 @@ for (const boundary of ['reset', 'undoRedo', 'peek'] as const)
     }) => {
         await prepareDynamicPaste(page)
         const pending = page.evaluate(async () => {
-            const { requestDynamicStages } = await window.editorTest.appImport<
-                typeof import('../../src/history/dynamicStages')
-            >('/src/history/dynamicStages.ts')
+            const { requestDynamicStages } = await import('/src/history/dynamicStages.ts')
             return await requestDynamicStages()
         })
         const dialog = page.getByRole('dialog')
@@ -136,9 +117,7 @@ test('another successful enable does not make the older Dynamic Stages request c
     await prepareDynamicPaste(page)
     const request = () =>
         page.evaluate(async () => {
-            const { requestDynamicStages } = await window.editorTest.appImport<
-                typeof import('../../src/history/dynamicStages')
-            >('/src/history/dynamicStages.ts')
+            const { requestDynamicStages } = await import('/src/history/dynamicStages.ts')
             return await requestDynamicStages()
         })
     const old = request()
@@ -162,10 +141,9 @@ test('another successful enable does not make the older Dynamic Stages request c
     expect(await old).toBe('stale')
     expect(await currentEffects(page)).toEqual(before)
     const fastPaths = await page.evaluate(async () => {
-        const { history, appImport } = window.editorTest
-        const { checkDynamicStages, requestDynamicStages } = await appImport<
-            typeof import('../../src/history/dynamicStages')
-        >('/src/history/dynamicStages.ts')
+        const { history } = window.editorTest
+        const { checkDynamicStages, requestDynamicStages } =
+            await import('/src/history/dynamicStages.ts')
         history.peek.value = { source: 'enabled-read-only-test', state: history.state.value }
         try {
             return {
@@ -185,9 +163,7 @@ test('the boolean event-tool consumer does not switch tools after its confirmati
 }) => {
     await prepareDynamicPaste(page)
     const pending = page.evaluate(async () => {
-        const { cameraEvent } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands/events/camera')
-        >('/src/editor/commands/events/camera/index.ts')
+        const { cameraEvent } = await import('/src/editor/commands/events/camera/index.ts')
         await cameraEvent.execute()
     })
     const dialog = page.getByRole('dialog')
@@ -206,10 +182,8 @@ for (const at of ['position', 'pointer'] as const)
     test(`a stale ${at} Paste stops before chart and history changes`, async ({ page }) => {
         await prepareDynamicPaste(page)
         const pending = page.evaluate(async (at) => {
-            const { appImport, point } = window.editorTest
-            const { paste, pasteAtPosition } = await appImport<
-                typeof import('../../src/editor/tools/paste')
-            >('/src/editor/tools/paste/index.ts')
+            const { point } = window.editorTest
+            const { paste, pasteAtPosition } = await import('/src/editor/tools/paste/index.ts')
             const modifiers = { ctrl: false, shift: false }
             if (at === 'position')
                 return await pasteAtPosition(-1, 2, modifiers, { composed: true })
@@ -236,10 +210,8 @@ for (const enable of [false, true])
     }) => {
         await prepareDynamicPaste(page)
         const pending = page.evaluate(async (enable) => {
-            const { appImport, view } = window.editorTest
-            const { pasteAtPosition } = await appImport<
-                typeof import('../../src/editor/tools/paste')
-            >('/src/editor/tools/paste/index.ts')
+            const { view } = window.editorTest
+            const { pasteAtPosition } = await import('/src/editor/tools/paste/index.ts')
             view.layout = enable ? 'composed' : 'basic'
             return await pasteAtPosition(-1, 2, { ctrl: false, shift: false }, { composed: true })
         }, enable)
@@ -278,10 +250,8 @@ test('a cancelled pointer Paste cannot enable stages or consume a replacement dr
 }) => {
     await prepareDynamicPaste(page)
     const old = page.evaluate(async () => {
-        const { appImport, point } = window.editorTest
-        const { paste } = await appImport<typeof import('../../src/editor/tools/paste')>(
-            '/src/editor/tools/paste/index.ts',
-        )
+        const { point } = window.editorTest
+        const { paste } = await import('/src/editor/tools/paste/index.ts')
         const at = point(-1, 4)
         const modifiers = { ctrl: false, shift: false }
         paste.dragStart!(at.x, at.y, modifiers)
@@ -290,10 +260,8 @@ test('a cancelled pointer Paste cannot enable stages or consume a replacement dr
     const dialog = page.getByRole('dialog')
     await expect(dialog).toBeVisible()
     const replacementGhost = await page.evaluate(async () => {
-        const { appImport, point, view } = window.editorTest
-        const { paste } = await appImport<typeof import('../../src/editor/tools/paste')>(
-            '/src/editor/tools/paste/index.ts',
-        )
+        const { point, view } = window.editorTest
+        const { paste } = await import('/src/editor/tools/paste/index.ts')
         paste.dragCancel!()
         const at = point(2, 6)
         const modifiers = { ctrl: false, shift: false }
@@ -315,10 +283,8 @@ test('a cancelled pointer Paste cannot enable stages or consume a replacement dr
         ),
     ).toEqual(replacementGhost)
     const replacement = page.evaluate(async () => {
-        const { appImport, point } = window.editorTest
-        const { paste } = await appImport<typeof import('../../src/editor/tools/paste')>(
-            '/src/editor/tools/paste/index.ts',
-        )
+        const { point } = window.editorTest
+        const { paste } = await import('/src/editor/tools/paste/index.ts')
         const at = point(2, 6)
         return await paste.dragEnd!(at.x, at.y, { ctrl: false, shift: false })
     })
@@ -340,9 +306,7 @@ test('a cancelled pointer Paste cannot enable stages or consume a replacement dr
 test('notes-only elevation Paste skips an unrelated event enable prompt', async ({ page }) => {
     await prepareDynamicPaste(page)
     await page.evaluate(async () => {
-        const { pasteElevationNotes } = await window.editorTest.appImport<
-            typeof import('../../src/editor/elevation/actions')
-        >('/src/editor/elevation/actions.ts')
+        const { pasteElevationNotes } = await import('/src/editor/elevation/actions.ts')
         await pasteElevationNotes(-1, 2, 4, { ctrl: false, shift: false })
     })
     await expect(page.getByRole('dialog')).toHaveCount(0)
@@ -362,15 +326,10 @@ test('twelve actual Note, Slide and elevation Adds capture twelve fresh notes', 
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { show, fixtures, history, point, appImport, view } = window.editorTest
-        const { tools } = await appImport<typeof import('../../src/editor/tools')>(
-            '/src/editor/tools/index.ts',
-        )
-        const { createElevationNote } = await appImport<
-            typeof import('../../src/editor/elevation/actions')
-        >('/src/editor/elevation/actions.ts')
-        const { loadedStates } =
-            await appImport<typeof import('../../src/history/stack')>('/src/history/stack.ts')
+        const { show, fixtures, history, point, view } = window.editorTest
+        const { tools } = await import('/src/editor/tools/index.ts')
+        const { createElevationNote } = await import('/src/editor/elevation/actions.ts')
+        const { loadedStates } = await import('/src/history/stack.ts')
         show({ ...fixtures.interaction, slides: [] }, 3)
         view.layout = 'basic'
         const operations = []
@@ -401,10 +360,9 @@ test('twelve actual Note, Slide and elevation Adds capture twelve fresh notes', 
 
 test('Generate captures only its three fresh notes and a repeat adds no step', async ({ page }) => {
     const result = await page.evaluate(async () => {
-        const { show, fixtures, history, view, appImport } = window.editorTest
-        const { applyGeneratedSlideNotes } = await appImport<
-            typeof import('../../src/editor/tools/generateSlideNotes')
-        >('/src/editor/tools/generateSlideNotes/index.ts')
+        const { show, fixtures, history, view } = window.editorTest
+        const { applyGeneratedSlideNotes } =
+            await import('/src/editor/tools/generateSlideNotes/index.ts')
         const base = fixtures.interaction.slides[0]![0]!
         show({
             ...fixtures.interaction,
@@ -433,10 +391,9 @@ test('BPM producer captures initial anchor and every destination replacement, an
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { show, fixtures, history, appImport } = window.editorTest
-        const { editSelectedEditableEntities } = await appImport<
-            typeof import('../../src/editor/sidebars/default')
-        >('/src/editor/sidebars/default/index.ts')
+        const { show, fixtures, history } = window.editorTest
+        const { editSelectedEditableEntities } =
+            await import('/src/editor/sidebars/default/index.ts')
         // Edits the object alone selected, as its Properties do.
         const edit = (
             entity: (typeof history.state.value.selectedEntities)[number],
@@ -445,8 +402,7 @@ test('BPM producer captures initial anchor and every destination replacement, an
             history.replaceState({ ...history.state.value, selectedEntities: [entity] })
             editSelectedEditableEntities(object)
         }
-        const { loadedStates } =
-            await appImport<typeof import('../../src/history/stack')>('/src/history/stack.ts')
+        const { loadedStates } = await import('/src/history/stack.ts')
         show({
             ...fixtures.interaction,
             slides: [],
@@ -491,10 +447,9 @@ test('Time Scale producer captures both actually replaced same-group destination
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { show, fixtures, history, appImport } = window.editorTest
-        const { editSelectedEditableEntities } = await appImport<
-            typeof import('../../src/editor/sidebars/default')
-        >('/src/editor/sidebars/default/index.ts')
+        const { show, fixtures, history } = window.editorTest
+        const { editSelectedEditableEntities } =
+            await import('/src/editor/sidebars/default/index.ts')
         // Edits the object alone selected, as its Properties do.
         const edit = (
             entity: (typeof history.state.value.selectedEntities)[number],
@@ -555,10 +510,9 @@ test('Time Scale producer captures both actually replaced same-group destination
 // Editing a Time Scale to the values it has leaves the chart as it was: no step.
 test('a Time Scale edit that changes nothing pushes no step', async ({ page }) => {
     const result = await page.evaluate(async () => {
-        const { show, fixtures, history, appImport } = window.editorTest
-        const { editSelectedEditableEntities } = await appImport<
-            typeof import('../../src/editor/sidebars/default')
-        >('/src/editor/sidebars/default/index.ts')
+        const { show, fixtures, history } = window.editorTest
+        const { editSelectedEditableEntities } =
+            await import('/src/editor/sidebars/default/index.ts')
         // Edits the object alone selected, as its Properties do.
         const edit = (
             entity: (typeof history.state.value.selectedEntities)[number],
@@ -567,8 +521,7 @@ test('a Time Scale edit that changes nothing pushes no step', async ({ page }) =
             history.replaceState({ ...history.state.value, selectedEntities: [entity] })
             editSelectedEditableEntities(object)
         }
-        const { loadedStates } =
-            await appImport<typeof import('../../src/history/stack')>('/src/history/stack.ts')
+        const { loadedStates } = await import('/src/history/stack.ts')
         const base = fixtures.events.timeScales[0]!
         show({
             ...fixtures.interaction,
@@ -597,10 +550,8 @@ test('a Time Scale edit that changes nothing pushes no step', async ({ page }) =
 
 test('all five native event tool Adds retain their typed event subjects', async ({ page }) => {
     const operations = await page.evaluate(async () => {
-        const { show, fixtures, history, point, appImport, view } = window.editorTest
-        const { tools } = await appImport<typeof import('../../src/editor/tools')>(
-            '/src/editor/tools/index.ts',
-        )
+        const { show, fixtures, history, point, view } = window.editorTest
+        const { tools } = await import('/src/editor/tools/index.ts')
         const results = []
         for (const tool of [
             'cameraEvent',
@@ -639,10 +590,8 @@ for (const direction of ['horizontal', 'pinned'] as const)
         page,
     }) => {
         const result = await page.evaluate(async (direction) => {
-            const { show, fixtures, history, point, appImport, view } = window.editorTest
-            const { tools, switchToolTo } = await appImport<
-                typeof import('../../src/editor/tools')
-            >('/src/editor/tools/index.ts')
+            const { show, fixtures, history, point, view } = window.editorTest
+            const { tools, switchToolTo } = await import('/src/editor/tools/index.ts')
             const base = fixtures.interaction.slides[0]![0]!
             show(
                 { ...fixtures.interaction, slides: [[{ ...base, beat: 2, left: -2, size: 2 }]] },
@@ -687,10 +636,8 @@ for (const mode of ['edge', 'body', 'edge and beat'] as const)
         page,
     }) => {
         const result = await page.evaluate(async (mode) => {
-            const { show, fixtures, history, point, appImport, view } = window.editorTest
-            const { tools, switchToolTo } = await appImport<
-                typeof import('../../src/editor/tools')
-            >('/src/editor/tools/index.ts')
+            const { show, fixtures, history, point, view } = window.editorTest
+            const { tools, switchToolTo } = await import('/src/editor/tools/index.ts')
             const base = fixtures.interaction.slides[0]![0]!
             show(
                 { ...fixtures.interaction, slides: [[{ ...base, beat: 2, left: -2, size: 2 }]] },
@@ -729,11 +676,9 @@ for (const mode of ['edge', 'body', 'edge and beat'] as const)
             })
         }
         const titles = await page.evaluate(async () => {
-            const { appImport } = window.editorTest
-            const { describeOperation } = await appImport<
-                typeof import('../../src/history/operationPresentation')
-            >('/src/history/operationPresentation/index.ts')
-            const { i18n } = await appImport<typeof import('../../src/i18n')>('/src/i18n/index.ts')
+            const { describeOperation } =
+                await import('/src/history/operationPresentation/index.ts')
+            const { i18n } = await import('/src/i18n/index.ts')
             return describeOperation(
                 window.editorTest.history.headStep.value!.operation as never,
                 { locale: 'en', strings: i18n.value, now: Date.now(), zone: 'UTC' } as never,
@@ -746,10 +691,9 @@ test('Brush captures coupled Note fields, ignores derived connector operands and
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { show, fixtures, history, appImport } = window.editorTest
-        const { applyBrushToEntities, brushProperties } = await appImport<
-            typeof import('../../src/editor/tools/brush')
-        >('/src/editor/tools/brush/index.ts')
+        const { show, fixtures, history } = window.editorTest
+        const { applyBrushToEntities, brushProperties } =
+            await import('/src/editor/tools/brush/index.ts')
         const base = fixtures.interaction.slides[0]![0]!
         show({
             ...fixtures.interaction,
@@ -836,15 +780,10 @@ test('Eraser on only a connector pushes no step and Delete excludes initial BPM'
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { show, fixtures, history, appImport } = window.editorTest
-        const { remove } = await appImport<typeof import('../../src/editor/tools/eraser')>(
-            '/src/editor/tools/eraser.ts',
-        )
-        const { deleteSelection } = await appImport<
-            typeof import('../../src/editor/commands/deleteSelection')
-        >('/src/editor/commands/deleteSelection/index.ts')
-        const { loadedStates } =
-            await appImport<typeof import('../../src/history/stack')>('/src/history/stack.ts')
+        const { show, fixtures, history } = window.editorTest
+        const { remove } = await import('/src/editor/tools/eraser.ts')
+        const { deleteSelection } = await import('/src/editor/commands/deleteSelection/index.ts')
+        const { loadedStates } = await import('/src/history/stack.ts')
         const base = fixtures.interaction.slides[0]![0]!
         show({
             ...fixtures.interaction,
@@ -902,15 +841,10 @@ for (const mode of [
         page,
     }) => {
         const result = await page.evaluate(async (mode) => {
-            const { show, fixtures, history, appImport, view, point } = window.editorTest
-            const { copy } = await appImport<typeof import('../../src/editor/commands/copy')>(
-                '/src/editor/commands/copy/index.ts',
-            )
-            const { paste, pasteAtPosition } = await appImport<
-                typeof import('../../src/editor/tools/paste')
-            >('/src/editor/tools/paste/index.ts')
-            const { loadedStates } =
-                await appImport<typeof import('../../src/history/stack')>('/src/history/stack.ts')
+            const { show, fixtures, history, view, point } = window.editorTest
+            const { copy } = await import('/src/editor/commands/copy/index.ts')
+            const { paste, pasteAtPosition } = await import('/src/editor/tools/paste/index.ts')
+            const { loadedStates } = await import('/src/history/stack.ts')
             Object.defineProperty(navigator.clipboard, 'writeText', {
                 configurable: true,
                 value: async () => undefined,
@@ -1037,17 +971,11 @@ test('declining Dynamic Stages leaves a Paste that places nothing without a step
     page,
 }) => {
     const pending = page.evaluate(async () => {
-        const { show, fixtures, history, appImport } = window.editorTest
-        const { copy } = await appImport<typeof import('../../src/editor/commands/copy')>(
-            '/src/editor/commands/copy/index.ts',
-        )
-        const { pasteAtPosition } = await appImport<typeof import('../../src/editor/tools/paste')>(
-            '/src/editor/tools/paste/index.ts',
-        )
-        const { loadedStates } =
-            await appImport<typeof import('../../src/history/stack')>('/src/history/stack.ts')
-        const { clipboardEntry } =
-            await appImport<typeof import('../../src/clipboard')>('/src/clipboard/index.ts')
+        const { show, fixtures, history } = window.editorTest
+        const { copy } = await import('/src/editor/commands/copy/index.ts')
+        const { pasteAtPosition } = await import('/src/editor/tools/paste/index.ts')
+        const { loadedStates } = await import('/src/history/stack.ts')
+        const { clipboardEntry } = await import('/src/clipboard/index.ts')
         Object.defineProperty(navigator.clipboard, 'writeText', {
             configurable: true,
             value: async () => undefined,

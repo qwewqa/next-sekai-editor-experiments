@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import { gunzipSync } from 'node:zlib'
+import { isMac } from '../browser/editorFixture'
 import { resource } from '../browser/previewResourceFixture'
 import { pickWithClickInWebKit, skipWhereTheEditorCannotStart } from '../browser/webkitSupport'
 import {
@@ -394,10 +395,16 @@ test('selects open the list the browser and pointer allow, and show their value 
         shared ? 'rgb(68, 68, 102)' : 'rgba(0, 0, 0, 0)',
     )
     if (testInfo.project.name.startsWith('mobile')) return
-    // A closed select steps on arrows off Apple platforms, either way.
     const before = await snap.inputValue()
     await snap.focus()
     await page.keyboard.press('ArrowDown')
+    if (isMac) {
+        // Arrow Down opens a Mac system list without changing its selection.
+        await expect(snap).toHaveValue(before)
+        if (await page.evaluate(() => CSS.supports('selector(:open)')))
+            await expect(page.locator('select:open')).toHaveCount(1)
+        return
+    }
     await expect(snap).not.toHaveValue(before)
     expect(
         await snap.evaluate((select) => CSS.supports('selector(:open)') && select.matches(':open')),

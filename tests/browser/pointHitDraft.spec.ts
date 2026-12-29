@@ -1,14 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 // Every layout draws a pending Properties draft; hits follow what is drawn.
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 // A slide from beat 4 to 6 with an attached tick at 5, its head selected, typed to a lane (0 by default) unsaved.
 type Layout = { layout: 'basic' | 'composed'; dynamic: boolean }
@@ -16,8 +11,7 @@ type Layout = { layout: 'basic' | 'composed'; dynamic: boolean }
 const showDraft = async (page: Page, { layout, dynamic }: Layout, typed = '0') => {
     await page.evaluate(
         async ({ layout, dynamic }) => {
-            const { show, fixtures, view, settings, history, nextTick, appImport } =
-                window.editorTest
+            const { show, fixtures, view, settings, history, nextTick } = window.editorTest
             const base = fixtures.interaction.slides[0]![0]!
             show(
                 {
@@ -42,9 +36,7 @@ const showDraft = async (page: Page, { layout, dynamic }: Layout, typed = '0') =
                     .flat()
                     .filter((note) => note.beat === 4),
             })
-            const { switchToolTo } = await appImport<typeof import('../../src/editor/tools')>(
-                '/src/editor/tools/index.ts',
-            )
+            const { switchToolTo } = await import('/src/editor/tools/index.ts')
             switchToolTo('select')
             await nextTick()
         },
@@ -58,9 +50,7 @@ const showDraft = async (page: Page, { layout, dynamic }: Layout, typed = '0') =
     await expect
         .poll(() =>
             page.evaluate(async () => {
-                const { isScenePreview } = await window.editorTest.appImport<
-                    typeof import('../../src/editor/sceneState')
-                >('/src/editor/sceneState.ts')
+                const { isScenePreview } = await import('/src/editor/sceneState.ts')
                 return isScenePreview.value
             }),
         )
@@ -106,10 +96,8 @@ for (const layout of [
         await hover(page, 1, 4)
         expect(
             await page.evaluate(async () => {
-                const { appImport, view } = window.editorTest
-                const { toSceneEntity } = await appImport<
-                    typeof import('../../src/editor/sceneState')
-                >('/src/editor/sceneState.ts')
+                const { view } = window.editorTest
+                const { toSceneEntity } = await import('/src/editor/sceneState.ts')
                 return view.entities.hovered.map((entity) => {
                     const shown = toSceneEntity(entity)
                     return shown.type === 'note' && shown.left
@@ -163,11 +151,9 @@ test('a right-click on a drafted note commits the draft, then opens the menu on 
 /** Opens the Elevation Editor beside the chart at a beat. */
 const openElevation = async (page: Page, beat: number) => {
     await page.evaluate(async (beat) => {
-        const { settings, appImport } = window.editorTest
+        const { settings } = window.editorTest
         settings.elevationEditorSideBySide = 'allow'
-        const { openElevationEditor } = await appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
+        const { openElevationEditor } = await import('/src/editor/elevation/state.ts')
         openElevationEditor(beat)
     }, beat)
     await expect(page.locator('.elevation-canvas')).toBeVisible()
@@ -176,13 +162,8 @@ const openElevation = async (page: Page, beat: number) => {
 /** Hovers the Elevation Editor's row of the note at a beat, where it is drawn. */
 const hoverRow = async (page: Page, beat: number) => {
     const row = await page.evaluate(async (beat) => {
-        const { appImport } = window.editorTest
-        const { elevationLayout } = await appImport<
-            typeof import('../../src/editor/elevation/scene')
-        >('/src/editor/elevation/scene.ts')
-        const { elevationBounds } = await appImport<
-            typeof import('../../src/editor/elevation/viewport')
-        >('/src/editor/elevation/viewport.ts')
+        const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
+        const { elevationBounds } = await import('/src/editor/elevation/viewport.ts')
         const row = elevationLayout.value.rows.find((row) => row.note.beat === beat)!
         return { x: elevationBounds.x + row.x, y: elevationBounds.y + row.y }
     }, beat)
@@ -274,12 +255,9 @@ test('Elevation Editor: with a draft pending, an off-screen badge targets the co
 
 const scene = (page: Page) =>
     page.evaluate(async () => {
-        const { appImport, history } = window.editorTest
-        const { sceneState } = await appImport<typeof import('../../src/editor/sceneState')>(
-            '/src/editor/sceneState.ts',
-        )
-        const { previewEdit } =
-            await appImport<typeof import('../../src/preview/edit')>('/src/preview/edit.ts')
+        const { history } = window.editorTest
+        const { sceneState } = await import('/src/editor/sceneState.ts')
+        const { previewEdit } = await import('/src/preview/edit.ts')
         return {
             draft: !!previewEdit.value?.isDraft,
             committed: sceneState.value === history.state.value,
@@ -289,9 +267,7 @@ const scene = (page: Page) =>
 test('Basic: with a draft pending, the Note tool still shows its add ghost', async ({ page }) => {
     await showDraft(page, { layout: 'basic', dynamic: false })
     await page.evaluate(async () => {
-        const { switchToolTo } = await window.editorTest.appImport<
-            typeof import('../../src/editor/tools')
-        >('/src/editor/tools/index.ts')
+        const { switchToolTo } = await import('/src/editor/tools/index.ts')
         switchToolTo('note')
     })
     await hover(page, -4, 5.5)
@@ -323,7 +299,7 @@ test('after a cycle, a draft and its committing click: the hover showed what the
     page,
 }) => {
     await page.evaluate(async () => {
-        const { show, fixtures, view, settings, appImport } = window.editorTest
+        const { show, fixtures, view, settings } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
         show(
             {
@@ -339,9 +315,7 @@ test('after a cycle, a draft and its committing click: the hover showed what the
         view.layout = 'basic'
         settings.pps = 240
         settings.showSidebar = true
-        const { switchToolTo } = await appImport<typeof import('../../src/editor/tools')>(
-            '/src/editor/tools/index.ts',
-        )
+        const { switchToolTo } = await import('/src/editor/tools/index.ts')
         switchToolTo('select')
     })
     const point = await hover(page, 0.5, 4)
@@ -382,7 +356,7 @@ test("Composed: with a stage's move drafted, a Note tool ghost lands where the c
     page,
 }) => {
     await page.evaluate(async () => {
-        const { show, fixtures, view, settings, history, nextTick, appImport } = window.editorTest
+        const { show, fixtures, view, settings, history, nextTick } = window.editorTest
         const events = fixtures.events
         show(
             {
@@ -410,9 +384,7 @@ test("Composed: with a stage's move drafted, a Note tool ghost lands where the c
                 .flatMap((set) => [...set])
                 .slice(0, 1),
         })
-        const { switchToolTo } = await appImport<typeof import('../../src/editor/tools')>(
-            '/src/editor/tools/index.ts',
-        )
+        const { switchToolTo } = await import('/src/editor/tools/index.ts')
         switchToolTo('select')
         await nextTick()
     })
@@ -423,21 +395,14 @@ test("Composed: with a stage's move drafted, a Note tool ghost lands where the c
         .fill('3')
     await expect.poll(() => scene(page)).toEqual({ draft: true, committed: false })
     await page.evaluate(async () => {
-        const { switchToolTo } = await window.editorTest.appImport<
-            typeof import('../../src/editor/tools')
-        >('/src/editor/tools/index.ts')
+        const { switchToolTo } = await import('/src/editor/tools/index.ts')
         switchToolTo('note')
     })
     const shownLeft = (which: 'ghost' | 'added') =>
         page.evaluate(async (which) => {
-            const { appImport, view, history } = window.editorTest
-            const { sceneState } = await appImport<typeof import('../../src/editor/sceneState')>(
-                '/src/editor/sceneState.ts',
-            )
-            const { createComposedLayout } =
-                await appImport<typeof import('../../src/editor/composed')>(
-                    '/src/editor/composed.ts',
-                )
+            const { view, history } = window.editorTest
+            const { sceneState } = await import('/src/editor/sceneState.ts')
+            const { createComposedLayout } = await import('/src/editor/composed.ts')
             const note =
                 which === 'ghost'
                     ? view.entities.creating.find((entity) => entity.type === 'note')
@@ -459,16 +424,11 @@ const useTool = (
 ) =>
     page.evaluate(
         async ({ name, properties }) => {
-            const { appImport } = window.editorTest
             if (properties) {
-                const slide = await appImport<typeof import('../../src/editor/tools/slide')>(
-                    '/src/editor/tools/slide/index.ts',
-                )
+                const slide = await import('/src/editor/tools/slide/index.ts')
                 slide.defaultSlideProperties.value = properties
             }
-            const { switchToolTo } = await appImport<typeof import('../../src/editor/tools')>(
-                '/src/editor/tools/index.ts',
-            )
+            const { switchToolTo } = await import('/src/editor/tools/index.ts')
             switchToolTo(name as never)
         },
         { name, properties },

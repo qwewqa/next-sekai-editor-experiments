@@ -1,9 +1,24 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
-import { collection, patched, type Type } from './previewAssetsPackages'
-import { BASE, filesOf, ORIGIN, serve } from './previewAssetsServers'
-import { resource } from './previewResourceFixture'
+import { expectNoPageErrors, installEditorFixture } from './editorFixture'
+import {
+    cancelButton,
+    choices,
+    choose,
+    chooser,
+    chooserItems,
+    chooserProgress,
+    dialog,
+    fallbackLine,
+    open,
+    slot,
+    start,
+    stored,
+    tabOf,
+    useButton,
+} from './previewAssetsChooser'
+import { collection, entriesOf, patched } from './previewAssetsPackages'
+import { BASE, ORIGIN, serve } from './previewAssetsServers'
 
 // The Preview Assets dialog with From a Server, which
 // only the apps have: the page gets their capability from a test platform whose fetch asks fake
@@ -12,65 +27,11 @@ import { resource } from './previewResourceFixture'
 const shotsDir = process.env.SHOTS_DIR
 if (shotsDir) mkdirSync(shotsDir, { recursive: true })
 
-const KEY = 'sonolus-next-sekai-editor.'
-const dialog = (page: Page) => page.locator('dialog[open]')
-const chooser = (page: Page) => dialog(page).locator('[data-asset-chooser]')
-const fallbackLine = (page: Page, type: string) => page.locator(`[data-asset-fallback="${type}"]`)
+test.afterEach(({ page }) => expectNoPageErrors(page))
 
-const start = async (page: Page, seed: Record<string, unknown> = {}) => {
-    const errors: string[] = []
-    page.on('pageerror', (error) => errors.push(error.message))
-    await page.route('**/resource/skin.scp*', (route) => route.fulfill({ body: resource('skins') }))
-    await page.route('**/resource/particle.scp*', (route) =>
-        route.fulfill({ body: resource('particles') }),
-    )
-    await page.addInitScript(installCanvasCounters)
-    await page.addInitScript(
-        ([prefix, seed]) => {
-            if (sessionStorage.getItem('seeded')) return
-            sessionStorage.setItem('seeded', '1')
-            for (const [key, value] of Object.entries(seed as Record<string, unknown>))
-                localStorage.setItem(prefix + key, JSON.stringify(value))
-        },
-        [KEY, seed] as const,
-    )
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-    await page.evaluate(() => {
-        window.editorTest.settings.showPreview = true
-        window.editorTest.settings.previewControls = 'collapsed'
-    })
-    return errors
-}
-
-const open = async (page: Page, tab?: Type | 'stored') => {
-    await page.evaluate(async (tab) => {
-        const { showPreviewAssets } = await import('/src/editor/commands/previewAssets/modal.ts')
-        await showPreviewAssets(tab)
-        await window.editorTest.nextTick()
-    }, tab)
-    await expect(dialog(page)).toHaveAccessibleName('Preview Assets')
-    await expect(
-        dialog(page)
-            .locator('[data-asset-sources], [data-stored-list], [data-stored-empty]')
-            .first(),
-    ).toBeVisible()
-}
-
-const tabOf = (page: Page, type: string) =>
-    dialog(page).locator(`[data-preview-assets-tab="${type}"]`)
 const selectedTab = (page: Page) => dialog(page).getByRole('tab', { selected: true })
 
-type Choice = { source: string; title?: string; name?: string; origin?: string; key?: string }
-const choices = (page: Page) =>
-    page.evaluate(
-        () => window.editorTest.settings.previewAssets as unknown as Record<string, Choice>,
-    )
-const recentServers = (page: Page) =>
-    page.evaluate(
-        () => (window.editorTest.settings as unknown as { recentServers: string[] }).recentServers,
-    )
+const recentServers = (page: Page) => page.evaluate(() => window.editorTest.settings.recentServers)
 
 const shot = async (page: Page, name: string, target?: Locator) => {
     if (!shotsDir) return
@@ -79,44 +40,15 @@ const shot = async (page: Page, name: string, target?: Locator) => {
     await (target ?? page).screenshot({ path: `${shotsDir}/${name}.png` })
 }
 
-const slot = (page: Page, type: string) =>
-    page.evaluate(async (type) => {
-        const { assetSession } = await window.editorTest.appImport<
-            typeof import('../../src/preview/assets')
-        >('/src/preview/assets/index.ts')
-        const slots = assetSession.slots as unknown as Record<
-            string,
-            { value: { state: string; status?: unknown; value?: { title?: string } } }
-        >
-        const { state, status, value } = slots[type]?.value ?? { state: 'none' }
-        return { state, status, title: value?.title }
-    }, type)
-
-const stored = (page: Page) =>
-    page.evaluate(async () => {
-        const { workerStore } = await window.editorTest.appImport<
-            typeof import('../../src/preview/assets/files/store')
-        >('/src/preview/assets/files/store.ts')
-        return await workerStore.list()
-    })
-
 /** A server holding the given items, each type's from the Built-in set with new names. */
-const files = async (
-    parts: Partial<Record<Type, { name: string; title?: string; author?: string }[]>>,
-) => filesOf(await collection(parts))
+const files = async (parts: Parameters<typeof collection>[0]) => entriesOf(await collection(parts))
 
 const field = (page: Page) => chooser(page).locator('[data-server-address]')
 const connectButton = (page: Page) => chooser(page).locator('[data-server-connect]')
-const useButton = (page: Page) => chooser(page).locator('[data-chooser-use]')
 const errorOf = (page: Page) => chooser(page).locator('[data-server-error]')
 // A failed Use shows next to Use.
 const useErrorOf = (page: Page) =>
     chooser(page).locator('[data-chooser-actions] [data-chooser-error]')
-
-const choose = async (page: Page) => {
-    await dialog(page).locator('[data-asset-choose]').click()
-    await expect(chooser(page)).toBeVisible()
-}
 
 /** Opens the chooser on the server view of the shown tab. */
 const chooseServer = async (page: Page) => {
@@ -165,7 +97,7 @@ test.describe('From a Server', () => {
         await chooseServer(page)
         await field(page).fill(BASE)
         await field(page).press('Enter')
-        await expect(chooser(page).locator('[data-chooser-progress]')).toHaveText(/Connecting…/)
+        await expect(chooserProgress(page)).toHaveText(/Connecting…/)
         await expect(errorOf(page)).toBeVisible()
         await expect(field(page)).toBeEnabled()
         await expect(field(page)).toBeFocused()
@@ -174,7 +106,7 @@ test.describe('From a Server', () => {
     test('a skin is connected, listed, used, stored and shown, and loads again after a reload', async ({
         page,
     }) => {
-        const errors = await start(page)
+        await start(page)
         const server = await serve(page, { title: 'Neon Server', files: await files(SKIN) })
         await open(page)
         await choose(page)
@@ -238,7 +170,6 @@ test.describe('From a Server', () => {
         await expect
             .poll(() => slot(page, 'skin'), { timeout: 15_000 })
             .toMatchObject({ state: 'ready', status: { active: 'chosen' }, title: 'Neon Skin' })
-        expect(errors).toEqual([])
     })
 
     test('Enter in the address field connects, and a link, a bare host and a trailing slash all work', async ({
@@ -250,17 +181,17 @@ test.describe('From a Server', () => {
         await chooseServer(page)
         await field(page).fill(`${BASE}/`)
         await field(page).press('Enter')
-        await expect(chooser(page).locator('[data-chooser-item]')).toHaveCount(1)
+        await expect(chooserItems(page)).toHaveCount(1)
         // The field shows the server's address once it is connected.
         await expect(field(page)).toHaveValue(BASE)
-        await chooser(page).locator('[data-chooser-cancel]').click()
+        await cancelButton(page).click()
 
         // The deep-link form is rewritten to https.
         await choose(page)
         await chooser(page).locator('[data-chooser-mode-option="server"]').check()
         await field(page).fill('sonolus://server.test/api')
         await field(page).press('Enter')
-        await expect(chooser(page).locator('[data-chooser-item]')).toHaveCount(1)
+        await expect(chooserItems(page)).toHaveCount(1)
         await expect(field(page)).toHaveValue(BASE)
     })
 
@@ -350,7 +281,7 @@ test.describe('From a Server', () => {
         await open(page, 'skin')
         await chooseServer(page)
         await connect(page, BASE)
-        await expect(chooser(page).locator('[data-chooser-item]')).toHaveCount(1)
+        await expect(chooserItems(page)).toHaveCount(1)
         await useButton(page).click()
         await expect(chooser(page)).toHaveCount(0)
 
@@ -359,8 +290,8 @@ test.describe('From a Server', () => {
         await choose(page)
         await chooser(page).locator('[data-chooser-mode-option="server"]').check()
         await expect(field(page)).toHaveValue(BASE)
-        await expect(chooser(page).locator('[data-chooser-item]')).toHaveCount(0)
-        await chooser(page).locator('[data-chooser-cancel]').click()
+        await expect(chooserItems(page)).toHaveCount(0)
+        await cancelButton(page).click()
 
         // A share link to a particle, typed in the Skin tab, opens the Particle tab on that item.
         await tabOf(page, 'skin').click()
@@ -369,11 +300,9 @@ test.describe('From a Server', () => {
         await connect(page, `${BASE}/particles/spark`)
         await expect(selectedTab(page)).toHaveText('Particle')
         await expect(chooser(page).locator('[data-chooser-title]')).toHaveText('Choose a Particle')
-        await expect(chooser(page).locator('[data-chooser-item]')).toHaveCount(2)
+        await expect(chooserItems(page)).toHaveCount(2)
         // The linked item is first and selected.
-        await expect(chooser(page).locator('[data-chooser-item]').first()).toContainText(
-            'Spark Particle',
-        )
+        await expect(chooserItems(page).first()).toContainText('Spark Particle')
         await expect(chooser(page).locator('[data-chooser-item="spark"] input')).toBeChecked()
         await expect(field(page)).toHaveValue(BASE)
     })
@@ -395,12 +324,12 @@ test.describe('From a Server', () => {
         await connect(page, `${BASE}/skins/b`)
         await expect(chooser(page).locator('[data-chooser-item="b"] input')).toBeChecked()
         await expect(errorOf(page)).toHaveCount(0)
-        await chooser(page).locator('[data-chooser-cancel]').click()
+        await cancelButton(page).click()
 
         await choose(page)
         await chooser(page).locator('[data-chooser-mode-option="server"]').check()
         await connect(page, `${BASE}/skins/gone`)
-        await expect(chooser(page).locator('[data-chooser-item]')).toHaveCount(2)
+        await expect(chooserItems(page)).toHaveCount(2)
         await expect(errorOf(page)).toContainText('This server does not have that item.')
     })
 
@@ -435,7 +364,7 @@ test.describe('From a Server', () => {
         await open(page)
         await chooseServer(page)
         await connect(page, BASE)
-        const items = chooser(page).locator('[data-chooser-item]')
+        const items = chooserItems(page)
         await expect(items).toHaveCount(2)
         await expect(chooser(page).locator('[data-server-more]')).toHaveText('More')
         await chooser(page).locator('[data-server-more]').click()
@@ -477,7 +406,7 @@ test.describe('From a Server', () => {
         await open(page)
         await chooseServer(page)
         await connect(page, BASE)
-        const items = chooser(page).locator('[data-chooser-item]')
+        const items = chooserItems(page)
         await expect(items).toHaveCount(1)
         await chooser(page).locator('[data-server-more]').click()
         await expect(items).toHaveCount(2)
@@ -497,13 +426,12 @@ test.describe('From a Server', () => {
 
 test.describe('on the web', () => {
     test('the chooser offers a file only, with no switch', async ({ page }) => {
-        const errors = await start(page)
+        await start(page)
         await open(page)
         await choose(page)
         await expect(chooser(page).locator('[data-chooser-mode]')).toHaveCount(0)
         await expect(chooser(page).locator('[data-chooser-select-file]')).toBeVisible()
         await expect(chooser(page).locator('[data-server-address]')).toHaveCount(0)
-        expect(errors).toEqual([])
     })
 
     test('a server choice whose package is gone falls back to Default, asks nothing, and is kept', async ({
@@ -538,7 +466,7 @@ test.describe('when a server cannot be used', () => {
         // It can be tried again, and works once the server is back.
         server.state.down = false
         await connectButton(page).click()
-        await expect(chooser(page).locator('[data-chooser-item]')).toHaveCount(1)
+        await expect(chooserItems(page)).toHaveCount(1)
         await expect(errorOf(page)).toHaveCount(0)
     })
 
@@ -612,7 +540,7 @@ test.describe('when a server cannot be used', () => {
     }) => {
         await start(page)
         await serve(page, {
-            files: await filesOf(await patched('skin', { hashes: 'bad' })),
+            files: await entriesOf(await patched('skin', { hashes: 'bad' })),
         })
         await open(page)
         await chooseServer(page)
@@ -652,7 +580,7 @@ test.describe('when a server cannot be used', () => {
         await start(page)
         const { pngHeader } = await import('../preview/files/fixtures')
         await serve(page, {
-            files: await filesOf(
+            files: await entriesOf(
                 await patched('skin', { resources: { texture: pngHeader(8192, 8192) } }),
             ),
         })
@@ -737,30 +665,36 @@ test.describe('the chooser keeps its state', () => {
         page,
     }) => {
         await start(page)
-        // The resources are slow, so the download is under way for a while.
+        // Without a thumbnail the list needs no resources. Only Use starts a download.
+        const downloads = await page.evaluateHandle(() => [] as AbortSignal[])
         await serve(page, {
-            files: await files(SKIN),
-            delay: (path) => (path.includes('/repository/') ? 30_000 : 0),
+            files: await files({ skin: [{ ...SKIN.skin[0]!, picture: false }] }),
+            holdDownloads: downloads,
         })
         await open(page)
         await chooseServer(page)
         await connect(page, BASE)
-        await expect(chooser(page).locator('[data-chooser-item]')).toHaveCount(1)
+        await expect(chooserItems(page)).toHaveCount(1)
+        expect(await downloads.evaluate((signals) => signals.length)).toBe(0)
         await useButton(page).click()
-        await expect(chooser(page).locator('[data-chooser-progress]')).toHaveText(/Downloading…/)
+        await expect.poll(() => downloads.evaluate((signals) => signals.length)).toBeGreaterThan(0)
+        await expect(chooserProgress(page)).toHaveText(/Downloading…/)
         await expect(chooser(page).locator('[data-server-address]')).toBeDisabled()
 
         // Another tab, and back: the download is still shown.
         await tabOf(page, 'particle').click()
         await expect(dialog(page).locator('[data-asset-sources]')).toBeVisible()
         await tabOf(page, 'skin').click()
-        await expect(chooser(page).locator('[data-chooser-progress]')).toHaveText(/Downloading…/)
+        await expect(chooserProgress(page)).toHaveText(/Downloading…/)
         await expect(chooser(page).locator('[data-chooser-mode-option="file"]')).toBeDisabled()
+        expect(await downloads.evaluate((signals) => signals.some((s) => s.aborted))).toBe(false)
 
-        // Closing the dialog stops it.
+        // Closing the dialog must abort the actual requests.
         await page.keyboard.press('Escape')
         await expect(dialog(page)).toHaveCount(0)
-        await page.waitForTimeout(300)
+        await expect
+            .poll(() => downloads.evaluate((signals) => signals.every((s) => s.aborted)))
+            .toBe(true)
         expect(await stored(page)).toHaveLength(0)
         expect((await choices(page)).skin).toEqual({ source: 'default' })
         await open(page)
@@ -780,27 +714,27 @@ test.describe('the chooser keeps its state', () => {
         await open(page, 'skin')
         await chooseServer(page)
         await connect(page, BASE)
-        await expect(chooser(page).locator('[data-chooser-item]')).toHaveCount(1)
+        await expect(chooserItems(page)).toHaveCount(1)
         await tabOf(page, 'particle').click()
         await expect(chooser(page)).toHaveCount(0)
         await tabOf(page, 'skin').click()
         // Still connected, in the server view.
         await expect(chooser(page).locator('[data-chooser-mode-option="server"]')).toBeChecked()
-        await expect(chooser(page).locator('[data-chooser-item]')).toHaveCount(1)
+        await expect(chooserItems(page)).toHaveCount(1)
 
         // Each view keeps its own state when the switch is used.
         await chooser(page).locator('[data-chooser-mode-option="file"]').check()
-        await expect(chooser(page).locator('[data-chooser-item]')).toHaveCount(0)
+        await expect(chooserItems(page)).toHaveCount(0)
         await chooser(page).locator('[data-chooser-mode-option="server"]').check()
-        await expect(chooser(page).locator('[data-chooser-item]')).toHaveCount(1)
+        await expect(chooserItems(page)).toHaveCount(1)
 
-        await chooser(page).locator('[data-chooser-cancel]').click()
+        await cancelButton(page).click()
         await expect(chooser(page)).toHaveCount(0)
         await expect(dialog(page).locator('[data-asset-row="builtin"] input')).toBeChecked()
         expect(await stored(page)).toHaveLength(0)
         // Opened again, the chooser is as new, with the server in the field.
         await choose(page)
-        await expect(chooser(page).locator('[data-chooser-item]')).toHaveCount(0)
+        await expect(chooserItems(page)).toHaveCount(0)
     })
 
     test('Choose Again opens the chooser on a file, whatever it showed before', async ({
@@ -818,7 +752,7 @@ test.describe('the chooser keeps its state', () => {
         await serve(page)
         await open(page, 'skin')
         await chooseServer(page)
-        await chooser(page).locator('[data-chooser-cancel]').click()
+        await cancelButton(page).click()
         await tabOf(page, 'background').click()
         await dialog(page).locator('[data-asset-choose-again]').click()
         await expect(chooser(page).locator('[data-chooser-mode-option="file"]')).toBeChecked()
@@ -856,7 +790,7 @@ test.describe('narrow', () => {
         await open(page)
         await chooseServer(page)
         await connect(page, BASE)
-        await expect(chooser(page).locator('[data-chooser-item]')).toHaveCount(1)
+        await expect(chooserItems(page)).toHaveCount(1)
         const fits = (target: Locator) =>
             target.evaluate((element) => ({
                 scrollWidth: element.scrollWidth,
@@ -889,13 +823,13 @@ test.describe('narrow, downloading', () => {
         await open(page)
         await chooseServer(page)
         await connect(page, BASE)
-        await expect(chooser(page).locator('[data-chooser-item]')).toHaveCount(1)
+        await expect(chooserItems(page)).toHaveCount(1)
         await useButton(page).click()
         const progress = chooser(page).locator('[data-chooser-actions] [data-chooser-progress]')
         await expect(progress).toHaveText(/Downloading…/)
         const box = await progress.boundingBox()
         expect(box!.height).toBeLessThan(60)
-        await chooser(page).locator('[data-chooser-cancel]').click()
+        await cancelButton(page).click()
     })
 })
 
@@ -983,17 +917,15 @@ test.describe('looks', () => {
                 const slow = await serve(page, { origin: 'https://slow.test', delay: () => 60_000 })
                 await field(page).fill('https://slow.test/api')
                 await connectButton(page).click()
-                await expect(chooser(page).locator('[data-chooser-progress]')).toHaveText(
-                    /Connecting…/,
-                )
+                await expect(chooserProgress(page)).toHaveText(/Connecting…/)
                 await shot(page, name('connecting'))
-                await chooser(page).locator('[data-chooser-cancel]').click()
+                await cancelButton(page).click()
                 expect(slow.state.requests.length).toBeGreaterThan(0)
 
                 // Listed, several items, none selected, with More.
                 await again()
                 await connect(page, BASE)
-                await expect(chooser(page).locator('[data-chooser-item]')).toHaveCount(3)
+                await expect(chooserItems(page)).toHaveCount(3)
                 await expect(chooser(page).locator('[data-chooser-item] img')).toHaveCount(3)
                 await shot(page, name('listed-many'))
 
@@ -1002,7 +934,7 @@ test.describe('looks', () => {
                 await chooser(page).locator('[data-server-more]').click()
                 await expect(chooser(page).locator('[data-server-loading]')).toBeVisible()
                 await shot(page, name('more-loading'))
-                await chooser(page).locator('[data-chooser-cancel]').click()
+                await cancelButton(page).click()
                 holdMore = false
 
                 // One selected, with the other types offered.
@@ -1017,14 +949,14 @@ test.describe('looks', () => {
                 await chooser(page).locator('[data-server-search]').fill('zzz')
                 await expect(chooser(page).locator('[data-chooser-empty]')).toBeVisible()
                 await shot(page, name('searched'))
-                await chooser(page).locator('[data-chooser-cancel]').click()
+                await cancelButton(page).click()
 
                 // A share link to an item the server lacks: the list, and why.
                 await again()
                 await connect(page, `${BASE}/skins/gone`)
                 await expect(errorOf(page)).toContainText('This server does not have that item.')
                 await shot(page, name('not-found'))
-                await chooser(page).locator('[data-chooser-cancel]').click()
+                await cancelButton(page).click()
 
                 // A server without items of the type.
                 await tabOf(page, 'background').click()
@@ -1032,7 +964,7 @@ test.describe('looks', () => {
                 await connect(page, BASE)
                 await expect(chooser(page).locator('[data-chooser-empty]')).toBeVisible()
                 await shot(page, name('none'))
-                await chooser(page).locator('[data-chooser-cancel]').click()
+                await cancelButton(page).click()
 
                 // Failures under the field.
                 await tabOf(page, 'skin').click()
@@ -1074,12 +1006,10 @@ test.describe('looks', () => {
                     delay: (path) => (path.includes('/repository/') ? 60_000 : 0),
                 })
                 await useButton(page).click()
-                await expect(chooser(page).locator('[data-chooser-progress]')).toHaveText(
-                    /Downloading…/,
-                )
+                await expect(chooserProgress(page)).toHaveText(/Downloading…/)
                 await shot(page, name('downloading'))
                 expect(held.state.requests.length).toBeGreaterThan(0)
-                await chooser(page).locator('[data-chooser-cancel]').click()
+                await cancelButton(page).click()
 
                 // Used: the list shows the server item, and the Stored tab lists it with its origin.
                 await serve(page, { title: 'Neon Server', files: serverFiles })

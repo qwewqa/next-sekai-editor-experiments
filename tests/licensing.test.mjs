@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { lstatSync, readFileSync } from 'node:fs'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
@@ -102,9 +102,9 @@ test('every tracked file containing "Font Awesome" is on the CC-BY-4.0 icon list
         /^(?:REUSE\.toml|README\.md|CONTRIBUTING\.md|deployment\/|docs\/|scripts\/|tests\/)/
     const icons = tracked.filter((file) => {
         if (isMedia(file) || mentions.test(file)) return false
-        return readFileSync(new URL(file, new URL('../', import.meta.url)), 'utf8').includes(
-            'Font Awesome',
-        )
+        // Git still lists files deleted from the working tree until they are staged.
+        if (!lstatSync(root + file, { throwIfNoEntry: false })?.isFile()) return false
+        return readFileSync(root + file, 'utf8').includes('Font Awesome')
     })
     assert.ok(icons.length > 50, 'the icon components are found')
     const unlisted = icons.filter(

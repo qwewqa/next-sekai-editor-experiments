@@ -1,12 +1,7 @@
 import { expect, test } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 type Options = { command: 'copy' | 'cut'; selection: 'head' | 'tail' | 'whole' }
 
@@ -15,18 +10,11 @@ type Options = { command: 'copy' | 'cut'; selection: 'head' | 'tail' | 'whole' }
  * ticks, the ticks and tail, or the whole slide, pastes 8 beats later, then undoes.
  */
 const exercise = async ({ command, selection }: Options) => {
-    const { show, fixtures, history, appImport } = window.editorTest
-    const clipboard =
-        await appImport<typeof import('../../src/clipboard')>('/src/clipboard/index.ts')
-    const { pasteAtPosition } = await appImport<typeof import('../../src/editor/tools/paste')>(
-        '/src/editor/tools/paste/index.ts',
-    )
-    const { copy } = await appImport<typeof import('../../src/editor/commands/copy')>(
-        '/src/editor/commands/copy/index.ts',
-    )
-    const { cut } = await appImport<typeof import('../../src/editor/commands/cut')>(
-        '/src/editor/commands/cut/index.ts',
-    )
+    const { show, fixtures, history } = window.editorTest
+    const clipboard = await import('/src/clipboard/index.ts')
+    const { pasteAtPosition } = await import('/src/editor/tools/paste/index.ts')
+    const { copy } = await import('/src/editor/commands/copy/index.ts')
+    const { cut } = await import('/src/editor/commands/cut/index.ts')
     Object.defineProperty(navigator.clipboard, 'writeText', {
         configurable: true,
         value: async () => undefined,

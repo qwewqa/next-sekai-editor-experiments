@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { SkinSpriteName } from '@sonolus/core'
 import { crc32, deflateSync, gzipSync } from 'node:zlib'
 import { buildCharts } from './builtinChart'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 import { archive, resource } from './previewResourceFixture'
 
 // A lane fade is drawn as a pair of translucent sprites. Over an opaque black backdrop, the lane
@@ -171,18 +171,15 @@ const shoot = async (page: Page, laneColors: [string, string]) => {
 }
 
 test('a lane color fade is the pixel of a lane that holds the exact blend', async ({ page }) => {
+    await page.addInitScript(countPreview)
+    await openEditor(page)
     await page.route('**/resource/skin.scp*', (route) => route.fulfill({ body: skin() }))
     await page.route('**/resource/particle.scp*', (route) =>
         route.fulfill({ body: resource('particles') }),
     )
-    await page.route('**/bg.png', (route) =>
+    await page.route(/\/bg(?:-[\w-]+)?\.png$/, (route) =>
         route.fulfill({ body: black, contentType: 'image/png' }),
     )
-    await page.addInitScript(installCanvasCounters)
-    await page.addInitScript(countPreview)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
     await page.evaluate(buildCharts)
     await page.evaluate(() => {
         const s = window.editorTest.settings

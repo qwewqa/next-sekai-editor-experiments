@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { lstatSync, readFileSync } from 'node:fs'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { sourceWithout } from './platform/sourceText.ts'
@@ -12,15 +12,20 @@ import { sourceWithout } from './platform/sourceText.ts'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 
-const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' })
+// Include new files before staging. Git also lists unstaged deletions.
+const files = execFileSync(
+    'git',
+    ['ls-files', '-z', '--cached', '--others', '--exclude-standard'],
+    { cwd: root, encoding: 'utf8' },
+)
     .split('\0')
-    .filter(Boolean)
+    .filter((path) => path && lstatSync(root + path, { throwIfNoEntry: false })?.isFile())
 
-// A repository document by name: the bare names of the design docs, or any tracked Markdown file
+// A repository document by name: the bare names of the design docs, or any Markdown file here
 // as `name.md` or `docs/name`.
-const docNames = tracked
+const docNames = files
     .filter((path) => path.endsWith('.md'))
-    .map((path) => path.replace(/^.*\//, '').replace(/\.md$/, ''))
+    .map((path) => RegExp.escape(path.replace(/^.*\//, '').replace(/\.md$/, '')))
 const DOC = new RegExp(
     String.raw`(?:\b(?:colou?r[- ]system|design[- ]language|engineering[- ]principles|format[- ]versioning|history[- ]format|nxsp[- ]format|performance[- ]testing|rendering|ui-review-checklist|writing)(?:\.md)?\b|\b(?:${docNames.join('|')})\.md\b|\bdocs/(?:${docNames.join('|')})\b)`,
     'i',
@@ -143,9 +148,9 @@ export const citationsIn = (path, text) => {
 }
 
 test('code, tests and docs cite nothing outside the repository', () => {
-    const found = tracked
+    const found = files
         .filter((path) => SCANNED.test(path) && path !== 'tests/citations.test.mjs')
-        .flatMap((path) => citationsIn(path, readFileSync(`${root}/${path}`, 'utf8')))
+        .flatMap((path) => citationsIn(path, readFileSync(root + path, 'utf8')))
     assert.deepEqual(found, [])
 })
 

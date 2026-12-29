@@ -1,20 +1,15 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import {
+    expectNoPageErrors,
+    installCanvasCounters,
+    installEditorFixture,
+    useKeyboardPlatform,
+} from './editorFixture'
 
 // Selects open the shared list (customizable select) on fine pointers, kept to
 // the rules of a system list.
 
-const runtimeErrors = new WeakMap<Page, string[]>()
-
-test.beforeEach(({ page }) => {
-    const errors: string[] = []
-    runtimeErrors.set(page, errors)
-    page.on('pageerror', (error) => errors.push(error.message))
-})
-
-test.afterEach(({ page }) => {
-    expect(runtimeErrors.get(page)).toEqual([])
-})
+test.afterEach(({ page }) => expectNoPageErrors(page))
 
 const panel = (page: Page) => page.locator('#workspace-panel-properties')
 const field = (scope: Page | Locator, name: string) =>
@@ -68,9 +63,7 @@ const noteStyles = (page: Page) =>
 
 const toolName = (page: Page) =>
     page.evaluate(async () => {
-        const { toolName } = await window.editorTest.appImport<
-            typeof import('../../src/editor/tools/state')
-        >('/src/editor/tools/state.ts')
+        const { toolName } = await import('/src/editor/tools/state.ts')
         return toolName.value
     })
 
@@ -78,6 +71,7 @@ const sidebar = { showSidebar: true, showPreview: false }
 
 test.describe('on a fine pointer', () => {
     test.beforeEach(async ({ page }) => {
+        await useKeyboardPlatform(page, 'Linux')
         await boot(page, sidebar)
         await selectNotes(page, [0])
     })
@@ -299,9 +293,7 @@ test('in a tool dialog, an open list holds keys and its own Escape', async ({ pa
 test('Escape in an open list leaves the elevation editor open', async ({ page }) => {
     await boot(page, sidebar)
     await page.evaluate(async () => {
-        const { commands } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands')
-        >('/src/editor/commands/index.ts')
+        const { commands } = await import('/src/editor/commands/index.ts')
         void commands.elevation.execute()
     })
     const snap = page.getByRole('combobox', { name: 'Elevation Snapping', exact: true })
@@ -322,9 +314,7 @@ test('Escape in an open list leaves the elevation editor open', async ({ page })
 test('Escape in an open list leaves the Settings dialog open', async ({ page }) => {
     await boot(page, sidebar)
     await page.evaluate(async () => {
-        const { commands } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands')
-        >('/src/editor/commands/index.ts')
+        const { commands } = await import('/src/editor/commands/index.ts')
         void commands.settings.execute()
     })
     const dialog = page.locator('dialog[open]')
@@ -356,6 +346,7 @@ test('Escape in an open list leaves a phone drawer open', async ({ page }) => {
 })
 
 test('a closed step reaches the page after its key, as a system one does', async ({ page }) => {
+    await useKeyboardPlatform(page, 'Linux')
     await boot(page, { showSidebar: false, showPreview: true, previewPosition: 'top' })
     await page
         .locator('.preview')
@@ -393,6 +384,7 @@ const changes = (page: Page) =>
     page.evaluate(() => (window as unknown as { changes: number }).changes)
 
 test('a closed step skips hidden options, as a system one does', async ({ page }) => {
+    await useKeyboardPlatform(page, 'Linux')
     await boot(page, sidebar)
     await addSelect(page, '<option hidden>x</option><option selected>a</option><option>b</option>')
     const select = page.locator('#probe')
@@ -409,6 +401,7 @@ test('a closed step skips hidden options, as a system one does', async ({ page }
 })
 
 test('Home and End on the end value fire no change', async ({ page }) => {
+    await useKeyboardPlatform(page, 'Linux')
     await boot(page, sidebar)
     await addSelect(page, '<option selected>a</option><option>b</option>')
     const select = page.locator('#probe')
@@ -464,10 +457,7 @@ test('a key click right after a press that closed a list still lands', async ({ 
 })
 
 test('Apple platforms open the list on arrows, as their system selects do', async ({ page }) => {
-    await page.addInitScript(() => {
-        Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' })
-        Object.defineProperty(navigator, 'userAgentData', { get: () => undefined })
-    })
+    await useKeyboardPlatform(page, 'MacIntel')
     await boot(page, sidebar)
     await selectNotes(page, [0])
     const select = field(panel(page), 'Note Color')
@@ -478,9 +468,8 @@ test('Apple platforms open the list on arrows, as their system selects do', asyn
 })
 
 test('Apple platforms step on arrows where a script cannot open the list', async ({ page }) => {
+    await useKeyboardPlatform(page, 'MacIntel')
     await page.addInitScript(() => {
-        Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' })
-        Object.defineProperty(navigator, 'userAgentData', { get: () => undefined })
         // As in WebKit.
         delete (HTMLSelectElement.prototype as Partial<HTMLSelectElement>).showPicker
     })
@@ -629,9 +618,7 @@ for (const [name, settings] of [
 test('the elevation header select looks the same with either list', async ({ page }) => {
     await boot(page, sidebar)
     await page.evaluate(async () => {
-        const { commands } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands')
-        >('/src/editor/commands/index.ts')
+        const { commands } = await import('/src/editor/commands/index.ts')
         void commands.elevation.execute()
     })
     const header = page.locator('.elevation-select')

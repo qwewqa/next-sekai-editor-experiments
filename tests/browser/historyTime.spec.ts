@@ -86,11 +86,20 @@ const lines = (page: Page) =>
 
 const textOf = (list: Line[]) => list.map((line) => line.text)
 
-/** What `Intl` says the zone of a worker is: Playwright may not carry `timezoneId` into workers. */
-const workerZone = async (page: Page) => {
-    const worker = page.workers()[0]
-    if (!worker) return undefined
-    return worker.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone)
+// History groups rows by the page clock. Go To reads the same days in the worker.
+const expectWorkerClock = async (page: Page, clock: SampleClock, timezoneId: string) => {
+    for (const worker of page.workers()) {
+        const { name, zone, now } = await worker.evaluate(() => ({
+            name: self.name,
+            zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+            now: Date.now(),
+        }))
+        if (name !== 'nse-storage') continue
+        expect(zone).toBe(timezoneId)
+        expect(Math.abs(now - clock.now)).toBeLessThan(MINUTE)
+        return
+    }
+    throw new Error('Storage worker not found')
 }
 
 const openGoTo = async (page: Page) => {
@@ -145,14 +154,7 @@ test('day buckets follow the zone of the page, far from the host', async ({ brow
                 'Before A',
                 IMPORTED,
             ])
-        // Go To lists the two days, with the rows under each header counted. The storage worker
-        // reads the days: its zone must be the page's for the buckets to agree.
-        const inWorker = await workerZone(page)
-        test.info().annotations.push({
-            type: 'worker zone',
-            description: String(inWorker),
-        })
-        expect(inWorker).toBe('Pacific/Auckland')
+        await expectWorkerClock(page, clock, 'Pacific/Auckland')
         await openGoTo(page)
         await expect
             .poll(() => goToDays(page))
@@ -270,10 +272,7 @@ test('stored rows from a clock two hours ahead list with unique ids and End stil
         // Stored rows as an imported file from another device leaves them: their times run ahead of
         // this clock, and the chain's order (by seq) is not the order of the times.
         await page.evaluate(async () => {
-            const start =
-                await window.editorTest.appImport<typeof import('../../src/local/start')>(
-                    '/src/local/start.ts',
-                )
+            const start = await import('/src/local/start.ts')
             const worker = start.storageWorker as unknown as {
                 call: (name: string, ...args: unknown[]) => Promise<unknown>
             }
@@ -362,9 +361,7 @@ const groupable = (page: Page) =>
 /** The peeked entry's time, or undefined at Now. */
 const peekedTime = (page: Page) =>
     page.evaluate(async () => {
-        const { peekedInfo } = await window.editorTest.appImport<
-            typeof import('../../src/editor/history/selection')
-        >('/src/editor/history/selection.ts')
+        const { peekedInfo } = await import('/src/editor/history/selection.ts')
         return peekedInfo.value?.time
     })
 
@@ -396,9 +393,7 @@ test("a group never spans midnight, and Go To's Yesterday counts and peeks yeste
                 expect.stringMatching(/Initial Life/),
                 IMPORTED,
             ])
-        const inWorker = await workerZone(page)
-        test.info().annotations.push({ type: 'worker zone', description: String(inWorker) })
-        expect(inWorker).toBe('Pacific/Kiritimati')
+        await expectWorkerClock(page, clock, 'Pacific/Kiritimati')
         await openGoTo(page)
         // As the headers count them: one step today, the edit and the import yesterday.
         await expect
@@ -545,10 +540,25 @@ const stored = (page: Page, name: string, base64: string) =>
 const everyLine = async (page: Page) => {
     const seen = new Map<number, Line>()
     const list = timeline(page)
+    // Scrolling to the end loads older steps. Wait for the first one before counting rows.
+    await expect
+        .poll(async () => {
+            await list.evaluate((element) => {
+                element.scrollTop = element.scrollHeight
+            })
+            return list.getByText(IMPORTED, { exact: true }).isVisible()
+        })
+        .toBe(true)
     await list.evaluate((element) => {
         element.scrollTop = 0
     })
     for (let step = 0; step < 100; step++) {
+        await list.evaluate(
+            () =>
+                new Promise<void>((resolve) =>
+                    requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+                ),
+        )
         const shown = await list
             .locator('.timeline-header, [data-history-row]')
             .evaluateAll((elements) =>
@@ -571,7 +581,6 @@ const everyLine = async (page: Page) => {
             return element.scrollTop === before
         })
         if (atEnd) break
-        await page.waitForTimeout(100)
     }
     return [...seen.entries()].sort((a, b) => a[0] - b[0]).map(([, line]) => line)
 }
@@ -668,9 +677,9 @@ test("an opened file whose times run out of order lists Go To's days as the head
         const all = await everyLine(page)
         expect(all.at(-1)?.text).toBe(IMPORTED)
         await openGoTo(page)
+        // Go To loads its days after the list opens. A day that comes back is listed again.
+        await expect.poll(() => goToDays(page)).toEqual(headerDays(all))
         const goTo = await goToDays(page)
-        // As the headers count them: the run of a day that comes back is listed again.
-        expect(goTo).toEqual(headerDays(all))
         expect(new Set(goTo.map((each) => each.day)).size).toBeLessThan(goTo.length)
         expect(goTo.reduce((sum, each) => sum + each.count, 0)).toBeGreaterThanOrEqual(16)
         await noErrors(page)

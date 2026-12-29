@@ -1,23 +1,11 @@
 import { expect, test, type Page } from '@playwright/test'
 import { notes, point, setup, type Brief } from './crossStageSlide'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { expectNoPageErrors, openEditor } from './editorFixture'
 
 // A tick that stops being an interior attached tick stays where gameplay drew it.
-const errors = new WeakMap<Page, string[]>()
+test.beforeEach(({ page }) => openEditor(page))
 
-test.beforeEach(async ({ page }) => {
-    const pageErrors: string[] = []
-    errors.set(page, pageErrors)
-    page.on('pageerror', (error) => pageErrors.push(error.message))
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
-
-test.afterEach(async ({ page }) => {
-    expect(errors.get(page)).toEqual([])
-})
+test.afterEach(({ page }) => expectNoPageErrors(page))
 
 // Where each layout draws the slide's centres at their beats.
 const lanes = {
@@ -67,16 +55,12 @@ const expectUndoRedo = async (page: Page, before: Brief[], after: Brief[]) => {
 
 for (const layout of ['basic', 'composed'] as const) {
     test.describe(layout, () => {
-        test('the tick is drawn and stored as the fixture says', async ({ page }) => {
-            await setup(page, layout)
-            const tick = tickOf(await notes(page))!
-            expect(tick.drawn).toEqual({ left: -1.25, size: 2.5 })
-            expect(tick.attached).toBe(true)
-        })
-
         test('Properties Attached off keeps the tick in place', async ({ page }) => {
             await setup(page, layout)
             const before = await notes(page)
+            const tick = tickOf(before)!
+            expect(tick.drawn).toEqual({ left: -1.25, size: 2.5 })
+            expect(tick.attached).toBe(true)
             await page.evaluate(() => {
                 window.editorTest.settings.showSidebar = true
             })
@@ -112,77 +96,55 @@ for (const layout of ['basic', 'composed'] as const) {
             await expectUndoRedo(page, before, await notes(page))
         })
 
-        test('a Brush with Attached off keeps the tick in place', async ({ page }) => {
-            await setup(page, layout)
-            const before = await notes(page)
-            await page.evaluate(async () => {
-                const { brushProperties } = await window.editorTest.appImport<
-                    typeof import('../../src/editor/tools/brush')
-                >('/src/editor/tools/brush/index.ts')
-                brushProperties.value = { isAttached: false }
-            })
-            await page.keyboard.press('b')
-            await click(page, lanes[layout].tick, 4)
-            await expect.poll(async () => tickOf(await notes(page))?.attached).toBe(false)
-            expectKept(tickOf(await notes(page)), 1, false)
-            await expectUndoRedo(page, before, await notes(page))
+        test('Brush keeps a detached tick in place and honors an explicit size', async ({
+            page,
+        }) => {
+            for (const size of [undefined, 1]) {
+                await setup(page, layout)
+                const before = await notes(page)
+                await page.evaluate(async (size) => {
+                    const { brushProperties } = await import('/src/editor/tools/brush/index.ts')
+                    brushProperties.value =
+                        size === undefined ? { isAttached: false } : { isAttached: false, size }
+                }, size)
+                await page.keyboard.press('f')
+                await page.keyboard.press('b')
+                await click(page, lanes[layout].tick, 4)
+                await expect.poll(async () => tickOf(await notes(page))?.attached).toBe(false)
+                const after = await notes(page)
+                if (size === undefined) expectKept(tickOf(after), 1, false)
+                else expect(tickOf(after)).toMatchObject({ left: -5.25, size: 1, elevation: 2 })
+                await expectUndoRedo(page, before, after)
+            }
         })
 
-        test('a Brush that also sets Size keeps its size', async ({ page }) => {
-            await setup(page, layout)
-            const before = await notes(page)
-            await page.evaluate(async () => {
-                const { brushProperties } = await window.editorTest.appImport<
-                    typeof import('../../src/editor/tools/brush')
-                >('/src/editor/tools/brush/index.ts')
-                brushProperties.value = { isAttached: false, size: 1 }
-            })
-            await page.keyboard.press('b')
-            await click(page, lanes[layout].tick, 4)
-            await expect.poll(async () => tickOf(await notes(page))?.attached).toBe(false)
-            expect(tickOf(await notes(page))).toMatchObject({ left: -5.25, size: 1, elevation: 2 })
-            await expectUndoRedo(page, before, await notes(page))
-        })
-
-        test('deleting the slide head keeps the tick, now the head, in place', async ({ page }) => {
-            await setup(page, layout)
-            const before = await notes(page)
-            await select(page, lanes[layout].head, 2)
-            await page.keyboard.press('Delete')
-            await expect.poll(async () => (await notes(page)).length).toBe(before.length - 1)
-            const after = await notes(page)
-            // The flag stays; nothing is detached implicitly.
-            expectKept(tickOf(after), 1, true)
-            await expectUndoRedo(page, before, after)
-        })
-
-        test('cutting the slide head keeps the tick in place', async ({ page }) => {
-            await setup(page, layout)
-            const before = await notes(page)
-            await select(page, lanes[layout].head, 2)
-            await page.keyboard.press('x')
-            await expect.poll(async () => (await notes(page)).length).toBe(3)
-            expectKept(tickOf(await notes(page)), 1, true)
-            await expectUndoRedo(page, before, await notes(page))
-        })
-
-        test('erasing the slide tail keeps the tick, now the tail, in place', async ({ page }) => {
-            await setup(page, layout)
-            const before = await notes(page)
-            await page.keyboard.press('g')
-            await click(page, lanes[layout].tail, 6)
-            await expect.poll(async () => (await notes(page)).length).toBe(3)
-            expectKept(tickOf(await notes(page)), 1, true)
-            await expectUndoRedo(page, before, await notes(page))
+        test('deleting or cutting the head or erasing the tail keeps the new end in place', async ({
+            page,
+        }) => {
+            for (const action of ['Delete', 'x', 'g']) {
+                await setup(page, layout)
+                const before = await notes(page)
+                expect(before).toHaveLength(4)
+                if (action === 'g') {
+                    await page.keyboard.press(action)
+                    await click(page, lanes[layout].tail, 6)
+                } else {
+                    await select(page, lanes[layout].head, 2)
+                    await page.keyboard.press(action)
+                }
+                await expect.poll(async () => (await notes(page)).length).toBe(3)
+                const after = await notes(page)
+                // The flag stays when the tick becomes an end.
+                expectKept(tickOf(after), 1, true)
+                await expectUndoRedo(page, before, after)
+            }
         })
 
         test('deleting the tail stage keeps the tick in place', async ({ page }) => {
             await setup(page, layout)
             const before = await notes(page)
             await page.evaluate(async () => {
-                const { deleteStage } = await window.editorTest.appImport<
-                    typeof import('../../src/editor/workspace/manager/stages')
-                >('/src/editor/workspace/manager/stages.ts')
+                const { deleteStage } = await import('/src/editor/workspace/manager/stages.ts')
                 deleteStage(2 as never)
             })
             await expect.poll(async () => (await notes(page)).length).toBe(2)
@@ -195,9 +157,7 @@ for (const layout of ['basic', 'composed'] as const) {
             await setup(page, layout)
             const before = await notes(page)
             await page.evaluate(async () => {
-                const { stageFolderOps } = await window.editorTest.appImport<
-                    typeof import('../../src/editor/workspace/manager/stages')
-                >('/src/editor/workspace/manager/stages.ts')
+                const { stageFolderOps } = await import('/src/editor/workspace/manager/stages.ts')
                 stageFolderOps.duplicate(new Set([1 as never]))
             })
             await expect.poll(async () => (await notes(page)).length).toBe(6)
@@ -214,9 +174,7 @@ for (const layout of ['basic', 'composed'] as const) {
             await setup(page, layout)
             const before = await notes(page)
             await page.evaluate(async () => {
-                const { groupFolderOps } = await window.editorTest.appImport<
-                    typeof import('../../src/editor/workspace/manager/groups')
-                >('/src/editor/workspace/manager/groups.ts')
+                const { groupFolderOps } = await import('/src/editor/workspace/manager/groups.ts')
                 groupFolderOps.duplicate(new Set([1 as never]))
             })
             await expect.poll(async () => (await notes(page)).length).toBe(6)

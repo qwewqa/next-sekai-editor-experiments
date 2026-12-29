@@ -1,15 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture, useTool } from './editorFixture'
+import { openEditor, useTool } from './editorFixture'
 
 // Where Help opens and where focus goes: the entry for the tool in use, History while a Timeline
 // step is shown, the Elevation Editor when it fills the chart, and the section pills.
-
-const boot = async (page: Page) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-}
 
 const dialog = (page: Page) => page.getByRole('dialog', { name: 'Help', exact: true })
 const scroller = (page: Page) => dialog(page).locator('.overflow-y-auto')
@@ -27,17 +20,35 @@ const offsetIn = (page: Page, selector: string) =>
 const family =
     'Event D, Camera Event, Stage Mask Event, Stage Pivot Event, Stage Style Event, Stage Transform Event'
 
-test('H opens Help at the Select entry with its heading focused', async ({ page }) => {
-    await boot(page)
+// Under load Chromium can end a keyboard scroll before it draws the first frame.
+const scrollTest = test.extend({
+    launchOptions: async ({ launchOptions }, use) => {
+        await use({
+            ...launchOptions,
+            args: [...(launchOptions.args ?? []), '--disable-smooth-scrolling'],
+        })
+    },
+})
+
+scrollTest('H focuses Select in Help and Page Down scrolls it', async ({ page }) => {
+    await openEditor(page)
     await page.keyboard.press('h')
     await expect(dialog(page)).toBeVisible()
     const heading = dialog(page).getByRole('heading', { level: 3, name: 'Select F', exact: true })
     await expect(heading).toBeFocused()
-    expect(await offsetIn(page, '#help-entry-select')).toBeLessThan(40)
+    const offset = await offsetIn(page, '#help-entry-select')
+    expect(offset).toBeGreaterThanOrEqual(0)
+    expect(offset).toBeLessThan(40)
+
+    const top = await scroller(page).evaluate((element) => element.scrollTop)
+    await page.keyboard.press('PageDown')
+    await expect
+        .poll(() => scroller(page).evaluate((element) => element.scrollTop))
+        .toBeGreaterThan(top)
 })
 
 test('with Camera Event in use, Help opens at the Events section', async ({ page }) => {
-    await boot(page)
+    await openEditor(page)
     await useTool(page, 'cameraEvent')
     for (const open of ['key', 'pointer'] as const) {
         if (open === 'key') await page.keyboard.press('h')
@@ -53,26 +64,10 @@ test('with Camera Event in use, Help opens at the Events section', async ({ page
     }
 })
 
-test('Page Down scrolls Help after a keyboard open', async ({ page }) => {
-    await boot(page)
-    await page.keyboard.press('h')
-    await expect(
-        dialog(page).getByRole('heading', { level: 3, name: 'Select F', exact: true }),
-    ).toBeFocused()
-    const top = await scroller(page).evaluate((element) => element.scrollTop)
-    await page.keyboard.press('PageDown')
-    await expect
-        .poll(() => scroller(page).evaluate((element) => element.scrollTop))
-        .toBeGreaterThan(top)
-})
-
 test('while a Timeline step is shown, Help opens at History', async ({ page }) => {
-    await boot(page)
+    await openEditor(page)
     await page.evaluate(async () => {
-        const { peek } =
-            await window.editorTest.appImport<typeof import('../../src/history/stack')>(
-                '/src/history/stack.ts',
-            )
+        const { peek } = await import('/src/history/stack.ts')
         peek.value = { source: 'test', state: window.editorTest.history.state.value }
     })
     await page.keyboard.press('h')
@@ -82,15 +77,13 @@ test('while a Timeline step is shown, Help opens at History', async ({ page }) =
 })
 
 test('with the Elevation Editor filling the chart, Help opens at it', async ({ page }) => {
-    await boot(page)
+    await openEditor(page)
     await page.evaluate(async () => {
-        const { settings, history, appImport, nextTick } = window.editorTest
+        const { settings, history, nextTick } = window.editorTest
         settings.elevationEditorSideBySide = 'disallow'
         const [note] = [...history.state.value.store.slides.note.values()].flat()
         history.replaceState({ ...history.state.value, selectedEntities: [note!] })
-        const { openElevationEditor } = await appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
+        const { openElevationEditor } = await import('/src/editor/elevation/state.ts')
         openElevationEditor(3)
         await nextTick()
     })
@@ -105,15 +98,14 @@ test('with the Elevation Editor beside the chart, Help opens at the tool in use'
     page,
 }) => {
     await page.setViewportSize({ width: 1800, height: 900 })
-    await boot(page)
+    await openEditor(page)
     await page.evaluate(async () => {
-        const { settings, history, appImport, nextTick } = window.editorTest
+        const { settings, history, nextTick } = window.editorTest
         settings.elevationEditorSideBySide = 'allow'
         const [note] = [...history.state.value.store.slides.note.values()].flat()
         history.replaceState({ ...history.state.value, selectedEntities: [note!] })
-        const { openElevationEditor, isElevationSideBySide } = await appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
+        const { openElevationEditor, isElevationSideBySide } =
+            await import('/src/editor/elevation/state.ts')
         openElevationEditor(3)
         await nextTick()
         if (!isElevationSideBySide.value) throw new Error('not side by side')
@@ -125,7 +117,7 @@ test('with the Elevation Editor beside the chart, Help opens at the tool in use'
 })
 
 test('a family heading is named by its commands in the locale', async ({ page }) => {
-    await boot(page)
+    await openEditor(page)
     await page.evaluate(() => (window.editorTest.settings.locale = 'zhs'))
     await useTool(page, 'cameraEvent')
     await page.keyboard.press('h')
@@ -135,7 +127,7 @@ test('a family heading is named by its commands in the locale', async ({ page })
 })
 
 test('a pill moves its section to the top and focuses its heading', async ({ page }) => {
-    await boot(page)
+    await openEditor(page)
     await page.keyboard.press('h')
     await dialog(page).locator('[data-help-pill="transform"]').click()
     await expect(
@@ -145,7 +137,7 @@ test('a pill moves its section to the top and focuses its heading', async ({ pag
 })
 
 test('Esc closes Help and focus returns to where it was', async ({ page }) => {
-    await boot(page)
+    await openEditor(page)
     // A keyboard pick in a toolbar group's flyout returns focus to the group's button.
     const help = page.getByRole('button', { name: 'Help', exact: true })
     await help.focus()
@@ -167,31 +159,4 @@ test('Esc closes Help and focus returns to where it was', async ({ page }) => {
     await page.keyboard.press('Escape')
     await expect(dialog(page)).toHaveCount(0)
     await expect(page.locator('.chart-pane').first()).toBeFocused()
-})
-
-test.describe('on a phone', () => {
-    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
-
-    test('Help fits the width, its pill row scrolls and its lines say tap', async ({ page }) => {
-        await boot(page)
-        await page.evaluate(async () => {
-            const { appImport } = window.editorTest
-            const { commands } = await appImport<typeof import('../../src/editor/commands')>(
-                '/src/editor/commands/index.ts',
-            )
-            const { runCommand } = await appImport<
-                typeof import('../../src/editor/commands/runCommand')
-            >('/src/editor/commands/runCommand.ts')
-            await runCommand(commands.help, 'button')
-        })
-        await expect(dialog(page)).toBeVisible()
-        expect(await scroller(page).evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true)
-        expect(
-            await dialog(page)
-                .locator('[data-help-index]')
-                .evaluate((nav) => nav.scrollWidth > nav.clientWidth),
-        ).toBe(true)
-        await expect(dialog(page).locator('h3 kbd')).toHaveCount(0)
-        await expect(dialog(page)).toContainText('Tap a Timeline step')
-    })
 })

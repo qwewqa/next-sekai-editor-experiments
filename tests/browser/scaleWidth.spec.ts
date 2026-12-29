@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor, settle } from './editorFixture'
 import { resource } from './previewResourceFixture'
 
 test.use({ hasTouch: true })
@@ -16,13 +16,6 @@ declare global {
 
 const panel = (page: Page) => page.locator('.scaling-panel')
 const factor = (page: Page) => panel(page).getByRole('spinbutton', { name: 'Scale Factor' })
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
 const snapshot = (page: Page) =>
     page.evaluate(() => {
         const current = window.editorTest.history.state.value
@@ -65,17 +58,10 @@ const seed = async (page: Page, single = false) => {
                 .flat()
                 .slice(0, single ? 1 : 2),
         })
-        const urls = new Map(
-            performance
-                .getEntriesByType('resource')
-                .map((entry) => [new URL(entry.name).pathname, entry.name]),
-        )
         window.widthTest = {
             source: history.state.value,
-            preview: await import(urls.get('/src/preview/edit.ts') ?? '/src/preview/edit.ts'),
-            scene: await import(
-                urls.get('/src/editor/elevation/scene.ts') ?? '/src/editor/elevation/scene.ts'
-            ),
+            preview: await import('/src/preview/edit.ts'),
+            scene: await import('/src/editor/elevation/scene.ts'),
         }
     }, single)
     await settle(page)
@@ -89,6 +75,12 @@ const point = async (page: Page, lane: number, elevation = false) => {
     const bounds = await page.locator('.elevation-canvas').boundingBox()
     if (!bounds) throw new Error('Missing elevation canvas')
     return { x: bounds.x + local.x, y: bounds.y + local.y }
+}
+const openElevation = async (page: Page) => {
+    await page.keyboard.press('t')
+    await expect(page.locator('.elevation-canvas')).toBeVisible()
+    // Let the elevation pane reach its final size before opening the context menu.
+    await settle(page)
 }
 const open = async (page: Page, elevation = false) => {
     const hit = await point(page, elevation ? 1 : -3, elevation)
@@ -122,10 +114,7 @@ test.beforeEach(async ({ page }) => {
     await page.route('**/resource/particle.scp*', (route) =>
         route.fulfill({ body: resource('particles') }),
     )
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await seed(page)
 })
 
@@ -254,8 +243,7 @@ test('touch width scaling in the elevation pane previews and cancelled gestures 
     await page.evaluate(() => {
         window.editorTest.settings.elevationEditorSideBySide = 'allow'
     })
-    await page.keyboard.press('t')
-    await expect(page.locator('.elevation-canvas')).toBeVisible()
+    await openElevation(page)
     await open(page, true)
     await expect(page.locator('.elevation-editor .scaling-panel')).toBeVisible()
     const start = await point(page, 2, true)
@@ -465,8 +453,7 @@ for (const layout of ['basic', 'composed'] as const) {
         await settle(page)
         // The note shows at 1 to 3 in Composed, and as authored, at -4 to -2, in Basic.
         const shown = (lane: number) => (layout === 'composed' ? lane : lane - 5)
-        await page.keyboard.press('t')
-        await expect(page.locator('.elevation-canvas')).toBeVisible()
+        await openElevation(page)
         const hit = await point(page, shown(2), true)
         await page.mouse.click(hit.x, hit.y, { button: 'right' })
         await page.getByRole('menuitem', { name: 'Scale Width…', exact: true }).click()
@@ -507,8 +494,7 @@ test('an attached interior moves selected endpoints while keeping its attachment
         window.widthTest.source = history.state.value
     })
     await settle(page)
-    await page.keyboard.press('t')
-    await expect(page.locator('.elevation-canvas')).toBeVisible()
+    await openElevation(page)
     await open(page, true)
     await drag(page, 1, 2, true)
     await expectWidths(page, [

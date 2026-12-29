@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 import { resource } from './previewResourceFixture'
 
 test.beforeEach(async ({ page }) => {
@@ -7,10 +7,7 @@ test.beforeEach(async ({ page }) => {
     await page.route('**/resource/particle.scp*', (route) =>
         route.fulfill({ body: resource('particles') }),
     )
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
 })
 
 test('opening elevation during a previewed move preserves committed ghosts and undo', async ({
@@ -19,22 +16,14 @@ test('opening elevation during a previewed move preserves committed ghosts and u
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))
     const result = await page.evaluate(async () => {
-        const { history, fixtures, show, settings, view, appImport, nextTick } = window.editorTest
+        const { history, fixtures, show, settings, view, nextTick } = window.editorTest
         const [charts, edits, transactions, notes, elevation, scene] = await Promise.all([
-            appImport<typeof import('../../src/preview/engine/chart')>(
-                '/src/preview/engine/chart.ts',
-            ),
-            appImport<typeof import('../../src/preview/edit')>('/src/preview/edit.ts'),
-            appImport<typeof import('../../src/state/transaction')>('/src/state/transaction.ts'),
-            appImport<typeof import('../../src/state/operations/note')>(
-                '/src/state/operations/note.ts',
-            ),
-            appImport<typeof import('../../src/editor/elevation/state')>(
-                '/src/editor/elevation/state.ts',
-            ),
-            appImport<typeof import('../../src/editor/elevation/scene')>(
-                '/src/editor/elevation/scene.ts',
-            ),
+            import('/src/preview/engine/chart.ts'),
+            import('/src/preview/edit.ts'),
+            import('/src/state/transaction.ts'),
+            import('/src/state/operations/note.ts'),
+            import('/src/editor/elevation/state.ts'),
+            import('/src/editor/elevation/scene.ts'),
         ])
         const base = fixtures.interaction.slides[0]![0]!
         show({ ...fixtures.interaction, slides: [[{ ...base, beat: 3, elevation: 1 }]] }, 1.5)
@@ -125,12 +114,9 @@ for (const name of ['select', 'note', 'slide'] as const) {
         page,
     }) => {
         const result = await page.evaluate(async (name) => {
-            const { tools } =
-                (await import('/src/editor/tools/index.ts')) as typeof import('../../src/editor/tools')
-            const { getPreviewState, previewEdit } =
-                (await import('/src/preview/edit.ts')) as typeof import('../../src/preview/edit')
-            const { createPreviewChartBuilder } =
-                (await import('/src/preview/engine/chart.ts')) as typeof import('../../src/preview/engine/chart')
+            const { tools } = await import('/src/editor/tools/index.ts')
+            const { getPreviewState, previewEdit } = await import('/src/preview/edit.ts')
+            const { createPreviewChartBuilder } = await import('/src/preview/engine/chart.ts')
             const { history, view, fixtures, show, point } = window.editorTest
             const first = fixtures.interaction.slides[0]![0]!
             show(
@@ -194,8 +180,7 @@ test('property draft and committed edits preserve the populated final group and 
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { planEdit } =
-            (await import('/src/state/operations/properties/plan.ts')) as typeof import('../../src/state/operations/properties/plan')
+        const { planEdit } = await import('/src/state/operations/properties/plan.ts')
         const { history, fixtures, show } = window.editorTest
         const first = fixtures.interaction.slides[0]![0]!
         show({

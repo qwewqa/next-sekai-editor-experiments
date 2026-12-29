@@ -188,21 +188,10 @@ test.beforeEach(async ({ page }) => {
         .poll(() => page.evaluate(() => window.audioResilience.decoded))
         .toBeGreaterThanOrEqual(10)
     await page.evaluate(async () => {
-        const urls = new Map(
-            performance
-                .getEntriesByType('resource')
-                .map((entry) => [new URL(entry.name).pathname, entry.name]),
-        )
         const probe = window.audioResilience
-        probe.player = (await import(
-            urls.get('/src/editor/player.ts') ?? '/src/editor/player.ts'
-        )) as typeof import('../../src/editor/player')
-        probe.audition = (await import(
-            urls.get('/src/editor/audioPreview.ts') ?? '/src/editor/audioPreview.ts'
-        )) as typeof import('../../src/editor/audioPreview')
-        const { isPlaying } = (await import(
-            urls.get('/src/player.ts') ?? '/src/player.ts'
-        )) as typeof import('../../src/player')
+        probe.player = await import('/src/editor/player.ts')
+        probe.audition = await import('/src/editor/audioPreview.ts')
+        const { isPlaying } = await import('/src/player.ts')
         probe.isPlaying = () => isPlaying.value
         const { settings, history, fixtures, show, view, nextTick } = window.editorTest
         settings.playPreviewDuration = 0
@@ -829,9 +818,8 @@ test('a Play pressed right after a failed start, before the next frame, plays', 
     await toggle(page)
     // Pressed before any frame after the failed start.
     const retried = await page.evaluate(async () => {
-        const { appImport } = window.editorTest
-        const { watch } = await appImport<typeof import('../helpers/vue')>('/tests/helpers/vue.ts')
-        const { isPlaying } = await appImport<typeof import('../../src/player')>('/src/player.ts')
+        const { watch } = await import('/tests/helpers/vue.ts')
+        const { isPlaying } = await import('/src/player.ts')
         return new Promise<{ playing: boolean; contexts: number }>((resolve) => {
             // Runs in a microtask after the task that stopped playback.
             const stop = watch(isPlaying, (playing) => {
@@ -857,10 +845,7 @@ test('a context replaced while it decodes audio is closed only once the decode s
         async (bytes) => {
             const probe = window.audioResilience
             const context = probe.context!
-            const { loadBgm } =
-                await window.editorTest.appImport<typeof import('../../src/player')>(
-                    '/src/player.ts',
-                )
+            const { loadBgm } = await import('/src/player.ts')
             let release!: () => void
             const held = new Promise<void>((resolve) => (release = resolve))
             const decode = context.decodeAudioData.bind(context)

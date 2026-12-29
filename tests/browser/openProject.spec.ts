@@ -108,8 +108,7 @@ const openFile = async (page: Page, name: string) => {
     if (memoryFiles(page)) {
         await page.evaluate(installMemoryFiles)
         await page.evaluate(async () => {
-            const { platform, setPlatformForTests } =
-                (await import('/src/platform/index.ts')) as typeof import('../../src/platform')
+            const { platform, setPlatformForTests } = await import('/src/platform/index.ts')
             setPlatformForTests({
                 ...platform,
                 pickFiles: async () => {
@@ -142,15 +141,13 @@ const rows = (page: Page, stores: string[]) =>
 
 const sessionOf = (page: Page) =>
     page.evaluate(async () => {
-        const { session } =
-            (await import('/src/history/session.ts')) as typeof import('../../src/history/session')
+        const { session } = await import('/src/history/session.ts')
         return session.value
     })
 
 const noteCount = (page: Page) =>
     page.evaluate(async () => {
-        const { state } =
-            (await import('/src/history/index.ts')) as typeof import('../../src/history')
+        const { state } = await import('/src/history/index.ts')
         return [...state.value.store.slides.note.values()].flat().length
     })
 
@@ -342,8 +339,7 @@ const handleReads = (page: Page) =>
 const storedHandleName = (page: Page, chainId: string, role: 'file' | 'exportTarget') =>
     page.evaluate(
         async ({ chainId, role }) => {
-            const { handleOf } =
-                (await import('/src/local/handles.ts')) as typeof import('../../src/local/handles')
+            const { handleOf } = await import('/src/local/handles.ts')
             const read = await handleOf(window.nseStorageTest!.worker, chainId, role)
             return read.storedRead === 'value' ? read.storedValue?.name : 'failed'
         },
@@ -554,8 +550,7 @@ test("Export's target keeps its handle across a reload, read when Export opens",
     await start(page)
     // This chart's level data, gzipped, opened from a file: the opened file is Export's target.
     const bytes = await page.evaluate(async () => {
-        const { buildLevelData } =
-            (await import('/src/editor/commands/exportLevel/build.ts')) as typeof import('../../src/editor/commands/exportLevel/build')
+        const { buildLevelData } = await import('/src/editor/commands/exportLevel/build.ts')
         return [...new Uint8Array(await new Response(await buildLevelData()).arrayBuffer())]
     })
     await writeFile(page, 'LevelData', bytes)
@@ -623,10 +618,8 @@ test('a Save waits for the import: whenImported resolves once the last batch com
     await openFile(page, 'coconut.nxsp')
     await expect(notice(page).filter({ hasText: 'Opened coconut.nxsp' })).toBeVisible()
     const outcome = await page.evaluate(async () => {
-        const { session } =
-            (await import('/src/history/session.ts')) as typeof import('../../src/history/session')
-        const { whenImported } =
-            (await import('/src/local/open/importLoop.ts')) as typeof import('../../src/local/open/importLoop')
+        const { session } = await import('/src/history/session.ts')
+        const { whenImported } = await import('/src/local/open/importLoop.ts')
         const waiting = whenImported(session.value.sessionId)
         // Released once the wait has begun.
         ;(window as unknown as { releaseImport: () => void }).releaseImport()
@@ -724,10 +717,8 @@ test('a separate copy keeps its label after a reload', async ({ page, context })
 /** An edit of the live state, as a tool's would be. */
 const edit = (page: Page, initialLife: number) =>
     page.evaluate(async (initialLife) => {
-        const { pushState, state } =
-            (await import('/src/history/index.ts')) as typeof import('../../src/history')
-        const { initialLife: operation } =
-            (await import('/tests/helpers/historySteps.ts')) as typeof import('../helpers/historySteps')
+        const { pushState, state } = await import('/src/history/index.ts')
+        const { initialLife: operation } = await import('/tests/helpers/historySteps.ts')
         pushState(operation(state.value.initialLife, initialLife), { ...state.value, initialLife })
     }, initialLife)
 
@@ -768,8 +759,7 @@ test('opening the same file again: Reopen after editing, Restore after New in be
     await expect
         .poll(() =>
             page.evaluate(async () => {
-                const { state } =
-                    (await import('/src/history/index.ts')) as typeof import('../../src/history')
+                const { state } = await import('/src/history/index.ts')
                 return state.value.initialLife
             }),
         )
@@ -823,8 +813,7 @@ test('a file whose title was edited outside opens with that title and "Changed o
     await expect(notice(page).filter({ hasText: 'Opened coconut.nxsp' })).toBeVisible()
     await imported(page)
     const title = await page.evaluate(async () => {
-        const { state } =
-            (await import('/src/history/index.ts')) as typeof import('../../src/history')
+        const { state } = await import('/src/history/index.ts')
         return state.value.levelInfo.title
     })
     expect(title).toBe('Edited Outside')
@@ -852,8 +841,7 @@ test('a file whose title was edited outside opens with that title and "Changed o
     await expect
         .poll(() =>
             page.evaluate(async () => {
-                const { state } =
-                    (await import('/src/history/index.ts')) as typeof import('../../src/history')
+                const { state } = await import('/src/history/index.ts')
                 return state.value.levelInfo.title
             }),
         )
@@ -892,8 +880,7 @@ test('opening a file whose session a dead tab left a journal for: Restore applie
     await expect
         .poll(() =>
             other.evaluate(async () => {
-                const { state } =
-                    (await import('/src/history/index.ts')) as typeof import('../../src/history')
+                const { state } = await import('/src/history/index.ts')
                 return state.value.initialLife
             }),
         )
@@ -981,7 +968,9 @@ test('a re-zipped file, every entry deflated, with a Japanese-named BGM and Thum
             await page.evaluate(() => window.nseStorageTest!.status()?.mediaPending?.length),
         ).toBe(2)
     } else expect(media).toHaveLength(2)
-    expect((await ownRows(page, session.sessionId)).every((row) => row.kept)).toBe(true)
+    const own = await ownRows(page, session.sessionId)
+    expect(own.map((row) => row.kind)).toEqual(['init', 'edit', 'edit', 'save', 'continue'])
+    expect(own.every((row) => row.kept)).toBe(true)
 })
 
 test('in safe mode, where nothing is stored, a .nxsp opens its level alone', async ({ page }) => {
@@ -1364,16 +1353,13 @@ test('a damage warning and a refused BGM end up in one card, whichever comes fir
     const refused = said(en.notice.bgmTooLong, BGM_MAX_MINUTES)
     const warn = () =>
         page.evaluate(async (message) => {
-            const { notifyWarning } =
-                (await import('/src/editor/media/refusalCard.ts')) as typeof import('../../src/editor/media/refusalCard')
+            const { notifyWarning } = await import('/src/editor/media/refusalCard.ts')
             notifyWarning(() => message)
         }, damaged)
     const refuse = (hash: string) =>
         page.evaluate(async (hash) => {
-            const { noticeRefused } =
-                (await import('/src/editor/media/heldBgm.ts')) as typeof import('../../src/editor/media/heldBgm')
-            const { TaskFailure } =
-                (await import('/src/utils/error.ts')) as typeof import('../../src/utils/error')
+            const { noticeRefused } = await import('/src/editor/media/heldBgm.ts')
+            const { TaskFailure } = await import('/src/utils/error.ts')
             noticeRefused(hash, new TaskFailure('audioTooLong', 'longer than the limit'))
         }, hash)
     const card = notice(page).filter({ hasText: damaged })
@@ -1389,8 +1375,7 @@ test('a damage warning and a refused BGM end up in one card, whichever comes fir
 
     // A new session, the refusal first: the warning keeps its row.
     await page.evaluate(async () => {
-        const { resetState } =
-            (await import('/src/history/index.ts')) as typeof import('../../src/history')
+        const { resetState } = await import('/src/history/index.ts')
         resetState(false)
     })
     await refuse('second')

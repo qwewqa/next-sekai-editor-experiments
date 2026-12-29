@@ -309,8 +309,7 @@ test.describe("Recent Sessions' Save…", () => {
         // The file's last entry is its `save` entry.
         const entry = await page.evaluate(async () => {
             const root = await navigator.storage.getDirectory()
-            const { ZipReader } =
-                (await import('/src/zip/reader.ts')) as typeof import('../../src/zip/reader')
+            const { ZipReader } = await import('/src/zip/reader.ts')
             const reader = await ZipReader.open(
                 await (await root.getFileHandle('actual.nxsp')).getFile(),
             )

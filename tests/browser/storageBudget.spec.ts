@@ -54,18 +54,10 @@ for (const chart of charts) {
         test.setTimeout(120_000)
         await open(page, chart.file, chart.optional === true)
         const figures = await page.evaluate(async () => {
-            const { appImport } = window.editorTest
-            const { decodeSnapshot } = await appImport<
-                typeof import('../../src/local/records/snapshot')
-            >('/src/local/records/snapshot.ts')
-            const { fromRecords } = await appImport<
-                typeof import('../../src/local/records/records')
-            >('/src/local/records/records.ts')
-            const { createState } =
-                await appImport<typeof import('../../src/state')>('/src/state/index.ts')
-            const { serializeToLevelData } = await appImport<
-                typeof import('../../src/levelData/serialize')
-            >('/src/levelData/serialize.ts')
+            const { decodeSnapshot } = await import('/src/local/records/snapshot.ts')
+            const { fromRecords } = await import('/src/local/records/records.ts')
+            const { createState } = await import('/src/state/index.ts')
+            const { serializeToLevelData } = await import('/src/levelData/serialize.ts')
             const worker = window.nseStorageTest!.worker
             const { entries } = (await worker.call('testRows', ['entries'])) as unknown as {
                 entries: { value: { sessionId: string; seq: number; snapshot: Uint8Array } }[]

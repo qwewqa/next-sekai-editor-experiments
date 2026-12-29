@@ -1,12 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
 import { confirmKeyWhenReady } from './confirmWhenReady'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 const boot = async (page: Page) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(() => window.editorTest.show(window.editorTest.fixtures.interaction, 3))
 }
 
@@ -29,12 +26,8 @@ test.describe('dialogs', () => {
         await expect(page.getByRole('dialog')).toHaveCount(0)
 
         await page.evaluate(async () => {
-            const { appImport } = window.editorTest
-            const { showModal } =
-                await appImport<typeof import('../../src/modals')>('/src/modals/index.ts')
-            const { default: ConfirmModal } = await appImport<{
-                default: typeof import('../../src/modals/ConfirmModal.vue').default
-            }>('/src/modals/ConfirmModal.vue')
+            const { showModal } = await import('/src/modals/index.ts')
+            const { default: ConfirmModal } = await import('/src/modals/ConfirmModal.vue')
             void showModal(ConfirmModal, { title: () => 'Named Title', message: () => 'Body' })
         })
         await expect(page.getByRole('dialog', { name: 'Named Title', exact: true })).toBeVisible()
@@ -136,12 +129,8 @@ test.describe('dialogs', () => {
     }) => {
         await boot(page)
         await page.evaluate(async () => {
-            const { appImport } = window.editorTest
-            const { showModal } =
-                await appImport<typeof import('../../src/modals')>('/src/modals/index.ts')
-            const { default: ConfirmModal } = await appImport<{
-                default: typeof import('../../src/modals/ConfirmModal.vue').default
-            }>('/src/modals/ConfirmModal.vue')
+            const { showModal } = await import('/src/modals/index.ts')
+            const { default: ConfirmModal } = await import('/src/modals/ConfirmModal.vue')
             const opener = document.body.appendChild(document.createElement('button'))
             opener.id = 'opener'
             opener.textContent = 'Opener'
@@ -329,15 +318,7 @@ test.describe('status bar on a phone', () => {
     test('truncates a long group name and keeps every item on screen', async ({ page }) => {
         await boot(page)
         await page.evaluate(async () => {
-            const urls = new Map(
-                performance
-                    .getEntriesByType('resource')
-                    .map((entry) => [new URL(entry.name).pathname, entry.name]),
-            )
-            const path = '/src/editor/workspace/manager/groups.ts'
-            const groups = (await import(
-                urls.get(path) ?? path
-            )) as typeof import('../../src/editor/workspace/manager/groups')
+            const groups = await import('/src/editor/workspace/manager/groups.ts')
             const groupId = groups.addGroup()
             groups.renameGroup(groupId, 'A Very Long Group Name That Never Fits On A Phone')
             window.editorTest.view.groupId = groupId
@@ -379,10 +360,8 @@ for (const hasTouch of [false, true]) {
         }) => {
             await boot(page)
             await page.evaluate(async () => {
-                const { appImport, history, settings } = window.editorTest
-                const { bindFile, setDiskFinding } = await appImport<
-                    typeof import('../../src/editor/file/state')
-                >('/src/editor/file/state.ts')
+                const { history, settings } = window.editorTest
+                const { bindFile, setDiskFinding } = await import('/src/editor/file/state.ts')
                 settings.showPreview = false
                 settings.showSidebar = false
                 bindFile(
@@ -460,16 +439,13 @@ for (const hasTouch of [false, true]) {
 test('omitted compact tool and division remain usable in View properties', async ({ page }) => {
     await boot(page)
     await page.evaluate(async () => {
-        const { settings, appImport } = window.editorTest
+        const { settings } = window.editorTest
         settings.showSidebar = true
         settings.propertiesPosition = 'right'
         settings.propertiesSection = 'view'
         settings.propertiesCollapsed = []
-        const { switchToolTo } = await appImport<typeof import('../../src/editor/tools')>(
-            '/src/editor/tools/index.ts',
-        )
-        const { view } =
-            await appImport<typeof import('../../src/editor/view')>('/src/editor/view.ts')
+        const { switchToolTo } = await import('/src/editor/tools/index.ts')
+        const { view } = await import('/src/editor/view.ts')
         switchToolTo('select')
         view.division = 24
         ;(document.querySelector('[data-status-bar]')!.parentElement as HTMLElement).style.width =

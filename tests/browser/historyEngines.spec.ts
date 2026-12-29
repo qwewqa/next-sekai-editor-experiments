@@ -124,13 +124,16 @@ test.describe('focus returns to the opener', () => {
                 window.editorTest.settings.historyPosition = 'disabled'
             })
             // One edit, undone: a second Undo has nothing to undo and offers History.
+            const base = await liveLifeOf(page)
             await synthesise(page, 1)
             await page.keyboard.press('z')
-            await expect.poll(() => liveLifeOf(page)).toBe((await liveOf(page)).initialLife)
+            await expect.poll(() => liveLifeOf(page)).toBe(base)
             await page.keyboard.press('z')
             const action = page.getByRole('button', { name: en.notice.openHistory, exact: true })
             await expect(action).toBeVisible()
-            await action.click()
+            await page.keyboard.press('Alt+KeyN')
+            await expect(action).toBeFocused()
+            await page.keyboard.press('Enter')
             await closedBy(page, presentation)
             await expect(action).toBeFocused()
         })
@@ -253,7 +256,7 @@ test('the Timeline keeps one roving entry through Home, End and Tab', async ({ p
 test('keys peek, restore and undo with the right chart at each step', async ({ page }) => {
     errorsFail(page)
     await load(page)
-    const base = (await liveOf(page)).initialLife
+    const base = await liveLifeOf(page)
     await synthesise(page, 4)
     expect(await liveLifeOf(page)).toBe(base + 4)
     await openHistory(page)

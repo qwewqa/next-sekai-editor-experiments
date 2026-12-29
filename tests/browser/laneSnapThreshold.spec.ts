@@ -1,12 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 type Setup = {
     tool: 'select' | 'note' | 'slide'
@@ -21,7 +16,7 @@ type Setup = {
 const setup = (page: Page, options: Setup) =>
     page.evaluate(
         async ({ tool, lefts, mode = 'absolute', division = 1, layout = 'basic', stage }) => {
-            const { show, fixtures, view, settings, history, appImport } = window.editorTest
+            const { show, fixtures, view, settings, history } = window.editorTest
             const base = fixtures.interaction.slides[0]![0]!
             const pivot = fixtures.events.stagePivotEvents[0]!
             show(
@@ -51,9 +46,7 @@ const setup = (page: Page, options: Setup) =>
             view.laneSnapping = mode
             view.snapping = 'absolute'
             settings.maxLane = 0
-            const { switchToolTo } = await appImport<typeof import('../../src/editor/tools')>(
-                '/src/editor/tools/index.ts',
-            )
+            const { switchToolTo } = await import('/src/editor/tools/index.ts')
             switchToolTo(tool)
             if (tool === 'select') {
                 const source = history.state.value
@@ -68,9 +61,8 @@ const setup = (page: Page, options: Setup) =>
 
 const notes = (page: Page) =>
     page.evaluate(async () => {
-        const { history, appImport } = window.editorTest
-        const { createComposedLayout } =
-            await appImport<typeof import('../../src/editor/composed')>('/src/editor/composed.ts')
+        const { history } = window.editorTest
+        const { createComposedLayout } = await import('/src/editor/composed.ts')
         const layout = createComposedLayout(history.state.value)
         return [...history.state.value.store.slides.note.values()]
             .flat()
@@ -178,10 +170,7 @@ test('a sideways jitter shorter than half a step adds no undo step', async ({ pa
     expect((await notes(page))[0]).toMatchObject({ beat: 4, left: 0.37 })
     expect(
         await page.evaluate(async () => {
-            const { canUndo } =
-                await window.editorTest.appImport<typeof import('../../src/history')>(
-                    '/src/history/index.ts',
-                )
+            const { canUndo } = await import('/src/history/index.ts')
             return canUndo.value
         }),
     ).toBe(false)
@@ -284,9 +273,7 @@ for (const layout of ['basic', 'composed'] as const) {
             await page.keyboard.press('t')
             await expect(page.locator('canvas.elevation-canvas')).toBeVisible()
             const point = await page.evaluate(async () => {
-                const { elevationLayout } = await window.editorTest.appImport<
-                    typeof import('../../src/editor/elevation/scene')
-                >('/src/editor/elevation/scene.ts')
+                const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
                 const layout = elevationLayout.value
                 const row = layout.rows[0]!
                 const box = document
@@ -326,7 +313,7 @@ for (const tool of ['stageMaskEvent', 'select'] as const) {
         ] as const) {
             await page.evaluate(
                 async ({ tool }) => {
-                    const { show, fixtures, view, history, appImport } = window.editorTest
+                    const { show, fixtures, view, history } = window.editorTest
                     show(
                         {
                             ...fixtures.interaction,
@@ -344,9 +331,7 @@ for (const tool of ['stageMaskEvent', 'select'] as const) {
                     )
                     view.laneDivision = 1
                     view.laneSnapping = 'absolute'
-                    const { switchToolTo } = await appImport<
-                        typeof import('../../src/editor/tools')
-                    >('/src/editor/tools/index.ts')
+                    const { switchToolTo } = await import('/src/editor/tools/index.ts')
                     switchToolTo(tool)
                     const source = history.state.value
                     history.replaceState({

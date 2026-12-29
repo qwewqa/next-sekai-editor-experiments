@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 import { resource } from './previewResourceFixture'
 
 // Controls that sit together take input up to each other: a pointer moving
@@ -10,10 +10,7 @@ test.beforeEach(async ({ page }) => {
     await page.route('**/resource/particle.scp*', (route) =>
         route.fulfill({ body: resource('particles') }),
     )
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(() => {
         const { history, fixtures, settings } = window.editorTest
         history.resetState(false, structuredClone(fixtures.interaction), 0, {
@@ -214,9 +211,7 @@ const toolbarPairs = (page: Page) =>
 
 const settingsToolbarMeets = async (page: Page, wraps = true) => {
     await page.evaluate(async () => {
-        const { commands } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands')
-        >('/src/editor/commands/index.ts')
+        const { commands } = await import('/src/editor/commands/index.ts')
         await commands.settings.execute()
     })
     const dialog = page.getByRole('dialog')
@@ -245,9 +240,7 @@ test.describe('at other root font sizes', () => {
         }) => {
             await setRootFontSize(page, size)
             await page.evaluate(async () => {
-                const { commands } = await window.editorTest.appImport<
-                    typeof import('../../src/editor/commands')
-                >('/src/editor/commands/index.ts')
+                const { commands } = await import('/src/editor/commands/index.ts')
                 await commands.settings.execute()
             })
             const dialog = page.getByRole('dialog')

@@ -23,10 +23,9 @@ for (const chart of charts) {
         await flushed(page)
 
         const runs = await page.evaluate(async () => {
-            const { appImport } = window.editorTest
             const [peek, { flusher }] = await Promise.all([
-                appImport<typeof import('../../src/history/peek')>('/src/history/peek.ts'),
-                appImport<typeof import('../../src/local/storing')>('/src/local/storing.ts'),
+                import('/src/history/peek.ts'),
+                import('/src/local/storing.ts'),
             ])
             const session = flusher!.session!.id
             const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))

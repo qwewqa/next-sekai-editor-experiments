@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { writeFileSync } from 'node:fs'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 declare global {
     interface Window {
@@ -15,9 +15,7 @@ declare global {
 
 // Counts the chart's stage tile builds and draws, so tests wait on state rather than on time.
 const installStageCounters = async () => {
-    const { WebGLDrawContext } = await window.editorTest.appImport<
-        typeof import('../../src/rendering/context')
-    >('/src/rendering/context.ts')
+    const { WebGLDrawContext } = await import('/src/rendering/context.ts')
     const counts: Window['stageTest'] = { built: 0, drawn: 0 }
     window.stageTest = counts
     const chart = (ctx: InstanceType<typeof WebGLDrawContext>) =>
@@ -42,13 +40,9 @@ const counters = (page: Page) =>
 const moveOnTicks = (page: Page, step: number, count = Infinity) =>
     page.evaluate(
         async ({ step, count }) => {
-            const { view, appImport } = window.editorTest
-            const { keepClockWhile, time } =
-                await appImport<typeof import('../../src/time')>('/src/time.ts')
-            const vue = performance
-                .getEntriesByType('resource')
-                .find((entry) => new URL(entry.name).pathname.endsWith('/deps/vue.js'))!.name
-            const { watch } = (await import(vue)) as typeof import('vue')
+            const { view } = window.editorTest
+            const { keepClockWhile, time } = await import('/src/time.ts')
+            const { watch } = await import('/tests/helpers/vue.ts')
             window.moving = true
             const release = keepClockWhile(() => true)
             await new Promise<void>((resolve) => {
@@ -87,10 +81,8 @@ const frames = (page: Page, count: number) =>
 
 const seed = (page: Page, time: number) =>
     page.evaluate(async (time) => {
-        const { fixtures, show, view, settings, appImport, nextTick } = window.editorTest
-        const { clearNotification } = await appImport<
-            typeof import('../../src/editor/notification')
-        >('/src/editor/notification.ts')
+        const { fixtures, show, view, settings, nextTick } = window.editorTest
+        const { clearNotification } = await import('/src/editor/notification.ts')
         show(
             {
                 ...fixtures.events,
@@ -208,10 +200,7 @@ for (const dpr of [1, 1.25, 1.5]) {
         test('scrolling builds only the stage tiles coming into view and settles on a fresh draw', async ({
             page,
         }) => {
-            await page.addInitScript(installCanvasCounters)
-            await page.goto('/')
-            await expect(page.locator('canvas.editor-chart')).toBeVisible()
-            await page.evaluate(installEditorFixture)
+            await openEditor(page)
             await page.evaluate(installStageCounters)
             await seed(page, 5)
             await frames(page, 3)
@@ -255,10 +244,7 @@ const pixels = async (page: Page) => {
         .poll(
             () =>
                 page.evaluate(async () => {
-                    const { isViewRecentlyActive } =
-                        await window.editorTest.appImport<typeof import('../../src/editor/view')>(
-                            '/src/editor/view.ts',
-                        )
+                    const { isViewRecentlyActive } = await import('/src/editor/view.ts')
                     return isViewRecentlyActive.value
                 }),
             { timeout: 15_000 },
@@ -376,10 +362,7 @@ test.describe('changes during motion', () => {
     test.use({ deviceScaleFactor: 1.25 })
 
     test.beforeEach(async ({ page }) => {
-        await page.addInitScript(installCanvasCounters)
-        await page.goto('/')
-        await expect(page.locator('canvas.editor-chart')).toBeVisible()
-        await page.evaluate(installEditorFixture)
+        await openEditor(page)
         await page.evaluate(installStageCounters)
         await seed(page, 5)
         await frames(page, 4)
@@ -392,11 +375,9 @@ test.describe('changes during motion', () => {
         // change with the theme, so the theme shows in the page background only.
         const seedNames = (time: number) =>
             page.evaluate(async (time) => {
-                const { fixtures, show, view, settings, history, store, appImport, nextTick } =
+                const { fixtures, show, view, settings, history, store, nextTick } =
                     window.editorTest
-                const { clearNotification } = await appImport<
-                    typeof import('../../src/editor/notification')
-                >('/src/editor/notification.ts')
+                const { clearNotification } = await import('/src/editor/notification.ts')
                 show(fixtures.connectors, time)
                 settings.showStageName = true
                 settings.showGroupName = true
@@ -510,9 +491,7 @@ test.describe('changes during motion', () => {
     test('hiding the app during playback settles on a fresh draw', async ({ page }) => {
         const command = (name: 'play' | 'stop') =>
             page.evaluate(async (name) => {
-                const { commands } = await window.editorTest.appImport<
-                    typeof import('../../src/editor/commands')
-                >('/src/editor/commands/index.ts')
+                const { commands } = await import('/src/editor/commands/index.ts')
                 await commands[name].execute()
             }, name)
         await command('play')

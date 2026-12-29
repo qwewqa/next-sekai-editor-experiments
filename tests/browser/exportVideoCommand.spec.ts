@@ -1,6 +1,11 @@
 import { expect, test, type Page } from '@playwright/test'
 import en from '../../src/i18n/en/index.json' with { type: 'json' }
-import { installCanvasCounters, installEditorFixture, waitForStartup } from './editorFixture'
+import {
+    installCanvasCounters,
+    installEditorFixture,
+    openEditor,
+    waitForStartup,
+} from './editorFixture'
 import { openVideoDialog } from './exportVideoDialog'
 import { wav } from './levelInfoFiles'
 
@@ -12,10 +17,7 @@ const outField = (page: Page) => dialog(page).getByRole('textbox', { name: 'Out'
 
 const start = async (page: Page) => {
     await page.setViewportSize({ width: 1440, height: 900 })
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
 }
 
 const run = (page: Page) =>
@@ -71,15 +73,13 @@ test('a reload defaults to Whole BGM and uses Whole Chart after BGM removal', as
 
     const flush = () =>
         page.evaluate(async () => {
-            const { flusher } =
-                (await import('/src/local/storing.ts')) as typeof import('../../src/local/storing')
+            const { flusher } = await import('/src/local/storing.ts')
             if (!flusher) throw new Error('No flusher')
             await flusher.flush({ strict: true })
         })
     const chain = () =>
         page.evaluate(async () => {
-            const { session } =
-                (await import('/src/history/session.ts')) as typeof import('../../src/history/session')
+            const { session } = await import('/src/history/session.ts')
             return session.value.docId
         })
     await flush()
@@ -100,8 +100,7 @@ test('a reload defaults to Whole BGM and uses Whole Chart after BGM removal', as
     await waitForStartup(page)
     expect(await chain()).toBe(before)
     await page.evaluate(async () => {
-        const { settleHeldBgm } =
-            (await import('/src/editor/media/heldBgm.ts')) as typeof import('../../src/editor/media/heldBgm')
+        const { settleHeldBgm } = await import('/src/editor/media/heldBgm.ts')
         await settleHeldBgm()
     })
     exportDialog = await openVideoDialog(page)
@@ -123,8 +122,7 @@ test('a reload defaults to Whole BGM and uses Whole Chart after BGM removal', as
     await expect
         .poll(() =>
             page.evaluate(async () => {
-                const { liveState } =
-                    (await import('/src/history/stack.ts')) as typeof import('../../src/history/stack')
+                const { liveState } = await import('/src/history/stack.ts')
                 return !!liveState.value.bgm.meta || !!liveState.value.bgm.buffer
             }),
         )
@@ -153,10 +151,7 @@ test('while peeking, it runs and takes the chart of the step on screen', async (
     await page.keyboard.press('Escape')
     await expect(dialog(page)).toHaveCount(0)
     await page.evaluate(async () => {
-        const { state } =
-            await window.editorTest.appImport<typeof import('../../src/history/stack')>(
-                '/src/history/stack.ts',
-            )
+        const { state } = await import('/src/history/stack.ts')
         Reflect.set(window, 'peekedState', state.value)
     })
     await showUntil(page, 40)
@@ -167,10 +162,7 @@ test('while peeking, it runs and takes the chart of the step on screen', async (
     await expect(dialog(page)).toHaveCount(0)
 
     await page.evaluate(async () => {
-        const { peek } =
-            await window.editorTest.appImport<typeof import('../../src/history/stack')>(
-                '/src/history/stack.ts',
-            )
+        const { peek } = await import('/src/history/stack.ts')
         peek.value = { source: 'test', state: Reflect.get(window, 'peekedState') }
     })
     await run(page)

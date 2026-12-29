@@ -3,10 +3,15 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { installEditorFixture, waitForStartup } from './editorFixture'
 import { insideAnHour } from './historyJourney'
 
-const shots = process.env.NSE_HISTORY_SHOTS_DIR ?? 'test-results/history-shots'
+// Save the marker gallery and its geometry only for a requested visual review.
+const shots = process.env.NSE_HISTORY_SHOTS_DIR
+const shot = async (page: Page, name: string) => {
+    if (shots) await page.screenshot({ path: `${shots}/${name}.png` })
+}
+
 const boot = async (page: Page) => {
+    if (shots) await mkdir(shots, { recursive: true })
     await page.addInitScript(() => {
-        performance.setResourceTimingBufferSize(5000)
         localStorage.setItem('sonolus-next-sekai-editor.showPreview', 'false')
         localStorage.setItem('sonolus-next-sekai-editor.showSidebar', 'false')
         localStorage.setItem('nse.test.storage', '{}')
@@ -19,13 +24,10 @@ const boot = async (page: Page) => {
 }
 const previewLatest = async (page: Page) => {
     await page.evaluate(async () => {
-        const { appImport } = window.editorTest
         const [{ flusher }, { storageWorker }, { requestPeek, keyOf }] = await Promise.all([
-            appImport<typeof import('../../src/local/storing')>('/src/local/storing.ts'),
-            appImport<typeof import('../../src/local/start')>('/src/local/start.ts'),
-            appImport<typeof import('../../src/editor/history/selection')>(
-                '/src/editor/history/selection.ts',
-            ),
+            import('/src/local/storing.ts'),
+            import('/src/local/start.ts'),
+            import('/src/editor/history/selection.ts'),
         ])
         await flusher!.flush({ strict: true })
         const sessionId = flusher!.session!.id
@@ -38,9 +40,7 @@ const previewLatest = async (page: Page) => {
             key: keyOf({ sessionId, seq }),
             time: new Date(2024, 8, 13, 16, 35).getTime(),
             recipe: (
-                await appImport<typeof import('../../src/history/operationPresentation')>(
-                    '/src/history/operationPresentation/index.ts',
-                )
+                await import('/src/history/operationPresentation/index.ts')
             ).captureOperationRecipe([{ description: metadata, time: entry.time }]),
             snapshot: entry.snapshot,
         })
@@ -49,9 +49,8 @@ const previewLatest = async (page: Page) => {
 }
 const seedNotes = async (page: Page) => {
     await page.evaluate(async () => {
-        const { history, fixtures, appImport, view, settings } = window.editorTest
-        const { createState } =
-            await appImport<typeof import('../../src/state')>('/src/state/index.ts')
+        const { history, fixtures, view, settings } = window.editorTest
+        const { createState } = await import('/src/state/index.ts')
         const chart = structuredClone(fixtures.notes)
         history.pushState(
             window.editorTest.historySteps.nativeOperation(
@@ -86,9 +85,8 @@ const seedNotes = async (page: Page) => {
 test('removed events preserve every native kind and group/stage visibility', async ({ page }) => {
     await boot(page)
     await page.evaluate(async () => {
-        const { fixtures, history, appImport } = window.editorTest
-        const { createState } =
-            await appImport<typeof import('../../src/state')>('/src/state/index.ts')
+        const { fixtures, history } = window.editorTest
+        const { createState } = await import('/src/state/index.ts')
         const before = structuredClone(fixtures.events)
         history.pushState(
             window.editorTest.historySteps.nativeOperation(
@@ -117,18 +115,11 @@ test('removed events preserve every native kind and group/stage visibility', asy
     })
     await previewLatest(page)
     const result = await page.evaluate(async () => {
-        const { appImport } = window.editorTest
         const [{ changeMarks }, { drawChangeMarks }, { createScopeLookup, entityScopeVisibility }] =
             await Promise.all([
-                appImport<typeof import('../../src/editor/history/changes')>(
-                    '/src/editor/history/changes.ts',
-                ),
-                appImport<typeof import('../../src/editor/canvas/changes')>(
-                    '/src/editor/canvas/changes.ts',
-                ),
-                appImport<typeof import('../../src/editor/scopeRules')>(
-                    '/src/editor/scopeRules.ts',
-                ),
+                import('/src/editor/history/changes.ts'),
+                import('/src/editor/canvas/changes.ts'),
+                import('/src/editor/scopeRules.ts'),
             ])
         const marks = changeMarks.value!
         const scope = createScopeLookup({
@@ -167,8 +158,7 @@ test('removed events preserve every native kind and group/stage visibility', asy
         'timeScale',
     ])
     expect(result.drawn.every((type) => type === 'bpm' || type === 'cameraEventJoint')).toBe(true)
-    await mkdir(shots, { recursive: true })
-    await page.screenshot({ path: `${shots}/removed-events.png` })
+    await shot(page, 'removed-events')
 })
 
 test("a dimmed object's ring, badge and ghost draw at half strength; a full one's are unchanged", async ({
@@ -176,14 +166,9 @@ test("a dimmed object's ring, badge and ghost draw at half strength; a full one'
 }) => {
     await boot(page)
     const strengths = await page.evaluate(async () => {
-        const { appImport } = window.editorTest
         const [{ drawChangeMarks }, { DIMMED_CHANGE }] = await Promise.all([
-            appImport<typeof import('../../src/editor/canvas/changes')>(
-                '/src/editor/canvas/changes.ts',
-            ),
-            appImport<typeof import('../../src/editor/canvas/ordering')>(
-                '/src/editor/canvas/ordering.ts',
-            ),
+            import('/src/editor/canvas/changes.ts'),
+            import('/src/editor/canvas/ordering.ts'),
         ])
         const note = (beat: number) =>
             ({
@@ -260,7 +245,6 @@ for (const size of cases)
         }) => {
             await boot(page)
             await seedNotes(page)
-            await mkdir(shots, { recursive: true })
             const layouts: unknown[] = []
             for (const locale of ['en', 'fr', 'ja', 'ko', 'tr', 'zhs', 'zht'] as const) {
                 await page.evaluate((locale) => {
@@ -324,10 +308,12 @@ for (const size of cases)
                     expect(box.x).toBeGreaterThanOrEqual(0)
                     expect(box.x + box.w).toBeLessThanOrEqual(size.width)
                 }
-                const pane = await page.locator('.chart-pane').boundingBox()
-                layouts.push({ locale, pane, buttons: boxes })
-                if (locale === 'en' || locale === 'fr' || locale === 'ko')
-                    await page.screenshot({ path: `${shots}/${size.name}-${locale}.png` })
+                if (shots) {
+                    const pane = await page.locator('.chart-pane').boundingBox()
+                    layouts.push({ locale, pane, buttons: boxes })
+                    if (locale === 'en' || locale === 'fr' || locale === 'ko')
+                        await shot(page, `${size.name}-${locale}`)
+                }
             }
             await page.evaluate(() => {
                 window.editorTest.settings.locale = 'fr'
@@ -338,13 +324,18 @@ for (const size of cases)
             const sheet = await page.locator('[data-tool-dialog][data-sheet]').boundingBox()
             const bar = await page.locator('[data-peek-bar]').boundingBox()
             expect(sheet!.y).toBeGreaterThanOrEqual(bar!.y + bar!.height)
-            await page.screenshot({ path: `${shots}/${size.name}-sheet-dark.png` })
-            layouts.push({ sheet, bar })
-            await writeFile(`${shots}/${size.name}-geometry.json`, JSON.stringify(layouts, null, 2))
+            if (shots) {
+                await shot(page, `${size.name}-sheet-dark`)
+                layouts.push({ sheet, bar })
+                await writeFile(
+                    `${shots}/${size.name}-geometry.json`,
+                    JSON.stringify(layouts, null, 2),
+                )
+            }
         })
     })
 
-test('forced colors and chart zoom retain marks with directional shape cues', async ({ page }) => {
+test('change arrows stay visible and focusable with forced colors and zoom', async ({ page }) => {
     await boot(page)
     await seedNotes(page)
     for (const forcedColors of ['none', 'active'] as const) {
@@ -354,8 +345,13 @@ test('forced colors and chart zoom retain marks with directional shape cues', as
                 window.editorTest.settings.width = width
                 window.editorTest.settings.pps = width === 6 ? 400 : 80
             }, width)
-            await page.locator('[data-change-arrow="up"]').focus()
-            await page.screenshot({ path: `${shots}/marks-${forcedColors}-${width}.png` })
+            for (const direction of ['down', 'up']) {
+                const arrow = page.locator(`[data-change-arrow="${direction}"]`)
+                await expect(arrow.locator('svg')).toBeVisible()
+                await arrow.focus()
+                await expect(arrow).toBeFocused()
+            }
+            await shot(page, `marks-${forcedColors}-${width}`)
         }
     }
 })
@@ -408,18 +404,18 @@ for (const width of [1440, 390])
             await expect(list.getByRole('row', { name: /^Undid 4 steps/ })).toBeVisible()
             const group = list.getByRole('row', { name: /^Changed Initial Life/ })
             await (width === 390 ? group.tap() : group.click())
-            await page.screenshot({ path: `${shots}/groups-${width}-collapsed.png` })
+            await shot(page, `groups-${width}-collapsed`)
             await (width === 390
                 ? group.locator('[data-history-disclosure]').tap()
                 : group.locator('[data-history-disclosure]').click())
             await expect(group).toHaveAttribute('aria-selected', 'true')
-            await page.screenshot({ path: `${shots}/groups-${width}-expanded.png` })
+            await shot(page, `groups-${width}-expanded`)
             await list
                 .getByRole('row', { name: /^Undid 4 steps/ })
                 .locator('[data-history-disclosure]')
                 .click()
             await list.getByRole('row', { name: /^Undo · Changed BPM/ }).scrollIntoViewIfNeeded()
-            await page.screenshot({ path: `${shots}/groups-${width}-undo.png` })
+            await shot(page, `groups-${width}-undo`)
         })
     })
 
@@ -432,7 +428,7 @@ test('200 percent viewport equivalent and narrowed docks retain both bar rows', 
         .locator('[data-workspace-dock="right"]')
         .getByRole('tab', { name: 'History', exact: true })
         .click()
-    await page.screenshot({ path: `${shots}/desktop-dock.png` })
+    await shot(page, 'desktop-dock')
     // A 1600px display at 200% browser zoom has an 800 CSS-pixel viewport.
     await page.setViewportSize({ width: 800, height: 450 })
     await page.evaluate(() => {
@@ -450,7 +446,7 @@ test('200 percent viewport equivalent and narrowed docks retain both bar rows', 
         expect(box.left).toBeGreaterThanOrEqual(0)
         expect(box.right).toBeLessThanOrEqual(800)
     }
-    await page.screenshot({ path: `${shots}/desktop-200-percent.png` })
+    await shot(page, 'desktop-200-percent')
 })
 
 test('same-beat event moves retain old glyphs and Show Change reaches their actual lanes', async ({
@@ -458,9 +454,8 @@ test('same-beat event moves retain old glyphs and Show Change reaches their actu
 }) => {
     await boot(page)
     await page.evaluate(async () => {
-        const { fixtures, history, appImport, view, settings } = window.editorTest
-        const { createState } =
-            await appImport<typeof import('../../src/state')>('/src/state/index.ts')
+        const { fixtures, history, view, settings } = window.editorTest
+        const { createState } = await import('/src/state/index.ts')
         const before = structuredClone(fixtures.events)
         history.pushState(
             window.editorTest.historySteps.nativeOperation(
@@ -483,9 +478,7 @@ test('same-beat event moves retain old glyphs and Show Change reaches their actu
     })
     await previewLatest(page)
     const ghosts = await page.evaluate(async () => {
-        const { changeMarks } = await window.editorTest.appImport<
-            typeof import('../../src/editor/history/changes')
-        >('/src/editor/history/changes.ts')
+        const { changeMarks } = await import('/src/editor/history/changes.ts')
         return changeMarks.value!.ghosts.map(({ entity }) => ({
             type: entity.type,
             lane: 'editorLane' in entity ? entity.editorLane : undefined,
@@ -493,27 +486,20 @@ test('same-beat event moves retain old glyphs and Show Change reaches their actu
     })
     expect(ghosts).toEqual([{ type: 'timeScale', lane: 8 }])
     await page.evaluate(async () => {
-        ;(
-            await window.editorTest.appImport<typeof import('../../src/editor/history/changes')>(
-                '/src/editor/history/changes.ts',
-            )
-        ).showNearestChange()
+        ;(await import('/src/editor/history/changes.ts')).showNearestChange()
     })
     await expect.poll(() => page.evaluate(() => window.editorTest.view.lane)).toBeGreaterThan(20)
-    await page.screenshot({ path: `${shots}/event-horizontal-move.png` })
+    await shot(page, 'event-horizontal-move')
 })
 
 test('narrow French history keeps removed and damaged reasons readable', async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 568 })
     await boot(page)
     await page.evaluate(async () => {
-        const { appImport, settings } = window.editorTest
+        const { settings } = window.editorTest
         settings.locale = 'fr'
-        const { storageWorker } =
-            await appImport<typeof import('../../src/local/start')>('/src/local/start.ts')
-        const { damagedEntries, keyOf } = await appImport<
-            typeof import('../../src/editor/history/selection')
-        >('/src/editor/history/selection.ts')
+        const { storageWorker } = await import('/src/local/start.ts')
+        const { damagedEntries, keyOf } = await import('/src/editor/history/selection.ts')
         const entries = [1, 2].map((seq) => ({
             sessionId: 'evidence',
             seq,
@@ -561,7 +547,7 @@ test('narrow French history keeps removed and damaged reasons readable', async (
         { inside: true, fits: true },
         { inside: true, fits: true },
     ])
-    await page.screenshot({ path: `${shots}/phone-small-fr-unavailable-rows.png` })
+    await shot(page, 'phone-small-fr-unavailable-rows')
 })
 
 test('header-only and unavailable comparisons have explicit stable summaries', async ({ page }) => {
@@ -580,12 +566,9 @@ test('header-only and unavailable comparisons have explicit stable summaries', a
         )
     })
     await previewLatest(page)
-    await page.screenshot({ path: `${shots}/phone-fr-header-only.png` })
+    await shot(page, 'phone-fr-header-only')
     await page.evaluate(async () => {
-        const { appImport } = window.editorTest
-        const { peekedInfo, requestPeek } = await appImport<
-            typeof import('../../src/editor/history/selection')
-        >('/src/editor/history/selection.ts')
+        const { peekedInfo, requestPeek } = await import('/src/editor/history/selection.ts')
         requestPeek({
             ...peekedInfo.value!,
             previous: { key: 'missing:1', snapshot: '0'.repeat(32) },
@@ -595,15 +578,14 @@ test('header-only and unavailable comparisons have explicit stable summaries', a
     await expect(comparison).toHaveText('Indisponible')
     await expect(comparison.locator('..')).toHaveAccessibleName('Modifications indisponibles')
     await expect(comparison.locator('..')).toHaveAttribute('title', 'Modifications indisponibles')
-    await page.screenshot({ path: `${shots}/phone-fr-unavailable.png` })
+    await shot(page, 'phone-fr-unavailable')
 })
 
 test('composed stages outline attached ticks and zero-width placeholders', async ({ page }) => {
     await boot(page)
     await page.evaluate(async () => {
-        const { fixtures, history, appImport, view, settings } = window.editorTest
-        const { createState } =
-            await appImport<typeof import('../../src/state')>('/src/state/index.ts')
+        const { fixtures, history, view, settings } = window.editorTest
+        const { createState } = await import('/src/state/index.ts')
         const before = structuredClone(fixtures.events)
         const base = fixtures.notes.slides[0]![0]!
         before.cameraEvents = []
@@ -647,16 +629,10 @@ test('composed stages outline attached ticks and zero-width placeholders', async
     })
     await previewLatest(page)
     const result = await page.evaluate(async () => {
-        const { appImport, history } = window.editorTest
-        const { changeMarks } = await appImport<typeof import('../../src/editor/history/changes')>(
-            '/src/editor/history/changes.ts',
-        )
-        const { getComposedLayout } = await appImport<
-            typeof import('../../src/editor/composedView')
-        >('/src/editor/composedView.ts')
-        const { changeShape } = await appImport<
-            typeof import('../../src/editor/canvas/changeGeometry')
-        >('/src/editor/canvas/changeGeometry.ts')
+        const { history } = window.editorTest
+        const { changeMarks } = await import('/src/editor/history/changes.ts')
+        const { getComposedLayout } = await import('/src/editor/composedView.ts')
+        const { changeShape } = await import('/src/editor/canvas/changeGeometry.ts')
         const state = history.state.value
         const tick = changeMarks.value!.rings.find(
             ({ entity }) =>
@@ -678,15 +654,14 @@ test('composed stages outline attached ticks and zero-width placeholders', async
     expect(result.shape?.kind).toBe('diamond')
     expect(result.shape?.points).toHaveLength(4)
     expect(result.marks).toBe(3)
-    await page.screenshot({ path: `${shots}/composed-attached-tick-connector.png` })
+    await shot(page, 'composed-attached-tick-connector')
 })
 
 test('Show Change reaches a removed event outside the visible lanes', async ({ page }) => {
     await boot(page)
     await page.evaluate(async () => {
-        const { fixtures, history, appImport, view, settings } = window.editorTest
-        const { createState } =
-            await appImport<typeof import('../../src/state')>('/src/state/index.ts')
+        const { fixtures, history, view, settings } = window.editorTest
+        const { createState } = await import('/src/state/index.ts')
         const before = structuredClone(fixtures.events)
         before.timeScales = [{ ...before.timeScales[0]!, editorLane: -30 }]
         history.pushState(
@@ -709,11 +684,9 @@ test('Show Change reaches a removed event outside the visible lanes', async ({ p
     })
     await previewLatest(page)
     await page.evaluate(async () => {
-        const { showNearestChange } = await window.editorTest.appImport<
-            typeof import('../../src/editor/history/changes')
-        >('/src/editor/history/changes.ts')
+        const { showNearestChange } = await import('/src/editor/history/changes.ts')
         showNearestChange()
     })
     await expect.poll(() => page.evaluate(() => window.editorTest.view.lane)).toBe(-30)
-    await page.screenshot({ path: `${shots}/removed-off-lane-event.png` })
+    await shot(page, 'removed-off-lane-event')
 })

@@ -65,22 +65,12 @@ test('moves, reassignment and repeated transaction commits preserve the group ma
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { appImport, fixtures, show, history } = window.editorTest
-        const { createTransaction } = await appImport<typeof import('../../src/state/transaction')>(
-            '/src/state/transaction.ts',
-        )
-        const { createSlideId } = await appImport<typeof import('../../src/state/entities/slides')>(
-            '/src/state/entities/slides/index.ts',
-        )
-        const { addNote } = await appImport<typeof import('../../src/state/mutations/slides/note')>(
-            '/src/state/mutations/slides/note.ts',
-        )
-        const { addTimeScale } = await appImport<
-            typeof import('../../src/state/mutations/timeScale')
-        >('/src/state/mutations/timeScale.ts')
-        const { planEdit } = await appImport<
-            typeof import('../../src/state/operations/properties/plan')
-        >('/src/state/operations/properties/plan.ts')
+        const { fixtures, show, history } = window.editorTest
+        const { createTransaction } = await import('/src/state/transaction.ts')
+        const { createSlideId } = await import('/src/state/entities/slides/index.ts')
+        const { addNote } = await import('/src/state/mutations/slides/note.ts')
+        const { addTimeScale } = await import('/src/state/mutations/timeScale.ts')
+        const { planEdit } = await import('/src/state/operations/properties/plan.ts')
         const scale = {
             groupId: 1 as GroupId,
             beat: 1,
@@ -137,21 +127,12 @@ test('combining, splitting and copying/pasting within a populated final group ad
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { appImport, fixtures, show, history, store, point } = window.editorTest
-        const { combineNotes } = await appImport<
-            typeof import('../../src/editor/commands/combineNotes')
-        >('/src/editor/commands/combineNotes/index.ts')
-        const { splitHold } = await appImport<typeof import('../../src/editor/commands/splitHold')>(
-            '/src/editor/commands/splitHold/index.ts',
-        )
-        const { copy } = await appImport<typeof import('../../src/editor/commands/copy')>(
-            '/src/editor/commands/copy/index.ts',
-        )
-        const { clipboardEntry } =
-            await appImport<typeof import('../../src/clipboard')>('/src/clipboard/index.ts')
-        const { pasteAtContextPosition } = await appImport<
-            typeof import('../../src/editor/contextMenuPaste')
-        >('/src/editor/contextMenuPaste.ts')
+        const { fixtures, show, history, store, point } = window.editorTest
+        const { combineNotes } = await import('/src/editor/commands/combineNotes/index.ts')
+        const { splitHold } = await import('/src/editor/commands/splitHold/index.ts')
+        const { copy } = await import('/src/editor/commands/copy/index.ts')
+        const { clipboardEntry } = await import('/src/clipboard/index.ts')
+        const { pasteAtContextPosition } = await import('/src/editor/contextMenuPaste.ts')
         const base = fixtures.interaction.slides[0]![0]!
         show(
             {
@@ -241,10 +222,8 @@ test('explicit Add Group preserves manually seeded groups when the allocator wou
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { appImport, history } = window.editorTest
-        const { addGroup } = await appImport<
-            typeof import('../../src/editor/workspace/manager/groups')
-        >('/src/editor/workspace/manager/groups.ts')
+        const { history } = window.editorTest
+        const { addGroup } = await import('/src/editor/workspace/manager/groups.ts')
         const before = history.state.value.groups
         const existing = before.get(2 as GroupId)
         const added = addGroup()
@@ -262,18 +241,11 @@ test('new charts and SUS/USC/level data imports use only required or encoded gro
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { appImport, history, settings } = window.editorTest
-        const { parseSus } =
-            await appImport<typeof import('../../src/sus/parse')>('/src/sus/parse.ts')
-        const { parseSusChart } = await appImport<typeof import('../../src/chart/parse/sus')>(
-            '/src/chart/parse/sus/index.ts',
-        )
-        const { parseUscChart } = await appImport<typeof import('../../src/chart/parse/usc')>(
-            '/src/chart/parse/usc/index.ts',
-        )
-        const { parseLevelDataChart } = await appImport<
-            typeof import('../../src/chart/parse/levelData')
-        >('/src/chart/parse/levelData/index.ts')
+        const { history, settings } = window.editorTest
+        const { parseSus } = await import('/src/sus/parse.ts')
+        const { parseSusChart } = await import('/src/chart/parse/sus/index.ts')
+        const { parseUscChart } = await import('/src/chart/parse/usc/index.ts')
+        const { parseLevelDataChart } = await import('/src/chart/parse/levelData/index.ts')
         history.resetState(false)
         const group = (name: string) => ({ archetype: '#TIMESCALE_GROUP', name, data: [] })
         return {

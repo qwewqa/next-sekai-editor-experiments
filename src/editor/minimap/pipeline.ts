@@ -61,7 +61,7 @@ export const GEOMETRY_DEBOUNCE_MS = 100
 /** Notes between clock checks in a slice. */
 const NOTE_CHECK = 64
 
-/** Read through `editorTest.appImport` by the specs and the probe. */
+/** Read by the browser tests and the probe. */
 export const minimapStats = {
     passes: 0,
     fullJobs: 0,

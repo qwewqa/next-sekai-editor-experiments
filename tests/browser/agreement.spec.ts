@@ -4,6 +4,7 @@ import fr from '../../src/i18n/fr/index.json' with { type: 'json' }
 import ja from '../../src/i18n/ja/index.json' with { type: 'json' }
 import tr from '../../src/i18n/tr/index.json' with { type: 'json' }
 import { seedLongRpcTimeout, waitForStartup } from './editorFixture'
+import { editorURL } from './server'
 
 // The agreement dialog in the dev build, which has both legal pages at revision 1: due at a load
 // without a record that covers them, closed only by Agree, with every load notice waiting under it.
@@ -18,7 +19,7 @@ test.use({
         cookies: [],
         origins: [
             {
-                origin: `http://127.0.0.1:${process.env.PLAYWRIGHT_PORT ?? '5210'}`,
+                origin: editorURL,
                 localStorage: [
                     { name: 'nse.test.previewHost', value: 'main' },
                     { name: 'nse.test.noOpeningGuard', value: 'true' },
@@ -32,7 +33,6 @@ test.use({
 const seed = (context: BrowserContext, extra: Record<string, string> = {}) =>
     context.addInitScript((extra) => {
         if (location.href === 'about:blank') return
-        performance.setResourceTimingBufferSize(5000)
         if (localStorage.getItem('nse.test.storage') === null)
             localStorage.setItem('nse.test.storage', '{}')
         localStorage.setItem(
@@ -76,8 +76,7 @@ const pill = (page: Page) => page.locator('.notification-pill')
 
 const agreementState = (page: Page) =>
     page.evaluate(async () => {
-        const { agreementState } =
-            (await import('/src/editor/agreement/agreement.ts')) as typeof import('../../src/editor/agreement/agreement')
+        const { agreementState } = await import('/src/editor/agreement/agreement.ts')
         return agreementState.value
     })
 
@@ -98,8 +97,7 @@ const forget = (page: Page) => page.evaluate((key) => localStorage.removeItem(ke
 
 const addEvent = (page: Page, event: object) =>
     page.evaluate(async (event) => {
-        const { addLoadEvent } =
-            (await import('/src/local/startup/events.ts')) as typeof import('../../src/local/startup/events')
+        const { addLoadEvent } = await import('/src/local/startup/events.ts')
         addLoadEvent(event as never)
     }, event)
 
@@ -120,17 +118,14 @@ const heldVisit = async (page: Page, events: object[]) => {
 
 const lifeOf = (page: Page) =>
     page.evaluate(async () => {
-        const { state } =
-            (await import('/src/history/index.ts')) as typeof import('../../src/history')
+        const { state } = await import('/src/history/index.ts')
         return state.value.initialLife
     })
 
 const edit = (page: Page, initialLife: number) =>
     page.evaluate(async (initialLife) => {
-        const { pushState, state } =
-            (await import('/src/history/index.ts')) as typeof import('../../src/history')
-        const { initialLife: operation } =
-            (await import('/tests/helpers/historySteps.ts')) as typeof import('../helpers/historySteps')
+        const { pushState, state } = await import('/src/history/index.ts')
+        const { initialLife: operation } = await import('/tests/helpers/historySteps.ts')
         pushState(operation(state.value.initialLife, initialLife), { ...state.value, initialLife })
     }, initialLife)
 
@@ -146,8 +141,7 @@ const settled = (page: Page) =>
 
 const modalCount = (page: Page) =>
     page.evaluate(async () => {
-        const { modals } =
-            (await import('/src/modals/index.ts')) as typeof import('../../src/modals/index')
+        const { modals } = await import('/src/modals/index.ts')
         return modals.length
     })
 
@@ -456,8 +450,7 @@ test.describe('load notices wait under it', () => {
         const sessionId = await page.evaluate(() => window.nseFlushTest!.flusher.session!.id)
         // The session is left behind, stored and not open anywhere.
         await page.evaluate(async () => {
-            const { resetState } =
-                (await import('/src/history/index.ts')) as typeof import('../../src/history')
+            const { resetState } = await import('/src/history/index.ts')
             resetState(false)
         })
         await forget(page)
@@ -626,7 +619,7 @@ for (const [width, height, locales] of [
             })
             // With somewhere to send statistics, as the release, so the switch and its note show.
             await context.route(
-                (url) => url.hostname !== '127.0.0.1',
+                (url) => url.origin !== editorURL,
                 (route) => route.abort(),
             )
             await seed(context, {

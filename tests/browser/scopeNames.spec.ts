@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { installEditorFixture, openEditor } from './editorFixture'
 
 declare global {
     interface Window {
@@ -10,12 +10,7 @@ declare global {
 const groupOption = 'Hide Group Names When Focusing a Group'
 const stageOption = 'Hide Stage Names When Focusing a Stage'
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 test('scope-name settings default on, persist independently and keep their place in Settings', async ({
     page,
@@ -55,10 +50,7 @@ test('scope-name settings default on, persist independently and keep their place
         })),
     ).toEqual({ group: true, stage: false, groupStored: null })
     await page.evaluate(async () => {
-        const { resetSettings } =
-            await window.editorTest.appImport<typeof import('../../src/settings')>(
-                '/src/settings.ts',
-            )
+        const { resetSettings } = await import('/src/settings.ts')
         resetSettings()
     })
     expect(
@@ -71,9 +63,7 @@ test('scope-name settings default on, persist independently and keep their place
 
 const installNames = async (page: Page) =>
     page.evaluate(async () => {
-        const { WebGLDrawContext } = await window.editorTest.appImport<
-            typeof import('../../src/rendering/context')
-        >('/src/rendering/context.ts')
+        const { WebGLDrawContext } = await import('/src/rendering/context.ts')
         window.scopeNameDraws = { chart: [], elevation: [] }
         const pane = (canvas: HTMLCanvasElement | object) => {
             if (!(canvas instanceof HTMLCanvasElement)) return
@@ -82,7 +72,7 @@ const installNames = async (page: Page) =>
         }
         const record = (canvas: object, text: string | undefined) => {
             const key = pane(canvas)
-            if (key && text && ['G0', 'G2', 'S0', 'S2'].includes(text))
+            if (key && text && ['G2', 'G3', 'S2', 'S3'].includes(text))
                 window.scopeNameDraws[key].push(text)
         }
         const proto = WebGLDrawContext.prototype
@@ -154,12 +144,12 @@ for (const mode of ['basic', 'composed', 'elevation'] as const) {
                     isDynamicStages: true,
                     groups: new Map([
                         [1 as typeof note.groupId, { name: 'Default' }],
-                        [0 as typeof note.groupId, { name: 'G0' }],
                         [2 as typeof note.groupId, { name: 'G2' }],
+                        [3 as typeof note.groupId, { name: 'G3' }],
                     ]),
                     stages: new Map([
-                        [0 as typeof note.stageId, { ...stage, name: 'S0' }],
                         [2 as typeof note.stageId, { ...stage, name: 'S2' }],
+                        [3 as typeof note.stageId, { ...stage, name: 'S3' }],
                     ]),
                     slides: [
                         [
@@ -167,8 +157,8 @@ for (const mode of ['basic', 'composed', 'elevation'] as const) {
                                 ...note,
                                 beat: 4,
                                 left: -4,
-                                groupId: 0 as typeof note.groupId,
-                                stageId: 0 as typeof note.stageId,
+                                groupId: 2 as typeof note.groupId,
+                                stageId: 2 as typeof note.stageId,
                             },
                         ],
                         [
@@ -176,8 +166,8 @@ for (const mode of ['basic', 'composed', 'elevation'] as const) {
                                 ...note,
                                 beat: 4,
                                 left: 1,
-                                groupId: 2 as typeof note.groupId,
-                                stageId: 2 as typeof note.stageId,
+                                groupId: 3 as typeof note.groupId,
+                                stageId: 3 as typeof note.stageId,
                             },
                         ],
                     ],
@@ -186,25 +176,25 @@ for (const mode of ['basic', 'composed', 'elevation'] as const) {
                             ...fixtures.events.timeScales[0]!,
                             beat: 3,
                             editorLane: -2,
-                            groupId: 0 as typeof note.groupId,
+                            groupId: 2 as typeof note.groupId,
                         },
                         {
                             ...fixtures.events.timeScales[0]!,
                             beat: 5,
                             editorLane: 2,
-                            groupId: 2 as typeof note.groupId,
+                            groupId: 3 as typeof note.groupId,
                         },
                     ],
                     stagePivotEvents: [
                         {
                             ...fixtures.events.stagePivotEvents[0]!,
                             beat: 3,
-                            stageId: 0 as typeof note.stageId,
+                            stageId: 2 as typeof note.stageId,
                         },
                         {
                             ...fixtures.events.stagePivotEvents[0]!,
                             beat: 5,
-                            stageId: 2 as typeof note.stageId,
+                            stageId: 3 as typeof note.stageId,
                         },
                     ],
                 },
@@ -231,9 +221,7 @@ for (const mode of ['basic', 'composed', 'elevation'] as const) {
             )
         const hoverElevationNote = async () => {
             const point = await page.evaluate(async () => {
-                const { elevationLayout } = await window.editorTest.appImport<
-                    typeof import('../../src/editor/elevation/scene')
-                >('/src/editor/elevation/scene.ts')
+                const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
                 const row = elevationLayout.value.rows[0]!
                 const rect = document
                     .querySelector('canvas.elevation-canvas')!
@@ -250,21 +238,21 @@ for (const mode of ['basic', 'composed', 'elevation'] as const) {
             })
         }
         await configure(page, {})
-        await expect.poll(names).toEqual(['G0', 'G2', 'S0', 'S2'])
-        await configure(page, { group: 0 })
+        await expect.poll(names).toEqual(['G2', 'G3', 'S2', 'S3'])
+        await configure(page, { group: 2 })
         // Elevation intentionally omits notes outside the editable scope;
         // the main chart retains them faintly with Show Other enabled.
-        await expect.poll(names).toEqual(mode === 'elevation' ? ['S0'] : ['S0', 'S2'])
-        await configure(page, { stage: 0 })
-        await expect.poll(names).toEqual(mode === 'elevation' ? ['G0'] : ['G0', 'G2'])
+        await expect.poll(names).toEqual(mode === 'elevation' ? ['S2'] : ['S2', 'S3'])
+        await configure(page, { stage: 2 })
+        await expect.poll(names).toEqual(mode === 'elevation' ? ['G2'] : ['G2', 'G3'])
         for (const highlight of ['active', 'selected', 'hovered'] as const) {
-            await configure(page, { group: 0, stage: 0, highlight })
+            await configure(page, { group: 2, stage: 2, highlight })
             if (mode === 'elevation' && highlight === 'hovered') await hoverElevationNote()
             await expect.poll(names, highlight).toEqual([])
         }
         await configure(page, {
-            group: 0,
-            stage: 0,
+            group: 2,
+            stage: 2,
             hideGroup: false,
             hideStage: false,
             highlight: 'hovered',
@@ -272,11 +260,11 @@ for (const mode of ['basic', 'composed', 'elevation'] as const) {
         if (mode === 'elevation') await hoverElevationNote()
         await expect
             .poll(names)
-            .toEqual(mode === 'elevation' ? ['G0', 'S0'] : ['G0', 'G2', 'S0', 'S2'])
-        await configure(page, { group: 0, stage: 0, hideGroup: false })
-        await expect.poll(names).toEqual(mode === 'elevation' ? ['G0'] : ['G0', 'G2'])
-        await configure(page, { group: 0, stage: 0, hideStage: false })
-        await expect.poll(names).toEqual(mode === 'elevation' ? ['S0'] : ['S0', 'S2'])
+            .toEqual(mode === 'elevation' ? ['G2', 'S2'] : ['G2', 'G3', 'S2', 'S3'])
+        await configure(page, { group: 2, stage: 2, hideGroup: false })
+        await expect.poll(names).toEqual(mode === 'elevation' ? ['G2'] : ['G2', 'G3'])
+        await configure(page, { group: 2, stage: 2, hideStage: false })
+        await expect.poll(names).toEqual(mode === 'elevation' ? ['S2'] : ['S2', 'S3'])
         await configure(page, {
             hideGroup: false,
             hideStage: false,
@@ -285,6 +273,6 @@ for (const mode of ['basic', 'composed', 'elevation'] as const) {
         })
         await expect.poll(names).toEqual([])
         await configure(page, {})
-        await expect.poll(names).toEqual(['G0', 'G2', 'S0', 'S2'])
+        await expect.poll(names).toEqual(['G2', 'G3', 'S2', 'S3'])
     })
 }

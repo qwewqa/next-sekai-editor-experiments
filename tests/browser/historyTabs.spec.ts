@@ -60,19 +60,9 @@ const claimOf = (page: Page) => page.evaluate(() => window.nseStartupTest?.claim
  */
 const installApp = async (page: Page) => {
     await page.evaluate(async () => {
-        const moduleUrls = new Map(
-            performance
-                .getEntriesByType('resource')
-                .map((entry) => [new URL(entry.name).pathname, entry.name]),
-        )
-        const appImport = <T>(pathname: string): Promise<T> =>
-            import(moduleUrls.get(pathname) ?? pathname)
-        const history = await appImport<typeof import('../../src/history')>('/src/history/index.ts')
-        const historySteps = await appImport<typeof import('../helpers/historySteps')>(
-            '/tests/helpers/historySteps.ts',
-        )
+        const history = await import('/src/history/index.ts')
+        const historySteps = await import('/tests/helpers/historySteps.ts')
         window.editorTest = {
-            appImport,
             history,
             historySteps,
         } as unknown as typeof window.editorTest
@@ -218,11 +208,7 @@ const chainKinds = (page: Page) =>
             'sessions',
         ])) as Record<string, { value: Record<string, unknown> }[]>
         const sessions = new Map(found.sessions!.map(({ value }) => [value.id as string, value]))
-        const { sessionId } = (
-            await window.editorTest.appImport<typeof import('../../src/history/session')>(
-                '/src/history/session.ts',
-            )
-        ).session.value
+        const { sessionId } = (await import('/src/history/session.ts')).session.value
         const chain: { id: string; kinds: string[] }[] = []
         let upto = Infinity
         for (let id: string | undefined = sessionId; id;) {

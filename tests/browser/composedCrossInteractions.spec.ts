@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 for (const mode of ['basic-dynamic', 'composed-dynamic', 'composed-static'] as const) {
     for (const pane of ['main', 'elevation'] as const) {
@@ -7,14 +7,10 @@ for (const mode of ['basic-dynamic', 'composed-dynamic', 'composed-static'] as c
             test(`${mode} ${pane} ${axis}: numeric scaling keeps its coordinate space when hovering the other pane`, async ({
                 page,
             }) => {
-                await page.addInitScript(installCanvasCounters)
-                await page.goto('/')
-                await expect(page.locator('canvas.editor-chart')).toBeVisible()
-                await page.evaluate(installEditorFixture)
+                await openEditor(page)
                 await page.evaluate(
                     async ({ mode, axis }) => {
-                        const { fixtures, show, view, settings, history, appImport } =
-                            window.editorTest
+                        const { fixtures, show, view, settings, history } = window.editorTest
                         const base = fixtures.interaction.slides[0]![0]!
                         const pivot = fixtures.events.stagePivotEvents[0]!
                         show(
@@ -55,9 +51,7 @@ for (const mode of ['basic-dynamic', 'composed-dynamic', 'composed-static'] as c
                                 ...history.state.value.store.slides.note.values(),
                             ].flat(),
                         })
-                        const elevation = await appImport<
-                            typeof import('../../src/editor/elevation/state')
-                        >('/src/editor/elevation/state.ts')
+                        const elevation = await import('/src/editor/elevation/state.ts')
                         elevation.openElevationEditor(4)
                     },
                     { mode, axis },
@@ -66,14 +60,11 @@ for (const mode of ['basic-dynamic', 'composed-dynamic', 'composed-static'] as c
                 const original = await page.evaluate(() => window.editorTest.snapshot().notes)
                 await page.evaluate(
                     async ({ pane, axis }) => {
-                        const { appImport } = window.editorTest
-                        const { activateEditorNavigation } = await appImport<
-                            typeof import('../../src/editor/controls')
-                        >('/src/editor/controls/index.ts')
+                        const { activateEditorNavigation } =
+                            await import('/src/editor/controls/index.ts')
                         if (pane === 'main') activateEditorNavigation()
-                        const { scaleWidth, scaleBeat } = await appImport<
-                            typeof import('../../src/editor/commands/scaleSelection')
-                        >('/src/editor/commands/scaleSelection/index.ts')
+                        const { scaleWidth, scaleBeat } =
+                            await import('/src/editor/commands/scaleSelection/index.ts')
                         void (axis === 'width' ? scaleWidth : scaleBeat).execute()
                     },
                     { pane, axis },
@@ -82,11 +73,8 @@ for (const mode of ['basic-dynamic', 'composed-dynamic', 'composed-static'] as c
                 await input.fill('3')
                 const snapshot = () =>
                     page.evaluate(async () => {
-                        const { history, appImport } = window.editorTest
-                        const { getPreviewState } =
-                            await appImport<typeof import('../../src/preview/edit')>(
-                                '/src/preview/edit.ts',
-                            )
+                        const { history } = window.editorTest
+                        const { getPreviewState } = await import('/src/preview/edit.ts')
                         return [...getPreviewState(history.state.value).store.slides.note.values()]
                             .flat()
                             .map(({ left, size, beat }) => ({ left, size, beat }))
@@ -102,7 +90,7 @@ for (const mode of ['basic-dynamic', 'composed-dynamic', 'composed-static'] as c
                     elevationBounds.y + 200,
                 )
                 await expect(input).toBeFocused()
-                await page.keyboard.press('Control+A')
+                await page.keyboard.press('ControlOrMeta+a')
                 await page.keyboard.type('3')
                 expect(await snapshot()).toEqual(expected)
                 expect(await page.evaluate(() => window.editorTest.history.canUndo.value)).toBe(
@@ -125,17 +113,11 @@ for (const mode of ['basic-dynamic', 'composed-dynamic', 'composed-static'] as c
                     if (!elevation) throw new Error('Missing elevation canvas')
                     await page.mouse.move(elevation.x + elevation.width / 2, elevation.y + 200)
                     const dragged = await page.evaluate(async (pane) => {
-                        const { appImport, history } = window.editorTest
-                        const { editorNavigation } = await appImport<
-                            typeof import('../../src/editor/navigation')
-                        >('/src/editor/navigation.ts')
-                        const session = await appImport<
-                            typeof import('../../src/editor/commands/scaleSelection/session')
-                        >('/src/editor/commands/scaleSelection/session.ts')
-                        const { getPreviewState } =
-                            await appImport<typeof import('../../src/preview/edit')>(
-                                '/src/preview/edit.ts',
-                            )
+                        const { history } = window.editorTest
+                        const { editorNavigation } = await import('/src/editor/navigation.ts')
+                        const session =
+                            await import('/src/editor/commands/scaleSelection/session.ts')
+                        const { getPreviewState } = await import('/src/preview/edit.ts')
                         const elevationNavigation = editorNavigation.value
                         const numericNavigation = pane === 'main' ? undefined : elevationNavigation
                         const dragNavigation = pane === 'main' ? elevationNavigation : undefined

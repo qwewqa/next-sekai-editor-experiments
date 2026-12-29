@@ -187,10 +187,7 @@ const drawUntilHandover = async (page: Page) => {
 
 const diagnostics = (page: Page) =>
     page.evaluate(async () => {
-        const { ringEntries } =
-            await window.editorTest.appImport<typeof import('../../src/diagnostics')>(
-                '/src/diagnostics.ts',
-            )
+        const { ringEntries } = await import('/src/diagnostics.ts')
         return ringEntries().map((entry) => entry.text)
     })
 
@@ -548,14 +545,8 @@ test('both hosts draw the same pixels, paused and playing, with everything selec
                 window.editorTest.settings.playStartPosition = 'cursor'
                 window.editorTest.view.cursorTime = 3.55
                 await window.editorTest.nextTick()
-                const { startOrStopPlayer } =
-                    await window.editorTest.appImport<typeof import('../../src/editor/player')>(
-                        '/src/editor/player.ts',
-                    )
-                const { isPlaying } =
-                    await window.editorTest.appImport<typeof import('../../src/player')>(
-                        '/src/player.ts',
-                    )
+                const { startOrStopPlayer } = await import('/src/editor/player.ts')
+                const { isPlaying } = await import('/src/player.ts')
                 window.hostTest.freezeAudio!(1)
                 startOrStopPlayer()
                 // A clock that never moves stops playback. This one moves but stays within the

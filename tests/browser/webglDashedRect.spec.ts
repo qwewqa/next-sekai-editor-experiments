@@ -2,19 +2,7 @@ import { expect, test } from '@playwright/test'
 
 // Keep the native oracle and its helpers in this serialized browser function.
 const compareRectangles = async (kind: 'wide' | 'corners' | 'phase') => {
-    const { getDrawContext } = await import('/src/rendering/context.ts')
-    const pathUrl = performance
-        .getEntriesByType('resource')
-        .reverse()
-        .find(({ name }) => new URL(name).pathname === '/src/rendering/path.ts')?.name
-    if (!pathUrl) throw new Error('The renderer did not load its path implementation')
-    const { DrawPath } = (await import(pathUrl)) as typeof import('/src/rendering/path.ts')
-    const lyonUrl = performance
-        .getEntriesByType('resource')
-        .reverse()
-        .find(({ name }) => new URL(name).pathname === '/src/rendering/lyon.ts')?.name
-    if (!lyonUrl) throw new Error('The renderer did not load its fill implementation')
-    const lyon = (await import(lyonUrl)) as typeof import('/src/rendering/lyon.ts')
+    const { getDrawContext, DrawPath, lyon } = await import('/tests/helpers/rendering.ts')
     await lyon.initializeLyon()
     const activeLyon = lyon.triangulateLyon(
         [

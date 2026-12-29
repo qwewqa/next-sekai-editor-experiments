@@ -799,10 +799,8 @@ test.describe('brush', () => {
             'hideNotes',
         ]
         await page.evaluate(async (keys) => {
-            const { appImport, nextTick } = window.editorTest
-            const brush = await appImport<typeof import('../../src/editor/tools/brush')>(
-                '/src/editor/tools/brush/index.ts',
-            )
+            const { nextTick } = window.editorTest
+            const brush = await import('/src/editor/tools/brush/index.ts')
             brush.brushProperties.value = Object.fromEntries(keys.map((key) => [key, false]))
             await nextTick()
         }, keys)
@@ -819,9 +817,7 @@ test.describe('brush', () => {
         await expect(critical).toHaveValue('Enabled')
         expect(
             await page.evaluate(async () => {
-                const brush = await window.editorTest.appImport<
-                    typeof import('../../src/editor/tools/brush')
-                >('/src/editor/tools/brush/index.ts')
+                const brush = await import('/src/editor/tools/brush/index.ts')
                 return brush.brushProperties.value.isCritical
             }),
         ).toBe(true)
@@ -829,10 +825,8 @@ test.describe('brush', () => {
 
     test('a None or Linear ease shows no function, as in Selection', async ({ page }) => {
         await page.evaluate(async () => {
-            const { appImport, nextTick } = window.editorTest
-            const brush = await appImport<typeof import('../../src/editor/tools/brush')>(
-                '/src/editor/tools/brush/index.ts',
-            )
+            const { nextTick } = window.editorTest
+            const brush = await import('/src/editor/tools/brush/index.ts')
             brush.brushProperties.value = { connectorEase: 'linear' }
             await nextTick()
         })
@@ -875,10 +869,8 @@ test.describe('brush', () => {
         await stageRow.fill('5')
         await stageRow.press('Enter')
         const brushed = await page.evaluate(async () => {
-            const { appImport, history, nextTick } = window.editorTest
-            const brush = await appImport<typeof import('../../src/editor/tools/brush')>(
-                '/src/editor/tools/brush/index.ts',
-            )
+            const { history, nextTick } = window.editorTest
+            const brush = await import('/src/editor/tools/brush/index.ts')
             const elevations = () =>
                 history.state.value.selectedEntities.map(
                     (entity) => (entity as { elevation?: number }).elevation,
@@ -1088,9 +1080,7 @@ test('the selection dialog follows the selection', async ({ page }) => {
     await select(['note'])
     await page.evaluate(async () => {
         // The context menu's Edit Properties action.
-        const { focusSelectionProperties } = await window.editorTest.appImport<
-            typeof import('../../src/editor/editSelectionProperties')
-        >('/src/editor/editSelectionProperties.ts')
+        const { focusSelectionProperties } = await import('/src/editor/editSelectionProperties.ts')
         await focusSelectionProperties(true)
     })
     await expect(named('Note Properties')).toBeVisible()
@@ -1105,21 +1095,16 @@ test('the selection dialog follows the selection', async ({ page }) => {
 
     // A kind's own dialog over a mixed selection stays on its kind through edits.
     await page.evaluate(async () => {
-        const { appImport } = window.editorTest
-        const { showToolModal } = await appImport<typeof import('../../src/editor/toolModals')>(
-            '/src/editor/toolModals.ts',
-        )
-        const { default: SelectionPropertiesModal } = await appImport<{
-            default: typeof import('../../src/editor/workspace/properties/SelectionPropertiesModal.vue').default
-        }>('/src/editor/workspace/properties/SelectionPropertiesModal.vue')
+        const { showToolModal } = await import('/src/editor/toolModals.ts')
+        const { default: SelectionPropertiesModal } =
+            await import('/src/editor/workspace/properties/SelectionPropertiesModal.vue')
         void showToolModal(SelectionPropertiesModal, { kind: 'note' })
     })
     await expect(named('Note Properties')).toBeVisible()
     await page.evaluate(async () => {
-        const { appImport, nextTick } = window.editorTest
-        const { editSelectedEditableEntities } = await appImport<
-            typeof import('../../src/editor/sidebars/default')
-        >('/src/editor/sidebars/default/index.ts')
+        const { nextTick } = window.editorTest
+        const { editSelectedEditableEntities } =
+            await import('/src/editor/sidebars/default/index.ts')
         editSelectedEditableEntities({ isCritical: true })
         await nextTick()
     })
@@ -1134,9 +1119,7 @@ test('emptying the selection returns focus the dialog held to the chart', async 
     await showSlides(page, [[{ beat: 0 }, { beat: 1 }]])
     await page.evaluate(async () => {
         // The context menu's Edit Properties action.
-        const { focusSelectionProperties } = await window.editorTest.appImport<
-            typeof import('../../src/editor/editSelectionProperties')
-        >('/src/editor/editSelectionProperties.ts')
+        const { focusSelectionProperties } = await import('/src/editor/editSelectionProperties.ts')
         await focusSelectionProperties(true)
     })
     const dialog = page.locator('.editor-tool-modal')

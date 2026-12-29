@@ -74,8 +74,7 @@ const failAfterPick = async (page: Page, name: string, act: () => Promise<void>)
 
 const setting = (page: Page) =>
     page.evaluate(async () => {
-        const { settings } =
-            (await import('/src/settings.ts')) as typeof import('../../src/settings')
+        const { settings } = await import('/src/settings.ts')
         return settings.filePicker
     })
 
@@ -168,8 +167,7 @@ test("Recent Sessions' Save…: Always Download downloads the stored session and
     await flushed(page)
     const earlier = await sessionOf(page)
     await page.evaluate(async () => {
-        const { resetState } =
-            (await import('/src/history/index.ts')) as typeof import('../../src/history')
+        const { resetState } = await import('/src/history/index.ts')
         resetState(false)
     })
     await edit(page, 2)
@@ -357,8 +355,7 @@ test('Export Video: the picker turned off in the open dialog brings the storage 
     await expect(warning).toHaveCount(0)
     // As Always Download does, with the dialog open: the export then goes to a staged file.
     await page.evaluate(async () => {
-        const { settings } =
-            (await import('/src/settings.ts')) as typeof import('../../src/settings')
+        const { settings } = await import('/src/settings.ts')
         settings.filePicker = 'disabled'
     })
     await expect(warning).toBeVisible()

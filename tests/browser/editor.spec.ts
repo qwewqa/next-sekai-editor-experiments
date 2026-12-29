@@ -1,16 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { CommandName } from '../../src/editor/commands'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
-
-const pageErrors = new WeakMap<Page, string[]>()
-
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
+import { expectNoPageErrors, openEditor, settle } from './editorFixture'
 
 const snapshot = (page: Page) => page.evaluate(() => window.editorTest.snapshot())
 const point = (page: Page, lane: number, beat: number) =>
@@ -39,20 +29,12 @@ const command = async (page: Page, name: CommandName) => {
 }
 
 test.beforeEach(async ({ page }) => {
-    const errors: string[] = []
-    pageErrors.set(page, errors)
-    page.on('pageerror', (error) => errors.push(error.message))
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await settle(page)
     expect((await snapshot(page)).notes).toHaveLength(4)
 })
 
-test.afterEach(({ page }) => {
-    expect(pageErrors.get(page), 'uncaught browser errors').toEqual([])
-})
+test.afterEach(({ page }) => expectNoPageErrors(page))
 
 test(
     'create, select and move notes with mouse input, then undo and redo',

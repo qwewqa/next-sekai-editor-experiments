@@ -99,18 +99,8 @@ const open = async (page: Page, name: string, buffer: Buffer) => {
 
 const current = (page: Page) =>
     page.evaluate(async () => {
-        const urls = new Map(
-            performance
-                .getEntriesByType('resource')
-                .map((entry) => [new URL(entry.name).pathname, entry.name]),
-        )
-        const appImport = <T>(pathname: string): Promise<T> =>
-            import(urls.get(pathname) ?? pathname)
-        const { state } =
-            await appImport<typeof import('../../src/history/index')>('/src/history/index.ts')
-        const { filename } = await appImport<typeof import('../../src/history/filename')>(
-            '/src/history/filename.ts',
-        )
+        const { state } = await import('/src/history/index.ts')
+        const { filename } = await import('/src/history/filename.ts')
         return {
             filename: filename.value,
             elevations: [...state.value.store.slides.note.values()]
@@ -122,14 +112,7 @@ const current = (page: Page) =>
 /** The messages of the dialogs left once loading finishes; a revision warning opens right after it. */
 const dialogsAfterLoading = (page: Page) =>
     page.evaluate(async () => {
-        const urls = new Map(
-            performance
-                .getEntriesByType('resource')
-                .map((entry) => [new URL(entry.name).pathname, entry.name]),
-        )
-        const { modals } = (await import(
-            urls.get('/src/modals/index.ts') ?? '/src/modals/index.ts'
-        )) as typeof import('../../src/modals')
+        const { modals } = await import('/src/modals/index.ts')
         const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
         while (modals.some((modal) => 'task' in modal.props)) await frame()
         await frame()
@@ -172,8 +155,6 @@ const storedRecovery = (page: Page) =>
 
 test.beforeEach(async ({ page }) => {
     await page.addInitScript(() => {
-        // Keeps every module URL, so page imports reach the app's own modules.
-        performance.setResourceTimingBufferSize(5000)
         // The file input path, as in browsers without the File System Access API.
         Object.defineProperty(window, 'showOpenFilePicker', {
             configurable: true,
@@ -320,20 +301,9 @@ test('chart imports carry no revision and never warn', async ({ page }) => {
 test('pasting copied data from an older revision with elevation never warns', async ({ page }) => {
     const entities = level(undefined, 2).entities
     const pasted = await page.evaluate(async (entities) => {
-        const urls = new Map(
-            performance
-                .getEntriesByType('resource')
-                .map((entry) => [new URL(entry.name).pathname, entry.name]),
-        )
-        const appImport = <T>(pathname: string): Promise<T> =>
-            import(urls.get(pathname) ?? pathname)
-        const { setClipboardData } =
-            await appImport<typeof import('../../src/clipboard')>('/src/clipboard/index.ts')
-        const { pasteAtPosition } = await appImport<typeof import('../../src/editor/tools/paste')>(
-            '/src/editor/tools/paste/index.ts',
-        )
-        const { state } =
-            await appImport<typeof import('../../src/history/index')>('/src/history/index.ts')
+        const { setClipboardData } = await import('/src/clipboard/index.ts')
+        const { pasteAtPosition } = await import('/src/editor/tools/paste/index.ts')
+        const { state } = await import('/src/history/index.ts')
         setClipboardData({ lane: 0, beat: 0, entities })
         await pasteAtPosition(0, 4, { ctrl: false, shift: false })
         return state.value.selectedEntities.flatMap((entity) =>
@@ -352,8 +322,7 @@ const opened = waitForStartup
 // change can matter to says so at load, as Open warns.
 const loadEvents = (page: Page) =>
     page.evaluate(async () => {
-        const { loadEvents } =
-            (await import('/src/local/startup/events.ts')) as typeof import('../../src/local/startup/events')
+        const { loadEvents } = await import('/src/local/startup/events.ts')
         return loadEvents.value.map((event) => event.kind)
     })
 

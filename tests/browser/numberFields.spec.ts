@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { BpmObject } from '../../src/chart/bpm'
 import type { NoteObject } from '../../src/chart/note'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { lineEndKey, lineStartKey, openEditor } from './editorFixture'
 
 const panel = (page: Page) => page.locator('#workspace-panel-properties')
 const selection = (page: Page) => panel(page).locator('#properties-section-selection')
@@ -66,13 +66,7 @@ const lanes = (page: Page) => values(page, 'note', 'left')
 /** A key's values in the selection as previewed, by beat; undefined without a live preview. */
 const previewed = (page: Page, key: string) =>
     page.evaluate(async (key) => {
-        // The app's own instance of the module, whatever its HMR version.
-        const resource = performance
-            .getEntriesByType('resource')
-            .find((entry) => new URL(entry.name).pathname === '/src/preview/edit.ts')
-        const edit = (await import(
-            resource?.name ?? '/src/preview/edit.ts'
-        )) as typeof import('../../src/preview/edit')
+        const edit = await import('/src/preview/edit.ts')
         if (!edit.previewEdit.value) return
         return edit
             .getPreviewState(window.editorTest.history.state.value)
@@ -83,10 +77,7 @@ const previewed = (page: Page, key: string) =>
 const canUndo = (page: Page) => page.evaluate(() => window.editorTest.history.canUndo.value)
 
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(() => {
         window.editorTest.settings.showSidebar = true
     })
@@ -108,7 +99,7 @@ test('text back at the shown value commits nothing, though the shown value is ro
 
     // Typed and deleted.
     await lane.focus()
-    await page.keyboard.press('End')
+    await page.keyboard.press(lineEndKey)
     await page.keyboard.type('9')
     await page.keyboard.press('Backspace')
     await page.keyboard.press('Enter')
@@ -121,7 +112,7 @@ test('text back at the shown value commits nothing, though the shown value is ro
 
     // Typed, then undone natively.
     await lane.focus()
-    await page.keyboard.press('End')
+    await page.keyboard.press(lineEndKey)
     await page.keyboard.type('9')
     await page.keyboard.press('ControlOrMeta+z')
     await expect(lane).toHaveValue('0.1235')
@@ -130,7 +121,7 @@ test('text back at the shown value commits nothing, though the shown value is ro
 
     // Typing on from the middle keeps the caret where it was.
     await lane.focus()
-    await page.keyboard.press('Home')
+    await page.keyboard.press(lineStartKey)
     for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowRight')
     await page.keyboard.type('9')
     await page.keyboard.press('Backspace')
@@ -227,7 +218,7 @@ test('undo back to stepped text reverts the step, not another field', async ({
     const lane = field(page, 'Lane')
     await lane.focus()
     await page.keyboard.press('ArrowUp')
-    await page.keyboard.press('End')
+    await page.keyboard.press(lineEndKey)
     await page.keyboard.type('5')
     await expect(lane).toHaveValue('45')
     await page.keyboard.press('ControlOrMeta+z')

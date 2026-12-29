@@ -1,18 +1,13 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 // Copy anchors on the note drawn on top under the pointer, as hover and press take it,
 // even when an earlier selected note is also within reach.
 test('copy anchors on the hit drawn on top, not the earliest hit', async ({ page }) => {
     const target = await page.evaluate(async () => {
-        const { appImport, fixtures, show, history, point } = window.editorTest
+        const { fixtures, show, history, point } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
         show(
             {
@@ -30,9 +25,7 @@ test('copy anchors on the hit drawn on top, not the earliest hit', async ({ page
         })
         const notes = [...history.state.value.store.slides.note.values()].flat()
         history.replaceState({ ...history.state.value, selectedEntities: notes })
-        const { pointHitsAt } = await appImport<typeof import('../../src/editor/tools/utils')>(
-            '/src/editor/tools/utils.ts',
-        )
+        const { pointHitsAt } = await import('/src/editor/tools/utils.ts')
         const [early, late] = [...notes].sort((a, b) => a.beat - b.beat)
         // A point on the later note's artwork that also reaches the earlier note.
         for (let beat = 1.9; beat <= 2.6; beat += 1 / 256) {
@@ -47,10 +40,7 @@ test('copy anchors on the hit drawn on top, not the earliest hit', async ({ page
     await page.mouse.move(target!.x, target!.y)
     await page.keyboard.press('c')
     const copied = await page.evaluate(async () => {
-        const { clipboardEntry } =
-            await window.editorTest.appImport<typeof import('../../src/clipboard')>(
-                '/src/clipboard/index.ts',
-            )
+        const { clipboardEntry } = await import('/src/clipboard/index.ts')
         return JSON.parse(clipboardEntry.value!.text) as { beat: number; lane: number }
     })
     expect(copied).toMatchObject({ beat: target!.beat, lane: 2.5 })
@@ -60,7 +50,7 @@ test('copy anchors on the hit drawn on top, not the earliest hit', async ({ page
 // through its side slack, ranked before one whose own span holds it.
 const showSlackStack = (page: Page) =>
     page.evaluate(async () => {
-        const { appImport, fixtures, show, history, point, settings } = window.editorTest
+        const { fixtures, show, history, point, settings } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
         show(
             {
@@ -82,9 +72,7 @@ const showSlackStack = (page: Page) =>
         // In beat then lane order: the winner, the slack one at lane 2.05, the span one at beat 2.5.
         const [winner, slack, span] = notes.sort((a, b) => a.beat - b.beat || a.left - b.left)
         history.replaceState({ ...history.state.value, selectedEntities: [slack!, span!] })
-        const { pointHitsAt } = await appImport<typeof import('../../src/editor/tools/utils')>(
-            '/src/editor/tools/utils.ts',
-        )
+        const { pointHitsAt } = await import('/src/editor/tools/utils.ts')
         for (let beat = 1.9; beat <= 2.2; beat += 1 / 256) {
             for (let lane = 1.9; lane <= 2.05; lane += 1 / 128) {
                 // Whole pixels, as the mouse lands.
@@ -112,10 +100,7 @@ test('copy anchors on a selected note in reach as a press finds it, not on one r
     await page.mouse.move(target!.x, target!.y)
     await page.keyboard.press('c')
     const copied = await page.evaluate(async () => {
-        const { clipboardEntry } =
-            await window.editorTest.appImport<typeof import('../../src/clipboard')>(
-                '/src/clipboard/index.ts',
-            )
+        const { clipboardEntry } = await import('/src/clipboard/index.ts')
         return JSON.parse(clipboardEntry.value!.text) as { beat: number; lane: number }
     })
     expect(copied).toMatchObject({ beat: 2.5, lane: 1 })
@@ -132,9 +117,7 @@ test('Edit Elevations opens at a selected note in reach as a press finds it, not
     await expect(page.locator('.elevation-canvas')).toBeVisible()
     expect(
         await page.evaluate(async () => {
-            const { elevationBeat } = await window.editorTest.appImport<
-                typeof import('../../src/editor/elevation/state')
-            >('/src/editor/elevation/state.ts')
+            const { elevationBeat } = await import('/src/editor/elevation/state.ts')
             return elevationBeat.value
         }),
     ).toBe(2.5)

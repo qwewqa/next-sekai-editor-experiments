@@ -55,10 +55,9 @@ export const singleEdits = async (page: Page, n: number) => {
     for (let i = 0; i < n; i++) {
         const from = await page.evaluate(() => window.nseFlushTest!.reports.length)
         await page.evaluate(async (i) => {
-            const { history, appImport } = window.editorTest
-            const { editSelectedEditableEntities } = await appImport<
-                typeof import('../../src/editor/sidebars/default')
-            >('/src/editor/sidebars/default/index.ts')
+            const { history } = window.editorTest
+            const { editSelectedEditableEntities } =
+                await import('/src/editor/sidebars/default/index.ts')
             const notes = [...history.state.value.store.slides.note.values()]
                 .flat()
                 .filter((note) => !note.isAttached)
@@ -83,16 +82,11 @@ export const wholeEdits = async (page: Page, n: number) => {
     for (let i = 0; i < n; i++) {
         const from = await page.evaluate(() => window.nseFlushTest!.reports.length)
         await page.evaluate(async (i) => {
-            const { history, store, appImport } = window.editorTest
-            const { translateSelectionWithReceipt } = await appImport<
-                typeof import('../../src/state/operations/translateSelection')
-            >('/src/state/operations/translateSelection.ts')
-            const { subjectOfCounts } = await appImport<
-                typeof import('../../src/history/operations')
-            >('/src/history/operations/index.ts')
-            const { isEditableEntity } = await appImport<
-                typeof import('../../src/state/operations/editable')
-            >('/src/state/operations/editable.ts')
+            const { history, store } = window.editorTest
+            const { translateSelectionWithReceipt } =
+                await import('/src/state/operations/translateSelection.ts')
+            const { subjectOfCounts } = await import('/src/history/operations/index.ts')
+            const { isEditableEntity } = await import('/src/state/operations/editable.ts')
             const all = [...store.getAllEntities()].filter(isEditableEntity)
             const before = history.state.value
             const moved = translateSelectionWithReceipt(before, all, 'width', i % 2 ? -0.25 : 0.25)

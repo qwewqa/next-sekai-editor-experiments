@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { gzipSync } from 'node:zlib'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
+import { devTest } from './server'
 
 declare global {
     interface Window {
@@ -54,10 +55,7 @@ const cover = (width: number, height: number) =>
     )
 
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(async () => {
         window.loadingReview = {
             held: false,
@@ -71,15 +69,8 @@ test.beforeEach(async ({ page }) => {
             window.loadingReview.errors.push(String(event.reason)),
         )
 
-        const moduleUrls = new Map(
-            performance
-                .getEntriesByType('resource')
-                .map((entry) => [new URL(entry.name).pathname, entry.name]),
-        )
-        // Vue as Vite serves it from its dependency cache, wherever `cacheDir` puts that.
-        const vue = [...moduleUrls].find(([path]) => path.endsWith('/deps/vue.js'))?.[1]
-        const { watch } = await import(vue!)
-        const { modals } = await import(moduleUrls.get('/src/modals/index.ts')!)
+        const { watch } = await import('/tests/helpers/vue.ts')
+        const { modals } = await import('/src/modals/index.ts')
         const wrapped = new WeakSet<object>()
         // Observe completion of the actual generator, including its delayed
         // final step. An unchanged field before that step would be a false pass.
@@ -390,39 +381,40 @@ test('cover export accepts source images larger than the GPU texture limit', asy
     })
 })
 
-test('cancelling preview generation during encoder loading prevents the download', async ({
-    page,
-}) => {
-    await page.evaluate(() => {
-        const { history } = window.editorTest
-        history.replaceState({
-            ...history.state.value,
-            bgm: { offset: 0, buffer: new AudioBuffer({ length: 1024, sampleRate: 48000 }) },
+devTest(
+    'cancelling preview generation during encoder loading prevents the download',
+    async ({ page }) => {
+        await page.evaluate(() => {
+            const { history } = window.editorTest
+            history.replaceState({
+                ...history.state.value,
+                bgm: { offset: 0, buffer: new AudioBuffer({ length: 1024, sampleRate: 48000 }) },
+            })
         })
-    })
-    let release: (() => Promise<void>) | undefined
-    await page.route(
-        '**/*lamejs*',
-        (route) => {
-            release = () => route.continue()
-        },
-        { times: 1 },
-    )
-    await openUtility(page, 'previewEditor')
-    await page.getByRole('dialog').locator('input[type="number"]').nth(1).fill('0.02')
-    // Fades that fit the 0.02 s length.
-    for (const index of [2, 3]) {
-        await page.getByRole('dialog').locator('input[type="number"]').nth(index).fill('0')
-    }
-    await page.keyboard.press('Tab')
-    await page.getByRole('button', { name: 'Generate', exact: true }).click()
-    await expect.poll(() => !!release).toBe(true)
-    await page.keyboard.press('Escape')
-    await expect(page.getByRole('dialog')).toHaveCount(1)
-    await release!()
-    await expect.poll(() => page.evaluate(() => window.loadingReview.completed)).toBe(1)
-    expect(await page.evaluate(() => window.loadingReview.downloadUrls)).toEqual([])
-})
+        let release: (() => Promise<void>) | undefined
+        await page.route(
+            '**/*lamejs*',
+            (route) => {
+                release = () => route.continue()
+            },
+            { times: 1 },
+        )
+        await openUtility(page, 'previewEditor')
+        await page.getByRole('dialog').locator('input[type="number"]').nth(1).fill('0.02')
+        // Fades that fit the 0.02 s length.
+        for (const index of [2, 3]) {
+            await page.getByRole('dialog').locator('input[type="number"]').nth(index).fill('0')
+        }
+        await page.keyboard.press('Tab')
+        await page.getByRole('button', { name: 'Generate', exact: true }).click()
+        await expect.poll(() => !!release).toBe(true)
+        await page.keyboard.press('Escape')
+        await expect(page.getByRole('dialog')).toHaveCount(1)
+        await release!()
+        await expect.poll(() => page.evaluate(() => window.loadingReview.completed)).toBe(1)
+        expect(await page.evaluate(() => window.loadingReview.downloadUrls)).toEqual([])
+    },
+)
 
 test('preview generation is refused until End follows Start and the fades fit', async ({
     page,

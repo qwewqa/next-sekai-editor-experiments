@@ -159,10 +159,7 @@ test.describe('in Settings', () => {
     }) => {
         // The locale lists the choices in the reverse of the select's order.
         await page.evaluate(async () => {
-            const { i18n } =
-                await window.editorTest.appImport<typeof import('../../src/i18n')>(
-                    '/src/i18n/index.ts',
-                )
+            const { i18n } = await import('/src/i18n/index.ts')
             const description = i18n.value.settings.descriptions.elevationEditorSideBySide
             const { auto, allow, disallow } = description.choices
             description.choices = { disallow, allow, auto }
@@ -309,10 +306,7 @@ test.describe('in Settings', () => {
         page,
     }) => {
         await page.evaluate(async () => {
-            const { i18n } =
-                await window.editorTest.appImport<typeof import('../../src/i18n')>(
-                    '/src/i18n/index.ts',
-                )
+            const { i18n } = await import('/src/i18n/index.ts')
             i18n.value.settings.descriptions.previewInWorker = Array(30)
                 .fill('A line long enough to make the bubble scroll.')
                 .join(' ')
@@ -476,8 +470,7 @@ test.describe('on touch', () => {
     test('a tap on the button leaves its control at rest', async ({ page, browserName }) => {
         test.skip(browserName !== 'chromium', 'Touch is driven through CDP.')
         const dialog = await openSettings(page)
-        // A tap's pressed state can end before a frame on a slow machine, so it is read as the
-        // tap's click is dispatched, while the tap holds it.
+        // Chromium delays the pressed style until the touch becomes a tap.
         for (const [name, role] of [
             ['Name Contrast', 'switch'],
             ['Beat Display', 'combobox'],
@@ -506,6 +499,8 @@ test.describe('on touch', () => {
             )
             await info.tap()
             expect(await pressed).toEqual({ info: true, control: false })
+            // Chromium keeps the first button pressed briefly and can skip the next highlight.
+            await expect.poll(async () => (await pointerState(info)).active).toBe(false)
             await expect(bubble(page)).toBeVisible()
             await page.keyboard.press('Escape')
             await expect(bubble(page)).toHaveCount(0)
@@ -582,10 +577,7 @@ test.describe('at 320 x 256 in French', () => {
 
         // A description too long for either side.
         await page.evaluate(async () => {
-            const { i18n } =
-                await window.editorTest.appImport<typeof import('../../src/i18n')>(
-                    '/src/i18n/index.ts',
-                )
+            const { i18n } = await import('/src/i18n/index.ts')
             i18n.value.settings.descriptions.previewInWorker = Array(12)
                 .fill(i18n.value.settings.descriptions.previewInWorker)
                 .join(' ')
@@ -824,37 +816,28 @@ test.describe('on chart properties', () => {
     /** The tool's button, pressed while its tool is in use and Properties is hidden. */
     const openToolDialog = (page: Page, name: string) =>
         page.evaluate(async (name) => {
-            const { appImport } = window.editorTest
-            const { commands } = await appImport<typeof import('../../src/editor/commands')>(
-                '/src/editor/commands/index.ts',
-            )
-            const { runCommand } = await appImport<
-                typeof import('../../src/editor/commands/runCommand')
-            >('/src/editor/commands/runCommand.ts')
+            const { commands } = await import('/src/editor/commands/index.ts')
+            const { runCommand } = await import('/src/editor/commands/runCommand.ts')
             void runCommand(commands[name as keyof typeof commands], 'toolbar')
         }, name)
 
     /** The selection's own dialog, as Edit Properties opens it while Properties is hidden. */
     const openSelectionDialog = (page: Page) =>
         page.evaluate(async () => {
-            const { focusSelectionProperties } = await window.editorTest.appImport<
-                typeof import('../../src/editor/editSelectionProperties')
-            >('/src/editor/editSelectionProperties.ts')
+            const { focusSelectionProperties } =
+                await import('/src/editor/editSelectionProperties.ts')
             await focusSelectionProperties(true)
         })
 
     const openManagerProperties = (page: Page, kind: 'group' | 'stage') =>
         page.evaluate(async (kind) => {
-            const { appImport } = window.editorTest
             if (kind === 'group') {
-                const { openGroupProperties } = await appImport<
-                    typeof import('../../src/editor/workspace/manager/groups')
-                >('/src/editor/workspace/manager/groups.ts')
+                const { openGroupProperties } =
+                    await import('/src/editor/workspace/manager/groups.ts')
                 void openGroupProperties(1 as never)
             } else {
-                const { openStageProperties } = await appImport<
-                    typeof import('../../src/editor/workspace/manager/stages')
-                >('/src/editor/workspace/manager/stages.ts')
+                const { openStageProperties } =
+                    await import('/src/editor/workspace/manager/stages.ts')
                 void openStageProperties(1 as never)
             }
         }, kind)
@@ -1338,10 +1321,7 @@ test.describe('on chart properties', () => {
         await expect(selection(page).locator('.form-field').first()).toBeVisible()
         await expect(infos).toHaveCount(0)
         await page.evaluate(async () => {
-            const { resetSettings } =
-                await window.editorTest.appImport<typeof import('../../src/settings')>(
-                    '/src/settings.ts',
-                )
+            const { resetSettings } = await import('/src/settings.ts')
             resetSettings()
             window.editorTest.settings.showSidebar = true
         })
@@ -1419,14 +1399,11 @@ test.describe('on chart properties in an overlay drawer', () => {
         await boot(page)
         const drawer = () =>
             page.evaluate(async () => {
-                const workspace = await window.editorTest.appImport<
-                    typeof import('../../src/editor/workspace')
-                >('/src/editor/workspace/index.ts')
+                const workspace = await import('/src/editor/workspace/index.ts')
                 return workspace.drawerSide.value ?? null
             })
         await page.evaluate(async () => {
-            const { fixtures, show, history, store, settings, nextTick, appImport } =
-                window.editorTest
+            const { fixtures, show, history, store, settings, nextTick } = window.editorTest
             settings.propertiesPosition = 'right'
             show(fixtures.interaction, 3)
             history.replaceState({
@@ -1435,9 +1412,7 @@ test.describe('on chart properties in an overlay drawer', () => {
                     .filter((entity) => entity.type === 'note')
                     .slice(0, 1),
             })
-            const workspace = await appImport<typeof import('../../src/editor/workspace')>(
-                '/src/editor/workspace/index.ts',
-            )
+            const workspace = await import('/src/editor/workspace/index.ts')
             workspace.showPanel('properties')
             await nextTick()
         })
@@ -1465,8 +1440,7 @@ test.describe('on chart properties by touch', () => {
     }) => {
         await boot(page)
         await page.evaluate(async () => {
-            const { fixtures, show, history, store, settings, nextTick, appImport } =
-                window.editorTest
+            const { fixtures, show, history, store, settings, nextTick } = window.editorTest
             settings.propertiesPosition = 'disabled'
             show(fixtures.interaction, 3)
             history.replaceState({
@@ -1476,9 +1450,8 @@ test.describe('on chart properties by touch', () => {
                     .slice(0, 1),
             })
             await nextTick()
-            const { focusSelectionProperties } = await appImport<
-                typeof import('../../src/editor/editSelectionProperties')
-            >('/src/editor/editSelectionProperties.ts')
+            const { focusSelectionProperties } =
+                await import('/src/editor/editSelectionProperties.ts')
             await focusSelectionProperties(true)
         })
         const dialog = page.locator('.editor-tool-modal')

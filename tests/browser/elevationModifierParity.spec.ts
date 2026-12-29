@@ -1,22 +1,11 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { ToolName } from '../../src/editor/tools'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
-
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
+import { openEditor, settle } from './editorFixture'
 
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(async () => {
-        const { fixtures, show, view, settings, appImport } = window.editorTest
+        const { fixtures, show, view, settings } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
         const otherGroup = (base.groupId + 100) as typeof base.groupId
         show({
@@ -49,9 +38,7 @@ test.beforeEach(async ({ page }) => {
         view.division = 1
         settings.elevationEditorSideBySide = 'disallow'
         settings.maxLane = 0
-        const { openElevationEditor } = await appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
+        const { openElevationEditor } = await import('/src/editor/elevation/state.ts')
         openElevationEditor(6)
     })
     await expect(page.locator('.elevation-canvas')).toBeVisible()
@@ -61,10 +48,8 @@ test.beforeEach(async ({ page }) => {
 const configure = async (page: Page, tool: ToolName, selectedLeft?: number) => {
     await page.evaluate(
         async ({ tool, selectedLeft }) => {
-            const { appImport, history } = window.editorTest
-            const { switchToolTo } = await appImport<typeof import('../../src/editor/tools')>(
-                '/src/editor/tools/index.ts',
-            )
+            const { history } = window.editorTest
+            const { switchToolTo } = await import('/src/editor/tools/index.ts')
             switchToolTo(tool)
             const notes = [...history.state.value.store.slides.note.values()].flat()
             history.replaceState({
@@ -73,9 +58,7 @@ const configure = async (page: Page, tool: ToolName, selectedLeft?: number) => {
                     (note) => note.left === selectedLeft && note.beat === 6,
                 ),
             })
-            const { brushProperties } = await appImport<
-                typeof import('../../src/editor/tools/brush')
-            >('/src/editor/tools/brush/index.ts')
+            const { brushProperties } = await import('/src/editor/tools/brush/index.ts')
             brushProperties.value = { isCritical: true }
         },
         { tool, selectedLeft },
@@ -107,9 +90,7 @@ const snapshot = (page: Page) =>
 
 const target = async (page: Page) => {
     const row = await page.evaluate(async () => {
-        const scene = await window.editorTest.appImport<
-            typeof import('../../src/editor/elevation/scene')
-        >('/src/editor/elevation/scene.ts')
+        const scene = await import('/src/editor/elevation/scene.ts')
         const row = scene.elevationLayout.value.rows.find((row) => row.note.left === 0)
         if (!row) throw new Error('Missing target')
         return { x: row.x, y: row.y, w: row.w }
@@ -213,15 +194,11 @@ for (const tool of ['note', 'slide'] as const)
     }) => {
         await configure(page, tool, 0)
         await page.evaluate(async (tool) => {
-            const { appImport, settings } = window.editorTest
+            const { settings } = window.editorTest
             settings.showSidebar = true
             settings.propertiesSection = 'selection'
-            const note = await appImport<typeof import('../../src/editor/tools/note')>(
-                '/src/editor/tools/note/index.ts',
-            )
-            const slide = await appImport<typeof import('../../src/editor/tools/slide')>(
-                '/src/editor/tools/slide/index.ts',
-            )
+            const note = await import('/src/editor/tools/note/index.ts')
+            const slide = await import('/src/editor/tools/slide/index.ts')
             // One explicit field exercises the single-property quick-edit toggle.
             const preset = { copyProperties: false, isCritical: true }
             if (tool === 'note') note.defaultNoteProperties.value = preset

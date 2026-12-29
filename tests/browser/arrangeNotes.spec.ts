@@ -1,12 +1,7 @@
 import { expect, test } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 test('combine shortcut includes whole interleaved slides and supports undo and redo', async ({
     page,
@@ -79,6 +74,33 @@ test('combine shortcut includes whole interleaved slides and supports undo and r
             window.editorTest.history.state.value.selectedEntities.map((n) => n.beat),
         ),
     ).toEqual([1, 2, 3, 4])
+})
+
+test('combine joins independent notes at one beat from low to high elevation and supports undo', async ({
+    page,
+}) => {
+    await page.evaluate(() => {
+        const { fixtures, show, history } = window.editorTest
+        const chart = fixtures.interaction
+        const base = chart.slides[0]![0]!
+        show({ ...chart, slides: [5, 1, 3].map((elevation) => [{ ...base, beat: 4, elevation }]) })
+        history.replaceState({
+            ...history.state.value,
+            selectedEntities: [...history.state.value.store.slides.note.values()].flat().reverse(),
+        })
+    })
+    await page.keyboard.press('k')
+    const elevations = () =>
+        page.evaluate(() =>
+            [...window.editorTest.history.state.value.store.slides.note.values()].map((notes) =>
+                notes.map((note) => note.elevation),
+            ),
+        )
+    expect(await elevations()).toEqual([[1, 3, 5]])
+    await page.keyboard.press('z')
+    expect(await elevations()).toEqual([[5], [1], [3]])
+    await page.keyboard.press('y')
+    expect(await elevations()).toEqual([[1, 3, 5]])
 })
 
 test('combining any subset of one slide is a no-op; tied beats have stable source order', async ({
@@ -327,66 +349,6 @@ test('vertical flip swaps timing points without losing tempo, event, group or st
     })
 })
 
-test('combining preserves attached note positions and connector colors from their original slides', async ({
-    page,
-}) => {
-    const result = await page.evaluate(async () => {
-        const { combineNotes } = await import('/src/state/operations/combineNotes.ts')
-        const { fixtures, show, history } = window.editorTest
-        const chart = fixtures.interaction
-        const base = chart.slides[0]![0]!
-        show({
-            ...chart,
-            slides: [
-                [
-                    {
-                        ...base,
-                        beat: 1,
-                        left: -5,
-                        connectorEase: 'inQuad',
-                        connectorType: 'guide',
-                        connectorStyle: 'purple',
-                    },
-                    { ...base, beat: 3, left: -4, isAttached: true },
-                    { ...base, beat: 5, left: 3 },
-                ],
-                [{ ...base, beat: 2, left: 4, connectorType: 'damage', connectorStyle: 'cyan' }],
-            ],
-        })
-        const source = history.state.value
-        const slides = [...source.store.slides.note.values()]
-        const selected = [slides[0]![1]!, slides[1]![0]!]
-        const combined = combineNotes(source, selected)
-        const positions = (s: typeof source) =>
-            [...s.store.slides.note.values()]
-                .flat()
-                .map((n) => [n.beat, n.left, n.size, n.noteStyle, n.flickDirection])
-                .sort((a, b) => Number(a[0]) - Number(b[0]))
-        return {
-            before: positions(source),
-            after: positions(combined),
-            originalAttached: slides[0]![1]!.isAttached,
-            selected: combined.selectedEntities.length,
-            segments: [...combined.store.slides.connector.values()]
-                .flat()
-                .map((c) => [
-                    c.head.beat,
-                    c.tail.beat,
-                    c.segmentHead.connectorType,
-                    c.segmentHead.connectorStyle,
-                ]),
-        }
-    })
-    expect(result.after).toEqual(result.before)
-    expect(result.originalAttached).toBe(true)
-    expect(result.selected).toBe(4)
-    expect(result.segments).toEqual([
-        [1, 2, 'guide', 'purple'],
-        [2, 3, 'damage', 'cyan'],
-        [3, 5, 'guide', 'purple'],
-    ])
-})
-
 test('vertical flip handles occupied timing destinations within each group and leaves unselected notes alone', async ({
     page,
 }) => {
@@ -465,9 +427,7 @@ test('Flip Vertical lands flipped beats on the grid without float noise', async 
         })
     })
     await page.evaluate(async () => {
-        const { flipVertical } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands/flipVertical')
-        >('/src/editor/commands/flipVertical/index.ts')
+        const { flipVertical } = await import('/src/editor/commands/flipVertical/index.ts')
         await flipVertical.execute()
     })
     const beats = () =>

@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 const runtimeErrors = new WeakMap<Page, string[]>()
 
@@ -7,10 +7,7 @@ test.beforeEach(async ({ page }) => {
     const errors: string[] = []
     runtimeErrors.set(page, errors)
     page.on('pageerror', (error) => errors.push(error.message))
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
 })
 
 test.afterEach(async ({ page }) => {
@@ -531,20 +528,12 @@ for (const [key, owner] of [
         await seed(page)
         // An Out Quad slide whose head and ticks Other and the side stage own, but not its tail.
         await page.evaluate(async () => {
-            const { history, appImport } = window.editorTest
-            const { createTransaction } = await appImport<
-                typeof import('../../src/state/transaction')
-            >('/src/state/transaction.ts')
-            const { addNote } = await appImport<
-                typeof import('../../src/state/mutations/slides/note')
-            >('/src/state/mutations/slides/note.ts')
-            const { createSlideId } = await appImport<
-                typeof import('../../src/state/entities/slides')
-            >('/src/state/entities/slides/index.ts')
-            const { addToGroups } =
-                await appImport<typeof import('../../src/chart/groups')>('/src/chart/groups.ts')
-            const { addToStages } =
-                await appImport<typeof import('../../src/chart/stages')>('/src/chart/stages.ts')
+            const { history } = window.editorTest
+            const { createTransaction } = await import('/src/state/transaction.ts')
+            const { addNote } = await import('/src/state/mutations/slides/note.ts')
+            const { createSlideId } = await import('/src/state/entities/slides/index.ts')
+            const { addToGroups } = await import('/src/chart/groups.ts')
+            const { addToStages } = await import('/src/chart/stages.ts')
             const source = history.state.value
             // The seed's ids were not minted; move both counters past them.
             const last = Math.max(...source.groups.keys(), ...source.stages.keys())

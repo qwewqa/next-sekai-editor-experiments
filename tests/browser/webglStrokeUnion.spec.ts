@@ -2,13 +2,7 @@ import { expect, test } from '@playwright/test'
 
 // This function is serialized into the page; keep its helpers inside the browser scope.
 const clippingRegression = async (mode: 'dash' | 'mutation') => {
-    const { getDrawContext } = await import('/src/rendering/context.ts')
-    const pathUrl = performance
-        .getEntriesByType('resource')
-        .reverse()
-        .find(({ name }) => new URL(name).pathname === '/src/rendering/path.ts')?.name
-    if (!pathUrl) throw new Error('The renderer did not load its path implementation')
-    const { DrawPath } = (await import(pathUrl)) as typeof import('/src/rendering/path.ts')
+    const { getDrawContext, DrawPath } = await import('/tests/helpers/rendering.ts')
     const size = 384
     const canvas = document.createElement('canvas')
     canvas.width = canvas.height = size
@@ -196,13 +190,7 @@ test.describe(`connector stroke coverage (WebGL2)`, () => {
 
     test('overlapping stroke triangles paint once inside nested clips', async ({ page }) => {
         const results = await page.evaluate(async () => {
-            const { getDrawContext } = await import('/src/rendering/context.ts')
-            const pathUrl = performance
-                .getEntriesByType('resource')
-                .reverse()
-                .find(({ name }) => new URL(name).pathname === '/src/rendering/path.ts')?.name
-            if (!pathUrl) throw new Error('The renderer did not load its path implementation')
-            const { DrawPath } = (await import(pathUrl)) as typeof import('/src/rendering/path.ts')
+            const { getDrawContext, DrawPath } = await import('/tests/helpers/rendering.ts')
             const size = 384
             const canvas = document.createElement('canvas')
             canvas.width = canvas.height = size
@@ -320,13 +308,7 @@ test.describe(`connector stroke coverage (WebGL2)`, () => {
         page,
     }) => {
         const results = await page.evaluate(async () => {
-            const { getDrawContext } = await import('/src/rendering/context.ts')
-            const pathUrl = performance
-                .getEntriesByType('resource')
-                .reverse()
-                .find(({ name }) => new URL(name).pathname === '/src/rendering/path.ts')?.name
-            if (!pathUrl) throw new Error('The renderer did not load its path implementation')
-            const { DrawPath } = (await import(pathUrl)) as typeof import('/src/rendering/path.ts')
+            const { getDrawContext, DrawPath } = await import('/tests/helpers/rendering.ts')
             const canvas = document.createElement('canvas')
             canvas.width = canvas.height = 160
             const ctx = getDrawContext(canvas)

@@ -1,22 +1,17 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { isMac, openEditor } from './editorFixture'
 
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(async () => {
-        const { settings, show, fixtures, history, store, appImport } = window.editorTest
+        const { settings, show, fixtures, history, store } = window.editorTest
         show({ ...fixtures.interaction, isDynamicStages: true }, 3)
         settings.showSidebar = true
         settings.showPreview = false
         settings.propertiesSection = 'selection'
         settings.propertiesCollapsed = ['tool', 'view']
         settings.rightDockWidth = 400
-        const { switchToolTo } = await appImport<typeof import('../../src/editor/tools')>(
-            '/src/editor/tools/index.ts',
-        )
+        const { switchToolTo } = await import('/src/editor/tools/index.ts')
         switchToolTo('note')
         history.replaceState({
             ...history.state.value,
@@ -32,9 +27,7 @@ const selected = (page: Page) =>
     page.evaluate(() => window.editorTest.history.state.value.selectedEntities.length)
 const tool = (page: Page) =>
     page.evaluate(async () => {
-        const { toolName } = await window.editorTest.appImport<
-            typeof import('../../src/editor/tools/state')
-        >('/src/editor/tools/state.ts')
+        const { toolName } = await import('/src/editor/tools/state.ts')
         return toolName.value
     })
 const showView = (page: Page) =>
@@ -123,6 +116,12 @@ for (const native of [false, true]) {
         await page.keyboard.press('Escape')
         expect(await selected(page)).toBe(1)
         await expect(color).toBeFocused()
+        // In headless Chromium on macOS the system picker takes Escape but stays open.
+        if (native && isMac) {
+            await color.blur()
+            await color.focus()
+        }
+        await expect.poll(() => color.evaluate((element) => element.matches(':open'))).toBe(false)
         await page.keyboard.press('Escape')
         expect(await selected(page)).toBe(0)
     })
@@ -207,17 +206,13 @@ test('a property drawer retains its existing Escape priority', async ({ page }) 
     await page.setViewportSize({ width: 390, height: 844 })
     await page.evaluate(async () => {
         window.editorTest.settings.propertiesPosition = 'right'
-        const workspace = await window.editorTest.appImport<
-            typeof import('../../src/editor/workspace')
-        >('/src/editor/workspace/index.ts')
+        const workspace = await import('/src/editor/workspace/index.ts')
         workspace.showPanel('properties')
     })
     await expect
         .poll(() =>
             page.evaluate(async () => {
-                const workspace = await window.editorTest.appImport<
-                    typeof import('../../src/editor/workspace')
-                >('/src/editor/workspace/index.ts')
+                const workspace = await import('/src/editor/workspace/index.ts')
                 return workspace.drawerSide.value
             }),
         )
@@ -228,9 +223,7 @@ test('a property drawer retains its existing Escape priority', async ({ page }) 
     expect(await selected(page)).toBe(1)
     await expect(panel(page)).not.toBeVisible()
     await page.evaluate(async () => {
-        const workspace = await window.editorTest.appImport<
-            typeof import('../../src/editor/workspace')
-        >('/src/editor/workspace/index.ts')
+        const workspace = await import('/src/editor/workspace/index.ts')
         workspace.showPanel('properties')
     })
     const color = panel(page).getByRole('combobox', { name: 'Note Color', exact: true })

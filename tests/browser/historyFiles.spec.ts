@@ -43,8 +43,7 @@ type Zip = {
 const zipOf = (page: Page, name: string) =>
     page.evaluate(async (name) => {
         const root = await navigator.storage.getDirectory()
-        const { ZipReader } =
-            (await import('/src/zip/reader.ts')) as typeof import('../../src/zip/reader')
+        const { ZipReader } = await import('/src/zip/reader.ts')
         const until = performance.now() + 5000
         for (;;) {
             try {
@@ -171,14 +170,13 @@ test('an operation from a newer editor survives Save, reopen, Restore and an app
     await placeTap(page, { lane: 0, beat: 2 })
     // What the UI cannot make: a step from a newer editor, with its fallback text.
     const pushed = await page.evaluate(async () => {
-        const { history, historySteps, appImport } = window.editorTest
+        const { history, historySteps } = window.editorTest
         const life = history.state.value.initialLife
         history.pushState(historySteps.futureInitialLife(life, life + 1, 'Future Thing'), {
             ...history.state.value,
             initialLife: life + 1,
         })
-        const stack =
-            await appImport<typeof import('../../src/history/stack')>('/src/history/stack.ts')
+        const stack = await import('/src/history/stack.ts')
         return JSON.stringify(stack.headStep.value?.operation)
     })
     const afterFuture = await liveOf(page)
@@ -304,9 +302,7 @@ test('a 520-entry file crosses a segment, pages in order, restores and appends',
             })
             .toBe(true)
         const read = await other.evaluate(async () => {
-            const source = await window.editorTest.appImport<
-                typeof import('../../src/editor/history/source')
-            >('/src/editor/history/source.ts')
+            const source = await import('/src/editor/history/source.ts')
             return {
                 ids: source.entries.value.map((entry) => `${entry.sessionId}:${entry.seq}`),
                 seqs: source.entries.value.map((entry) => [entry.sessionId, entry.seq] as const),

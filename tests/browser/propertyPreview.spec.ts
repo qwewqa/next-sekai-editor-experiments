@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 declare global {
     interface Window {
@@ -28,15 +28,9 @@ const read = (page: Page) =>
     })
 
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(async () => {
-        const resource = performance
-            .getEntriesByType('resource')
-            .find((entry) => new URL(entry.name).pathname === '/src/preview/edit.ts')
-        window.propertyPreview = await import(resource?.name ?? '/src/preview/edit.ts')
+        window.propertyPreview = await import('/src/preview/edit.ts')
         const { history, store, settings } = window.editorTest
         settings.showSidebar = true
         history.replaceState({

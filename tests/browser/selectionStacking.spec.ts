@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 const selection = (page: Page) => page.locator('#properties-section-selection')
 
@@ -10,10 +10,7 @@ const open = async (
     // The first head's connector shows Fullscreen, the others Default.
     mixedPresentation = false,
 ) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(
         async ({ locale, rightDockWidth, mixedPresentation }) => {
             const { history, store, nextTick, fixtures, settings } = window.editorTest
@@ -117,13 +114,9 @@ for (const [locale, { labels, borderline = [] }] of Object.entries(longWords)) {
         // values in full.
         for (const label of borderline) {
             const misfits = await field(page, label).evaluate(async (root) => {
-                const { valueOverflows, wordsOverflow } = await window.editorTest.appImport<
-                    typeof import('../../src/modals/form/fieldLayout')
-                >('/src/modals/form/fieldLayout.ts')
-                const { i18n } =
-                    await window.editorTest.appImport<typeof import('../../src/i18n')>(
-                        '/src/i18n/index.ts',
-                    )
+                const { valueOverflows, wordsOverflow } =
+                    await import('/src/modals/form/fieldLayout.ts')
+                const { i18n } = await import('/src/i18n/index.ts')
                 const { enabled, disabled } = i18n.value.modals.form.toggle
                 const text = root.querySelector<HTMLElement>('.form-field-text')!
                 const toggle = root.querySelector<HTMLElement>('.form-field-toggle > input')!
@@ -145,9 +138,8 @@ test('ja values at a 336 dock, below the default, fit beside or below their labe
     const candidates = ['スライドフェイク', 'スライドクリティカル']
     const layout = () =>
         selection(page).evaluate(async (section) => {
-            const { valueOverflows, wordsOverflow } = await window.editorTest.appImport<
-                typeof import('../../src/modals/form/fieldLayout')
-            >('/src/modals/form/fieldLayout.ts')
+            const { valueOverflows, wordsOverflow } =
+                await import('/src/modals/form/fieldLayout.ts')
             const fields = [...section.querySelectorAll<HTMLElement>('.form-field')]
             const texts = fields.map((field) =>
                 field.querySelector<HTMLElement>('.form-field-text')!,
@@ -218,18 +210,12 @@ test('brush values stack too, with remove kept on the label line', async ({ page
 test('beside remove at the narrowest dock, no brush label takes three lines', async ({ page }) => {
     await open(page, 'fr', 260)
     await page.evaluate(async () => {
-        const { appImport, nextTick, settings } = window.editorTest
+        const { nextTick, settings } = window.editorTest
         settings.propertiesCollapsed = ['selection']
-        const { brushProperties } = await appImport<typeof import('../../src/editor/tools/brush')>(
-            '/src/editor/tools/brush/index.ts',
-        )
-        const { brushFields } = await appImport<
-            typeof import('../../src/editor/workspace/properties/fields')
-        >('/src/editor/workspace/properties/fields.ts')
-        const { defaultGroupId } =
-            await appImport<typeof import('../../src/history/groups')>('/src/history/groups.ts')
-        const { defaultStageId } =
-            await appImport<typeof import('../../src/history/stages')>('/src/history/stages.ts')
+        const { brushProperties } = await import('/src/editor/tools/brush/index.ts')
+        const { brushFields } = await import('/src/editor/workspace/properties/fields.ts')
+        const { defaultGroupId } = await import('/src/history/groups.ts')
+        const { defaultStageId } = await import('/src/history/stages.ts')
         // Every property, so every label shows; the group and stage are the current ones.
         const current: Record<string, unknown> = {
             groupId: defaultGroupId.value,
@@ -441,10 +427,7 @@ for (const [from, to] of [
     test(`connectors selected at a ${from} px dock and kept at ${to} px lay out as if selected there`, async ({
         page,
     }) => {
-        await page.addInitScript(installCanvasCounters)
-        await page.goto('/')
-        await expect(page.locator('canvas.editor-chart')).toBeVisible()
-        await page.evaluate(installEditorFixture)
+        await openEditor(page)
         await page.evaluate(async (from) => {
             const { nextTick, fixtures, settings, show } = window.editorTest
             Object.assign(settings, {

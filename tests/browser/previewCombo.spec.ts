@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { installEditorFixture } from './editorFixture'
-import { resource } from './previewResourceFixture'
+import { expectPreviewHost, resource } from './previewResourceFixture'
 
 // Show Combo in the frame, in each host (the `chromium` and `chromium-worker` projects): its
 // quads copy the text texture one to one, and a frame is the same whether playback reached its
@@ -52,6 +52,17 @@ const open = async (page: Page) => {
     await page.goto('/')
     await expect(page.locator('canvas.editor-chart')).toBeVisible()
     await page.evaluate(installEditorFixture)
+    // Wait for the first frame before moving the preview to the top dock. Before the worker
+    // reports its canvas size, settled() can return with no frame requested yet.
+    await expect
+        .poll(() =>
+            page.evaluate(async () => {
+                if (window.nsePreviewTest?.host !== 'worker') return true
+                const { previewWorker } = await import('/src/preview/worker/host.ts')
+                return previewWorker().hasFrame.value
+            }),
+        )
+        .toBe(true)
     await page.evaluate((count) => {
         const { fixtures, show, settings, view } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
@@ -85,17 +96,13 @@ const open = async (page: Page) => {
     await expect
         .poll(() =>
             page.evaluate(async () => {
-                const { assetSession } = await window.editorTest.appImport<
-                    typeof import('../../src/preview/assets')
-                >('/src/preview/assets/index.ts')
+                const { assetSession } = await import('/src/preview/assets/index.ts')
                 return assetSession.slots.background.value.state
             }),
         )
         .toBe('ready')
     await page.evaluate(async () => {
-        const { assetSession } = await window.editorTest.appImport<
-            typeof import('../../src/preview/assets')
-        >('/src/preview/assets/index.ts')
+        const { assetSession } = await import('/src/preview/assets/index.ts')
         assetSession.slots.background.value = { state: 'ready' }
     })
     await settle(page)
@@ -103,7 +110,7 @@ const open = async (page: Page) => {
 
 const comboPixels = async (page: Page) => {
     await settle(page)
-    return page.evaluate(async () => {
+    const result = await page.evaluate(async () => {
         const pixels = await window.nsePreviewTest!.comboPixels()
         if (!pixels) return
         const plain = ({ rect, frame, texture }: (typeof pixels)['label']) => ({
@@ -118,6 +125,8 @@ const comboPixels = async (page: Page) => {
             scale: pixels.scale,
         }
     })
+    await expectPreviewHost(page)
+    return result
 }
 
 const seek = async (page: Page, time: number) => {
@@ -127,8 +136,7 @@ const seek = async (page: Page, time: number) => {
 
 const isPlaying = (page: Page) =>
     page.evaluate(async () => {
-        const { isPlaying } =
-            await window.editorTest.appImport<typeof import('../../src/player')>('/src/player.ts')
+        const { isPlaying } = await import('/src/player.ts')
         return isPlaying.value
     })
 
@@ -139,10 +147,7 @@ const isPlaying = (page: Page) =>
 const play = async (page: Page, time: number, to?: number) => {
     await seek(page, time)
     await page.evaluate(async () => {
-        const { startOrStopPlayer } =
-            await window.editorTest.appImport<typeof import('../../src/editor/player')>(
-                '/src/editor/player.ts',
-            )
+        const { startOrStopPlayer } = await import('/src/editor/player.ts')
         window.comboTest.freezeAudio(1)
         startOrStopPlayer()
         // A clock that never moves stops playback. This one moves but stays within the
@@ -155,8 +160,7 @@ const play = async (page: Page, time: number, to?: number) => {
         return
     }
     const delay = await page.evaluate(async () => {
-        const { startupDelay } =
-            await window.editorTest.appImport<typeof import('../../src/player')>('/src/player.ts')
+        const { startupDelay } = await import('/src/player.ts')
         return startupDelay
     })
     // The display clock runs up to 25 ms ahead of a held audio clock.
@@ -171,10 +175,7 @@ const play = async (page: Page, time: number, to?: number) => {
 
 const stop = (page: Page) =>
     page.evaluate(async () => {
-        const { startOrStopPlayer } =
-            await window.editorTest.appImport<typeof import('../../src/editor/player')>(
-                '/src/editor/player.ts',
-            )
+        const { startOrStopPlayer } = await import('/src/editor/player.ts')
         startOrStopPlayer()
     })
 

@@ -31,10 +31,7 @@ for (const route of ['staged', 'memory', 'memory without worker sync access'])
         await page.evaluate(() => window.editorTest.show(window.editorTest.fixtures.notes))
         if (route === 'memory')
             await page.evaluate(async () => {
-                const { platform } =
-                    await window.editorTest.appImport<typeof import('../../src/platform')>(
-                        '/src/platform/index.ts',
-                    )
+                const { platform } = await import('/src/platform/index.ts')
                 platform.videoOutput!.stage = () =>
                     Promise.reject(new DOMException('Staging unavailable', 'NotSupportedError'))
             })

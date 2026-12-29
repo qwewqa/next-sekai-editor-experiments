@@ -1,4 +1,4 @@
-import { inflate } from 'pako'
+import { inflateSync } from 'node:zlib'
 
 const paeth = (a, b, c) => {
     const p = a + b - c
@@ -7,6 +7,8 @@ const paeth = (a, b, c) => {
     const pc = Math.abs(p - c)
     return pa <= pb && pa <= pc ? a : pb <= pc ? b : c
 }
+
+const predictors = [() => 0, (left) => left, (_, up) => up, (left, up) => (left + up) >> 1, paeth]
 
 /** A small independent PNG decoder for the tests: 8-bit RGB or RGBA, as { width, height, channels, data }. */
 export function decode(bytes) {
@@ -27,17 +29,16 @@ export function decode(bytes) {
         at += 12 + length
     }
     const channels = colorType === 6 ? 4 : 3
-    const raw = inflate(Buffer.concat(idat))
+    const raw = inflateSync(Buffer.concat(idat))
     const stride = width * channels
     const data = new Uint8Array(stride * height)
     for (let y = 0; y < height; y++) {
-        const filter = raw[y * (stride + 1)]
+        const predict = predictors[raw[y * (stride + 1)]]
         for (let x = 0; x < stride; x++) {
             const a = x >= channels ? data[y * stride + x - channels] : 0
             const b = y > 0 ? data[(y - 1) * stride + x] : 0
             const c = x >= channels && y > 0 ? data[(y - 1) * stride + x - channels] : 0
-            const add = [0, a, b, (a + b) >> 1, paeth(a, b, c)][filter]
-            data[y * stride + x] = (raw[y * (stride + 1) + 1 + x] + add) & 255
+            data[y * stride + x] = (raw[y * (stride + 1) + 1 + x] + predict(a, b, c)) & 255
         }
     }
     return { width, height, channels, colorType, data }

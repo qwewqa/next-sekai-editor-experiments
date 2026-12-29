@@ -1,4 +1,8 @@
-import { expect, test } from '@playwright/test'
+import { expect } from '@playwright/test'
+import { software, devTest as test } from './server'
+
+// Pixel comparisons use the same renderer as CI.
+test.use({ launchOptions: software })
 
 test.beforeEach(async ({ page }) => {
     await page.route('**/__webgl-context-test', (route) =>
@@ -55,13 +59,8 @@ test('empty clips block all paint and recycled clip containers restore normal co
     page,
 }) => {
     const results = await page.evaluate(async () => {
-        const { getDrawContext, disposeDrawContext } = await import('/src/rendering/context.ts')
-        const pathUrl = performance
-            .getEntriesByType('resource')
-            .reverse()
-            .find(({ name }) => new URL(name).pathname === '/src/rendering/path.ts')?.name
-        if (!pathUrl) throw new Error('The renderer did not load its path implementation')
-        const { DrawPath } = (await import(pathUrl)) as typeof import('/src/rendering/path.ts')
+        const { getDrawContext, disposeDrawContext, DrawPath } =
+            await import('/tests/helpers/rendering.ts')
         const canvas = document.createElement('canvas')
         canvas.width = canvas.height = 48
         const ctx = getDrawContext(canvas)
@@ -132,15 +131,8 @@ test('drawing transforms, even-odd clips, alpha blending and image crops match n
     page,
 }, testInfo) => {
     const { results, images } = await page.evaluate(async () => {
-        const { getDrawContext, disposeDrawContext } = await import('/src/rendering/context.ts')
-        // Use the exact module URL already imported by the renderer, including
-        // a development-server revision query, so instanceof checks stay valid.
-        const pathUrl = performance
-            .getEntriesByType('resource')
-            .reverse()
-            .find(({ name }) => new URL(name).pathname === '/src/rendering/path.ts')?.name
-        if (!pathUrl) throw new Error('The renderer did not load its path implementation')
-        const { DrawPath } = (await import(pathUrl)) as typeof import('/src/rendering/path.ts')
+        const { getDrawContext, disposeDrawContext, DrawPath } =
+            await import('/tests/helpers/rendering.ts')
         const size = 160
         const source = document.createElement('canvas')
         source.width = 48
@@ -748,15 +740,18 @@ test('opacity layers apply inherited fractional clips once', async ({ page }, te
             for (const backend of ['native', 'webgl-layer', 'webgl-flat']) {
                 const canvas = document.createElement('canvas')
                 canvas.width = canvas.height = size
+                // Use a software reference for the fractional clip on every host.
                 const actual =
-                    backend === 'native' ? canvas.getContext('2d')! : getDrawContext(canvas)
+                    backend === 'native'
+                        ? canvas.getContext('2d', { willReadFrequently: true })!
+                        : getDrawContext(canvas)
                 await ('ready' in actual ? actual.ready : undefined)
                 const ctx = actual as unknown as CanvasRenderingContext2D
                 outerClip(ctx)
                 if (backend === 'native') {
                     const group = document.createElement('canvas')
                     group.width = group.height = size
-                    const groupContext = group.getContext('2d')!
+                    const groupContext = group.getContext('2d', { willReadFrequently: true })!
                     if (nested) innerClip(groupContext)
                     groupContext.fillStyle = '#00b060'
                     groupContext.fillRect(0, 0, size, size)

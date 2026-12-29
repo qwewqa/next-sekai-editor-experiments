@@ -41,10 +41,8 @@ test('the canonical vectors, golden snapshots and SHA-256 hold in this engine', 
         const { hash16, sha256Sync, toHex } = await import('/src/local/hash.ts')
         const { stateFromRecords, toRecords } = await import('/src/local/records/records.ts')
         const { encodeSnapshot } = await import('/src/local/records/snapshot.ts')
-        const { canonicalVectors } =
-            (await import('/tests/local/records/vectors.ts')) as typeof import('../local/records/vectors')
-        const charts =
-            (await import('/tests/local/records/charts.ts')) as typeof import('../local/records/charts')
+        const { canonicalVectors } = await import('/tests/local/records/vectors.ts')
+        const charts = await import('/tests/local/records/charts.ts')
 
         const failures: string[] = []
         for (const [name, value, text] of canonicalVectors)

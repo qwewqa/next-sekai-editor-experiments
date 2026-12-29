@@ -1,16 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { expectNoPageErrors, openEditor, settle } from './editorFixture'
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
-
-const runtimeErrors = new WeakMap<Page, string[]>()
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
 
 const seed = async (page: Page, size: number, width = 20) => {
     await page.evaluate(
@@ -69,19 +60,11 @@ const activate = async (page: Page, tool: string, shortcut: string) => {
 }
 
 test.beforeEach(async ({ page }) => {
-    const errors: string[] = []
-    runtimeErrors.set(page, errors)
-    page.on('pageerror', (error) => errors.push(error.message))
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await settle(page)
 })
 
-test.afterEach(async ({ page }) => {
-    expect(runtimeErrors.get(page)).toEqual([])
-})
+test.afterEach(({ page }) => expectNoPageErrors(page))
 
 for (const [tool, shortcut] of [
     ['Note', 'a'],

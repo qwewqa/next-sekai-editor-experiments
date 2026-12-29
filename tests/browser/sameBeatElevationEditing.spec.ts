@@ -1,12 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 const setup = (
     page: Page,
@@ -104,9 +99,7 @@ const open = async (page: Page) => {
 
 const geometry = (page: Page, index = 1) =>
     page.evaluate(async (index) => {
-        const { elevationLayout } = await window.editorTest.appImport<
-            typeof import('../../src/editor/elevation/scene')
-        >('/src/editor/elevation/scene.ts')
+        const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
         const layout = elevationLayout.value
         const row = layout.rows.find((row) => row.order === index)!
         const box = document.querySelector('.elevation-canvas')!.getBoundingClientRect()
@@ -354,9 +347,7 @@ test('nearby pane beat uses the rendered stage sample when grabbing an attached 
     })
     await open(page)
     await page.evaluate(async () => {
-        const { elevationBeat } = await window.editorTest.appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
+        const { elevationBeat } = await import('/src/editor/elevation/state.ts')
         elevationBeat.value = 6
         await window.editorTest.nextTick()
     })

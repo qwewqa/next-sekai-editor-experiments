@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 type Seed = {
     size?: number
@@ -14,7 +14,7 @@ const seed = async (
 ) => {
     await page.evaluate(
         async ({ size, left, division, snapping, changing }) => {
-            const { fixtures, show, view, settings, appImport } = window.editorTest
+            const { fixtures, show, view, settings } = window.editorTest
             const base = fixtures.interaction.slides[0]![0]!
             const pivot = fixtures.events.stagePivotEvents[0]!
             const transform = fixtures.events.stageTransformEvents[0]!
@@ -55,12 +55,8 @@ const seed = async (
             view.laneSnapping = snapping
             view.snapping = 'absolute'
             settings.maxLane = 0
-            const { defaultNoteProperties } = await appImport<
-                typeof import('../../src/editor/tools/note')
-            >('/src/editor/tools/note/index.ts')
-            const { defaultSlideProperties } = await appImport<
-                typeof import('../../src/editor/tools/slide')
-            >('/src/editor/tools/slide/index.ts')
+            const { defaultNoteProperties } = await import('/src/editor/tools/note/index.ts')
+            const { defaultSlideProperties } = await import('/src/editor/tools/slide/index.ts')
             defaultNoteProperties.value = { copyProperties: false }
             defaultSlideProperties.value = { copyProperties: false }
         },
@@ -83,15 +79,12 @@ const drag = async (page: Page, from: [number, number], to: [number, number]) =>
 
 const ghost = (page: Page) =>
     page.evaluate(async () => {
-        const { appImport } = window.editorTest
-        const { sceneState, isScenePreview } = await appImport<
-            typeof import('../../src/editor/sceneState')
-        >('/src/editor/sceneState.ts')
-        return (
-            isScenePreview.value
-                ? sceneState.value.selectedEntities
-                : window.editorTest.view.entities.creating
-        )
+        const { view } = window.editorTest
+        const { sceneState, isScenePreview } = await import('/src/editor/sceneState.ts')
+        const preview = isScenePreview.value
+            ? sceneState.value.selectedEntities
+            : view.entities.creating
+        return preview
             .filter((entity) => entity.type === 'note')
             .map(({ beat, left, size }) => ({ beat, left, size }))
     })
@@ -100,20 +93,24 @@ const notes = (page: Page) =>
         window.editorTest.snapshot().notes.map(({ beat, left, size }) => ({ beat, left, size })),
     )
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
-for (const [name, shortcut] of [
+const pressTool = async (page: Page, name: string, shortcut: string) => {
+    await page.keyboard.press(shortcut)
+    const toolbar = page.locator('.chart-pane [data-editor-toolbar]')
+    const face = toolbar
+        .locator(':scope > div > div > button')
+        .and(page.getByTitle(new RegExp(`^${name}(?: |$)`, 'i')))
+    await expect(face).toHaveAttribute('aria-pressed', 'true')
+}
+
+const tools = [
     ['note', 'a'],
     ['slide', 's'],
-] as const) {
-    test(`${name}: odd stage divisions snap note edges for odd/even widths and subdivisions`, async ({
-        page,
-    }) => {
+] as const
+
+for (const [name, shortcut] of tools) {
+    test(`${name} snaps odd and even widths to odd stage divisions`, async ({ page }) => {
         for (const division of [1, 2, 3, 4, 5])
             for (const size of [1, 2, 3]) {
                 await seed(page, { division, size })
@@ -125,49 +122,57 @@ for (const [name, shortcut] of [
                 expect(await notes(page)).toEqual([{ beat: 4, left: 1.5, size }])
             }
     })
-
-    for (const snapping of ['absolute', 'relative'] as const) {
-        test(`${name}: ${snapping} movement snaps the raw anchor without changing its width`, async ({
-            page,
-        }) => {
-            await seed(page, { left: 0.2, snapping })
-            await page.keyboard.press(shortcut)
-            await drag(page, [2.7, 4], [3.9, 4])
-            const expected = [{ beat: 4, left: snapping === 'absolute' ? 1.5 : 1.2, size: 3 }]
-            expect(await ghost(page)).toEqual(expected)
-            await page.mouse.up()
-            expect(await notes(page)).toEqual(expected)
-            await page.keyboard.press('z')
-            expect(await notes(page)).toEqual([{ beat: 4, left: 0.2, size: 3 }])
-        })
-    }
-
-    for (const side of ['left', 'right'] as const) {
-        test(`${name}: ${side} resizing snaps the moving edge to odd parity and retains the fixed edge`, async ({
-            page,
-        }) => {
-            await seed(page, { left: 0.5 })
-            await page.keyboard.press(shortcut)
-            await drag(page, [side === 'left' ? 1.55 : 4.45, 4], [side === 'left' ? -1.2 : 6.2, 6])
-            const expected = [
-                { beat: 4, left: side === 'left' ? -2.5 : 0.5, size: side === 'left' ? 6 : 5 },
-            ]
-            expect(await ghost(page)).toEqual(expected)
-            await page.mouse.up()
-            expect(await notes(page)).toEqual(expected)
-        })
-    }
-
-    test(`${name}: drag creation snaps its pressed edge to the destination grid across pivot and parity changes`, async ({
-        page,
-    }) => {
-        await seed(page, { changing: true })
-        await page.keyboard.press(shortcut)
-        // Pressed at displayed 2.5; the beat-6 grid holds whole displayed lanes (offset 3).
-        await drag(page, [2.5, 2], [6.2, 6])
-        const expected = [{ beat: 6, left: 0, size: 3 }]
-        expect(await ghost(page)).toEqual(expected)
-        await page.mouse.up()
-        expect(await notes(page)).toEqual(expected)
-    })
 }
+
+test('moving a note snaps the raw anchor without changing its width', async ({ page }) => {
+    for (const snapping of ['absolute', 'relative'] as const) {
+        for (const [name, shortcut] of tools)
+            await test.step(`${name} ${snapping}`, async () => {
+                await seed(page, { left: 0.2, snapping })
+                await pressTool(page, name, shortcut)
+                await drag(page, [2.7, 4], [3.9, 4])
+                const expected = [{ beat: 4, left: snapping === 'absolute' ? 1.5 : 1.2, size: 3 }]
+                expect(await ghost(page), `${name} ${snapping}`).toEqual(expected)
+                await page.mouse.up()
+                expect(await notes(page), `${name} ${snapping}`).toEqual(expected)
+                await page.keyboard.press('z')
+                expect(await notes(page), name).toEqual([{ beat: 4, left: 0.2, size: 3 }])
+            })
+    }
+})
+
+test('resizing snaps the moving edge to odd parity and retains the fixed edge', async ({
+    page,
+}) => {
+    for (const [from, to, left, size] of [
+        [1.55, -1.2, -2.5, 6],
+        [4.45, 6.2, 0.5, 5],
+    ] as const) {
+        for (const [name, shortcut] of tools)
+            await test.step(`${name} ${to < from ? 'left' : 'right'} edge`, async () => {
+                await seed(page, { left: 0.5 })
+                await pressTool(page, name, shortcut)
+                await drag(page, [from, 4], [to, 6])
+                const expected = [{ beat: 4, left, size }]
+                expect(await ghost(page), name).toEqual(expected)
+                await page.mouse.up()
+                expect(await notes(page), name).toEqual(expected)
+            })
+    }
+})
+
+test('drag creation snaps the pressed edge to the destination grid across pivot and parity changes', async ({
+    page,
+}) => {
+    for (const [name, shortcut] of tools)
+        await test.step(name, async () => {
+            await seed(page, { changing: true })
+            await pressTool(page, name, shortcut)
+            // Pressed at displayed 2.5. The beat-6 grid holds whole displayed lanes (offset 3).
+            await drag(page, [2.5, 2], [6.2, 6])
+            const expected = [{ beat: 6, left: 0, size: 3 }]
+            expect(await ghost(page), name).toEqual(expected)
+            await page.mouse.up()
+            expect(await notes(page), name).toEqual(expected)
+        })
+})

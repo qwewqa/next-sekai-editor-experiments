@@ -1,11 +1,8 @@
 import { expect, test } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.waitForFunction(() => window.editorTest.view.w > 0 && window.editorTest.view.h > 0)
     await page.evaluate(
         () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
@@ -19,21 +16,11 @@ for (const scenario of ['pivot', 'pivot and translation', 'partial pivot'] as co
         }) => {
             const result = await page.evaluate(
                 async ({ scenario, gesture }) => {
-                    const { appImport, fixtures, show, view, history, point, settings } =
-                        window.editorTest
-                    const { select } = await appImport<
-                        typeof import('../../src/editor/tools/select')
-                    >('/src/editor/tools/select.ts')
-                    const { scalingTool } = await appImport<
-                        typeof import('../../src/editor/scaling/tool')
-                    >('/src/editor/scaling/tool.ts')
-                    const session = await appImport<
-                        typeof import('../../src/editor/commands/scaleSelection/session')
-                    >('/src/editor/commands/scaleSelection/session.ts')
-                    const { getPreviewState } =
-                        await appImport<typeof import('../../src/preview/edit')>(
-                            '/src/preview/edit.ts',
-                        )
+                    const { fixtures, show, view, history, point, settings } = window.editorTest
+                    const { select } = await import('/src/editor/tools/select.ts')
+                    const { scalingTool } = await import('/src/editor/scaling/tool.ts')
+                    const session = await import('/src/editor/commands/scaleSelection/session.ts')
+                    const { getPreviewState } = await import('/src/preview/edit.ts')
                     const pivot = fixtures.events.stagePivotEvents[0]!
                     const transform = fixtures.events.stageTransformEvents[0]!
                     const base = fixtures.interaction.slides[0]![0]!
@@ -153,17 +140,11 @@ for (const response of ['singular', 'negative'] as const) {
         page,
     }) => {
         const result = await page.evaluate(async (response) => {
-            const { appImport, fixtures, show, view, history, point, settings } = window.editorTest
-            const { easeEvaluator } =
-                await appImport<typeof import('../../src/ease')>('/src/ease.ts')
-            const { scalingTool } = await appImport<typeof import('../../src/editor/scaling/tool')>(
-                '/src/editor/scaling/tool.ts',
-            )
-            const session = await appImport<
-                typeof import('../../src/editor/commands/scaleSelection/session')
-            >('/src/editor/commands/scaleSelection/session.ts')
-            const { getPreviewState } =
-                await appImport<typeof import('../../src/preview/edit')>('/src/preview/edit.ts')
+            const { fixtures, show, view, history, point, settings } = window.editorTest
+            const { easeEvaluator } = await import('/src/ease.ts')
+            const { scalingTool } = await import('/src/editor/scaling/tool.ts')
+            const session = await import('/src/editor/commands/scaleSelection/session.ts')
+            const { getPreviewState } = await import('/src/preview/edit.ts')
             const pivot = fixtures.events.stagePivotEvents[0]!
             // This outgoing pivot contributes -2 at the overshoot. Its scaling
             // response cancels a width-2 note, and reverses a width-1 note's right edge.

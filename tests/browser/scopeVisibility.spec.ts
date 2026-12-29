@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { GroupId } from '../../src/chart/groups'
 import type { StageId } from '../../src/chart/stages'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { expectNoPageErrors, openEditor, settle } from './editorFixture'
 
 declare global {
     interface Window {
@@ -9,16 +9,6 @@ declare global {
         scopeScene: typeof import('../../src/editor/elevation/scene')
     }
 }
-
-const runtimeErrors = new WeakMap<Page, string[]>()
-
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
 
 const point = (page: Page, lane: number, beat: number) =>
     page.evaluate(({ lane, beat }) => window.editorTest.point(lane, beat), { lane, beat })
@@ -76,32 +66,16 @@ const seed = (page: Page) =>
     })
 
 test.beforeEach(async ({ page }) => {
-    const errors: string[] = []
-    runtimeErrors.set(page, errors)
-    page.on('pageerror', (error) => errors.push(error.message))
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(async () => {
-        const urls = new Map(
-            performance
-                .getEntriesByType('resource')
-                .map((entry) => [new URL(entry.name).pathname, entry.name]),
-        )
-        // Reuse the live module instance that owns the editor's reactive state.
-        window.scopeTest = (await import(
-            urls.get('/src/editor/scope.ts') ?? '/src/editor/scope.ts'
-        )) as typeof import('../../src/editor/scope')
+        window.scopeTest = await import('/src/editor/scope.ts')
         window.editorTest.settings.mouseSecondaryTool = 'selectContextMenu'
     })
     await seed(page)
     await settle(page)
 })
 
-test.afterEach(async ({ page }) => {
-    expect(runtimeErrors.get(page)).toEqual([])
-})
+test.afterEach(({ page }) => expectNoPageErrors(page))
 
 test('hidden groups and stages are not drawn, hovered, selected or hit by the context menu', async ({
     page,
@@ -435,14 +409,7 @@ test('the elevation editor follows the same filters and cancels drags when they 
     await page.keyboard.press('t')
     await expect(page.locator('.elevation-canvas')).toBeVisible()
     await page.evaluate(async () => {
-        const urls = new Map(
-            performance
-                .getEntriesByType('resource')
-                .map((entry) => [new URL(entry.name).pathname, entry.name]),
-        )
-        window.scopeScene = (await import(
-            urls.get('/src/editor/elevation/scene.ts') ?? '/src/editor/elevation/scene.ts'
-        )) as typeof import('../../src/editor/elevation/scene')
+        window.scopeScene = await import('/src/editor/elevation/scene.ts')
     })
     const rows = () =>
         page.evaluate(() =>
@@ -585,21 +552,9 @@ test('a context paste is abandoned when visibility changes while the clipboard i
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const urls = new Map(
-            performance
-                .getEntriesByType('resource')
-                .map((entry) => [new URL(entry.name).pathname, entry.name]),
-        )
-        const appImport = <T>(pathname: string): Promise<T> =>
-            import(urls.get(pathname) ?? pathname)
-        const { pasteAtContextPosition } = await appImport<
-            typeof import('../../src/editor/contextMenuPaste')
-        >('/src/editor/contextMenuPaste.ts')
-        const { copy } = await appImport<typeof import('../../src/editor/commands/copy')>(
-            '/src/editor/commands/copy/index.ts',
-        )
-        const clipboard =
-            await appImport<typeof import('../../src/clipboard')>('/src/clipboard/index.ts')
+        const { pasteAtContextPosition } = await import('/src/editor/contextMenuPaste.ts')
+        const { copy } = await import('/src/editor/commands/copy/index.ts')
+        const clipboard = await import('/src/clipboard/index.ts')
         const { history, store, point } = window.editorTest
         const [first] = [...store.getAllEntities()].filter((entity) => entity.type === 'note')
         history.replaceState({ ...history.state.value, selectedEntities: [first!] })
@@ -674,14 +629,7 @@ test('hiding a selected object deselects it so selection commands cannot reach i
 
     await page.keyboard.press('Delete')
     await page.evaluate(async () => {
-        const urls = new Map(
-            performance
-                .getEntriesByType('resource')
-                .map((entry) => [new URL(entry.name).pathname, entry.name]),
-        )
-        const { openSelectionContextMenu } = (await import(
-            urls.get('/src/editor/contextMenu.ts') ?? '/src/editor/contextMenu.ts'
-        )) as typeof import('../../src/editor/contextMenu')
+        const { openSelectionContextMenu } = await import('/src/editor/contextMenu.ts')
         openSelectionContextMenu()
     })
     await expect(page.getByRole('menu')).toBeVisible()

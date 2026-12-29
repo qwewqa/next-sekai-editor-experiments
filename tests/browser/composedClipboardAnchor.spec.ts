@@ -1,18 +1,13 @@
 import { expect, test } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 test('copy identifies the grabbed note when raw coordinates coincide across stages', async ({
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { appImport, fixtures, show, history, view, point, settings } = window.editorTest
+        const { fixtures, show, history, view, point, settings } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
         const pivot = fixtures.events.stagePivotEvents[0]!
         show(
@@ -37,16 +32,11 @@ test('copy identifies the grabbed note when raw coordinates coincide across stag
             selectedEntities: [...history.state.value.store.slides.note.values()].flat(),
         })
         view.pointer = { ...view.pointer, ...point(9, 2) }
-        const { copy } = await appImport<typeof import('../../src/editor/commands/copy')>(
-            '/src/editor/commands/copy/index.ts',
-        )
-        const { clipboardEntry, setClipboardData } =
-            await appImport<typeof import('../../src/clipboard')>('/src/clipboard/index.ts')
-        const { pasteAtPosition, paste, pasteGhostState } = await appImport<
-            typeof import('../../src/editor/tools/paste')
-        >('/src/editor/tools/paste/index.ts')
-        const { createComposedLayout } =
-            await appImport<typeof import('../../src/editor/composed')>('/src/editor/composed.ts')
+        const { copy } = await import('/src/editor/commands/copy/index.ts')
+        const { clipboardEntry, setClipboardData } = await import('/src/clipboard/index.ts')
+        const { pasteAtPosition, paste, pasteGhostState } =
+            await import('/src/editor/tools/paste/index.ts')
+        const { createComposedLayout } = await import('/src/editor/composed.ts')
         copy.execute()
         const payload = JSON.parse(clipboardEntry.value!.text)
         // Force a parse round-trip, preserving only serialized raw data and anchor identity.
@@ -86,16 +76,13 @@ test('legacy or out-of-range anchor metadata keeps raw clipboard content usable'
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { appImport, history } = window.editorTest
+        const { history } = window.editorTest
         history.replaceState({
             ...history.state.value,
             selectedEntities: [...history.state.value.store.slides.note.values()].flat(),
         })
-        const { copy } = await appImport<typeof import('../../src/editor/commands/copy')>(
-            '/src/editor/commands/copy/index.ts',
-        )
-        const { clipboardEntry, setClipboardData } =
-            await appImport<typeof import('../../src/clipboard')>('/src/clipboard/index.ts')
+        const { copy } = await import('/src/editor/commands/copy/index.ts')
+        const { clipboardEntry, setClipboardData } = await import('/src/clipboard/index.ts')
         copy.execute()
         const payload = JSON.parse(clipboardEntry.value!.text)
         const results = []
@@ -120,13 +107,10 @@ test('Composed paste snaps one raw anchor for odd/even widths, stage parity and 
     page,
 }) => {
     const failures = await page.evaluate(async () => {
-        const { appImport, fixtures, show, history, view, point, settings } = window.editorTest
-        const { copy } = await appImport<typeof import('../../src/editor/commands/copy')>(
-            '/src/editor/commands/copy/index.ts',
-        )
-        const { pasteAtPosition, paste, pasteGhostState } = await appImport<
-            typeof import('../../src/editor/tools/paste')
-        >('/src/editor/tools/paste/index.ts')
+        const { fixtures, show, history, view, point, settings } = window.editorTest
+        const { copy } = await import('/src/editor/commands/copy/index.ts')
+        const { pasteAtPosition, paste, pasteGhostState } =
+            await import('/src/editor/tools/paste/index.ts')
         const base = fixtures.interaction.slides[0]![0]!
         const pivot = fixtures.events.stagePivotEvents[0]!
         const failures: string[] = []
@@ -217,7 +201,7 @@ for (const transform of [false, true])
         }) => {
             const result = await page.evaluate(
                 async ({ transform, flip }) => {
-                    const { appImport, fixtures, show, history, view, point, settings, store } =
+                    const { fixtures, show, history, view, point, settings, store } =
                         window.editorTest
                     const base = fixtures.interaction.slides[0]![0]!
                     show(
@@ -256,16 +240,10 @@ for (const transform of [false, true])
                         ),
                     })
                     view.pointer = { ...view.pointer, ...point(5 + (transform ? 2 : 0), 2) }
-                    const { copy } = await appImport<
-                        typeof import('../../src/editor/commands/copy')
-                    >('/src/editor/commands/copy/index.ts')
-                    const { pasteAtPosition, paste, pasteGhostState } = await appImport<
-                        typeof import('../../src/editor/tools/paste')
-                    >('/src/editor/tools/paste/index.ts')
-                    const { createComposedLayout } =
-                        await appImport<typeof import('../../src/editor/composed')>(
-                            '/src/editor/composed.ts',
-                        )
+                    const { copy } = await import('/src/editor/commands/copy/index.ts')
+                    const { pasteAtPosition, paste, pasteGhostState } =
+                        await import('/src/editor/tools/paste/index.ts')
+                    const { createComposedLayout } = await import('/src/editor/composed.ts')
                     copy.execute()
                     // Flip around raw anchor center 1 first. Moving each authored
                     // coordinate by 2 moves the displayed anchor by 4 or 6 lanes.
@@ -331,8 +309,7 @@ test('mixed paste inverts the partial influence of a copied pivot before snappin
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { appImport, fixtures, show, history, view, point, settings, store } =
-            window.editorTest
+        const { fixtures, show, history, view, point, settings, store } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
         const pivot = fixtures.events.stagePivotEvents[0]!
         show(
@@ -359,14 +336,10 @@ test('mixed paste inverts the partial influence of a copied pivot before snappin
             ),
         })
         view.pointer = { ...view.pointer, ...point(4, 2) }
-        const { copy } = await appImport<typeof import('../../src/editor/commands/copy')>(
-            '/src/editor/commands/copy/index.ts',
-        )
-        const { pasteAtPosition, paste, pasteGhostState } = await appImport<
-            typeof import('../../src/editor/tools/paste')
-        >('/src/editor/tools/paste/index.ts')
-        const { createComposedLayout } =
-            await appImport<typeof import('../../src/editor/composed')>('/src/editor/composed.ts')
+        const { copy } = await import('/src/editor/commands/copy/index.ts')
+        const { pasteAtPosition, paste, pasteGhostState } =
+            await import('/src/editor/tools/paste/index.ts')
+        const { createComposedLayout } = await import('/src/editor/composed.ts')
         copy.execute()
         // At beat 6 the copied pivot at 4 contributes half its value, so
         // translating both raw values by 2 moves the note three screen lanes.

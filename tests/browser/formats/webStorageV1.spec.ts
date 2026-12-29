@@ -6,7 +6,14 @@ import { ZipReader } from '../../../src/zip'
 import { Editor } from '../../samples/driver'
 import { workTimeout } from '../confirmWhenReady'
 import { closePage } from '../editorFixture'
-import { errorsFail, noErrors, notice, openHistory, timeline } from '../historyJourney'
+import {
+    errorsFail,
+    noErrors,
+    notice,
+    openHistory,
+    timeline,
+    timelineRead,
+} from '../historyJourney'
 import { readFile, writeFile } from '../saveFlows'
 import { skipWhereTheEditorCannotStart } from '../webkitSupport'
 import {
@@ -247,30 +254,6 @@ test('Recent Sessions lists M, A, F, I, P and Q once each, and not the deleted N
     await context.close()
 })
 
-/** Scrolls the open Timeline to its start, collecting what its rows and dividers say. */
-const readTimeline = async (page: Page, until: (seen: Seen) => boolean) => {
-    const list = timeline(page)
-    const box = (await list.boundingBox())!
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-    const seen: Seen = { labels: new Set(), dividers: new Set(), flags: new Set(), ended: false }
-    for (let i = 0; i < 800 && !until(seen); i++) {
-        for (const text of await list
-            .locator('[data-history-row]')
-            .evaluateAll((rows) => rows.map((each) => each.getAttribute('aria-label') ?? '')))
-            seen.labels.add(text)
-        for (const text of await list.locator('[data-history-continuation]').allInnerTexts())
-            seen.dividers.add(text.replace(/\s+/g, ' '))
-        for (const text of await list.locator('[data-history-flag]').allInnerTexts())
-            seen.flags.add(text.replace(/\s+/g, ' '))
-        seen.ended = (await list.locator('[data-history-end]').count()) > 0
-        await page.mouse.wheel(0, 500)
-        await page.waitForTimeout(10)
-    }
-    return seen
-}
-
-type Seen = { labels: Set<string>; dividers: Set<string>; flags: Set<string>; ended: boolean }
-
 test("A's Timeline shows its dividers, the recovered entry and the damaged row, and Undo walks the stored stack to a BGM cleanup removed", async ({
     browser,
     browserName,
@@ -282,20 +265,41 @@ test("A's Timeline shows its dividers, the recovered entry and the damaged row, 
     const page = await visit(context, clock)
     errorsFail(page)
     await openHistory(page)
-    const seen = await readTimeline(
-        page,
-        (each) =>
-            each.dividers.size >= 6 && [...each.labels].some((label) => label.includes('Exported')),
-    )
-    expect(seen.dividers.size).toBeGreaterThanOrEqual(6)
-    expect([...seen.dividers].every((text) => text.startsWith('Continued from'))).toBe(true)
-    expect(
-        [...seen.labels].filter((label) => label.startsWith('Recovered changes')).length,
-    ).toBeGreaterThanOrEqual(1)
-    expect([...seen.labels].some((label) => label.includes(', damaged,'))).toBe(true)
-    expect(
-        [...seen.labels].filter((label) => label.startsWith('Saved fixture.nxsp')).length,
-    ).toBeGreaterThanOrEqual(2)
+    await timelineRead(page)
+    // The run of added notes spans several pages but takes one row. One scroll to
+    // the end should bring in the export before that run, with focus still on Now.
+    const list = timeline(page)
+    const read = () =>
+        list.evaluate((element) => {
+            const labels: string[] = []
+            const dividers: string[] = []
+            const selector = '[data-history-row][aria-label], [data-history-continuation]'
+            for (const row of element.querySelectorAll<HTMLElement>(selector)) {
+                const label = row.getAttribute('aria-label')
+                if (label?.startsWith('Exported')) break
+                if (label !== null) labels.push(label)
+                else dividers.push(row.innerText.replace(/\s+/g, ' '))
+            }
+            return { labels, dividers }
+        })
+    const first = await read()
+    await list.evaluate((element) => {
+        element.scrollTop = element.scrollHeight
+    })
+    await expect(list.getByRole('row', { name: /^Exported fixture-level/ })).toBeVisible({
+        timeout: workTimeout,
+    })
+    await expect(list.getByRole('row', { name: /^Now/ })).toBeFocused()
+
+    const last = await read()
+    const labels = [...new Set([...first.labels, ...last.labels])]
+    const dividers = [...new Set([...first.dividers, ...last.dividers])]
+    expect(dividers.length).toBeGreaterThanOrEqual(6)
+    expect(dividers.every((text) => text.startsWith('Continued from'))).toBe(true)
+    expect(labels.some((label) => label.startsWith('Recovered changes'))).toBe(true)
+    expect(labels.some((label) => label.includes(', damaged,'))).toBe(true)
+    const saves = labels.filter((label) => label.startsWith('Saved fixture.nxsp'))
+    expect(saves.length).toBeGreaterThanOrEqual(2)
     await page.keyboard.press('Escape')
 
     // Undo walks the stored stack. The BGM step the cleanup left unheld (the first song, kept only
@@ -312,7 +316,7 @@ test("A's Timeline shows its dividers, the recovered entry and the damaged row, 
     let undone = 0
     const card = page.locator('[data-notice-card]').filter({ hasText: 'The BGM is not loaded.' })
     for (; undone < 40; undone++) {
-        await expect.poll(() => editor.act(() => editor.command('z'), 4000)).toBeTruthy()
+        expect(await editor.act(() => editor.command('z'), 4000)).toBeDefined()
         const unheld = await page.evaluate(async (stored) => {
             const { liveState } = await import('/src/history/stack.ts')
             const { meta, buffer } = liveState.value.bgm
@@ -417,6 +421,24 @@ test("N is swept and F's Timeline then ends with the earlier steps not stored; G
     // read), and with one body no row names, which only GC removes.
     const { dump, hash: orphan } = withOrphanChunk(withoutNewerData(main))
     const { context, clock } = await profile(browser, browserName, { days: 3, dump })
+    // Check the stored chunk before opening the editor. GC can finish during startup.
+    const probe = await context.newPage()
+    await probe.goto('/privacy/')
+    const orphanCount = () =>
+        probe.evaluate(async (hash) => {
+            const { DB_NAME } = await import('/src/local/db.ts')
+            const { fromHex16 } = await import('/src/local/hash.ts')
+            const { idbFactory } = await import('/src/local/kv/idb.ts')
+            const db = await idbFactory(indexedDB).open(DB_NAME, undefined)
+            try {
+                return await db.transaction(['chunks'], 'readonly', (tx) =>
+                    tx.count('chunks', fromHex16(hash)),
+                )
+            } finally {
+                db.close()
+            }
+        }, orphan)
+    expect(await orphanCount()).toBe(1)
     const page = await visit(context, clock)
     const lastGc = (
         valuesOf(dump, 'meta').find((each) => each.key === 'lastGcAt')!.value as {
@@ -424,15 +446,6 @@ test("N is swept and F's Timeline then ends with the earlier steps not stored; G
             unsafe?: boolean
         }
     ).time
-    const orphaned = () =>
-        page.evaluate(async (hash) => {
-            const { toHex } = await import('/src/local/hash.ts')
-            const { chunks } = (await window.nseStorageTest!.worker.call('testRows', [
-                'chunks',
-            ])) as unknown as { chunks: { key: ArrayBuffer }[] }
-            return chunks.some((each) => toHex(new Uint8Array(each.key)) === hash)
-        }, orphan)
-    expect(await orphaned()).toBe(true)
     // The sweep removes N and sets deletionsPending, and GC runs: a day of use, past the grace period.
     await expect
         .poll(
@@ -457,7 +470,7 @@ test("N is swept and F's Timeline then ends with the earlier steps not stored; G
         )
         .toBeGreaterThan(lastGc)
     // GC deleted what nothing names, and found nothing it could not read.
-    await expect.poll(orphaned, { timeout: 30_000 }).toBe(false)
+    await expect.poll(orphanCount, { timeout: 30_000 }).toBe(0)
     const gc = (await rowsOf(page, ['meta'])).meta!.find((each) => each.key === 'lastGcAt')!
         .value as {
         value: { unsafe?: boolean }

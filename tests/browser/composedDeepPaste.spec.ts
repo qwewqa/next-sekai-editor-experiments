@@ -1,26 +1,18 @@
 import { expect, test } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 test('static context paste ignores a layout preference change while clipboard is read', async ({
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { appImport, history, view, point } = window.editorTest
+        const { history, view, point } = window.editorTest
         const notes = [...history.state.value.store.slides.note.values()].flat()
         history.replaceState({ ...history.state.value, selectedEntities: [notes[0]!] })
-        const { copy } = await appImport<typeof import('../../src/editor/commands/copy')>(
-            '/src/editor/commands/copy/index.ts',
-        )
+        const { copy } = await import('/src/editor/commands/copy/index.ts')
         copy.execute()
-        const { clipboardEntry } =
-            await appImport<typeof import('../../src/clipboard')>('/src/clipboard/index.ts')
+        const { clipboardEntry } = await import('/src/clipboard/index.ts')
         const text = clipboardEntry.value!.text
         Object.defineProperty(navigator.clipboard, 'readText', {
             configurable: true,
@@ -29,9 +21,7 @@ test('static context paste ignores a layout preference change while clipboard is
                 return text
             },
         })
-        const { pasteAtContextPosition } = await appImport<
-            typeof import('../../src/editor/contextMenuPaste')
-        >('/src/editor/contextMenuPaste.ts')
+        const { pasteAtContextPosition } = await import('/src/editor/contextMenuPaste.ts')
         const target = point(1, 6)
         return {
             pasted: await pasteAtContextPosition(target.x, target.y),
@@ -45,15 +35,10 @@ test('pastes ignore legacy composed coordinates, including cross-stage attached 
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { appImport, history, show, fixtures, view } = window.editorTest
-        const { copy } = await appImport<typeof import('../../src/editor/commands/copy')>(
-            '/src/editor/commands/copy/index.ts',
-        )
-        const { clipboardEntry, setClipboardData } =
-            await appImport<typeof import('../../src/clipboard')>('/src/clipboard/index.ts')
-        const { pasteAtPosition } = await appImport<typeof import('../../src/editor/tools/paste')>(
-            '/src/editor/tools/paste/index.ts',
-        )
+        const { history, show, fixtures, view } = window.editorTest
+        const { copy } = await import('/src/editor/commands/copy/index.ts')
+        const { clipboardEntry, setClipboardData } = await import('/src/clipboard/index.ts')
+        const { pasteAtPosition } = await import('/src/editor/tools/paste/index.ts')
         const base = fixtures.interaction.slides[0]![0]!
         show({
             ...fixtures.interaction,
@@ -127,7 +112,7 @@ test('composed attached width drags enforce raw lane limits across different sta
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { appImport, history, show, fixtures, view, settings } = window.editorTest
+        const { history, show, fixtures, view, settings } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
         const transform = fixtures.events.stageTransformEvents[0]!
         show(
@@ -152,13 +137,9 @@ test('composed attached width drags enforce raw lane limits across different sta
         settings.maxLane = 6
         const selected = [...history.state.value.store.slides.note.values()].flat()
         history.replaceState({ ...history.state.value, selectedEntities: selected })
-        const session = await appImport<
-            typeof import('../../src/editor/commands/scaleSelection/session')
-        >('/src/editor/commands/scaleSelection/session.ts')
-        const { getPreviewState } =
-            await appImport<typeof import('../../src/preview/edit')>('/src/preview/edit.ts')
-        const { createComposedLayout } =
-            await appImport<typeof import('../../src/editor/composed')>('/src/editor/composed.ts')
+        const session = await import('/src/editor/commands/scaleSelection/session.ts')
+        const { getPreviewState } = await import('/src/preview/edit.ts')
+        const { createComposedLayout } = await import('/src/editor/composed.ts')
         session.beginScalingSession('width')
         const begun = session.beginScalingDrag(selected[1]!, 5)
         session.updateScalingDrag(13)

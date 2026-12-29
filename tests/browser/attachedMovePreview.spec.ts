@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 declare global {
     interface Window {
@@ -8,22 +8,41 @@ declare global {
     }
 }
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 for (const layout of ['basic', 'composed'] as const) {
     for (const tool of ['select', 'slide', 'note'] as const) {
-        test(`${layout} ${tool}: an attached tick's move preview shows where it drops`, async ({
+        test(`${layout} ${tool} previews an attached tick's move and resize where it drops`, async ({
             page,
         }) => {
-            for (const beats of [0, 1]) {
+            // The tick's displayed place and width, in the scene the canvas draws.
+            const shown = (ghost: boolean) =>
+                page.evaluate(async (ghost) => {
+                    const { view, history } = window.editorTest
+                    const { sceneState } = await import('/src/editor/sceneState.ts')
+                    const { createComposedLayout } = await import('/src/editor/composed.ts')
+                    const layout = createComposedLayout(sceneState.value)
+                    const notes = ghost
+                        ? view.entities.creating
+                        : [...history.state.value.store.slides.note.values()].flat()
+                    return notes.flatMap((note) =>
+                        note.type === 'note' && note.isAttached
+                            ? [
+                                  {
+                                      beat: note.beat,
+                                      ...(layout?.notePosition(note) ?? {
+                                          left: note.left,
+                                          size: note.size,
+                                      }),
+                                  },
+                              ]
+                            : [],
+                    )
+                }, ghost)
+            for (const gesture of ['sideways', 'later', 'resize'] as const) {
                 await page.evaluate(
                     async ({ layout, tool }) => {
-                        const { show, fixtures, view, appImport } = window.editorTest
+                        const { show, fixtures, view } = window.editorTest
                         const base = fixtures.interaction.slides[0]![0]!
                         const pivot = fixtures.events.stagePivotEvents[0]!
                         show(
@@ -50,61 +69,46 @@ for (const layout of ['basic', 'composed'] as const) {
                             3,
                         )
                         view.layout = layout
-                        const { switchToolTo } = await appImport<
-                            typeof import('../../src/editor/tools')
-                        >('/src/editor/tools/index.ts')
+                        const { switchToolTo } = await import('/src/editor/tools/index.ts')
                         switchToolTo(tool)
                     },
                     { layout, tool },
                 )
-                // The tick's displayed place, in the scene the canvas draws.
-                const shown = (ghost: boolean) =>
-                    page.evaluate(async (ghost) => {
-                        const { view, history, appImport } = window.editorTest
-                        const { sceneState } = await appImport<
-                            typeof import('../../src/editor/sceneState')
-                        >('/src/editor/sceneState.ts')
-                        const { createComposedLayout } =
-                            await appImport<typeof import('../../src/editor/composed')>(
-                                '/src/editor/composed.ts',
-                            )
-                        const layout = createComposedLayout(sceneState.value)
-                        const notes = ghost
-                            ? view.entities.creating
-                            : [...history.state.value.store.slides.note.values()].flat()
-                        return notes.flatMap((note) =>
-                            note.type === 'note' && note.isAttached
-                                ? [
-                                      {
-                                          beat: note.beat,
-                                          left: layout?.notePosition(note).left ?? note.left,
-                                      },
-                                  ]
-                                : [],
-                        )
-                    }, ghost)
                 const [tick] = await shown(false)
+                const resize = gesture === 'resize'
+                const beats = gesture === 'later' ? 1 : 0
                 const { start, end, lane } = await page.evaluate(
-                    ({ tick, beats }) => {
+                    ({ tick, resize, beats }) => {
                         const { point, view, settings } = window.editorTest
+                        // Grab the right edge away from the diamond to resize.
+                        const x = tick!.left + (resize ? tick!.size - 0.2 : 1)
                         return {
-                            start: point(tick!.left + 1, tick!.beat),
-                            end: point(tick!.left + 1, tick!.beat + beats),
+                            start: point(x, tick!.beat),
+                            end: point(x, tick!.beat + beats),
                             lane: view.w / settings.width,
                         }
                     },
-                    { tick, beats },
+                    { tick, resize, beats },
                 )
                 await page.mouse.move(start.x, start.y)
+                if (resize)
+                    await expect(page.locator('.editor-chart').locator('..')).toHaveCSS(
+                        'cursor',
+                        'ew-resize',
+                    )
                 await page.mouse.down()
                 await page.mouse.move(start.x + lane * 1.4, end.y, { steps: 6 })
                 const preview = await shown(true)
                 await page.mouse.up()
                 const dropped = await shown(false)
-                expect(preview).toHaveLength(1)
-                expect(preview[0]!.beat).toBe(dropped[0]!.beat)
-                expect(preview[0]!.left).toBeCloseTo(dropped[0]!.left, 9)
-                expect(dropped[0]!.beat).toBe(4 + beats)
+                expect(preview, gesture).toHaveLength(1)
+                expect(preview[0]!.left, gesture).toBeCloseTo(dropped[0]!.left, 9)
+                if (resize) {
+                    expect(preview[0]!.size).toBeCloseTo(dropped[0]!.size, 9)
+                } else {
+                    expect(preview[0]!.beat, gesture).toBe(dropped[0]!.beat)
+                    expect(dropped[0]!.beat, gesture).toBe(4 + beats)
+                }
             }
         })
     }
@@ -115,7 +119,7 @@ for (const layout of ['basic', 'composed'] as const) {
         page,
     }) => {
         await page.evaluate(async (layout) => {
-            const { fixtures, show, settings, view, appImport } = window.editorTest
+            const { fixtures, show, settings, view } = window.editorTest
             const { WebGLDrawContext } = window.editorRendering
             window.attachedPreviewNames = []
             window.attachedPreviewTrustedMoves = 0
@@ -186,9 +190,7 @@ for (const layout of ['basic', 'composed'] as const) {
             view.groupId = groupId
             view.stageId = stageId
             settings.nameContrast = false
-            const { switchToolTo } = await appImport<typeof import('../../src/editor/tools')>(
-                '/src/editor/tools/index.ts',
-            )
+            const { switchToolTo } = await import('/src/editor/tools/index.ts')
             switchToolTo('select')
         }, layout)
 
@@ -224,14 +226,10 @@ for (const layout of ['basic', 'composed'] as const) {
         }
         const read = () =>
             page.evaluate(async () => {
-                const { history, view, appImport } = window.editorTest
-                const { previewSlides, sceneState, isScenePreview } = await appImport<
-                    typeof import('../../src/editor/sceneState')
-                >('/src/editor/sceneState.ts')
-                const { createComposedLayout } =
-                    await appImport<typeof import('../../src/editor/composed')>(
-                        '/src/editor/composed.ts',
-                    )
+                const { history, view } = window.editorTest
+                const { previewSlides, sceneState, isScenePreview } =
+                    await import('/src/editor/sceneState.ts')
+                const { createComposedLayout } = await import('/src/editor/composed.ts')
                 const shown = previewSlides.value?.state ?? sceneState.value
                 const composed = createComposedLayout(shown)
                 const notes = [...shown.store.slides.note.values()].flat()
@@ -300,92 +298,4 @@ for (const layout of ['basic', 'composed'] as const) {
         await configureNames(false, false)
         expect(await page.evaluate(() => window.attachedPreviewTrustedMoves)).toBeGreaterThan(0)
     })
-}
-
-for (const layout of ['basic', 'composed'] as const) {
-    for (const tool of ['select', 'slide', 'note'] as const) {
-        test(`${layout} ${tool}: an attached tick's resize preview shows where it drops`, async ({
-            page,
-        }) => {
-            await page.evaluate(
-                async ({ layout, tool }) => {
-                    const { show, fixtures, view, appImport } = window.editorTest
-                    const base = fixtures.interaction.slides[0]![0]!
-                    const pivot = fixtures.events.stagePivotEvents[0]!
-                    show(
-                        {
-                            ...fixtures.interaction,
-                            isDynamicStages: layout === 'composed',
-                            stagePivotEvents:
-                                layout === 'composed'
-                                    ? [0, 8].map((beat) => ({
-                                          ...pivot,
-                                          beat,
-                                          pivotLane: 0.2 + beat / 4,
-                                          eventEase: 'linear' as const,
-                                      }))
-                                    : [],
-                            slides: [
-                                [
-                                    { ...base, beat: 2, left: -4, size: 2 },
-                                    { ...base, beat: 4, left: 0, size: 2, isAttached: true },
-                                    { ...base, beat: 6, left: 2, size: 2 },
-                                ],
-                            ],
-                        },
-                        3,
-                    )
-                    view.layout = layout
-                    const { switchToolTo } = await appImport<
-                        typeof import('../../src/editor/tools')
-                    >('/src/editor/tools/index.ts')
-                    switchToolTo(tool)
-                },
-                { layout, tool },
-            )
-            // The tick's displayed place and width, in the scene the canvas draws.
-            const shown = (ghost: boolean) =>
-                page.evaluate(async (ghost) => {
-                    const { view, history, appImport } = window.editorTest
-                    const { sceneState } = await appImport<
-                        typeof import('../../src/editor/sceneState')
-                    >('/src/editor/sceneState.ts')
-                    const { createComposedLayout } =
-                        await appImport<typeof import('../../src/editor/composed')>(
-                            '/src/editor/composed.ts',
-                        )
-                    const layout = createComposedLayout(sceneState.value)
-                    const notes = ghost
-                        ? view.entities.creating
-                        : [...history.state.value.store.slides.note.values()].flat()
-                    return notes.flatMap((note) =>
-                        note.type === 'note' && note.isAttached
-                            ? [layout?.notePosition(note) ?? { left: note.left, size: note.size }]
-                            : [],
-                    )
-                }, ghost)
-            const [tick] = await shown(false)
-            // Its right edge, away from the diamond at its centre.
-            const { start, lane } = await page.evaluate((tick) => {
-                const { point, view, settings } = window.editorTest
-                return {
-                    start: point(tick!.left + tick!.size - 0.2, 4),
-                    lane: view.w / settings.width,
-                }
-            }, tick)
-            await page.mouse.move(start.x, start.y)
-            await expect(page.locator('.editor-chart').locator('..')).toHaveCSS(
-                'cursor',
-                'ew-resize',
-            )
-            await page.mouse.down()
-            await page.mouse.move(start.x + lane * 1.4, start.y, { steps: 6 })
-            const preview = await shown(true)
-            await page.mouse.up()
-            const dropped = await shown(false)
-            expect(preview).toHaveLength(1)
-            expect(preview[0]!.left).toBeCloseTo(dropped[0]!.left, 9)
-            expect(preview[0]!.size).toBeCloseTo(dropped[0]!.size, 9)
-        })
-    }
 }

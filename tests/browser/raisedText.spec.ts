@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { WebGLDrawContext } from '../../src/rendering/context'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 // Text goes above every object: BPM, time scale and grid labels draw after an 'over' slide
 // that crosses them, and Elevation Editor axis labels after over connections and selected rows.
@@ -17,20 +17,12 @@ declare global {
 }
 
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     // Observe submission order, including warm retained groups. Recording only the drawing
     // calls inside captureVectors would omit their later replays and count cold captures twice.
     await page.evaluate(async () => {
-        const { WebGLDrawContext } = await window.editorTest.appImport<
-            typeof import('../../src/rendering/context')
-        >('/src/rendering/context.ts')
-        const { DrawPath } =
-            await window.editorTest.appImport<typeof import('../../src/rendering/path')>(
-                '/src/rendering/path.ts',
-            )
+        const { WebGLDrawContext } = await import('/src/rendering/context.ts')
+        const { DrawPath } = await import('/src/rendering/path.ts')
         const colorProbe = document.createElement('canvas').getContext('2d')!
         window.canvasOps = { chart: [], elevation: [] }
         window.vectorOps = {
@@ -260,7 +252,7 @@ test('Elevation Editor axis labels draw above over connections and selected rows
     page,
 }) => {
     await page.evaluate(async () => {
-        const { fixtures, show, settings, history, appImport } = window.editorTest
+        const { fixtures, show, settings, history } = window.editorTest
         const base = {
             ...fixtures.interaction.slides[0]![0]!,
             beat: 3,
@@ -289,9 +281,7 @@ test('Elevation Editor axis labels draw above over connections and selected rows
             .flat()
             .find((note) => note.elevation === 2)!
         history.replaceState({ ...history.state.value, selectedEntities: [middle] })
-        const { openElevationEditor } = await appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
+        const { openElevationEditor } = await import('/src/editor/elevation/state.ts')
         openElevationEditor(3)
     })
     await expect(page.locator('.elevation-canvas')).toBeVisible()

@@ -1,5 +1,7 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+import { pcm16Wav } from '../helpers/wav'
 import { waitForStartup } from './editorFixture'
+import { devTest as test } from './server'
 
 declare global {
     interface Window {
@@ -11,28 +13,12 @@ declare global {
 const sampleRate = 22050
 
 /** A 440 Hz sine at half amplitude, 3 s by default, as 16-bit mono WAV. */
-const tone = (seconds = 3) => {
-    const length = sampleRate * seconds
-    const wav = Buffer.alloc(44 + length * 2)
-    wav.write('RIFF', 0)
-    wav.writeUInt32LE(36 + length * 2, 4)
-    wav.write('WAVEfmt ', 8)
-    wav.writeUInt32LE(16, 16)
-    wav.writeUInt16LE(1, 20)
-    wav.writeUInt16LE(1, 22)
-    wav.writeUInt32LE(sampleRate, 24)
-    wav.writeUInt32LE(sampleRate * 2, 28)
-    wav.writeUInt16LE(2, 32)
-    wav.writeUInt16LE(16, 34)
-    wav.write('data', 36)
-    wav.writeUInt32LE(length * 2, 40)
-    for (let i = 0; i < length; i++)
-        wav.writeInt16LE(
-            Math.round(16383 * Math.sin((2 * Math.PI * 440 * i) / sampleRate)),
-            44 + i * 2,
-        )
-    return wav
-}
+const tone = (seconds = 3) =>
+    pcm16Wav(
+        sampleRate,
+        sampleRate * seconds,
+        (i) => 16383 * Math.sin((2 * Math.PI * 440 * i) / sampleRate),
+    )
 
 // Records the samples the preview encodes, from the first channel.
 const recorder = (encoder: string) => `function Recorder(...args) {

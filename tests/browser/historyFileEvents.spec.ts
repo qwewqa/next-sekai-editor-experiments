@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 import { edit, flushed, notice, pressSave, queuePicks, start, submitSave } from './saveFlows'
 
 test('export events capture delivery and fallback once while known descriptions follow the current locale', async ({
@@ -7,31 +7,15 @@ test('export events capture delivery and fallback once while known descriptions 
 }) => {
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     const result = await page.evaluate(async () => {
         const app = window.editorTest
-        const stack =
-            await app.appImport<typeof import('../../src/history/stack')>('/src/history/stack.ts')
-        const markers =
-            await app.appImport<typeof import('../../src/history/markers')>(
-                '/src/history/markers.ts',
-            )
-        const actions =
-            await app.appImport<typeof import('../../src/history/actions')>(
-                '/src/history/actions.ts',
-            )
-        const operations = await app.appImport<typeof import('../../src/history/operations')>(
-            '/src/history/operations/index.ts',
-        )
-        const presentation = await app.appImport<
-            typeof import('../../src/history/operationPresentation/format')
-        >('/src/history/operationPresentation/format.ts')
-        const factory = await app.appImport<
-            typeof import('../../src/history/createHistoryOperation')
-        >('/src/history/createHistoryOperation.ts')
+        const stack = await import('/src/history/stack.ts')
+        const markers = await import('/src/history/markers.ts')
+        const actions = await import('/src/history/actions.ts')
+        const operations = await import('/src/history/operations/index.ts')
+        const presentation = await import('/src/history/operationPresentation/format.ts')
+        const factory = await import('/src/history/createHistoryOperation.ts')
         const oldLocale = app.settings.locale
         try {
             app.settings.locale = 'en'
@@ -113,16 +97,11 @@ test('export events capture delivery and fallback once while known descriptions 
 /** The `save` entries a real Save stored, as the Timeline describes them in a locale. */
 const savedDescriptions = (page: Page, locale: string) =>
     page.evaluate(async (locale) => {
-        const { settings } =
-            (await import('/src/settings.ts')) as typeof import('../../src/settings')
-        const { nextTick } =
-            (await import('/tests/helpers/vue.ts')) as typeof import('../helpers/vue')
-        const operations =
-            (await import('/src/history/operations/index.ts')) as typeof import('../../src/history/operations')
-        const presentation =
-            (await import('/src/history/operationPresentation/format.ts')) as typeof import('../../src/history/operationPresentation/format')
-        const factory =
-            (await import('/src/history/createHistoryOperation.ts')) as typeof import('../../src/history/createHistoryOperation')
+        const { settings } = await import('/src/settings.ts')
+        const { nextTick } = await import('/tests/helpers/vue.ts')
+        const operations = await import('/src/history/operations/index.ts')
+        const presentation = await import('/src/history/operationPresentation/format.ts')
+        const factory = await import('/src/history/createHistoryOperation.ts')
         const rows = (await window.nseStorageTest!.worker.call('testRows', [
             'entries',
         ])) as unknown as {

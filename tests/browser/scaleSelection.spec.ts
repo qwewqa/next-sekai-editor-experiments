@@ -1,103 +1,8 @@
-import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { expect, test } from '@playwright/test'
+import { expectNoPageErrors, openEditor } from './editorFixture'
 
-const errors = new WeakMap<Page, string[]>()
-
-test.beforeEach(async ({ page }) => {
-    const pageErrors: string[] = []
-    errors.set(page, pageErrors)
-    page.on('pageerror', (error) => pageErrors.push(error.message))
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
-
-test.afterEach(async ({ page }) => {
-    expect(errors.get(page)).toEqual([])
-})
-
-test('elevation scaling preserves same-beat slide order, connectors, and untouched slides', async ({
-    page,
-}) => {
-    const result = await page.evaluate(async () => {
-        const { scaleSelection } = await import('/src/state/operations/scaleSelection.ts')
-        const { fixtures, show, history } = window.editorTest
-        const chart = fixtures.interaction
-        const base = chart.slides[0]![0]!
-        show({
-            ...chart,
-            slides: [
-                [-3, 0, 3].map((left, index) => ({
-                    ...base,
-                    beat: 4,
-                    left,
-                    elevation: index + 1,
-                    connectorEase: 'inQuad',
-                })),
-                [{ ...base, beat: 8, elevation: 9 }],
-            ],
-        })
-        const source = history.state.value
-        const [slide, untouched] = [...source.store.slides.note.values()]
-        if (!slide || !untouched || !slide[0] || !slide[2]) throw new Error('Missing slide')
-        const oldConnection = source.store.slides.connector.get(slide[0].slideId)?.[0]
-        if (!oldConnection) throw new Error('Missing slide connector')
-        const scaled = scaleSelection(source, [slide[2], oldConnection, slide[0]], 'elevation', 2)
-        const updated = scaled.store.slides.note.get(slide[0].slideId)!
-        const connectors = scaled.store.slides.connector.get(slide[0].slideId)!
-        return {
-            notes: updated.map((note) => [
-                note.left,
-                note.beat,
-                note.elevation,
-                note.connectorEase,
-            ]),
-            connectors: connectors.map((connector) => [connector.head.left, connector.tail.left]),
-            currentConnections: connectors.every(
-                (connector) => updated.includes(connector.head) && updated.includes(connector.tail),
-            ),
-            selected: scaled.selectedEntities.map((entity) =>
-                entity.type === 'note' ? entity.left : entity.type,
-            ),
-            selectedInStore: scaled.selectedEntities.every((entity) =>
-                updated.includes(entity as never),
-            ),
-            staleSelectionRemoved: !scaled.selectedEntities.includes(oldConnection),
-            sourceNotes: slide.map((note) => [note.left, note.elevation]),
-            sourceUnchanged: history.state.value === source,
-            untouched: scaled.store.slides.note.get(untouched[0]!.slideId) === untouched,
-            groups: scaled.groups === source.groups,
-            stages: scaled.stages === source.stages,
-            noHistory: !history.canUndo.value,
-        }
-    })
-    expect(result).toEqual({
-        notes: [
-            [-3, 4, 1, 'inQuad'],
-            [0, 4, 2, 'inQuad'],
-            [3, 4, 5, 'inQuad'],
-        ],
-        connectors: [
-            [-3, 0],
-            [0, 3],
-        ],
-        currentConnections: true,
-        selected: [3, -3],
-        selectedInStore: true,
-        staleSelectionRemoved: true,
-        sourceNotes: [
-            [-3, 1],
-            [0, 2],
-            [3, 3],
-        ],
-        sourceUnchanged: true,
-        untouched: true,
-        groups: true,
-        stages: true,
-        noHistory: true,
-    })
-})
+test.beforeEach(({ page }) => openEditor(page))
+test.afterEach(({ page }) => expectNoPageErrors(page))
 
 test('beat scaling preserves selected destinations, replaces BPM changes and time scales at occupied beats and stacks events there', async ({
     page,
@@ -255,16 +160,11 @@ test('notes and stage transforms share an elevation anchor and undo restores the
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { fixtures, show, history, appImport } = window.editorTest
-        const { scaleSelectionWithReceipt } = await appImport<
-            typeof import('../../src/state/operations/scaleSelection')
-        >('/src/state/operations/scaleSelection.ts')
-        const { createHistoryOperation } = await appImport<
-            typeof import('../../src/history/createHistoryOperation')
-        >('/src/history/createHistoryOperation.ts')
-        const { subjectOfCounts } = await appImport<typeof import('../../src/history/operations')>(
-            '/src/history/operations/index.ts',
-        )
+        const { fixtures, show, history } = window.editorTest
+        const { scaleSelectionWithReceipt } =
+            await import('/src/state/operations/scaleSelection.ts')
+        const { createHistoryOperation } = await import('/src/history/createHistoryOperation.ts')
+        const { subjectOfCounts } = await import('/src/history/operations/index.ts')
         const chart = fixtures.events
         const base = fixtures.interaction.slides[0]![0]!
         const transform = chart.stageTransformEvents[0]!
@@ -334,115 +234,5 @@ test('notes and stage transforms share an elevation anchor and undo restores the
         committed: true,
         undone: true,
         redone: true,
-    })
-})
-
-test('invalid factors, excessive grid spans, and read-only attached elevations do not change state', async ({
-    page,
-}) => {
-    const result = await page.evaluate(async () => {
-        const { scaleSelection } = await import('/src/state/operations/scaleSelection.ts')
-        const { fixtures, show, history } = window.editorTest
-        const chart = fixtures.interaction
-        const base = chart.slides[0]![0]!
-        show({
-            ...chart,
-            slides: [
-                [
-                    { ...base, beat: 0, elevation: 0 },
-                    { ...base, beat: 2, elevation: 9, isAttached: true },
-                    { ...base, beat: 4, elevation: 2 },
-                ],
-                [{ ...base, beat: 2, elevation: 5 }],
-            ],
-        })
-        const source = history.state.value
-        const [slide, standalone] = [...source.store.slides.note.values()]
-        if (!slide || !standalone) throw new Error('Missing scale fixture')
-        const selected = [slide[0]!, slide[2]!]
-        const factors = [0, -1, 1, Number.NaN, Infinity, -Infinity, 1e12, Number.MAX_VALUE]
-        return {
-            invalidBeats: factors.map(
-                (factor) => scaleSelection(source, selected, 'beat', factor) === source,
-            ),
-            invalidElevations: factors
-                .slice(0, 6)
-                .map((factor) => scaleSelection(source, selected, 'elevation', factor) === source),
-            attached:
-                scaleSelection(source, [slide[1]!, standalone[0]!], 'elevation', 2) === source,
-            beats: slide.map((note) => note.beat),
-            elevations: slide.map((note) => note.elevation),
-            sourceUnchanged: history.state.value === source,
-            noHistory: !history.canUndo.value,
-        }
-    })
-    expect(result).toEqual({
-        invalidBeats: Array(8).fill(true),
-        invalidElevations: Array(6).fill(true),
-        attached: true,
-        beats: [0, 2, 4],
-        elevations: [0, 9, 2],
-        sourceUnchanged: true,
-        noHistory: true,
-    })
-})
-
-test('a negative beat anchor retains the mandatory initial BPM while scaling selected timing points', async ({
-    page,
-}) => {
-    const result = await page.evaluate(async () => {
-        const { scaleSelection } = await import('/src/state/operations/scaleSelection.ts')
-        const { fixtures, show, history } = window.editorTest
-        const chart = fixtures.interaction
-        const base = chart.slides[0]![0]!
-        show({
-            ...chart,
-            bpms: [
-                { beat: 0, bpm: 120 },
-                { beat: 4, bpm: 180 },
-                { beat: 8, bpm: 240 },
-            ],
-            slides: [[{ ...base, beat: -2 }]],
-        })
-        const source = history.state.value
-        const note = [...source.store.slides.note.values()].flat()[0]!
-        const selectedBpms = [...source.store.grid.bpm.values()]
-            .flatMap((bucket) => [...bucket])
-            .filter((entity) => entity.beat !== 8)
-        const scaled = scaleSelection(source, [...selectedBpms, note], 'beat', 2)
-        return {
-            bpms: [...scaled.store.grid.bpm.values()]
-                .flatMap((bucket) => [...bucket])
-                .map((entity) => [entity.beat, entity.bpm])
-                .sort((a, b) => a[0]! - b[0]!),
-            selected: scaled.selectedEntities.map((entity) => [entity.type, entity.beat]),
-            initialSource: [...source.store.grid.bpm.values()]
-                .flatMap((bucket) => [...bucket])
-                .map((entity) => [entity.beat, entity.bpm]),
-            anchorRetained: scaled.store.slides.note.get(note.slideId)?.[0] === note,
-            sourceUnchanged: history.state.value === source,
-            noHistory: !history.canUndo.value,
-        }
-    })
-    expect(result).toEqual({
-        bpms: [
-            [0, 120],
-            [2, 120],
-            [8, 240],
-            [10, 180],
-        ],
-        selected: [
-            ['bpm', 2],
-            ['bpm', 10],
-            ['note', -2],
-        ],
-        initialSource: [
-            [0, 120],
-            [4, 180],
-            [8, 240],
-        ],
-        anchorRetained: true,
-        sourceUnchanged: true,
-        noHistory: true,
     })
 })

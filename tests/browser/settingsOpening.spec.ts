@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 import { resource } from './previewResourceFixture'
 import { confirmReset } from './resetConfirm'
 
@@ -13,17 +13,13 @@ const boot = async (page: Page) => {
     await page.route('**/resource/particle.scp*', (route) =>
         route.fulfill({ body: resource('particles') }),
     )
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
 }
 
 /** Opens Settings and runs `act` in the first frame that shows it, before any later section mounts. */
 const openAndAct = (page: Page, act: 'pill:about' | 'pill:keyboardShortcuts' | 'close' | 'reset') =>
     page.evaluate(async (act) => {
-        const { openSettings } =
-            (await import('/src/editor/settings/openSettings.ts')) as typeof import('../../src/editor/settings/openSettings')
+        const { openSettings } = await import('/src/editor/settings/openSettings.ts')
         void openSettings()
         return new Promise<boolean>((resolve) => {
             const poll = () => {
@@ -72,8 +68,7 @@ test('the dialog opens with Editor and Local Data, and the other sections follow
     await boot(page)
     // Sampled in the page: the first frame that shows the dialog has the first screen only.
     const first = await page.evaluate(async () => {
-        const { openSettings } =
-            (await import('/src/editor/settings/openSettings.ts')) as typeof import('../../src/editor/settings/openSettings')
+        const { openSettings } = await import('/src/editor/settings/openSettings.ts')
         void openSettings()
         return new Promise<(string | null)[]>((resolve) => {
             const poll = () => {

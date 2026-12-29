@@ -22,10 +22,9 @@ for (const chart of charts) {
         })
         for (let i = 0; i < 12; i++)
             await page.evaluate(async (i) => {
-                const { history, appImport } = window.editorTest
-                const { editSelectedEditableEntities } = await appImport<
-                    typeof import('../../src/editor/sidebars/default')
-                >('/src/editor/sidebars/default/index.ts')
+                const { history } = window.editorTest
+                const { editSelectedEditableEntities } =
+                    await import('/src/editor/sidebars/default/index.ts')
                 const notes = [...history.state.value.store.slides.note.values()]
                     .flat()
                     .filter((note) => !note.isAttached)
@@ -38,16 +37,10 @@ for (const chart of charts) {
             }, i)
         // The old auto save's write of the same state, for comparison.
         const autoSave = await page.evaluate(async () => {
-            const { history, appImport } = window.editorTest
-            const { serializeToLevelData } = await appImport<
-                typeof import('../../src/levelData/serialize')
-            >('/src/levelData/serialize.ts')
-            const { serializeAutoSave } = await appImport<
-                typeof import('../../src/history/autoSave/serialize')
-            >('/src/history/autoSave/serialize.ts')
-            const { serializeEditorMetadata } = await appImport<
-                typeof import('../../src/levelData/editorMetadata')
-            >('/src/levelData/editorMetadata.ts')
+            const { history } = window.editorTest
+            const { serializeToLevelData } = await import('/src/levelData/serialize.ts')
+            const { serializeAutoSave } = await import('/src/history/autoSave/serialize.ts')
+            const { serializeEditorMetadata } = await import('/src/levelData/editorMetadata.ts')
             const times: number[] = []
             for (let i = 0; i < 12; i++) {
                 const start = performance.now()

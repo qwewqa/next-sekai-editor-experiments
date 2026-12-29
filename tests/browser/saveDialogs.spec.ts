@@ -26,8 +26,7 @@ const visit = async (page: Page) => {
     await expect
         .poll(() =>
             page.evaluate(async () => {
-                const { startupGate } =
-                    (await import('/src/startup/gate.ts')) as typeof import('../../src/startup/gate')
+                const { startupGate } = await import('/src/startup/gate.ts')
                 return startupGate.phase
             }),
         )
@@ -72,8 +71,7 @@ const openSave = (
 ) =>
     page.evaluate(
         async ({ base, input }) => {
-            const { saveUi } =
-                (await import('/src/editor/save/dialogs.ts')) as typeof import('../../src/editor/save/dialogs')
+            const { saveUi } = await import('/src/editor/save/dialogs.ts')
             const { estimate, lines, storageLine, ...rest } = input
             window.saveSeen = {}
             const sizes = (estimate && typeof estimate === 'object' ? estimate : {}) as {
@@ -502,8 +500,7 @@ test.describe('the Save dialog', () => {
         await expect(dialog(page)).toHaveCount(0)
 
         await page.evaluate(async () => {
-            const { markExportUsed } =
-                (await import('/src/editor/file/flags.ts')) as typeof import('../../src/editor/file/flags')
+            const { markExportUsed } = await import('/src/editor/file/flags.ts')
             markExportUsed()
         })
         await openSave(page)
@@ -531,8 +528,7 @@ test.describe('the Save dialog', () => {
         await seed(context)
         await visit(page)
         await page.evaluate(async () => {
-            const { settings } =
-                (await import('/src/settings.ts')) as typeof import('../../src/settings')
+            const { settings } = await import('/src/settings.ts')
             settings.locale = 'ja'
         })
         await openSave(page)
@@ -588,8 +584,7 @@ type DialogRequest =
 
 const open = (page: Page, input: DialogRequest) =>
     page.evaluate(async (input) => {
-        const { saveUi } =
-            (await import('/src/editor/save/dialogs.ts')) as typeof import('../../src/editor/save/dialogs')
+        const { saveUi } = await import('/src/editor/save/dialogs.ts')
         window.saveSeen = {}
         const run = () => {
             switch (input.kind) {
@@ -624,8 +619,7 @@ test.describe('the Preparing dialog', () => {
         await seed(context)
         await visit(page)
         await page.evaluate(async () => {
-            const { saveUi } =
-                (await import('/src/editor/save/dialogs.ts')) as typeof import('../../src/editor/save/dialogs')
+            const { saveUi } = await import('/src/editor/save/dialogs.ts')
             window.saveSeen = {}
             const preparing = saveUi.preparing('coconut.nxsp')
             window.saveSeen.preparing = preparing
@@ -678,8 +672,7 @@ test.describe('the Preparing dialog', () => {
         await seed(context)
         await visit(page)
         await page.evaluate(async () => {
-            const { saveUi } =
-                (await import('/src/editor/save/dialogs.ts')) as typeof import('../../src/editor/save/dialogs')
+            const { saveUi } = await import('/src/editor/save/dialogs.ts')
             window.saveSeen = {}
             const preparing = saveUi.preparing('coconut.nxsp')
             window.saveSeen.preparing = preparing
@@ -693,8 +686,7 @@ test.describe('the Preparing dialog', () => {
         await expect(dialog(page)).toHaveCount(0)
         // Export Video's Ready dialog: no size, and the button reads Export.
         await page.evaluate(async () => {
-            const { saveUi } =
-                (await import('/src/editor/save/dialogs.ts')) as typeof import('../../src/editor/save/dialogs')
+            const { saveUi } = await import('/src/editor/save/dialogs.ts')
             window.saveSeen = {}
             void saveUi
                 .preparing('clip.mp4', 'video')
@@ -714,8 +706,7 @@ test.describe('the Preparing dialog', () => {
         await seed(context)
         await visit(page)
         await page.evaluate(async () => {
-            const { saveUi } =
-                (await import('/src/editor/save/dialogs.ts')) as typeof import('../../src/editor/save/dialogs')
+            const { saveUi } = await import('/src/editor/save/dialogs.ts')
             window.saveSeen = {}
             const preparing = saveUi.preparing('coconut.nxsp')
             window.saveSeen.preparing = preparing
@@ -951,8 +942,7 @@ test.describe('the feedback after a write', () => {
 
     const feedback = (page: Page, input: SavedFeedback) =>
         page.evaluate(async (input) => {
-            const { saveUi } =
-                (await import('/src/editor/save/dialogs.ts')) as typeof import('../../src/editor/save/dialogs')
+            const { saveUi } = await import('/src/editor/save/dialogs.ts')
             saveUi.saved(input)
         }, input)
 
@@ -1000,35 +990,12 @@ test.describe('the feedback after a write', () => {
         )
     })
 
-    test('a write while viewing history says the current version was saved', async ({
-        page,
-        context,
-    }) => {
-        await seed(context)
-        await visit(page)
-        await page.evaluate(async () => {
-            const { pushState, state, peek } =
-                (await import('/src/history/index.ts')) as typeof import('../../src/history')
-            const { initialLife } =
-                (await import('/tests/helpers/historySteps.ts')) as typeof import('../helpers/historySteps')
-            pushState(initialLife(state.value.initialLife, 990), {
-                ...state.value,
-                initialLife: 990,
-            })
-            void peek
-        })
-        await feedback(page, plain)
-        await expect(notice(page)).toHaveText('Saved to coconut.nxsp')
-    })
-
     test('a download notice carries no action', async ({ page, context }) => {
         await seed(context, { fileSystemAccess: false })
         await visit(page)
         await page.evaluate(async () => {
-            const { bindFile } =
-                (await import('/src/editor/file/state.ts')) as typeof import('../../src/editor/file/state')
-            const { liveState } =
-                (await import('/src/history/stack.ts')) as typeof import('../../src/history/stack')
+            const { bindFile } = await import('/src/editor/file/state.ts')
+            const { liveState } = await import('/src/history/stack.ts')
             bindFile({ name: 'coconut.nxsp', event: 'downloaded', at: Date.now() }, liveState.value)
         })
         await feedback(page, { ...plain, kind: 'download', size: 1_000, stepsLine: 'notKept' })
@@ -1041,8 +1008,7 @@ test.describe('the feedback after a write', () => {
         await seed(context)
         await visit(page)
         await page.evaluate(async () => {
-            const { saveUi } =
-                (await import('/src/editor/save/dialogs.ts')) as typeof import('../../src/editor/save/dialogs')
+            const { saveUi } = await import('/src/editor/save/dialogs.ts')
             window.saveSeen = {}
             saveUi.noChanges('coconut.nxsp', 'downloaded', () => (window.saveSeen.again = true))
         })

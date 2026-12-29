@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { expectPreviewHost } from './previewResourceFixture'
 
 // The atlas filter of the preview's renderer (docs/rendering.md, "Atlas filtering"). The renderer
 // tests draw single sprites with createPreviewRenderer and compare them with the filter computed
@@ -519,10 +520,11 @@ const median = (values: number[]) => {
         : (sorted[middle - 1]! + sorted[middle]!) / 2
 }
 
-test.describe('the renderer', () => {
-    test.beforeEach(async ({ page }, testInfo) => {
-        // A worker draws on the same OffscreenCanvas. The hosts' tests cover the worker's filter.
-        test.skip(testInfo.project.name === 'chromium-worker', 'Same drawing as in the page')
+// Both hosts use the same renderer. Export Video has its own worker.
+const mainOnly = { tag: '@previewMain' }
+
+test.describe('the renderer', mainOnly, () => {
+    test.beforeEach(async ({ page }) => {
         await page.route('**/__preview-filter', (route) =>
             route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }),
         )
@@ -710,7 +712,10 @@ test.describe('the hosts', () => {
             await page.waitForTimeout(150)
             shots.push(await viewport.screenshot({ animations: 'disabled' }))
             const last = shots.slice(-3)
-            if (last.length === 3 && last.every((shot) => shot.equals(last[0]!))) return last[0]!
+            if (last.length === 3 && last.every((shot) => shot.equals(last[0]!))) {
+                await expectPreviewHost(page)
+                return last[0]!
+            }
         }
         throw new Error('The preview picture did not settle')
     }
@@ -756,8 +761,7 @@ test.describe('the hosts', () => {
         expect(references['4 false']!.equals(references['single false']!)).toBe(false)
     })
 
-    test('Export Video follows its own Antialiasing', async ({ page }, testInfo) => {
-        test.skip(testInfo.project.name === 'chromium-worker', 'Export Video has its own worker')
+    test('Export Video follows its own Antialiasing', mainOnly, async ({ page }) => {
         await reopen(page, undefined)
         await page.evaluate(() => window.editorTest.show(window.editorTest.fixtures.notes))
         // The reference draws with the filter given; the export with its own.
@@ -785,21 +789,19 @@ test.describe('the hosts', () => {
     })
 
     for (const filter of ['3', 'single'])
-        test(`Export Video draws with the filter the test key names: ${filter}`, async ({
-            page,
-        }, testInfo) => {
-            test.skip(
-                testInfo.project.name === 'chromium-worker',
-                'Export Video has its own worker',
-            )
-            await reopen(page, filter)
-            await page.evaluate(() => window.editorTest.show(window.editorTest.fixtures.notes))
-            // The reference is drawn on the main thread with the filter the key names.
-            const result = await page.evaluate(() =>
-                window.editorTest.exportVideo({ parityAt: 0, settings: { frames: 3 } }),
-            )
-            expect(result.error).toBeUndefined()
-            expect(result.phase).toBe('ready')
-            expect(result.maxError).toBe(0)
-        })
+        test(
+            `Export Video draws with the filter the test key names: ${filter}`,
+            mainOnly,
+            async ({ page }) => {
+                await reopen(page, filter)
+                await page.evaluate(() => window.editorTest.show(window.editorTest.fixtures.notes))
+                // The reference is drawn on the main thread with the filter the key names.
+                const result = await page.evaluate(() =>
+                    window.editorTest.exportVideo({ parityAt: 0, settings: { frames: 3 } }),
+                )
+                expect(result.error).toBeUndefined()
+                expect(result.phase).toBe('ready')
+                expect(result.maxError).toBe(0)
+            },
+        )
 })

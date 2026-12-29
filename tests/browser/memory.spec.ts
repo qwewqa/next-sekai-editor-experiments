@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
@@ -9,6 +9,7 @@ import {
     openEditor,
     wholeChartEditCount,
 } from './memoryBaseline'
+import { devTest as test } from './server'
 
 // Chromium only: the heap comes from CDP. Memory after the edits, with storing on and every entry
 // flushed, is compared with a cap. The cap sits just above the accepted figure and is raised when
@@ -34,10 +35,7 @@ const flushed = (page: Page) =>
         .poll(
             () =>
                 page.evaluate(async () => {
-                    const { flusher } =
-                        await window.editorTest.appImport<typeof import('../../src/local/storing')>(
-                            '/src/local/storing.ts',
-                        )
+                    const { flusher } = await import('/src/local/storing.ts')
                     if (!flusher) return false
                     await flusher.flush()
                     return !flusher.hasPending && !flusher.failed

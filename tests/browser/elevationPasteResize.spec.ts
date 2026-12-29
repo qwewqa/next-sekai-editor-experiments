@@ -1,11 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(() => {
         Object.defineProperty(navigator.clipboard, 'writeText', {
             configurable: true,
@@ -115,10 +112,8 @@ const notes = (page: Page) =>
 
 const openAt = (page: Page, beat: number) =>
     page.evaluate(async (beat) => {
-        const { appImport, nextTick } = window.editorTest
-        const { openElevationEditor } = await appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
+        const { nextTick } = window.editorTest
+        const { openElevationEditor } = await import('/src/editor/elevation/state.ts')
         openElevationEditor(beat)
         await nextTick()
         // The panes have taken their final size: later points are computed from their boxes.
@@ -141,14 +136,10 @@ const openAt = (page: Page, beat: number) =>
 const at = (page: Page, pane: Pane, lane: number, elevation: number) =>
     page.evaluate(
         async ({ pane, lane, elevation }) => {
-            const { appImport, point } = window.editorTest
-            const { elevationBeat } = await appImport<
-                typeof import('../../src/editor/elevation/state')
-            >('/src/editor/elevation/state.ts')
+            const { point } = window.editorTest
+            const { elevationBeat } = await import('/src/editor/elevation/state.ts')
             if (pane === 'main') return point(lane, elevationBeat.value)
-            const scene = await appImport<typeof import('../../src/editor/elevation/scene')>(
-                '/src/editor/elevation/scene.ts',
-            )
+            const scene = await import('/src/editor/elevation/scene.ts')
             const layout = scene.elevationLayout.value
             const box = document.querySelector('.elevation-canvas')!.getBoundingClientRect()
             return { x: box.x + layout.xAt(lane), y: box.y + layout.yAt(elevation) }
@@ -159,10 +150,7 @@ const at = (page: Page, pane: Pane, lane: number, elevation: number) =>
 // The displayed edges and elevation of the note shown at beat 3 with this authored left.
 const shown = (page: Page, left: number) =>
     page.evaluate(async (left) => {
-        const { appImport } = window.editorTest
-        const scene = await appImport<typeof import('../../src/editor/elevation/scene')>(
-            '/src/editor/elevation/scene.ts',
-        )
+        const scene = await import('/src/editor/elevation/scene.ts')
         const row = scene.elevationNotes.value.find((row) => row.note.left === left)!
         return {
             left: row.lane - row.size / 2,
@@ -174,10 +162,8 @@ const shown = (page: Page, left: number) =>
 const setup = (page: Page, tool: string, selection: number[] = [], stageId?: number) =>
     page.evaluate(
         async ({ tool, selection, stageId }) => {
-            const { appImport, view, history } = window.editorTest
-            const { switchToolTo } = await appImport<typeof import('../../src/editor/tools')>(
-                '/src/editor/tools/index.ts',
-            )
+            const { view, history } = window.editorTest
+            const { switchToolTo } = await import('/src/editor/tools/index.ts')
             switchToolTo(tool as Parameters<typeof switchToolTo>[0])
             view.stageId = stageId as typeof view.stageId
             const all = [...history.state.value.store.slides.note.values()].flat()
@@ -219,12 +205,8 @@ const copyAnchoredOnB = async (page: Page) => {
         .toBe(1)
     await page.keyboard.press('c')
     const anchor = await page.evaluate(async () => {
-        const { appImport } = window.editorTest
-        const { clipboardEntry } =
-            await appImport<typeof import('../../src/clipboard')>('/src/clipboard/index.ts')
-        const paste = await appImport<typeof import('../../src/editor/tools/paste')>(
-            '/src/editor/tools/paste/index.ts',
-        )
+        const { clipboardEntry } = await import('/src/clipboard/index.ts')
+        const paste = await import('/src/editor/tools/paste/index.ts')
         const data = clipboardEntry.value!.data!
         return paste.getPasteNoteEntities()[data.anchor!]!.stageId
     })
@@ -270,6 +252,13 @@ const resizeBy =
         if (via !== undefined) {
             const past = await at(page, pane, lane + via, note.elevation)
             await page.mouse.move(past.x, past.y - lift, { steps: 6 })
+            // A nudge back to the original edge must still have started a drag.
+            const dragging = await page.evaluate(async () => {
+                const { isDragging } =
+                    await import('/src/editor/controls/gestures/recognizers/drag.ts')
+                return isDragging.value
+            })
+            expect(dragging, pane).toBe(1)
         }
         await page.mouse.move(end.x, end.y - lift, { steps: 6 })
         await page.mouse.up()
@@ -289,10 +278,7 @@ const copyTickSlide = async (page: Page) => {
         })
     })
     const tick = await page.evaluate(async () => {
-        const { appImport } = window.editorTest
-        const scene = await appImport<typeof import('../../src/editor/elevation/scene')>(
-            '/src/editor/elevation/scene.ts',
-        )
+        const scene = await import('/src/editor/elevation/scene.ts')
         const row = scene.elevationNotes.value.find((row) => row.attached)!
         return { lane: row.lane, elevation: row.elevation }
     })
@@ -303,40 +289,50 @@ const copyTickSlide = async (page: Page) => {
     await page.keyboard.press('c')
 }
 
-const gestures = {
+const pastes = {
     paste: pasteAt(8.3),
     pasteFlipped: pasteAt(8.3, { shift: true }),
     pasteIntoStage1: pasteAt(8.3, { stageId: 1 }),
     pasteLater: pasteAt(6.2, { beat: 5 }),
+}
+const resizes = {
     resizeRight: resizeBy(4.3, 'right', 1.4),
     resizeLeft: resizeBy(1, 'left', -1.3),
-    resizeNudge: resizeBy(1, 'left', 0.3),
+    // A direct 0.3-lane move never crosses the 20px drag threshold in these panes.
+    resizeNudge: resizeBy(1, 'left', 0.3, 1.5),
     resizeShrink: resizeBy(1, 'left', 2.8),
 }
 
 // The chart has no elevation axis: compare everything else.
-const lanes = (value: unknown) =>
-    (value as Awaited<ReturnType<typeof notes>>).map(
-        ({ beat, stageId, left, size, isAttached, noteType }) => ({
-            beat,
-            stageId,
-            left,
-            size,
-            isAttached,
-            noteType,
-        }),
-    )
+type Notes = Awaited<ReturnType<typeof notes>>
+const lanes = (value: Notes) =>
+    value.map(({ beat, stageId, left, size, isAttached, noteType }) => ({
+        beat,
+        stageId,
+        left,
+        size,
+        isAttached,
+        noteType,
+    }))
 
-const runGesture = async (page: Page, pane: Pane, run: (page: Page, pane: Pane) => unknown) => {
+const runGesture = async (
+    page: Page,
+    pane: Pane,
+    run: (page: Page, pane: Pane) => Promise<void>,
+    expected: 'edit' | 'unchanged' = 'edit',
+) => {
     const before = await notes(page)
-    const undoable = await page.evaluate(() => window.editorTest.history.canUndo.value)
+    const canUndo = () => page.evaluate(() => window.editorTest.history.canUndo.value)
     await run(page, pane)
     await page.evaluate(() => window.editorTest.nextTick())
     const result = await notes(page)
-    // One undo step, restored exactly.
-    await page.evaluate(() => window.editorTest.history.undoState())
-    expect(await notes(page)).toEqual(before)
-    expect(await page.evaluate(() => window.editorTest.history.canUndo.value)).toBe(undoable)
+    if (expected === 'edit') {
+        expect(result, pane).not.toEqual(before)
+        expect(await canUndo(), pane).toBe(true)
+        await page.evaluate(() => window.editorTest.history.undoState())
+        expect(await notes(page), pane).toEqual(before)
+    } else expect(result, pane).toEqual(before)
+    expect(await canUndo(), pane).toBe(false)
     return result
 }
 
@@ -347,20 +343,30 @@ const configs: Config[] = [
     { layout: 'composed', snapping: 'relative', division: 2 },
 ]
 
-// One test per gesture, so a slow machine spends its time budget on one comparison at a time.
+// runGesture checks that Undo restores the notes and leaves no earlier edit.
 for (const config of configs) {
-    for (const [key, run] of Object.entries(gestures)) {
-        const name = `${config.layout}, ${config.snapping}, lane division ${config.division}`
-        test(`${name}: Elevation Editor ${key} matches the chart`, async ({ page }) => {
+    const name = `${config.layout}, ${config.snapping}, lane division ${config.division}`
+    for (const [action, gestures] of [
+        ['paste', pastes],
+        ['resize', resizes],
+    ] as const) {
+        test(`${name}: Elevation Editor ${action} matches the chart`, async ({ page }) => {
             await seed(page, config)
-            await copyAnchoredOnB(page)
-            const main = await runGesture(page, 'main', run)
-            const elevation = await runGesture(page, 'elevation', run)
-            expect([key, lanes(elevation)]).toEqual([key, lanes(main)])
-            // The attached tick stays attached.
-            expect(
-                (elevation as Awaited<ReturnType<typeof notes>>).filter((note) => note.isAttached),
-            ).toHaveLength(1)
+            if (action === 'paste') await copyAnchoredOnB(page)
+            for (const [key, run] of Object.entries(gestures))
+                await test.step(key, async () => {
+                    // B's left edge starts at 1. Only the Basic whole-lane grid keeps it there.
+                    const whole = config.layout === 'basic' && config.division === 1
+                    const expected = key === 'resizeNudge' && whole ? 'unchanged' : 'edit'
+                    const main = await runGesture(page, 'main', run, expected)
+                    const elevation = await runGesture(page, 'elevation', run, expected)
+                    expect(lanes(elevation)).toEqual(lanes(main))
+                    if (key === 'resizeNudge')
+                        expect(
+                            elevation.find((note) => note.beat === 3 && note.stageId === 2),
+                        ).toMatchObject(whole ? { left: 1, size: 2 } : { left: 1.5, size: 1.5 })
+                    expect(elevation.filter((note) => note.isAttached)).toHaveLength(1)
+                })
         })
     }
 }
@@ -413,10 +419,8 @@ for (const layout of ['basic', 'composed'] as const) {
         await page.mouse.click(point.x, point.y)
         await expect.poll(async () => (await notes(page)).length).toBe(12)
         const pasted = await page.evaluate(async () => {
-            const { appImport, history } = window.editorTest
-            const scene = await appImport<typeof import('../../src/editor/elevation/scene')>(
-                '/src/editor/elevation/scene.ts',
-            )
+            const { history } = window.editorTest
+            const scene = await import('/src/editor/elevation/scene.ts')
             const original = [...history.state.value.store.slides.note.values()]
                 .flat()
                 .filter((note) => note.isAttached)
@@ -461,8 +465,8 @@ test('a resize nudge leaves a selection past a lowered lane limit on both sides 
     await page.evaluate(() => (window.editorTest.settings.maxLane = 2))
     // B's right edge ends 0.3 out, under half a step, so no edge moves.
     const nudge = resizeBy(1, 'right', 0.3, 1.5)
-    const main = await runGesture(page, 'main', nudge)
-    const elevation = await runGesture(page, 'elevation', nudge)
+    const main = await runGesture(page, 'main', nudge, 'unchanged')
+    const elevation = await runGesture(page, 'elevation', nudge, 'unchanged')
     expect(lanes(elevation)).toEqual(lanes(main))
     // The selected edges lie past both limits, so none moves; B keeps its overflow.
     expect(main).toContainEqual(expect.objectContaining({ beat: 3, stageId: 2, left: 1, size: 2 }))
@@ -483,11 +487,8 @@ for (const layout of ['basic', 'composed'] as const) {
         ] as const) {
             const grid = await page.evaluate(
                 async ({ layout, sizes }) => {
-                    const { show, fixtures, view, settings, history, appImport } = window.editorTest
-                    const { createComposedLayout } =
-                        await appImport<typeof import('../../src/editor/composed')>(
-                            '/src/editor/composed.ts',
-                        )
+                    const { show, fixtures, view, settings, history } = window.editorTest
+                    const { createComposedLayout } = await import('/src/editor/composed.ts')
                     const base = fixtures.interaction.slides[0]![0]!
                     const pivot = fixtures.events.stagePivotEvents[0]!
                     const chart = (grid: number) => ({
@@ -563,10 +564,7 @@ test('Escape cancels a multi-note Elevation Editor resize', async ({ page }) => 
     await expect
         .poll(() =>
             page.evaluate(async () => {
-                const { appImport } = window.editorTest
-                const scene = await appImport<typeof import('../../src/editor/elevation/scene')>(
-                    '/src/editor/elevation/scene.ts',
-                )
+                const scene = await import('/src/editor/elevation/scene.ts')
                 return scene.elevationNotes.value
                     .filter((row) => !row.attached && row.note.noteType !== 'anchor')
                     .map((row) => row.size)
@@ -586,22 +584,20 @@ test('full-pane Elevation Editor paste and resize match the side-by-side chart',
     await seed(page, config)
     await copyAnchoredOnB(page)
     const chosen = {
-        paste: gestures.paste,
-        pasteFlipped: gestures.pasteFlipped,
-        resizeLeft: gestures.resizeLeft,
+        paste: pastes.paste,
+        pasteFlipped: pastes.pasteFlipped,
+        resizeLeft: resizes.resizeLeft,
     }
-    const main: Record<string, unknown> = {}
+    const main: Record<string, Notes> = {}
     for (const [key, run] of Object.entries(chosen)) main[key] = await runGesture(page, 'main', run)
     await page.evaluate(() => {
         window.editorTest.settings.elevationEditorSideBySide = 'disallow'
     })
-    const elevation: Record<string, unknown> = {}
     for (const [key, run] of Object.entries(chosen)) {
-        elevation[key] = await runGesture(page, 'elevation', run)
+        const elevation = await runGesture(page, 'elevation', run)
         await expect(page.locator('canvas.editor-chart')).toBeHidden()
+        expect(lanes(elevation), key).toEqual(lanes(main[key]!))
     }
-    for (const key of Object.keys(chosen))
-        expect([key, lanes(elevation[key])]).toEqual([key, lanes(main[key])])
 })
 
 test.describe('with touch', () => {
@@ -657,10 +653,7 @@ test('a Beat field arrow step at a non-binary division stores the grid beat', as
     await page.keyboard.press('Enter')
     const beat = () =>
         page.evaluate(async () => {
-            const { appImport } = window.editorTest
-            const { elevationBeat } = await appImport<
-                typeof import('../../src/editor/elevation/state')
-            >('/src/editor/elevation/state.ts')
+            const { elevationBeat } = await import('/src/editor/elevation/state.ts')
             return elevationBeat.value
         })
     await expect.poll(beat).toBe(7 / 3)
@@ -752,10 +745,8 @@ for (const layout of ['basic', 'composed'] as const)
                 )
                 // Elevation Editor rows, and the slides the chart pane draws them with.
                 const ghostRows = await page.evaluate(async (pane) => {
-                    const { appImport, view } = window.editorTest
-                    const paste = await appImport<typeof import('../../src/editor/tools/paste')>(
-                        '/src/editor/tools/paste/index.ts',
-                    )
+                    const { view } = window.editorTest
+                    const paste = await import('/src/editor/tools/paste/index.ts')
                     const infos = paste.pasteGhostInfos()
                     const drawnWithSlides = view.entities.creating.every(
                         (entity) =>
@@ -790,10 +781,8 @@ for (const layout of ['basic', 'composed'] as const)
                 await expect.poll(async () => (await notes(page)).length).toBe(12)
                 const landed = await page.evaluate(
                     async ({ before }) => {
-                        const { appImport, history } = window.editorTest
-                        const scene = await appImport<
-                            typeof import('../../src/editor/elevation/scene')
-                        >('/src/editor/elevation/scene.ts')
+                        const { history } = window.editorTest
+                        const scene = await import('/src/editor/elevation/scene.ts')
                         const added = [...history.state.value.store.slides.note.values()]
                             .flat()
                             .filter((note) => !before.includes(note.slideId))

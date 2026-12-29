@@ -12,12 +12,10 @@ type RestoreProbe = {
 
 const inspect = (page: Page) =>
     page.evaluate(async () => {
-        const { appImport, history } = window.editorTest
+        const { history } = window.editorTest
         const [peek, selection] = await Promise.all([
-            appImport<typeof import('../../src/history/peek')>('/src/history/peek.ts'),
-            appImport<typeof import('../../src/editor/history/selection')>(
-                '/src/editor/history/selection.ts',
-            ),
+            import('/src/history/peek.ts'),
+            import('/src/editor/history/selection.ts'),
         ])
         const probe = (window as unknown as { restoreProbe: RestoreProbe }).restoreProbe
         return {
@@ -35,14 +33,10 @@ const inspect = (page: Page) =>
 
 const select = (page: Page, seq: number) =>
     page.evaluate(async (seq) => {
-        const { appImport, historySteps } = window.editorTest
+        const { historySteps } = window.editorTest
         const [selection, presentation] = await Promise.all([
-            appImport<typeof import('../../src/editor/history/selection')>(
-                '/src/editor/history/selection.ts',
-            ),
-            appImport<typeof import('../../src/history/operationPresentation')>(
-                '/src/history/operationPresentation/index.ts',
-            ),
+            import('/src/editor/history/selection.ts'),
+            import('/src/history/operationPresentation/index.ts'),
         ])
         selection.requestPeek({
             key: `row:${seq}`,
@@ -73,14 +67,12 @@ test.beforeEach(async ({ page }) => {
     await waitForStartup(page)
     await page.evaluate(installEditorFixture)
     await page.evaluate(async () => {
-        const { appImport, history, historySteps } = window.editorTest
+        const { history, historySteps } = window.editorTest
         const [peek, selection, stack, actions] = await Promise.all([
-            appImport<typeof import('../../src/history/peek')>('/src/history/peek.ts'),
-            appImport<typeof import('../../src/editor/history/selection')>(
-                '/src/editor/history/selection.ts',
-            ),
-            appImport<typeof import('../../src/history/stack')>('/src/history/stack.ts'),
-            appImport<typeof import('../../src/history/actions')>('/src/history/actions.ts'),
+            import('/src/history/peek.ts'),
+            import('/src/editor/history/selection.ts'),
+            import('/src/history/stack.ts'),
+            import('/src/history/actions.ts'),
         ])
         const probe: RestoreProbe = {
             reads: [],
@@ -127,9 +119,7 @@ test('same-session stale rejection preserves a newer peek, while a current failu
     page,
 }) => {
     await page.evaluate(async () => {
-        const selection = await window.editorTest.appImport<
-            typeof import('../../src/editor/history/selection')
-        >('/src/editor/history/selection.ts')
+        const selection = await import('/src/editor/history/selection.ts')
         const probe = (window as unknown as { restoreProbe: RestoreProbe }).restoreProbe
         probe.restoring = selection.requestRestore('row:1')
     })
@@ -145,9 +135,7 @@ test('same-session stale rejection preserves a newer peek, while a current failu
     expect(await inspect(page)).toEqual(before)
 
     await page.evaluate(async () => {
-        const selection = await window.editorTest.appImport<
-            typeof import('../../src/editor/history/selection')
-        >('/src/editor/history/selection.ts')
+        const selection = await import('/src/editor/history/selection.ts')
         const probe = (window as unknown as { restoreProbe: RestoreProbe }).restoreProbe
         probe.restoring = selection.requestRestore('row:3')
     })
@@ -174,17 +162,13 @@ test('a later Restore owns the real UI request and stays undoable after the olde
     page,
 }) => {
     await page.evaluate(async () => {
-        const selection = await window.editorTest.appImport<
-            typeof import('../../src/editor/history/selection')
-        >('/src/editor/history/selection.ts')
+        const selection = await import('/src/editor/history/selection.ts')
         const probe = (window as unknown as { restoreProbe: RestoreProbe }).restoreProbe
         probe.restoring = selection.requestRestore('row:1')
     })
     expect((await inspect(page)).reads.filter((key) => key === 'row:1')).toHaveLength(1)
     await page.evaluate(async () => {
-        const selection = await window.editorTest.appImport<
-            typeof import('../../src/editor/history/selection')
-        >('/src/editor/history/selection.ts')
+        const selection = await import('/src/editor/history/selection.ts')
         await selection.requestRestore('row:2')
         const probe = (window as unknown as { restoreProbe: RestoreProbe }).restoreProbe
         probe.resolves['row:1']!()

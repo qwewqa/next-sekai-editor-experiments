@@ -16,7 +16,6 @@ const opened = waitForStartup
 
 test.beforeEach(async ({ page }) => {
     await page.addInitScript(() => {
-        performance.setResourceTimingBufferSize(5000)
         const prefix = 'sonolus-next-sekai-editor.'
         localStorage.setItem(`${prefix}showPreview`, 'false')
         localStorage.setItem(`${prefix}showSidebar`, 'false')
@@ -33,20 +32,9 @@ test.beforeEach(async ({ page }) => {
 /** The open chart as level data, and the session's source name. */
 const openLevel = (page: Page) =>
     page.evaluate(async () => {
-        const find = (pathname: string) =>
-            performance
-                .getEntriesByType('resource')
-                .map((entry) => entry.name)
-                .find((name) => new URL(name).pathname === pathname) ?? pathname
-        const { state } = (await import(
-            find('/src/history/index.ts')
-        )) as typeof import('../../src/history')
-        const { session } = (await import(
-            find('/src/history/session.ts')
-        )) as typeof import('../../src/history/session')
-        const { serializeToLevelData } = (await import(
-            find('/src/levelData/serialize.ts')
-        )) as typeof import('../../src/levelData/serialize')
+        const { state } = await import('/src/history/index.ts')
+        const { session } = await import('/src/history/session.ts')
+        const { serializeToLevelData } = await import('/src/levelData/serialize.ts')
         const s = state.value
         return {
             filename: session.value.sourceName,
@@ -64,13 +52,7 @@ const openLevel = (page: Page) =>
 /** How many entries of this tab's session the flusher still holds, not yet stored. */
 const waiting = (page: Page) =>
     page.evaluate(async () => {
-        const pathname = '/src/local/storing.ts'
-        const url =
-            performance
-                .getEntriesByType('resource')
-                .map((entry) => entry.name)
-                .find((name) => new URL(name).pathname === pathname) ?? pathname
-        const { flusher } = (await import(url)) as typeof import('../../src/local/storing')
+        const { flusher } = await import('/src/local/storing.ts')
         return flusher?.session?.pending.length ?? 0
     })
 
@@ -92,14 +74,7 @@ const canvasColors = (page: Page) =>
         const canvas = document.querySelector<HTMLCanvasElement>('canvas.editor-chart')!
         // A restored page deliberately has no fixture: installing one would
         // replace the recovered chart whose initial pixels this probe checks.
-        const pathname = '/src/rendering/context.ts'
-        const moduleUrl = performance
-            .getEntriesByType('resource')
-            .reverse()
-            .find((entry) => new URL(entry.name).pathname === pathname)?.name
-        const rendering =
-            window.editorRendering ??
-            ((await import(moduleUrl ?? pathname)) as typeof import('../../src/rendering/context'))
+        const rendering = window.editorRendering ?? (await import('/src/rendering/context.ts'))
         const pixels = rendering
             .getDrawContext(canvas)
             .getImageData(0, 0, canvas.width, canvas.height).data
@@ -119,8 +94,7 @@ const canvasColors = (page: Page) =>
 /** The journal of this tab's open session, as level data, or undefined. */
 const journalLevel = (page: Page) =>
     page.evaluate(async () => {
-        const { session } =
-            (await import('/src/history/session.ts')) as typeof import('../../src/history/session')
+        const { session } = await import('/src/history/session.ts')
         const text = localStorage.getItem(
             `sonolus-next-sekai-editor.journal.${session.value.sessionId}`,
         )
@@ -185,8 +159,7 @@ for (const format of ['compressed', 'unversioned'] as const) {
         await expect(next.getByRole('dialog')).toHaveCount(0)
         expect(
             await next.evaluate(async () => {
-                const { state } =
-                    (await import('/src/history/index.ts')) as typeof import('../../src/history')
+                const { state } = await import('/src/history/index.ts')
                 return [...state.value.store.slides.note.values()]
                     .slice(0, 8)
                     .map(([head]) => head!.connectorStyle)
@@ -229,8 +202,7 @@ test('an old auto save this build cannot read stays, never loaded, and the load 
     // Never a blank first load without a word: Local Data offers it.
     expect(
         await next.evaluate(async () => {
-            const { loadEvents } =
-                (await import('/src/local/startup/events.ts')) as typeof import('../../src/local/startup/events')
+            const { loadEvents } = await import('/src/local/startup/events.ts')
             return loadEvents.value
         }),
     ).toContainEqual({ kind: 'migrationFailed', unreadable: true })
@@ -406,8 +378,7 @@ test('a closed tab keeps the default guide color, without adding it to exported 
     await expect
         .poll(() =>
             reopened.evaluate(async () => {
-                const { state } =
-                    (await import('/src/history/index.ts')) as typeof import('../../src/history')
+                const { state } = await import('/src/history/index.ts')
                 return [...state.value.store.slides.note.values()]
                     .flat()
                     .sort((a, b) => a.beat - b.beat)
@@ -495,13 +466,7 @@ for (const { label, crash } of [
     test(`work continued in a new tab survives when ${label}`, async ({ page }) => {
         const lifeOf = (tab: Page) =>
             tab.evaluate(async () => {
-                const pathname = '/src/history/index.ts'
-                const url =
-                    performance
-                        .getEntriesByType('resource')
-                        .map((entry) => entry.name)
-                        .find((name) => new URL(name).pathname === pathname) ?? pathname
-                const { state } = (await import(url)) as typeof import('../../src/history')
+                const { state } = await import('/src/history/index.ts')
                 return state.value.initialLife
             })
         const context = page.context()
@@ -533,15 +498,8 @@ for (const { label, crash } of [
         await expect.poll(() => lifeOf(other)).toBe(990)
         await expect(other.getByRole('dialog')).toHaveCount(0)
         await other.evaluate(async () => {
-            const pathname = '/src/history/index.ts'
-            const url =
-                performance
-                    .getEntriesByType('resource')
-                    .map((entry) => entry.name)
-                    .find((name) => new URL(name).pathname === pathname) ?? pathname
-            const { pushState, state } = (await import(url)) as typeof import('../../src/history')
-            const { initialLife } =
-                (await import('/tests/helpers/historySteps.ts')) as typeof import('../helpers/historySteps')
+            const { pushState, state } = await import('/src/history/index.ts')
+            const { initialLife } = await import('/tests/helpers/historySteps.ts')
             pushState(initialLife(state.value.initialLife, 980), {
                 ...state.value,
                 initialLife: 980,
@@ -566,11 +524,9 @@ test('undoing dynamic stages leaves the event tools, whose events it could not s
     page,
 }) => {
     const command = page.evaluate(async () => {
-        const { appImport, history } = window.editorTest
+        const { history } = window.editorTest
         history.resetState(false)
-        const { cameraEvent } = await appImport<
-            typeof import('../../src/editor/commands/events/camera')
-        >('/src/editor/commands/events/camera/index.ts')
+        const { cameraEvent } = await import('/src/editor/commands/events/camera/index.ts')
         await cameraEvent.execute()
     })
     await expect(page.getByRole('dialog')).toBeVisible()
@@ -583,9 +539,7 @@ test('undoing dynamic stages leaves the event tools, whose events it could not s
     await command
     const tool = () =>
         page.evaluate(async () => {
-            const { toolName } = await window.editorTest.appImport<
-                typeof import('../../src/editor/tools/state')
-            >('/src/editor/tools/state.ts')
+            const { toolName } = await import('/src/editor/tools/state.ts')
             return toolName.value
         })
     expect(await tool()).toBe('cameraEvent')
@@ -614,9 +568,7 @@ for (const dialog of ['properties', 'bgm'] as const)
             history.resetState(false, fixtures.interaction, 0.0041, { sourceName: 'clean-chart' })
         })
         const command = page.evaluate(async (dialog) => {
-            const { commands } = await window.editorTest.appImport<
-                typeof import('../../src/editor/commands')
-            >('/src/editor/commands/index.ts')
+            const { commands } = await import('/src/editor/commands/index.ts')
             await commands[dialog].execute()
         }, dialog)
         await page.getByRole('dialog').getByRole('button', { name: 'Confirm' }).click()

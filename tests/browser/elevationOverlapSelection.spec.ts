@@ -1,13 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor, settle } from './editorFixture'
 
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
 const selected = (page: Page) =>
     page.evaluate(() =>
         window.editorTest.history.state.value.selectedEntities
@@ -16,9 +9,7 @@ const selected = (page: Page) =>
     )
 const point = async (page: Page) => {
     const local = await page.evaluate(async () => {
-        const { elevationLayout } = await window.editorTest.appImport<
-            typeof import('../../src/editor/elevation/scene')
-        >('/src/editor/elevation/scene.ts')
+        const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
         const row = elevationLayout.value.rows.find((row) => row.note.noteStyle === 'red')!
         return { x: row.x, y: row.y }
     })
@@ -35,12 +26,9 @@ const click = async (page: Page, modifier?: 'Control' | 'Shift' | 'Control+Shift
 }
 
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(async () => {
-        const { fixtures, show, settings, appImport } = window.editorTest
+        const { fixtures, show, settings } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
         const group2 = 2 as typeof base.groupId
         show(
@@ -80,13 +68,9 @@ test.beforeEach(async ({ page }) => {
         settings.showSidebar = false
         settings.showPreview = false
         settings.elevationEditorSideBySide = 'disallow'
-        const { openElevationEditor } = await appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
+        const { openElevationEditor } = await import('/src/editor/elevation/state.ts')
         openElevationEditor(3)
-        const { switchToolTo } = await appImport<typeof import('../../src/editor/tools')>(
-            '/src/editor/tools/index.ts',
-        )
+        const { switchToolTo } = await import('/src/editor/tools/index.ts')
         switchToolTo('select')
     })
     await expect(page.locator('.elevation-canvas')).toBeVisible()
@@ -186,9 +170,7 @@ test('dragging after a cycle moves the selected overlap without cycling on press
     await page.mouse.down()
     expect(await selected(page)).toEqual(['green:3'])
     const delta = await page.evaluate(async () => {
-        const { elevationLayout } = await window.editorTest.appImport<
-            typeof import('../../src/editor/elevation/scene')
-        >('/src/editor/elevation/scene.ts')
+        const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
         return elevationLayout.value.yAt(3) - elevationLayout.value.yAt(2)
     })
     await page.mouse.move(at.x, at.y + delta, { steps: 5 })
@@ -215,7 +197,7 @@ test('a visible read-only attachment participates in cycling but cannot be dragg
     page,
 }) => {
     await page.evaluate(async () => {
-        const { fixtures, show, appImport } = window.editorTest
+        const { fixtures, show } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
         show(
             {
@@ -240,13 +222,9 @@ test('a visible read-only attachment participates in cycling but cannot be dragg
             },
             3,
         )
-        const { openElevationEditor } = await appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
+        const { openElevationEditor } = await import('/src/editor/elevation/state.ts')
         openElevationEditor(3)
-        const { switchToolTo } = await appImport<typeof import('../../src/editor/tools')>(
-            '/src/editor/tools/index.ts',
-        )
+        const { switchToolTo } = await import('/src/editor/tools/index.ts')
         switchToolTo('select')
     })
     await settle(page)
@@ -273,9 +251,7 @@ test('Note Shift click expands its target before preserving selected-target quic
     page,
 }) => {
     await page.evaluate(async () => {
-        const { switchToolTo } = await window.editorTest.appImport<
-            typeof import('../../src/editor/tools')
-        >('/src/editor/tools/index.ts')
+        const { switchToolTo } = await import('/src/editor/tools/index.ts')
         switchToolTo('note')
     })
     await click(page)
@@ -292,7 +268,7 @@ test('a body-drawn attached note keeps its drawn-on-top hit when its shown size 
     page,
 }) => {
     await page.evaluate(async () => {
-        const { fixtures, show, view, appImport, nextTick } = window.editorTest
+        const { fixtures, show, view, nextTick } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
         show(
             {
@@ -326,17 +302,13 @@ test('a body-drawn attached note keeps its drawn-on-top hit when its shown size 
             3,
         )
         view.layout = 'composed'
-        const { openElevationEditor } = await appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
+        const { openElevationEditor } = await import('/src/editor/elevation/state.ts')
         openElevationEditor(3)
         await nextTick()
     })
     await settle(page)
     const target = await page.evaluate(async () => {
-        const { elevationLayout } = await window.editorTest.appImport<
-            typeof import('../../src/editor/elevation/scene')
-        >('/src/editor/elevation/scene.ts')
+        const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
         const rows = elevationLayout.value.rows
         const red = rows.find((row) => row.note.noteStyle === 'red')!
         const green = rows.find((row) => row.note.noteStyle === 'green')!

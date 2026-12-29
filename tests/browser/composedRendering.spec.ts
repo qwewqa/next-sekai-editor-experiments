@@ -1,12 +1,10 @@
 import { expect, test } from '@playwright/test'
 import { readFileSync, writeFileSync } from 'node:fs'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 const settle = async (page: import('@playwright/test').Page) =>
     page.evaluate(async () => {
-        const { clearNotification } = await window.editorTest.appImport<
-            typeof import('../../src/editor/notification')
-        >('/src/editor/notification.ts')
+        const { clearNotification } = await import('/src/editor/notification.ts')
         clearNotification()
         await document.fonts.ready
         await window.editorTest.nextTick()
@@ -16,10 +14,7 @@ const settle = async (page: import('@playwright/test').Page) =>
     })
 
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await settle(page)
 })
 
@@ -151,10 +146,7 @@ test('composed canvas shows moving stage shapes and keeps projected notes select
     })
     await settle(page)
     const position = await page.evaluate(async () => {
-        const { createComposedLayout } =
-            await window.editorTest.appImport<typeof import('../../src/editor/composed')>(
-                '/src/editor/composed.ts',
-            )
+        const { createComposedLayout } = await import('/src/editor/composed.ts')
         const note = [...window.editorTest.store.getAllEntities()].find(
             (entity) => entity.type === 'note' && entity.beat === 5,
         )!
@@ -191,17 +183,11 @@ test('a stationary composed stage has no horizontal slice seams at fractional DP
     page,
 }) => {
     const rows = await page.evaluate(async () => {
-        const { appImport, fixtures } = window.editorTest
-        const { createState } =
-            await appImport<typeof import('../../src/state')>('/src/state/index.ts')
-        const { createComposedLayout } =
-            await appImport<typeof import('../../src/editor/composed')>('/src/editor/composed.ts')
-        const { drawComposedStages } = await appImport<
-            typeof import('../../src/editor/canvas/stages')
-        >('/src/editor/canvas/stages.ts')
-        const { fullScope, createScopeLookup } = await appImport<
-            typeof import('../../src/editor/scopeRules')
-        >('/src/editor/scopeRules.ts')
+        const { fixtures } = window.editorTest
+        const { createState } = await import('/src/state/index.ts')
+        const { createComposedLayout } = await import('/src/editor/composed.ts')
+        const { drawComposedStages } = await import('/src/editor/canvas/stages.ts')
+        const { fullScope, createScopeLookup } = await import('/src/editor/scopeRules.ts')
         const source = fixtures.events
         const mask = source.stageMaskEvents[0]!
         const state = createState(
@@ -338,10 +324,7 @@ test('odd division parity aligns one-lane guides with odd and even note edges', 
     await settle(page)
     await page.screenshot({ path: testInfo.outputPath('odd-parity-guides.png') })
     const parity = await page.evaluate(async () => {
-        const { createComposedLayout } =
-            await window.editorTest.appImport<typeof import('../../src/editor/composed')>(
-                '/src/editor/composed.ts',
-            )
+        const { createComposedLayout } = await import('/src/editor/composed.ts')
         const state = window.editorTest.history.state.value
         const layout = createComposedLayout(state)
         const origin = (note: import('../../src/state/entities/slides/note').NoteEntity) =>
@@ -395,9 +378,7 @@ test('projected offscreen badges and selected outlines follow scope and restore 
     await expect(badges).toHaveAttribute('data-selectable', '1')
     const visibleSelected = () =>
         page.evaluate(async () => {
-            const { visibleSelectedEntities } = await window.editorTest.appImport<
-                typeof import('../../src/editor/entities/visible')
-            >('/src/editor/entities/visible.ts')
+            const { visibleSelectedEntities } = await import('/src/editor/entities/visible.ts')
             return visibleSelectedEntities.value.map((entity) =>
                 entity.type === 'note' ? entity.left : null,
             )
@@ -432,9 +413,7 @@ test('engine dynamic stage level renders in the composed editor without browser 
     page.on('pageerror', (error) => errors.push(error.message))
     const data = JSON.parse(readFileSync(path!, 'utf8')) as { entities: unknown[] }
     await page.evaluate(async (data) => {
-        const { parseLevelDataChart } = await window.editorTest.appImport<
-            typeof import('../../src/chart/parse/levelData')
-        >('/src/chart/parse/levelData/index.ts')
+        const { parseLevelDataChart } = await import('/src/chart/parse/levelData/index.ts')
         const { settings, view, show } = window.editorTest
         const chart = parseLevelDataChart(
             data.entities as Parameters<typeof parseLevelDataChart>[0],
@@ -484,7 +463,7 @@ test('a Lane Color edit repaints a stage the composed layout has already drawn',
     const before = await canvas.screenshot()
     await page.evaluate(async () => {
         const { editSelectedEditableEntities } =
-            (await import('/src/editor/sidebars/default/index.ts')) as typeof import('../../src/editor/sidebars/default')
+            await import('/src/editor/sidebars/default/index.ts')
         const { history, store } = window.editorTest
         const joint = [...store.getAllEntities()].find(
             (entity) => entity.type === 'stageStyleEventJoint',

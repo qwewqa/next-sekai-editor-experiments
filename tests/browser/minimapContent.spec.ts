@@ -17,32 +17,17 @@ test.beforeEach(async ({ page }) => {
 /** Installs the helpers every case shares on `window`, in the app's own module instances. */
 const installHarness = (page: Page) =>
     page.evaluate(async () => {
-        const { appImport } = window.editorTest
-        const pipelineModule = await appImport<typeof import('../../src/editor/minimap/pipeline')>(
-            '/src/editor/minimap/pipeline.ts',
-        )
-        const history = await appImport<typeof import('../../src/history')>('/src/history/index.ts')
-        const { createTransaction } = await appImport<typeof import('../../src/state/transaction')>(
-            '/src/state/transaction.ts',
-        )
-        const slideNotes = await appImport<typeof import('../../src/state/mutations/slides/note')>(
-            '/src/state/mutations/slides/note.ts',
-        )
-        const bpmMutations = await appImport<typeof import('../../src/state/mutations/bpm')>(
-            '/src/state/mutations/bpm.ts',
-        )
-        const { createSlideId } = await appImport<typeof import('../../src/state/entities/slides')>(
-            '/src/state/entities/slides/index.ts',
-        )
-        const { contentVisibility } = await appImport<
-            typeof import('../../src/editor/minimap/visibility')
-        >('/src/editor/minimap/visibility.ts')
+        const pipelineModule = await import('/src/editor/minimap/pipeline.ts')
+        const history = await import('/src/history/index.ts')
+        const { createTransaction } = await import('/src/state/transaction.ts')
+        const slideNotes = await import('/src/state/mutations/slides/note.ts')
+        const bpmMutations = await import('/src/state/mutations/bpm.ts')
+        const { createSlideId } = await import('/src/state/entities/slides/index.ts')
+        const { contentVisibility } = await import('/src/editor/minimap/visibility.ts')
         const { view } = window.editorTest
 
         const frame = () => new Promise<number>((resolve) => requestAnimationFrame(resolve))
-        const scopeRules = await appImport<typeof import('../../src/editor/scopeRules')>(
-            '/src/editor/scopeRules.ts',
-        )
+        const scopeRules = await import('/src/editor/scopeRules.ts')
         type Visibility = import('../../src/editor/canvas/ordering').DrawVisibility
         const sources = (visibility: Visibility = contentVisibility.value) => ({
             shown: history.state.value,
@@ -616,10 +601,8 @@ test('the content hook follows edits, ignores selection changes and stops with i
     await installHarness(page)
     const result = await page.evaluate(async () => {
         const h = window.minimapHarness
-        const { fixtures, show, appImport } = window.editorTest
-        const { mountMinimapContent } = await appImport<typeof import('../helpers/minimapContent')>(
-            '/tests/helpers/minimapContent.ts',
-        )
+        const { fixtures, show } = window.editorTest
+        const { mountMinimapContent } = await import('/tests/helpers/minimapContent.ts')
         const { minimapStats } = h.pipelineModule
         const single = fixtures.interaction.slides[0]![0]!
         show({ ...fixtures.connectors, slides: [[{ ...single, beat: 5, left: -2 }]] }, 5)

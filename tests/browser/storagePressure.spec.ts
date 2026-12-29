@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { waitForStartup } from './editorFixture'
+import { wav } from './levelInfoFiles'
 import { skipWhereTheEditorCannotStart } from './webkitSupport'
 
 // Cleanup under storage pressure: when storing pauses for a
@@ -20,27 +21,6 @@ test.beforeEach(async ({ page, browserName }) => {
         localStorage.setItem('sonolus-next-sekai-editor.showSidebar', 'false')
     }, STORAGE_FLAGS)
 })
-
-const wav = (seconds: number, tone: number) => {
-    const sampleRate = 8000
-    const length = Math.round(seconds * sampleRate)
-    const data = Buffer.alloc(44 + length * 2)
-    data.write('RIFF', 0)
-    data.writeUInt32LE(data.length - 8, 4)
-    data.write('WAVEfmt ', 8)
-    data.writeUInt32LE(16, 16)
-    data.writeUInt16LE(1, 20)
-    data.writeUInt16LE(1, 22)
-    data.writeUInt32LE(sampleRate, 24)
-    data.writeUInt32LE(sampleRate * 2, 28)
-    data.writeUInt16LE(2, 32)
-    data.writeUInt16LE(16, 34)
-    data.write('data', 36)
-    data.writeUInt32LE(length * 2, 40)
-    for (let i = 0; i < length; i++)
-        data.writeInt16LE(Math.round(Math.sin(i / tone) * 12000), 44 + i * 2)
-    return data
-}
 
 const visit = async (page: Page) => {
     await page.goto('/')
@@ -87,26 +67,22 @@ const pickBgm = async (page: Page, name: string, buffer: Buffer) => {
 
 const liveBgm = (page: Page) =>
     page.evaluate(async () => {
-        const { liveState } =
-            (await import('/src/history/stack.ts')) as typeof import('../../src/history/stack')
+        const { liveState } = await import('/src/history/stack.ts')
         const { bgm } = liveState.value
         return { hash: bgm.meta?.hash, decoded: bgm.buffer !== undefined }
     })
 
 const edit = (page: Page, initialLife: number) =>
     page.evaluate(async (initialLife) => {
-        const { pushState, state } =
-            (await import('/src/history/index.ts')) as typeof import('../../src/history')
-        const { initialLife: operation } =
-            (await import('/tests/helpers/historySteps.ts')) as typeof import('../helpers/historySteps')
+        const { pushState, state } = await import('/src/history/index.ts')
+        const { initialLife: operation } = await import('/tests/helpers/historySteps.ts')
         pushState(operation(state.value.initialLife, initialLife), { ...state.value, initialLife })
     }, initialLife)
 
 /** The media store's hashes, read through the worker. */
 const storedMedia = (page: Page) =>
     page.evaluate(async () => {
-        const { toHex } =
-            (await import('/src/local/hash.ts')) as typeof import('../../src/local/hash')
+        const { toHex } = await import('/src/local/hash.ts')
         const rows = (await window.nseStorageTest!.worker.call('testRows', [
             'media',
         ])) as unknown as {
@@ -118,8 +94,7 @@ const storedMedia = (page: Page) =>
 /** Moves every media row's first day of use back past GC's 2-day grace period. */
 const ageMedia = (page: Page) =>
     page.evaluate(async () => {
-        const { DB_NAME } =
-            (await import('/src/local/db.ts')) as typeof import('../../src/local/db')
+        const { DB_NAME } = await import('/src/local/db.ts')
         const db = await new Promise<IDBDatabase>((resolve, reject) => {
             const open = indexedDB.open(DB_NAME)
             open.onsuccess = () => resolve(open.result)
@@ -145,13 +120,7 @@ const ageMedia = (page: Page) =>
 /** The cleanup runs after storing paused full, from the app's own copy of the module. */
 const fullRuns = (page: Page) =>
     page.evaluate(async () => {
-        const url =
-            performance
-                .getEntriesByType('resource')
-                .map((entry) => entry.name)
-                .find((name) => new URL(name).pathname === '/src/local/pressure.ts') ??
-            '/src/local/pressure.ts'
-        const { pressureRuns } = (await import(url)) as typeof import('../../src/local/pressure')
+        const { pressureRuns } = await import('/src/local/pressure.ts')
         return pressureRuns.filter((run) => run.trigger === 'full')
     })
 

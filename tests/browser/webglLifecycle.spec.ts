@@ -286,9 +286,7 @@ test('elevation restores its GPU scene and releases the context when its pane cl
     const released = await page.evaluate(async () => {
         const canvas = document.querySelector<HTMLCanvasElement>('.elevation-canvas')!
         const { peekDrawContext } = await window.editorRenderingReady
-        const { closeElevationEditor } = await window.editorTest.appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
+        const { closeElevationEditor } = await import('/src/editor/elevation/state.ts')
         closeElevationEditor()
         await window.editorTest.nextTick()
         return peekDrawContext(canvas) === undefined

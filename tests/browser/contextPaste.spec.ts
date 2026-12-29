@@ -1,32 +1,13 @@
 import { expect, test } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 const exercisePaste = async (mode: 'fallback' | 'system' | 'empty' | 'changed' | 'viewport') => {
-    const moduleUrls = new Map(
-        performance
-            .getEntriesByType('resource')
-            .map((entry) => [new URL(entry.name).pathname, entry.name]),
-    )
-    const appImport = <T>(pathname: string): Promise<T> =>
-        import(moduleUrls.get(pathname) ?? pathname)
-    const { pasteAtContextPosition } = await appImport<
-        typeof import('../../src/editor/contextMenuPaste')
-    >('/src/editor/contextMenuPaste.ts')
-    const { copy } = await appImport<typeof import('../../src/editor/commands/copy')>(
-        '/src/editor/commands/copy/index.ts',
-    )
-    const clipboard =
-        await appImport<typeof import('../../src/clipboard')>('/src/clipboard/index.ts')
-    const { toolName } = await appImport<typeof import('../../src/editor/tools')>(
-        '/src/editor/tools/index.ts',
-    )
+    const { pasteAtContextPosition } = await import('/src/editor/contextMenuPaste.ts')
+    const { copy } = await import('/src/editor/commands/copy/index.ts')
+    const clipboard = await import('/src/clipboard/index.ts')
+    const { toolName } = await import('/src/editor/tools/index.ts')
     const { history, fixtures, show, point, view, settings } = window.editorTest
     show(fixtures.interaction, 3)
     const originalNotes = [...history.state.value.store.slides.note.values()].flat()
@@ -116,19 +97,8 @@ test('menu Paste uses the right-click position and leaves the current tool activ
     page,
 }) => {
     const target = await page.evaluate(async () => {
-        const moduleUrls = new Map(
-            performance
-                .getEntriesByType('resource')
-                .map((entry) => [new URL(entry.name).pathname, entry.name]),
-        )
-        const appImport = <T>(pathname: string): Promise<T> =>
-            import(moduleUrls.get(pathname) ?? pathname)
-        const { copy } = await appImport<typeof import('../../src/editor/commands/copy')>(
-            '/src/editor/commands/copy/index.ts',
-        )
-        const { toolName } = await appImport<typeof import('../../src/editor/tools')>(
-            '/src/editor/tools/index.ts',
-        )
+        const { copy } = await import('/src/editor/commands/copy/index.ts')
+        const { toolName } = await import('/src/editor/tools/index.ts')
         const { history, fixtures, show, settings, point } = window.editorTest
         show(fixtures.interaction, 3)
         const note = [...history.state.value.store.slides.note.values()].flat()[0]
@@ -162,12 +132,7 @@ test('menu Paste uses the right-click position and leaves the current tool activ
     expect(await page.evaluate(() => window.editorTest.snapshot().notes.length)).toBe(5)
     expect(
         await page.evaluate(async () => {
-            const entry = performance
-                .getEntriesByType('resource')
-                .find((entry) => new URL(entry.name).pathname === '/src/editor/tools/index.ts')
-            const { toolName } = (await import(
-                entry?.name ?? '/src/editor/tools/index.ts'
-            )) as typeof import('../../src/editor/tools')
+            const { toolName } = await import('/src/editor/tools/index.ts')
             return toolName.value
         }),
     ).toBe('note')
@@ -177,17 +142,13 @@ test('pastes keep their groups and stages in the same chart, and map by position
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { show, fixtures, history, appImport } = window.editorTest
+        const { show, fixtures, history } = window.editorTest
         Object.defineProperty(navigator.clipboard, 'writeText', {
             configurable: true,
             value: async () => undefined,
         })
-        const { commands } = await appImport<typeof import('../../src/editor/commands')>(
-            '/src/editor/commands/index.ts',
-        )
-        const { pasteAtPosition } = await appImport<typeof import('../../src/editor/tools/paste')>(
-            '/src/editor/tools/paste/index.ts',
-        )
+        const { commands } = await import('/src/editor/commands/index.ts')
+        const { pasteAtPosition } = await import('/src/editor/tools/paste/index.ts')
         const note = fixtures.interaction.slides[0]![0]!
         const chart = {
             ...fixtures.interaction,

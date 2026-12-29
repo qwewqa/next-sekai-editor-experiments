@@ -1,12 +1,7 @@
 import { expect, test, type Locator } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 const edges = (locator: Locator) =>
     locator.evaluate((element) => ({
@@ -40,12 +35,8 @@ test('scrollable dialog bodies fade only toward hidden content', async ({ page }
 test('content that fits shows no fade', async ({ page }) => {
     await page.setViewportSize({ width: 1600, height: 1000 })
     await page.evaluate(async () => {
-        const { appImport } = window.editorTest
-        const { showModal } =
-            await appImport<typeof import('../../src/modals')>('/src/modals/index.ts')
-        const { default: modal } = await appImport<typeof import('../../src/modals/InfoModal.vue')>(
-            '/src/modals/InfoModal.vue',
-        )
+        const { showModal } = await import('/src/modals/index.ts')
+        const { default: modal } = await import('/src/modals/InfoModal.vue')
         void showModal(modal, { title: () => 'Info', message: () => 'Short.' })
     })
     const body = page.getByRole('dialog').locator('.scroll-edges')
@@ -109,10 +100,7 @@ test('a dialog is drawn with its fade and fitted icons from its first frame', as
     // The state in the first frame the dialog shows, read before paint, and the state once
     // everything has settled.
     const states = await page.evaluate(async () => {
-        const { appImport } = window.editorTest
-        const { openSettings } = await appImport<
-            typeof import('../../src/editor/settings/openSettings')
-        >('/src/editor/settings/openSettings.ts')
+        const { openSettings } = await import('/src/editor/settings/openSettings.ts')
         const state = () => {
             const dialog = document.querySelector('dialog[open]')
             return {

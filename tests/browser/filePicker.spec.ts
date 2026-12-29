@@ -57,13 +57,11 @@ test('Disabled downloads, and the picker returns with Enabled', async ({ page })
     expect((await downloadedProject(downloads[0]!)).history).toBeDefined()
     expect(await pickerCalls(page)).toEqual([])
     await page.evaluate(async () => {
-        const { settings } =
-            (await import('/src/settings.ts')) as typeof import('../../src/settings')
+        const { settings } = await import('/src/settings.ts')
         settings.filePicker = 'enabled'
     })
     await page.evaluate(async () => {
-        const { saveAs } =
-            (await import('/src/editor/save/flow.ts')) as typeof import('../../src/editor/save/flow')
+        const { saveAs } = await import('/src/editor/save/flow.ts')
         void saveAs()
     })
     await submitSave(page, 'kiwi', 'Save As')
@@ -80,8 +78,7 @@ test('under Disabled, a file saved through the picker shows no download until a 
     await saveOnce(page)
     await expect(notice(page).filter({ hasText: 'Saved to coconut.nxsp' })).toBeVisible()
     await page.evaluate(async () => {
-        const { settings } =
-            (await import('/src/settings.ts')) as typeof import('../../src/settings')
+        const { settings } = await import('/src/settings.ts')
         settings.filePicker = 'disabled'
     })
     await expect(page.locator('[data-status-file]')).toHaveText('coconut.nxsp')
@@ -160,8 +157,7 @@ test("Recent Sessions' Save… marks the open session's chain; a finished pick l
     await flushed(page)
     const earlier = await sessionOf(page)
     await page.evaluate(async () => {
-        const { resetState } =
-            (await import('/src/history/index.ts')) as typeof import('../../src/history')
+        const { resetState } = await import('/src/history/index.ts')
         resetState(false)
     })
     await edit(page, 2)
@@ -191,8 +187,7 @@ test("a pick in this tab leaves another chain's marker", async ({ page }) => {
 
 const openLocalData = (page: Page) =>
     page.evaluate(async () => {
-        const { openSettings } =
-            (await import('/src/editor/settings/openSettings.ts')) as typeof import('../../src/editor/settings/openSettings')
+        const { openSettings } = await import('/src/editor/settings/openSettings.ts')
         void openSettings('localData')
     })
 
@@ -208,15 +203,13 @@ test('Settings › Local Data offers Write to Chosen Files where the picker exis
     await select.selectOption('disabled')
     expect(
         await page.evaluate(async () => {
-            const { settings } =
-                (await import('/src/settings.ts')) as typeof import('../../src/settings')
+            const { settings } = await import('/src/settings.ts')
             return settings.filePicker
         }),
     ).toBe('disabled')
     expect(
         await page.evaluate(async () => {
-            const { platform } =
-                (await import('/src/platform/index.ts')) as typeof import('../../src/platform')
+            const { platform } = await import('/src/platform/index.ts')
             return [!!platform.pickSaveFile, platform.capabilities.writeBack]
         }),
     ).toEqual([false, false])

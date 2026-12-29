@@ -62,9 +62,7 @@ const viewLane = (page: Page) => page.evaluate(() => window.editorTest.view.lane
 const noteCount = (page: Page) => page.evaluate(() => window.editorTest.snapshot().notes.length)
 const center = (page: Page) =>
     page.evaluate(async () => {
-        const { elevationViewport } = await window.editorTest.appImport<
-            typeof import('../../src/editor/elevation/viewport')
-        >('/src/editor/elevation/viewport.ts')
+        const { elevationViewport } = await import('/src/editor/elevation/viewport.ts')
         return elevationViewport.center
     })
 
@@ -97,13 +95,11 @@ const showFar = (page: Page) =>
 
 const openElevation = (page: Page, sideBySide: 'allow' | 'disallow') =>
     page.evaluate(async (sideBySide) => {
-        const { settings, history, appImport, nextTick } = window.editorTest
+        const { settings, history, nextTick } = window.editorTest
         settings.elevationEditorSideBySide = sideBySide
         const [note] = [...history.state.value.store.slides.note.values()].flat()
         history.replaceState({ ...history.state.value, selectedEntities: [note!] })
-        const { openElevationEditor } = await appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
+        const { openElevationEditor } = await import('/src/editor/elevation/state.ts')
         openElevationEditor(3)
         await nextTick()
     }, sideBySide)
@@ -121,10 +117,7 @@ test('chart, click mode: the start stops what moves, a move scrolls, a press sto
             from: { time: 0, viewTime: view.time },
             to: { time: 1e9, viewTime: view.time },
         }
-        const { startOrStopPlayer } =
-            await window.editorTest.appImport<typeof import('../../src/editor/player')>(
-                '/src/editor/player.ts',
-            )
+        const { startOrStopPlayer } = await import('/src/editor/player.ts')
         startOrStopPlayer()
     })
     const start = await paneCenter(page, 'canvas.editor-chart')
@@ -140,8 +133,7 @@ test('chart, click mode: the start stops what moves, a move scrolls, a press sto
     await expect(page.locator('html')).toHaveAttribute('data-autoscroll', 'y')
     const state = await page.evaluate(async () => {
         const { view } = window.editorTest
-        const { isPlaying } =
-            await window.editorTest.appImport<typeof import('../../src/player')>('/src/player.ts')
+        const { isPlaying } = await import('/src/player.ts')
         return {
             playing: isPlaying.value,
             ease: view.scrollingY,
@@ -341,10 +333,7 @@ test('Elevation peek overlay: a middle press scrolls while held', async ({ page 
     await expect
         .poll(() =>
             page.evaluate(async (first) => {
-                const { flusher } =
-                    await window.editorTest.appImport<typeof import('../../src/local/storing')>(
-                        '/src/local/storing.ts',
-                    )
+                const { flusher } = await import('/src/local/storing.ts')
                 const session = flusher?.session
                 return !!session && session.id !== first && flusher.newestSeq(session) > 0
             }, first),
@@ -352,12 +341,8 @@ test('Elevation peek overlay: a middle press scrolls while held', async ({ page 
         .toBe(true)
     await page.evaluate(async () => {
         const [peek, { flusher }] = await Promise.all([
-            window.editorTest.appImport<typeof import('../../src/history/peek')>(
-                '/src/history/peek.ts',
-            ),
-            window.editorTest.appImport<typeof import('../../src/local/storing')>(
-                '/src/local/storing.ts',
-            ),
+            import('/src/history/peek.ts'),
+            import('/src/local/storing.ts'),
         ])
         await peek.peekEntry(
             peek.entryKey(flusher!.session!.id, flusher!.newestSeq(flusher!.session!)),

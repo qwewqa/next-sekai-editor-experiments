@@ -1,11 +1,8 @@
 import { expect, test } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.waitForFunction(() => window.editorTest.view.w > 0)
 })
 
@@ -16,7 +13,7 @@ for (const layout of ['basic', 'composed'] as const) {
         }) => {
             const result = await page.evaluate(
                 async ({ layout, minimumWidth }) => {
-                    const { fixtures, show, view, settings, appImport } = window.editorTest
+                    const { fixtures, show, view, settings } = window.editorTest
                     const note = fixtures.interaction.slides[0]![0]!
                     const padding = (5 * settings.width) / view.w
                     const paddedCenter = minimumWidth / 2 + padding
@@ -63,9 +60,7 @@ for (const layout of ['basic', 'composed'] as const) {
                         2,
                     )
                     view.layout = layout
-                    const hits = await appImport<typeof import('../../src/editor/tools/utils')>(
-                        '/src/editor/tools/utils.ts',
-                    )
+                    const hits = await import('/src/editor/tools/utils.ts')
                     const at = window.editorTest.point(0, 4)
                     const describe = () =>
                         hits

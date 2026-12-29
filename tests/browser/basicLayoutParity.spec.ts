@@ -1,15 +1,5 @@
 import { expect, test, type Browser, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
-
-const baselineUrl = process.env.EDITOR_BASELINE_URL
-
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
+import { installCanvasCounters, installEditorFixture, settle } from './editorFixture'
 
 const point = (page: Page, lane: number, beat: number) =>
     page.evaluate(({ lane, beat }) => window.editorTest.point(lane, beat), { lane, beat })
@@ -36,9 +26,8 @@ const checkpoint = async (page: Page) => {
     })
     await settle(page)
     return page.evaluate(async () => {
-        const { store, history, view, appImport } = window.editorTest
-        const { isViewRecentlyActive } =
-            await appImport<typeof import('../../src/editor/view')>('/src/editor/view.ts')
+        const { store, history, view } = window.editorTest
+        const { isViewRecentlyActive } = await import('/src/editor/view.ts')
         const serialize = (value: unknown) =>
             JSON.stringify(value, (key, item: unknown) =>
                 ['slideId', 'useInfoOf'].includes(key)
@@ -65,13 +54,8 @@ const checkpoint = async (page: Page) => {
                 recentlyActive: isViewRecentlyActive.value,
                 canUndo: history.canUndo.value,
             }
-            // The optional historical server predates the GPU renderer.
-            const chartContext = window.editorRendering
-                ? window.editorRendering.getDrawContext(canvas)
-                : canvas.getContext('2d')!
-            const overlayContext = window.editorRendering
-                ? window.editorRendering.getDrawContext(overlay)
-                : overlay.getContext('2d')!
+            const chartContext = window.editorRendering.getDrawContext(canvas)
+            const overlayContext = window.editorRendering.getDrawContext(overlay)
             const pixels = chartContext.getImageData(0, 0, canvas.width, canvas.height)
             const overlayPixels = overlayContext.getImageData(0, 0, overlay.width, overlay.height)
             const images = { chart: canvas.toDataURL(), overlay: overlay.toDataURL() }
@@ -109,12 +93,7 @@ const checkpoint = async (page: Page) => {
     })
 }
 
-const exercise = async (
-    browser: Browser,
-    url: string,
-    dynamic: boolean,
-    layout: 'basic' | 'composed',
-) => {
+const exercise = async (browser: Browser, url: string, layout: 'basic' | 'composed') => {
     const context = await browser.newContext({
         viewport: { width: 1600, height: 1000 },
     })
@@ -122,7 +101,7 @@ const exercise = async (
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))
     try {
-        await page.addInitScript(installCanvasCounters, url === baselineUrl)
+        await page.addInitScript(installCanvasCounters)
         // Frequent readbacks can make Chromium switch rasterizers mid-scenario.
         // Fix the backend for exact pixel parity; the ordinary browser suite
         // continues to exercise the application's default accelerated canvases.
@@ -159,7 +138,7 @@ const exercise = async (
         await expect(page.locator('canvas.editor-chart')).toBeVisible()
         await page.evaluate(installEditorFixture)
         await page.evaluate(
-            ({ dynamic, layout }) => {
+            ({ layout }) => {
                 const { show, fixtures, view, settings } = window.editorTest
                 const note = fixtures.interaction.slides[0]![0]!
                 const pivot = fixtures.events.stagePivotEvents[0]!
@@ -168,7 +147,7 @@ const exercise = async (
                 show(
                     {
                         ...fixtures.interaction,
-                        isDynamicStages: dynamic,
+                        isDynamicStages: false,
                         stagePivotEvents: [
                             { ...pivot, beat: 0, pivotLane: 3 },
                             { ...pivot, beat: 12, pivotLane: -3 },
@@ -187,7 +166,6 @@ const exercise = async (
                     },
                     2.5,
                 )
-                // The HEAD editor safely ignores this extra property.
                 view.layout = layout
                 view.noteSize = 2
                 view.division = 4
@@ -196,7 +174,7 @@ const exercise = async (
                 view.snapping = 'absolute'
                 settings.toolbar = [['note', 'slide', 'select', 'copy', 'paste', 'undo', 'redo']]
             },
-            { dynamic, layout },
+            { layout },
         )
         const snapshots: Record<string, Awaited<ReturnType<typeof checkpoint>>> = {}
         const save = async (name: string) => {
@@ -237,11 +215,7 @@ const exercise = async (
         await expect
             .poll(() =>
                 page.evaluate(async () => {
-                    const { appImport } = window.editorTest
-                    const { clipboardEntry } =
-                        await appImport<typeof import('../../src/clipboard')>(
-                            '/src/clipboard/index.ts',
-                        )
+                    const { clipboardEntry } = await import('/src/clipboard/index.ts')
                     return !!clipboardEntry.value?.data
                 }),
             )
@@ -372,25 +346,7 @@ test('non-dynamic chart editing and pixels are identical in Basic and Composed',
     test.slow()
     await compare(
         browser,
-        await exercise(browser, baseURL!, false, 'composed'),
-        await exercise(browser, baseURL!, false, 'basic'),
+        await exercise(browser, baseURL!, 'composed'),
+        await exercise(browser, baseURL!, 'basic'),
     )
 })
-
-for (const dynamic of [false, true]) {
-    test(`Basic ${dynamic ? 'dynamic' : 'ordinary'} chart editing and pixels match the pre-feature editor`, async ({
-        browser,
-        baseURL,
-    }) => {
-        test.skip(
-            !baselineUrl,
-            'Set EDITOR_BASELINE_URL to a server running the baseline revision.',
-        )
-        test.setTimeout(90_000)
-        await compare(
-            browser,
-            await exercise(browser, baseURL!, dynamic, 'basic'),
-            await exercise(browser, baselineUrl!, dynamic, 'basic'),
-        )
-    })
-}

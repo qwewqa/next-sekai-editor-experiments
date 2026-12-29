@@ -1,19 +1,14 @@
 import { expect, test } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 for (const mode of ['endpoint', 'body', 'mixed-stage'] as const)
     test(`Scale Elevation follows a same-beat attached ${mode} handle and preserves raw edits`, async ({
         page,
     }) => {
         await page.evaluate(async (mode) => {
-            const { fixtures, show, history, settings, appImport } = window.editorTest
+            const { fixtures, show, history, settings } = window.editorTest
             const note = fixtures.interaction.slides[0]![0]!
             show(
                 {
@@ -72,27 +67,18 @@ for (const mode of ['endpoint', 'body', 'mixed-stage'] as const)
                           ? [...notes.slice(0, 2), ...controls]
                           : notes.slice(0, 2),
             })
-            const { openElevationEditor } = await appImport<
-                typeof import('../../src/editor/elevation/state')
-            >('/src/editor/elevation/state.ts')
+            const { openElevationEditor } = await import('/src/editor/elevation/state.ts')
             openElevationEditor(2)
         }, mode)
         await expect(page.locator('.elevation-canvas')).toBeVisible()
         // After the opening fit, a zoom where drags are long.
         await page.evaluate(async () => {
-            const { elevationViewport } = await window.editorTest.appImport<
-                typeof import('../../src/editor/elevation/viewport')
-            >('/src/editor/elevation/viewport.ts')
+            const { elevationViewport } = await import('/src/editor/elevation/viewport.ts')
             Object.assign(elevationViewport, { center: 3, scale: 100 })
         })
         const points = await page.evaluate(async (mode) => {
-            const { appImport } = window.editorTest
-            const { elevationLayout } = await appImport<
-                typeof import('../../src/editor/elevation/scene')
-            >('/src/editor/elevation/scene.ts')
-            const { elevationBounds } = await appImport<
-                typeof import('../../src/editor/elevation/viewport')
-            >('/src/editor/elevation/viewport.ts')
+            const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
+            const { elevationBounds } = await import('/src/editor/elevation/viewport.ts')
             const layout = elevationLayout.value
             const row = layout.rows.find((row) => row.note.isAttached)!
             const target = mode === 'endpoint' ? 4 : mode === 'body' ? 3 : 11 / 3
@@ -104,10 +90,7 @@ for (const mode of ['endpoint', 'body', 'mixed-stage'] as const)
         }, mode)
         await page.mouse.move(points.from.x, points.from.y)
         await page.evaluate(async () => {
-            const { appImport } = window.editorTest
-            const { scaleElevation } = await appImport<
-                typeof import('../../src/editor/commands/scaleSelection')
-            >('/src/editor/commands/scaleSelection/index.ts')
+            const { scaleElevation } = await import('/src/editor/commands/scaleSelection/index.ts')
             void scaleElevation.execute()
         })
         const panel = page.locator('.scaling-panel')
@@ -120,15 +103,11 @@ for (const mode of ['endpoint', 'body', 'mixed-stage'] as const)
         }
         const summary = () =>
             page.evaluate(async () => {
-                const { history, appImport } = window.editorTest
-                const { getPreviewState } =
-                    await appImport<typeof import('../../src/preview/edit')>('/src/preview/edit.ts')
-                const { elevationNotes } = await appImport<
-                    typeof import('../../src/editor/elevation/scene')
-                >('/src/editor/elevation/scene.ts')
-                const { scalingSession } = await appImport<
-                    typeof import('../../src/editor/commands/scaleSelection/session')
-                >('/src/editor/commands/scaleSelection/session.ts')
+                const { history } = window.editorTest
+                const { getPreviewState } = await import('/src/preview/edit.ts')
+                const { elevationNotes } = await import('/src/editor/elevation/scene.ts')
+                const { scalingSession } =
+                    await import('/src/editor/commands/scaleSelection/session.ts')
                 const draft = getPreviewState(history.state.value)
                 return {
                     raw: [...draft.store.slides.note.values()].flat().map((note) => note.elevation),
@@ -155,9 +134,7 @@ for (const mode of ['endpoint', 'body', 'mixed-stage'] as const)
         expect((await summary()).stored).toEqual([0, 1, 4])
         await page.mouse.move(points.from.x, points.from.y)
         await page.evaluate(async () => {
-            const { scaleElevation } = await window.editorTest.appImport<
-                typeof import('../../src/editor/commands/scaleSelection')
-            >('/src/editor/commands/scaleSelection/index.ts')
+            const { scaleElevation } = await import('/src/editor/commands/scaleSelection/index.ts')
             void scaleElevation.execute()
         })
         await expect(panel).toBeVisible()
@@ -165,10 +142,7 @@ for (const mode of ['endpoint', 'body', 'mixed-stage'] as const)
         await panel.getByRole('button', { name: 'Apply', exact: true }).click()
         expect((await summary()).stored).toEqual(preview.raw)
         await page.evaluate(async () => {
-            const { undoState } =
-                await window.editorTest.appImport<typeof import('../../src/history')>(
-                    '/src/history/index.ts',
-                )
+            const { undoState } = await import('/src/history/index.ts')
             undoState()
         })
         expect((await summary()).stored).toEqual([0, 1, 4])

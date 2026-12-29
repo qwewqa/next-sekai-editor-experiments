@@ -1,73 +1,57 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { Entity } from '../../src/state/entities'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { expectNoPageErrors, openEditor, settle } from './editorFixture'
 
-type Viewport = typeof import('../../src/editor/elevation/viewport')
-type Scene = typeof import('../../src/editor/elevation/scene')
-const viewportPath = '/src/editor/elevation/viewport.ts'
-const scenePath = '/src/editor/elevation/scene.ts'
-
-const errors = new WeakMap<Page, string[]>()
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
 // Notes at beat 6 in lanes 0 to 2, at these elevations, and one at beat 8 at 7.
 const elevations = [1, 3, 5]
 // The box selection, and the selected and remaining notes' elevations.
 const status = (page: Page) =>
-    page.evaluate(
-        async ({ viewportPath, scenePath }) => {
-            const { history, appImport } = window.editorTest
-            const viewport = await appImport<Viewport>(viewportPath)
-            const scene = await appImport<Scene>(scenePath)
-            const elevationsOf = (entities: readonly Entity[]) =>
-                entities
-                    .flatMap((entity) => (entity.type === 'note' ? [entity.elevation] : []))
-                    .sort((a, b) => a - b)
-            return {
-                selection: viewport.elevationSelection.value,
-                selected: elevationsOf(history.state.value.selectedEntities),
-                remaining: elevationsOf([...history.state.value.store.slides.note.values()].flat()),
-                top: scene.elevationLayout.value.yAt(5),
-            }
-        },
-        { viewportPath, scenePath },
-    )
+    page.evaluate(async () => {
+        const { history } = window.editorTest
+        const viewport = await import('/src/editor/elevation/viewport.ts')
+        const scene = await import('/src/editor/elevation/scene.ts')
+        const elevationsOf = (entities: readonly Entity[]) =>
+            entities
+                .flatMap((entity) => (entity.type === 'note' ? [entity.elevation] : []))
+                .sort((a, b) => a - b)
+        return {
+            selection: viewport.elevationSelection.value,
+            selected: elevationsOf(history.state.value.selectedEntities),
+            remaining: elevationsOf([...history.state.value.store.slides.note.values()].flat()),
+            top: scene.elevationLayout.value.yAt(5),
+        }
+    })
 // The whole page pixel nearest a lane and elevation, as the mouse moves to.
 const at = (page: Page, lane: number, elevation: number) =>
     page.evaluate(
-        async ({ viewportPath, scenePath, lane, elevation }) => {
-            const { appImport } = window.editorTest
-            const { elevationBounds } = await appImport<Viewport>(viewportPath)
-            const { xAt, yAt } = (await appImport<Scene>(scenePath)).elevationLayout.value
+        async ({ lane, elevation }) => {
+            const { elevationBounds } = await import('/src/editor/elevation/viewport.ts')
+            const { xAt, yAt } = (await import('/src/editor/elevation/scene.ts')).elevationLayout
+                .value
             return {
                 x: Math.round(elevationBounds.x + xAt(lane)),
                 y: Math.round(elevationBounds.y + yAt(elevation)),
             }
         },
-        { viewportPath, scenePath, lane, elevation },
+        { lane, elevation },
     )
 // The elevation under a page y.
 const elevationAt = (page: Page, y: number) =>
     page.evaluate(
-        async ({ viewportPath, y }) => {
+        async ({ y }) => {
             const { elevationViewport, elevationBounds } =
-                await window.editorTest.appImport<Viewport>(viewportPath)
+                await import('/src/editor/elevation/viewport.ts')
             const { center, scale } = elevationViewport
             return center + (elevationBounds.h / 2 - y + elevationBounds.y) / scale
         },
-        { viewportPath, y },
+        { y },
     )
 // Zooms in so elevation 5 sits above the canvas, and 1 and 3 inside it.
 const zoomIn = (page: Page) =>
-    page.evaluate(async (viewportPath) => {
-        const { elevationViewport } = await window.editorTest.appImport<Viewport>(viewportPath)
+    page.evaluate(async () => {
+        const { elevationViewport } = await import('/src/editor/elevation/viewport.ts')
         Object.assign(elevationViewport, { center: 1.5, scale: 200 })
-    }, viewportPath)
+    })
 // Wheels the view up until the pointer is over elevation 5.5.
 const wheelUp = async (page: Page, y: number) => {
     for (let i = 0; i < 20 && (await elevationAt(page, y)) < 5.5; i++) {
@@ -87,13 +71,7 @@ const selectElevation = (page: Page, elevation: number) =>
     }, elevation)
 
 test.beforeEach(async ({ page }) => {
-    const pageErrors: string[] = []
-    errors.set(page, pageErrors)
-    page.on('pageerror', (error) => pageErrors.push(error.message))
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate((elevations) => {
         const { fixtures, show, view, settings } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
@@ -119,9 +97,7 @@ test.beforeEach(async ({ page }) => {
     expect((await status(page)).top).toBeLessThan(0)
 })
 
-test.afterEach(async ({ page }) => {
-    expect(errors.get(page)).toEqual([])
-})
+test.afterEach(({ page }) => expectNoPageErrors(page))
 
 test('a box selection stays on its lanes and elevations as the wheel scrolls', async ({ page }) => {
     const start = await at(page, 4, 0.5)
@@ -217,9 +193,7 @@ test('a beat change during a box selection cancels it and restores the selection
     await settle(page)
     expect((await status(page)).selected).toEqual([1, 3])
     await page.evaluate(async () => {
-        const { elevationBeat } = await window.editorTest.appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
+        const { elevationBeat } = await import('/src/editor/elevation/state.ts')
         elevationBeat.value = 7
     })
     await settle(page)
@@ -258,11 +232,11 @@ test('a box selection takes a note its edge cuts, as far as the note is drawn', 
     page,
 }) => {
     const layout = () =>
-        page.evaluate(async (scenePath) => {
-            const { laneScale } = (await window.editorTest.appImport<Scene>(scenePath))
-                .elevationLayout.value
+        page.evaluate(async () => {
+            const { laneScale } = (await import('/src/editor/elevation/scene.ts')).elevationLayout
+                .value
             return { laneScale }
-        }, scenePath)
+        })
     // The chart's closest lane zoom: notes are drawn 0.6 lane tall.
     await page.evaluate(() => (window.editorTest.settings.width = 16))
     await settle(page)
@@ -286,9 +260,7 @@ test('a box selection takes a note its edge cuts, as far as the note is drawn', 
 
 test('a box selection is drawn as the chart draws its own', async ({ page }) => {
     await page.evaluate(async () => {
-        const { WebGLDrawContext } = await window.editorTest.appImport<
-            typeof import('../../src/rendering/context')
-        >('/src/rendering/context.ts')
+        const { WebGLDrawContext } = await import('/src/rendering/context.ts')
         const calls: unknown[] = []
         const probe = document.createElement('canvas').getContext('2d')!
         // Compare parsed colors, independent of the renderer's CSS serialization.
@@ -356,9 +328,7 @@ test('a box selection is drawn as the chart draws its own', async ({ page }) => 
 
 test('a note outline is the chart hitbox with a 0.1 lane margin', async ({ page }) => {
     await page.evaluate(async () => {
-        const { WebGLDrawContext } = await window.editorTest.appImport<
-            typeof import('../../src/rendering/context')
-        >('/src/rendering/context.ts')
+        const { WebGLDrawContext } = await import('/src/rendering/context.ts')
         const calls: number[][] = []
         ;(window as unknown as { outlines: number[][] }).outlines = calls
         const method = WebGLDrawContext.prototype.strokeRect
@@ -374,14 +344,14 @@ test('a note outline is the chart hitbox with a 0.1 lane margin', async ({ page 
     })
     await selectElevation(page, 3)
     await settle(page)
-    const { outline, lane } = await page.evaluate(async (scenePath) => {
+    const { outline, lane } = await page.evaluate(async () => {
         const { outlines } = window as unknown as { outlines: number[][] }
-        const layout = (await window.editorTest.appImport<Scene>(scenePath)).elevationLayout.value
+        const layout = (await import('/src/editor/elevation/scene.ts')).elevationLayout.value
         return {
             outline: outlines.at(-1)!,
             lane: { left: layout.xAt(0), top: layout.yAt(3), scale: layout.laneScale },
         }
-    }, scenePath)
+    })
     // Lanes 0 to 2 and 0.3 lane above and below, each 0.1 lane further out.
     expect(outline[0]).toBeCloseTo(lane.left - 0.1 * lane.scale, 6)
     expect(outline[1]).toBeCloseTo(lane.top - 0.4 * lane.scale, 6)
@@ -393,9 +363,7 @@ test('a note outline is the chart hitbox with a 0.1 lane margin', async ({ page 
 // Records the Elevation Editor's grid strokes and number label fonts, per frame.
 const recordGrid = (page: Page) =>
     page.evaluate(async () => {
-        const { WebGLDrawContext } = await window.editorTest.appImport<
-            typeof import('../../src/rendering/context')
-        >('/src/rendering/context.ts')
+        const { WebGLDrawContext } = await import('/src/rendering/context.ts')
         const lines: { style: string; width: number; vertical: boolean; x: number; y: number }[] =
             []
         const fonts: string[] = []
@@ -448,12 +416,12 @@ const recordGrid = (page: Page) =>
     })
 // The drawn grid: each lane and elevation line's style by its lane or elevation, widths and fonts.
 const drawnGrid = (page: Page) =>
-    page.evaluate(async (scenePath) => {
+    page.evaluate(async () => {
         const { gridLines, labelFonts } = window as unknown as {
             gridLines: { style: string; width: number; vertical: boolean; x: number; y: number }[]
             labelFonts: string[]
         }
-        const { elevationLayout } = await window.editorTest.appImport<Scene>(scenePath)
+        const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
         const { height, elevationCenter, elevationScale, laneLeft, laneScale } =
             elevationLayout.value
         const probe = document.createElement('canvas').getContext('2d')!
@@ -480,7 +448,7 @@ const drawnGrid = (page: Page) =>
             // elevations and odd lanes, and quarters and half lanes.
             styles: ['#ffffff80', '#ffffff40', '#ffffff0d', '#ffffff06'].map(style),
         }
-    }, scenePath)
+    })
 // The styles of these elevations' lines.
 const stylesAt = (grid: Awaited<ReturnType<typeof drawnGrid>>, elevations: number[]) =>
     elevations.map((elevation) => grid.elevations[`${elevation}`])
@@ -489,13 +457,13 @@ const laneStylesAt = (grid: Awaited<ReturnType<typeof drawnGrid>>, lanes: number
     lanes.map((lane) => grid.lanes[`${lane}`])
 // The grid's view: quarters, half lanes, and elevations -5 to 6.
 const gridView = (page: Page) =>
-    page.evaluate(async (viewportPath) => {
-        const { view, settings, appImport } = window.editorTest
+    page.evaluate(async () => {
+        const { view, settings } = window.editorTest
         settings.elevationSnap = 4 as never
         view.laneDivision = 2
-        const { elevationViewport } = await appImport<Viewport>(viewportPath)
+        const { elevationViewport } = await import('/src/editor/elevation/viewport.ts')
         Object.assign(elevationViewport, { center: 0.5, scale: 80 })
-    }, viewportPath)
+    })
 // Shows the notes again with these stage pivot events, in the Elevation Editor at beat 6.
 const showPivots = async (
     page: Page,
@@ -637,9 +605,7 @@ test.describe('grid lines and axis labels', () => {
             expect(laneStylesAt(grid, [0, 1, 2])).toEqual([undefined, undefined, undefined])
             // New notes' edges land on the lines, and near a divider on it.
             const edges = await page.evaluate(async () => {
-                const { previewElevationNoteRow } = await window.editorTest.appImport<
-                    typeof import('../../src/editor/elevation/actions')
-                >('/src/editor/elevation/actions.ts')
+                const { previewElevationNoteRow } = await import('/src/editor/elevation/actions.ts')
                 return [1.8, -2.6, 4.1, 3.3].map((lane) => {
                     const row = previewElevationNoteRow(lane, 1, 6, false)
                     return [row.lane - row.size / 2, row.lane + row.size / 2].map(

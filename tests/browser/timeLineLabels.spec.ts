@@ -1,16 +1,11 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture, useTool } from './editorFixture'
+import { openEditor, useTool } from './editorFixture'
 import { resource } from './previewResourceFixture'
 
 // The hover and cursor lines stop a label inset short of the time and beat labels they meet,
 // and the hover labels' figures are centred on the line.
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 const setup = (page: Page, layout: 'basic' | 'composed', width: number) =>
     page.evaluate(
@@ -505,9 +500,7 @@ const recordCursorEnds = (page: Page, nearWheel = false) =>
         ;(window as unknown as { cursorEnds: string[] }).cursorEnds = ends
         let wheeled = -Infinity
         addEventListener('wheel', () => (wheeled = performance.now()), { capture: true })
-        const { WebGLDrawContext } = await window.editorTest.appImport<
-            typeof import('../../src/rendering/context')
-        >('/src/rendering/context.ts')
+        const { WebGLDrawContext } = await import('/src/rendering/context.ts')
         const proto = WebGLDrawContext.prototype
         const colorProbe = document.createElement('canvas').getContext('2d')!
         const { moveTo, lineTo } = proto
@@ -554,10 +547,7 @@ test('in playback, the Basic cursor line keeps its ends as grid labels pass it',
         view.cursorTime = 5
     })
     const ends = await page.evaluate(async () => {
-        const player =
-            await window.editorTest.appImport<typeof import('../../src/editor/player')>(
-                '/src/editor/player.ts',
-            )
+        const player = await import('/src/editor/player.ts')
         const recorded = (window as unknown as { cursorEnds: string[] }).cursorEnds
         // From the start, after the frames at rest, which may meet a label.
         recorded.length = 0

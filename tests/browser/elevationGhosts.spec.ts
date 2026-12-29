@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture, touchInput, useTool } from './editorFixture'
+import { expectNoPageErrors, openEditor, settle, touchInput, useTool } from './editorFixture'
 
 // Ghosts composite as one layer at half opacity in both editors; Basic drags ghost what they move.
 
@@ -9,16 +9,8 @@ declare global {
     }
 }
 
-const errors = new WeakMap<Page, string[]>()
-
 test.beforeEach(async ({ page }) => {
-    const pageErrors: string[] = []
-    errors.set(page, pageErrors)
-    page.on('pageerror', (error) => pageErrors.push(error.message))
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(() => {
         window.ghostShots = {}
         Object.defineProperty(navigator.clipboard, 'writeText', {
@@ -32,17 +24,7 @@ test.beforeEach(async ({ page }) => {
     })
 })
 
-test.afterEach(async ({ page }) => {
-    expect(errors.get(page)).toEqual([])
-})
-
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
+test.afterEach(({ page }) => expectNoPageErrors(page))
 
 type Note = {
     beat?: number
@@ -68,8 +50,7 @@ const seed = (
 ) =>
     page.evaluate(
         async ({ slides, layout, sideBySide, groupName, bpms, pivots }) => {
-            const { fixtures, show, settings, view, history, appImport, nextTick } =
-                window.editorTest
+            const { fixtures, show, settings, view, history, nextTick } = window.editorTest
             const base = fixtures.interaction.slides[0]![0]!
             const pivot = fixtures.events.stagePivotEvents[0]!
             show(
@@ -105,9 +86,7 @@ const seed = (
             settings.elevationSnap = 4 as never
             settings.elevationEditorSideBySide = sideBySide ? 'allow' : 'disallow'
             history.replaceState({ ...history.state.value, selectedEntities: [] })
-            const { openElevationEditor } = await appImport<
-                typeof import('../../src/editor/elevation/state')
-            >('/src/editor/elevation/state.ts')
+            const { openElevationEditor } = await import('/src/editor/elevation/state.ts')
             openElevationEditor(3)
             await nextTick()
         },
@@ -154,9 +133,7 @@ const at = async (page: Page, lane: number, elevation: number) => {
     await drawn(page, 'elevation')
     return page.evaluate(
         async ({ lane, elevation }) => {
-            const scene = await window.editorTest.appImport<
-                typeof import('../../src/editor/elevation/scene')
-            >('/src/editor/elevation/scene.ts')
+            const scene = await import('/src/editor/elevation/scene.ts')
             const layout = scene.elevationLayout.value
             const box = document.querySelector('.elevation-canvas')!.getBoundingClientRect()
             return { x: box.x + layout.xAt(lane), y: box.y + layout.yAt(elevation) }
@@ -254,12 +231,9 @@ const expectClose = (actual: number[], expected: number[], tolerance = 1) => {
 /** What either editor still holds for ghosts. */
 const leftovers = (page: Page) =>
     page.evaluate(async () => {
-        const { view, appImport } = window.editorTest
-        const scene = await appImport<typeof import('../../src/editor/elevation/scene')>(
-            '/src/editor/elevation/scene.ts',
-        )
-        const preview =
-            await appImport<typeof import('../../src/preview/edit')>('/src/preview/edit.ts')
+        const { view } = window.editorTest
+        const scene = await import('/src/editor/elevation/scene.ts')
+        const preview = await import('/src/preview/edit.ts')
         const editor = (
             document.querySelector('.elevation-canvas') as unknown as
                 | {
@@ -293,9 +267,7 @@ const copy = async (page: Page, picks: number[]) => {
     await expect
         .poll(() =>
             page.evaluate(async () => {
-                const paste = await window.editorTest.appImport<
-                    typeof import('../../src/editor/tools/paste')
-                >('/src/editor/tools/paste/index.ts')
+                const paste = await import('/src/editor/tools/paste/index.ts')
                 return paste.getPasteNoteEntities().length
             }),
         )
@@ -306,9 +278,7 @@ const copy = async (page: Page, picks: number[]) => {
 /** The Elevation Editor's add and paste ghost rows, in client pixels, with its lane scale. */
 const ghostRows = (page: Page) =>
     page.evaluate(async () => {
-        const scene = await window.editorTest.appImport<
-            typeof import('../../src/editor/elevation/scene')
-        >('/src/editor/elevation/scene.ts')
+        const scene = await import('/src/editor/elevation/scene.ts')
         const layout = scene.elevationLayout.value
         const box = document.querySelector('.elevation-canvas')!.getBoundingClientRect()
         const editor = (
@@ -467,10 +437,8 @@ test('a Slide insert after the selected same-beat note ghosts its ribbons to the
     await hover(page, await at(page, 8, 1))
     expect(
         await page.evaluate(async () => {
-            const { view, appImport } = window.editorTest
-            const { slideAddGhost } = await appImport<
-                typeof import('../../src/editor/tools/slide/addPreview')
-            >('/src/editor/tools/slide/addPreview.ts')
+            const { view } = window.editorTest
+            const { slideAddGhost } = await import('/src/editor/tools/slide/addPreview.ts')
             return slideAddGhost(view.entities.creating)?.connectors.map(({ head, tail }) => [
                 head.elevation,
                 tail.elevation,
@@ -597,21 +565,12 @@ test('a Composed drag that retimes keeps the committed notes solid under its gho
     const chart = (await page.locator('canvas.editor-chart').boundingBox())!
     await page.mouse.move(chart.x + 20, chart.y + 20)
     const drag = await page.evaluate(async () => {
-        const { history, store, point, appImport } = window.editorTest
-        const { createComposedLayout } =
-            await appImport<typeof import('../../src/editor/composed')>('/src/editor/composed.ts')
-        const { select } = await appImport<typeof import('../../src/editor/tools/select')>(
-            '/src/editor/tools/select.ts',
-        )
-        const { isScenePreview } = await appImport<typeof import('../../src/editor/sceneState')>(
-            '/src/editor/sceneState.ts',
-        )
-        const { isElevationGhostDrag } = await appImport<
-            typeof import('../../src/editor/elevation/scene')
-        >('/src/editor/elevation/scene.ts')
-        const { beatToTime } = await appImport<typeof import('../../src/state/integrals/bpms')>(
-            '/src/state/integrals/bpms.ts',
-        )
+        const { history, store, point } = window.editorTest
+        const { createComposedLayout } = await import('/src/editor/composed.ts')
+        const { select } = await import('/src/editor/tools/select.ts')
+        const { isScenePreview } = await import('/src/editor/sceneState.ts')
+        const { isElevationGhostDrag } = await import('/src/editor/elevation/scene.ts')
+        const { beatToTime } = await import('/src/state/integrals/bpms.ts')
         const source = history.state.value
         const [note] = [...source.store.slides.note.values()].flat()
         history.replaceState({
@@ -638,9 +597,7 @@ test('a Composed drag that retimes keeps the committed notes solid under its gho
     expect(await leftovers(page)).toMatchObject({ preview: true })
     expect((await pixel(page, 'elevation', sample))[3]).toBe(255)
     await page.evaluate(async () => {
-        const { select } = await window.editorTest.appImport<
-            typeof import('../../src/editor/tools/select')
-        >('/src/editor/tools/select.ts')
+        const { select } = await import('/src/editor/tools/select.ts')
         select.dragCancel!()
     })
 })
@@ -670,24 +627,13 @@ test('a Composed drag that retimes places its ghosts on the committed lanes, as 
     const chart = (await page.locator('canvas.editor-chart').boundingBox())!
     await page.mouse.move(chart.x + 20, chart.y + 20)
     const drag = await page.evaluate(async () => {
-        const { history, store, point, appImport, view } = window.editorTest
-        const { createComposedLayout } =
-            await appImport<typeof import('../../src/editor/composed')>('/src/editor/composed.ts')
-        const { select } = await appImport<typeof import('../../src/editor/tools/select')>(
-            '/src/editor/tools/select.ts',
-        )
-        const { isScenePreview, sceneState } = await appImport<
-            typeof import('../../src/editor/sceneState')
-        >('/src/editor/sceneState.ts')
-        const { elevationDragRows, elevationState } = await appImport<
-            typeof import('../../src/editor/elevation/scene')
-        >('/src/editor/elevation/scene.ts')
-        const { elevationBeat } = await appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
-        const { beatToTime } = await appImport<typeof import('../../src/state/integrals/bpms')>(
-            '/src/state/integrals/bpms.ts',
-        )
+        const { history, store, point, view } = window.editorTest
+        const { createComposedLayout } = await import('/src/editor/composed.ts')
+        const { select } = await import('/src/editor/tools/select.ts')
+        const { isScenePreview, sceneState } = await import('/src/editor/sceneState.ts')
+        const { elevationDragRows, elevationState } = await import('/src/editor/elevation/scene.ts')
+        const { elevationBeat } = await import('/src/editor/elevation/state.ts')
+        const { beatToTime } = await import('/src/state/integrals/bpms.ts')
         const source = history.state.value
         const pressed = [...source.store.slides.note.values()]
             .flat()
@@ -770,22 +716,12 @@ test('a Basic drag that retimes ghosts only its moved notes, with no ghost ribbo
     const chart = (await page.locator('canvas.editor-chart').boundingBox())!
     await page.mouse.move(chart.x + 20, chart.y + 20)
     const drag = await page.evaluate(async () => {
-        const { history, store, point, appImport, view } = window.editorTest
-        const { select } = await appImport<typeof import('../../src/editor/tools/select')>(
-            '/src/editor/tools/select.ts',
-        )
-        const { isScenePreview, previewSlides } = await appImport<
-            typeof import('../../src/editor/sceneState')
-        >('/src/editor/sceneState.ts')
-        const { elevationDragRows, elevationState } = await appImport<
-            typeof import('../../src/editor/elevation/scene')
-        >('/src/editor/elevation/scene.ts')
-        const { elevationBeat } = await appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
-        const { beatToTime } = await appImport<typeof import('../../src/state/integrals/bpms')>(
-            '/src/state/integrals/bpms.ts',
-        )
+        const { history, store, point, view } = window.editorTest
+        const { select } = await import('/src/editor/tools/select.ts')
+        const { isScenePreview, previewSlides } = await import('/src/editor/sceneState.ts')
+        const { elevationDragRows, elevationState } = await import('/src/editor/elevation/scene.ts')
+        const { elevationBeat } = await import('/src/editor/elevation/state.ts')
+        const { beatToTime } = await import('/src/state/integrals/bpms.ts')
         const source = history.state.value
         const notes = [...source.store.slides.note.values()].flat()
         const middle = notes.find((note) => note.left === 2)!
@@ -839,9 +775,7 @@ test('a Basic drag that retimes ghosts only its moved notes, with no ghost ribbo
     // No ribbon is ghosted between the notes left on the beat.
     expect((await pixel(page, 'elevation', sample))[3]).toBe(0)
     await page.evaluate(async () => {
-        const { select } = await window.editorTest.appImport<
-            typeof import('../../src/editor/tools/select')
-        >('/src/editor/tools/select.ts')
+        const { select } = await import('/src/editor/tools/select.ts')
         select.dragCancel!()
     })
 })
@@ -856,9 +790,8 @@ test('a preview scene hides a hover ghost, as on the chart', async ({ page }) =>
     expect((await pixel(page, 'elevation', sample))[3]).toBeGreaterThan(100)
     // A preview that isn't a draft, such as a dialog's, shows in Composed.
     await page.evaluate(async () => {
-        const { history, appImport } = window.editorTest
-        const { setPreviewEdit } =
-            await appImport<typeof import('../../src/preview/edit')>('/src/preview/edit.ts')
+        const { history } = window.editorTest
+        const { setPreviewEdit } = await import('/src/preview/edit.ts')
         const source = history.state.value
         setPreviewEdit(source, () => ({ ...source }))
     })
@@ -932,10 +865,8 @@ test('a Basic drag that shifts an unmoved attached tick draws its slide solid, a
     const to = await at(page, 0, 2)
     await hold(page, from, to)
     const scene = await page.evaluate(async () => {
-        const { appImport, view } = window.editorTest
-        const { elevationDragRows } = await appImport<
-            typeof import('../../src/editor/elevation/scene')
-        >('/src/editor/elevation/scene.ts')
+        const { view } = window.editorTest
+        const { elevationDragRows } = await import('/src/editor/elevation/scene.ts')
         const rows = elevationDragRows.value!
         return {
             ghosts: rows.ghosts.length,
@@ -965,13 +896,9 @@ test('a Basic drag that shifts a tick off the beat draws its slide solid, as the
     const lane = (await at(page, 1, 0)).x - (await at(page, 0, 0)).x
     await hold(page, from, { x: from.x + 6 * lane, y: from.y })
     const scene = await page.evaluate(async () => {
-        const { appImport, view } = window.editorTest
-        const { previewSlides } = await appImport<typeof import('../../src/editor/sceneState')>(
-            '/src/editor/sceneState.ts',
-        )
-        const { elevationDragRows } = await appImport<
-            typeof import('../../src/editor/elevation/scene')
-        >('/src/editor/elevation/scene.ts')
+        const { view } = window.editorTest
+        const { previewSlides } = await import('/src/editor/sceneState.ts')
+        const { elevationDragRows } = await import('/src/editor/elevation/scene.ts')
         const editor = (
             document.querySelector('.elevation-canvas') as unknown as {
                 __vueParentComponent: { setupState: { connections: { ghosts: unknown[] } } }
@@ -1037,13 +964,8 @@ for (const ending of ['Escape', 'tool switch', 'beat change', 'pane close'] as c
         expect(await leftovers(page)).toMatchObject({ creating: 1, canvas: true, dragGhosts: 1 })
         // The chart's overlay isn't read here: a read canvas can keep stale pixels through a clear.
         await page.evaluate(async (ending) => {
-            const { appImport } = window.editorTest
-            const state = await appImport<typeof import('../../src/editor/elevation/state')>(
-                '/src/editor/elevation/state.ts',
-            )
-            const tools = await appImport<typeof import('../../src/editor/tools')>(
-                '/src/editor/tools/index.ts',
-            )
+            const state = await import('/src/editor/elevation/state.ts')
+            const tools = await import('/src/editor/tools/index.ts')
             if (ending === 'tool switch') {
                 tools.switchToolTo('brush')
                 tools.switchToolTo('select')
@@ -1395,10 +1317,8 @@ for (const tool of ['note', 'slide'] as const) {
 /** The chart's Slide add ghost: its note's centre, and its preview's ribbons and ticks. */
 const chartAddGhost = (page: Page) =>
     page.evaluate(async () => {
-        const { view, appImport } = window.editorTest
-        const { slideAddGhost } = await appImport<
-            typeof import('../../src/editor/tools/slide/addPreview')
-        >('/src/editor/tools/slide/addPreview.ts')
+        const { view } = window.editorTest
+        const { slideAddGhost } = await import('/src/editor/tools/slide/addPreview.ts')
         const [ghost] = view.entities.creating
         const preview = slideAddGhost(view.entities.creating)
         return {
@@ -1463,10 +1383,8 @@ test("chart basic: a Slide insert at the selected note's beat ghosts the pieces 
     await useTool(page, 'slide')
     await hover(page, await chartPoint(page, -1, 2))
     const pieces = await page.evaluate(async () => {
-        const { view, appImport } = window.editorTest
-        const { slideAddGhost } = await appImport<
-            typeof import('../../src/editor/tools/slide/addPreview')
-        >('/src/editor/tools/slide/addPreview.ts')
+        const { view } = window.editorTest
+        const { slideAddGhost } = await import('/src/editor/tools/slide/addPreview.ts')
         return slideAddGhost(view.entities.creating)?.connectors.map(({ head, tail }) => [
             head.left,
             tail.left,
@@ -1557,10 +1475,8 @@ test('chart basic: a Slide hover within one snapped cell keeps its add preview',
     // The ghost note and a ribbon of the add, kept on the page.
     const keep = () =>
         page.evaluate(async () => {
-            const { view, appImport } = window.editorTest
-            const { slideAddGhost } = await appImport<
-                typeof import('../../src/editor/tools/slide/addPreview')
-            >('/src/editor/tools/slide/addPreview.ts')
+            const { view } = window.editorTest
+            const { slideAddGhost } = await import('/src/editor/tools/slide/addPreview.ts')
             const kept = ((window as unknown as { kept?: unknown[][] }).kept ??= [])
             kept.push([
                 view.entities.creating[0],

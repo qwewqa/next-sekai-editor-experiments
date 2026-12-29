@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture, isMac, modKey } from './editorFixture'
+import { isMac, modKey, openEditor } from './editorFixture'
 
 const click = async (
     page: Page,
@@ -26,10 +26,7 @@ test.beforeEach(async ({ page }) => {
     const errors: string[] = []
     runtimeErrors.set(page, errors)
     page.on('pageerror', (error) => errors.push(error.message))
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(() => {
         window.editorTest.settings.mouseSecondaryTool = 'selectContextMenu'
     })

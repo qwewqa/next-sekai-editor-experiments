@@ -25,9 +25,7 @@ test.afterEach(({ page }) => {
 
 const notifyCard = (page: Page, dismissing: boolean) =>
     page.evaluate(async (dismissing) => {
-        const n = await window.editorTest.appImport<typeof import('../../src/editor/notification')>(
-            '/src/editor/notification.ts',
-        )
+        const n = await import('/src/editor/notification.ts')
         n.notify(() => 'A card', {
             action: {
                 label: () => 'Act',
@@ -73,9 +71,7 @@ test.describe('a notice card that goes while it holds focus', () => {
         await page.keyboard.press('Alt+KeyN')
         await expect(page.locator('[data-notice-action]')).toBeFocused()
         await page.evaluate(async () => {
-            const n = await window.editorTest.appImport<
-                typeof import('../../src/editor/notification')
-            >('/src/editor/notification.ts')
+            const n = await import('/src/editor/notification.ts')
             n.dismissNoticeCard()
         })
         await expect(page.locator('.chart-pane').first()).toBeFocused()
@@ -90,11 +86,8 @@ test.describe('the Elevation Editor in full screen', () => {
             .poll(() =>
                 page.evaluate(
                     async () =>
-                        (
-                            await window.editorTest.appImport<
-                                typeof import('../../src/editor/elevation/state')
-                            >('/src/editor/elevation/state.ts')
-                        ).isElevationSideBySide.value,
+                        (await import('/src/editor/elevation/state.ts')).isElevationSideBySide
+                            .value,
                 ),
             )
             .toBe(false)
@@ -135,9 +128,7 @@ test.describe('the Elevation Editor in full screen', () => {
         page,
     }) => {
         await page.evaluate(async () => {
-            const state = await window.editorTest.appImport<
-                typeof import('../../src/editor/elevation/state')
-            >('/src/editor/elevation/state.ts')
+            const state = await import('/src/editor/elevation/state.ts')
             state.openElevationEditor(0.5)
         })
         const previous = page.getByRole('button', { name: 'Previous Beat' })
@@ -176,10 +167,7 @@ test.describe('Export', () => {
 
     const slowDismissedPicker = (page: Page) =>
         page.evaluate(async () => {
-            const { platform } =
-                await window.editorTest.appImport<typeof import('../../src/platform')>(
-                    '/src/platform/index.ts',
-                )
+            const { platform } = await import('/src/platform/index.ts')
             const save = platform.saveFile.bind(platform)
             platform.saveFile = async (request) => {
                 await new Promise((resolve) => setTimeout(resolve, 400))

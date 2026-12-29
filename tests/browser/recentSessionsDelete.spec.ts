@@ -201,9 +201,7 @@ test('Delete of the session this tab just left takes away the Reopen that Undo o
     const alpha = await closedChain(page, { title: 'Alpha', life: 990 })
     const left = () =>
         page.evaluate(async () => {
-            const { previousSession } = await window.editorTest.appImport<
-                typeof import('../../src/local/startup/events')
-            >('/src/local/startup/events.ts')
+            const { previousSession } = await import('/src/local/startup/events.ts')
             return previousSession.value?.sessionId
         })
     await expect.poll(left).toBe(alpha.sessionId)
@@ -217,12 +215,8 @@ test('Delete of the session this tab just left takes away the Reopen that Undo o
     await page.keyboard.press('Escape')
     await expect(page.locator('[data-recent-sessions]')).toHaveCount(0)
     await page.evaluate(async () => {
-        const { commands } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands')
-        >('/src/editor/commands/index.ts')
-        const { runCommand } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands/runCommand')
-        >('/src/editor/commands/runCommand.ts')
+        const { commands } = await import('/src/editor/commands/index.ts')
+        const { runCommand } = await import('/src/editor/commands/runCommand.ts')
         await runCommand(commands.undo, 'button')
     })
     await expect(notice(page, messages.commands.undo.noState)).toBeVisible()
@@ -246,10 +240,7 @@ test('the Delete key deletes the focused row, focus moves to the next real row, 
     // Delta is the first row. A held key deletes it once: its repeats, which reach the next row
     // once focus has moved on, start no Delete (each one would read the chain first).
     await page.evaluate(async () => {
-        const { storageWorker } =
-            await window.editorTest.appImport<typeof import('../../src/local/start')>(
-                '/src/local/start.ts',
-            )
+        const { storageWorker } = await import('/src/local/start.ts')
         const worker = storageWorker!
         const original = worker.call.bind(worker)
         Reflect.set(window, 'deleteReads', 0)
@@ -397,10 +388,7 @@ test("Delete is refused while this tab's unstored copy holds the chain, in words
     await load(page)
     const alpha = await closedChain(page, { title: 'Alpha', life: 990 })
     await page.evaluate(async (sessionId) => {
-        const { restoreCopy } =
-            await window.editorTest.appImport<typeof import('../../src/editor/switch')>(
-                '/src/editor/switch.ts',
-            )
+        const { restoreCopy } = await import('/src/editor/switch.ts')
         await restoreCopy(sessionId)
     }, alpha.sessionId)
     expect(await lifeOf(page)).toBe(990)
@@ -608,9 +596,7 @@ test('a fork whose parent chain was deleted ends its Timeline with a line, and R
     await expect
         .poll(() =>
             other.evaluate(async (sessionId) => {
-                const { entries } = await window.editorTest.appImport<
-                    typeof import('../../src/editor/history/source')
-                >('/src/editor/history/source.ts')
+                const { entries } = await import('/src/editor/history/source.ts')
                 const newest = entries.value[0]
                 return {
                     newest: newest && { sessionId: newest.sessionId, pending: !!newest.pending },
@@ -650,10 +636,8 @@ test('Help says where unsaved work is', async ({ page }) => {
     errorsFail(page)
     await load(page)
     await page.evaluate(async () => {
-        const { commands } =
-            (await import('/src/editor/commands/index.ts')) as typeof import('../../src/editor/commands')
-        const { runCommand } =
-            (await import('/src/editor/commands/runCommand.ts')) as typeof import('../../src/editor/commands/runCommand')
+        const { commands } = await import('/src/editor/commands/index.ts')
+        const { runCommand } = await import('/src/editor/commands/runCommand.ts')
         await runCommand(commands.help, 'button')
     })
     const help = page.getByRole('dialog', { name: messages.help.modal.title })

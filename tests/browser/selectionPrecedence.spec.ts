@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 const point = (page: Page) => page.evaluate(() => window.editorTest.point(0, 4))
 const selected = (page: Page) =>
@@ -14,12 +14,9 @@ const click = async (page: Page) => {
 }
 
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(async () => {
-        const { fixtures, show, settings, view, appImport } = window.editorTest
+        const { fixtures, show, settings, view } = window.editorTest
         const events = fixtures.events
         const note = { ...fixtures.interaction.slides[0]![0]!, beat: 4, left: -1, size: 2 }
         show(
@@ -59,9 +56,7 @@ test.beforeEach(async ({ page }) => {
         settings.showSidebar = false
         settings.mouseSecondaryTool = 'selectContextMenu'
         view.layout = 'basic'
-        const { switchToolTo } = await appImport<typeof import('../../src/editor/tools')>(
-            '/src/editor/tools/index.ts',
-        )
+        const { switchToolTo } = await import('/src/editor/tools/index.ts')
         switchToolTo('select')
     })
 })
@@ -136,10 +131,7 @@ test('category sorting preserves typed-note and box hit order and excludes conne
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { appImport } = window.editorTest
-        const hits = await appImport<typeof import('../../src/editor/tools/utils')>(
-            '/src/editor/tools/utils.ts',
-        )
+        const hits = await import('/src/editor/tools/utils.ts')
         const at = window.editorTest.point(0, 4)
         const all = hits.pointHitsAt(at.x, at.y).hits
         const typed = hits.pointHitsOfType('note', at.x, at.y).hits
@@ -238,9 +230,7 @@ test('Eraser removes the top drawn object: the top note, the next, then the time
     page,
 }) => {
     await page.evaluate(async () => {
-        const { switchToolTo } = await window.editorTest.appImport<
-            typeof import('../../src/editor/tools')
-        >('/src/editor/tools/index.ts')
+        const { switchToolTo } = await import('/src/editor/tools/index.ts')
         switchToolTo('eraser')
     })
     const notes = () =>
@@ -343,9 +333,7 @@ test('with a raised joint and the note over it selected, a press focuses the not
 }) => {
     await showChain(page, ['pivot:4', 'note'])
     const focus = await page.evaluate(async () => {
-        const { pointHitsAt, pressTarget } = await window.editorTest.appImport<
-            typeof import('../../src/editor/tools/utils')
-        >('/src/editor/tools/utils.ts')
+        const { pointHitsAt, pressTarget } = await import('/src/editor/tools/utils.ts')
         const at = window.editorTest.point(0, 4)
         return pressTarget(pointHitsAt(at.x, at.y))?.type
     })
@@ -357,9 +345,7 @@ test("with a joint selected, the Eraser removes a chain-mate's marker over a not
 }) => {
     await showChain(page, ['pivot:8'])
     await page.evaluate(async () => {
-        const { switchToolTo } = await window.editorTest.appImport<
-            typeof import('../../src/editor/tools')
-        >('/src/editor/tools/index.ts')
+        const { switchToolTo } = await import('/src/editor/tools/index.ts')
         switchToolTo('eraser')
     })
     await click(page)

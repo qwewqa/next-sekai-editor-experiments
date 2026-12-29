@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import en from '../../src/i18n/en/index.json' with { type: 'json' }
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 // Share Image: the card's size, its buttons on each kind of device, and the press flow: the
 // clipboard write and the share run within the press, for the card with the link just typed.
@@ -13,10 +13,7 @@ const preview = (page: Page) => shareDialog(page).locator('[data-share-preview]'
 const primary = (page: Page) => shareDialog(page).locator('[data-share-primary]')
 
 const start = async (page: Page, { title = 'Brain Rot' } = {}) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate((title) => {
         const { fixtures, show, history } = window.editorTest
         show(structuredClone(fixtures.notes))

@@ -81,8 +81,7 @@ for (const flow of ['Save As', 'Export Level Data', 'Recent Sessions'] as const)
         const before = await chainOf(page)
         const entries = (await rows(page, ['entries'])).entries!
         await page.evaluate(async () => {
-            const module =
-                (await import('/src/platform/index.ts')) as typeof import('../../src/platform')
+            const module = await import('/src/platform/index.ts')
             const original = module.platform
             const seen = window as unknown as { ownFileEvents: string[] }
             seen.ownFileEvents = []

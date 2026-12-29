@@ -147,8 +147,7 @@ test('a newer-patch file that holds newer content: a bound Save keeps what it ca
     await expect.poll(async () => (await projectOf(page, 'coconut.nxsp')).patch).toBe(0)
     const written = await page.evaluate(async () => {
         const root = await navigator.storage.getDirectory()
-        const { ZipReader } =
-            (await import('/src/zip/reader.ts')) as typeof import('../../src/zip/reader')
+        const { ZipReader } = await import('/src/zip/reader.ts')
         const reader = await ZipReader.open(
             await (await root.getFileHandle('coconut.nxsp')).getFile(),
         )

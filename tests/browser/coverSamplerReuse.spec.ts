@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 const installCoverProbe = () => {
     type GL = WebGLRenderingContext | WebGL2RenderingContext
@@ -580,20 +580,14 @@ test('cover modal reuses its sampler across exports and releases it on close and
         await page.evaluate(() => typeof AudioContext === 'undefined'),
         'The full editor requires Web Audio, absent in Windows Playwright WebKit; direct cover tests still run.',
     )
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(installCoverProbe, false)
 
     const open = async () => {
         await page.evaluate(async () => {
-            const { appImport } = window.editorTest
-            const { showModal } =
-                await appImport<typeof import('../../src/modals')>('/src/modals/index.ts')
-            const { default: component } = await appImport<
-                typeof import('../../src/editor/utilities/coverEditor/CoverEditorModal.vue')
-            >('/src/editor/utilities/coverEditor/CoverEditorModal.vue')
+            const { showModal } = await import('/src/modals/index.ts')
+            const { default: component } =
+                await import('/src/editor/utilities/coverEditor/CoverEditorModal.vue')
             void showModal(component, {})
         })
         await expect(page.getByRole('dialog')).toHaveCount(1)

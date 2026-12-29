@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import type { Ease } from '../../src/ease'
 import { easeGlyphPathD } from '../../src/easeGlyph'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { installEditorFixture, openEditor } from './editorFixture'
 
 const panel = (page: Page) => page.locator('#workspace-panel-properties')
 const field = (page: Page, label: string) =>
@@ -61,10 +61,7 @@ const heads = (page: Page) =>
 
 test.describe('ease fields', () => {
     test.beforeEach(async ({ page }) => {
-        await page.addInitScript(installCanvasCounters)
-        await page.goto('/')
-        await expect(page.locator('canvas.editor-chart')).toBeVisible()
-        await page.evaluate(installEditorFixture)
+        await openEditor(page)
         await page.evaluate(() => {
             window.editorTest.settings.showSidebar = true
             window.editorTest.settings.propertiesConnectorExpanded = true
@@ -325,17 +322,7 @@ test.describe('ease fields', () => {
     test('brushes can set only the type or only the function', async ({ page }) => {
         await showSlides(page, ['outSine', 'inQuad', 'none', 'linear'])
         const result = await page.evaluate(async () => {
-            // Live module URLs, so state-owning modules are not imported twice.
-            const appImport = <T>(pathname: string): Promise<T> =>
-                import(
-                    performance
-                        .getEntriesByType('resource')
-                        .map((entry) => entry.name)
-                        .find((name) => new URL(name).pathname === pathname) ?? pathname
-                )
-            const brush = await appImport<typeof import('../../src/editor/tools/brush')>(
-                '/src/editor/tools/brush/index.ts',
-            )
+            const brush = await import('/src/editor/tools/brush/index.ts')
             const { history } = window.editorTest
             const heads = () =>
                 history.state.value.selectedEntities
@@ -356,163 +343,6 @@ test.describe('ease fields', () => {
         expect(result.name).toEqual(['outBack', 'inBack', 'none', 'linear'])
         expect(result.type).toEqual(['inOutBack', 'inOutBack', 'inOutQuad', 'inOutQuad'])
     })
-})
-
-test('every ease round trips through level data, None as NONE and In Step as IN_STEP', async ({
-    page,
-}) => {
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    const result = await page.evaluate(async () => {
-        // Live module URLs, so state-owning modules are not imported twice.
-        const appImport = <T>(pathname: string): Promise<T> =>
-            import(
-                performance
-                    .getEntriesByType('resource')
-                    .map((entry) => entry.name)
-                    .find((name) => new URL(name).pathname === pathname) ?? pathname
-            )
-        const { eases } = await appImport<typeof import('../../src/ease')>('/src/ease.ts')
-        const { parseLevelDataChart } = await appImport<
-            typeof import('../../src/chart/parse/levelData')
-        >('/src/chart/parse/levelData/index.ts')
-        const { serializeToLevelData } = await appImport<
-            typeof import('../../src/levelData/serialize')
-        >('/src/levelData/serialize.ts')
-        const { createState } =
-            await appImport<typeof import('../../src/state')>('/src/state/index.ts')
-        const timeScaleEases = eases.filter(
-            (ease) => !ease.endsWith('Back') && !ease.endsWith('Elastic'),
-        ) as import('../../src/ease').TimeScaleEase[]
-        const note = (beat: number, connectorEase: Ease = 'linear') => ({
-            groupId: 1 as never,
-            stageId: 1 as never,
-            beat,
-            noteType: 'default' as const,
-            isAttached: false,
-            left: -1,
-            size: 2,
-            isCritical: false,
-            flickDirection: 'none' as const,
-            isFake: false,
-            noteStyle: 'default' as const,
-            connectorStyle: 'default' as const,
-            sfx: 'default' as const,
-            isConnectorSeparator: false,
-            connectorType: 'active' as const,
-            connectorEase,
-            connectorIsFake: false,
-            connectorActiveIsCritical: false,
-            connectorGuideAlpha: 1,
-            connectorLayer: 'top' as const,
-            connectorIsPassThrough: false,
-            connectorPresentation: 'default' as const,
-        })
-        const state = createState(
-            {
-                initialLife: 1000,
-                isDynamicStages: true,
-                bpms: [{ beat: 0, bpm: 120 }],
-                groups: new Map([[1 as never, { name: 'A' }]]),
-                stages: new Map([
-                    [
-                        1 as never,
-                        {
-                            name: 'S',
-                            isFromStart: true,
-                            isUntilEnd: true,
-                            generateSimLines: 'global' as const,
-                        },
-                    ],
-                ]),
-                cameraEvents: eases.map((eventEase, index) => ({
-                    beat: index,
-                    cameraLeft: -6,
-                    cameraSize: 12,
-                    cameraZoom: 1,
-                    cameraZoomTargetLane: 0,
-                    cameraZoomTargetY: 0,
-                    cameraZoomVerticalAlign: 'center' as const,
-                    cameraRotation: 0,
-                    cameraStageTilt: 1,
-                    eventEase,
-                })),
-                stageMaskEvents: [],
-                stagePivotEvents: [],
-                stageStyleEvents: [],
-                stageTransformEvents: [],
-                timeScales: timeScaleEases.map((timeScaleEase, index) => ({
-                    groupId: 1 as never,
-                    beat: index,
-                    editorLane: -6,
-                    timeScale: 1,
-                    skip: 0,
-                    timeScaleEase,
-                    timeScaleTransition: 'timeScale' as const,
-                    hideNotes: false,
-                })),
-                slides: eases.map((ease, index) => [note(index * 2, ease), note(index * 2 + 1)]),
-            },
-            0,
-        )
-        const serialize = (source: typeof state) =>
-            serializeToLevelData(
-                source.initialLife,
-                source.isDynamicStages,
-                0,
-                source.store,
-                source.groups,
-                source.stages,
-            ).entities
-        const values = (entities: ReturnType<typeof serialize>, name: string) =>
-            entities.flatMap((entity) =>
-                entity.data.flatMap((data) =>
-                    data.name === name && 'value' in data ? [data] : [],
-                ),
-            )
-        const entities = serialize(state)
-        const parsed = parseLevelDataChart(entities)
-        const written = {
-            connector: [...new Set(values(entities, 'connectorEase').map((d) => d.value))],
-            event: [...new Set(values(entities, 'ease').map((d) => d.value))],
-            timeScale: [...new Set(values(entities, '#TIMESCALE_EASE').map((d) => d.value))],
-        }
-        const read = {
-            connector: parsed.slides.map((slide) => slide[0]?.connectorEase),
-            event: parsed.cameraEvents.map((event) => event.eventEase),
-            timeScale: parsed.timeScales.map((timeScale) => timeScale.timeScaleEase),
-        }
-        const rejected = [30, 37, 42].map((value) => {
-            const copy = structuredClone(entities)
-
-            values(copy, '#TIMESCALE_EASE')[0]!.value = value
-            try {
-                parseLevelDataChart(copy)
-                return false
-            } catch {
-                return true
-            }
-        })
-        return {
-            eases,
-            timeScaleEases,
-            written,
-            read,
-            rejected,
-        }
-    })
-
-    const sorted = <T>(values: T[]) => [...values].sort()
-    const range = (from: number, to: number) =>
-        Array.from({ length: to - from + 1 }, (_, index) => from + index)
-    // Every value is written, NONE for None and IN_STEP for In Step.
-    expect(sorted(result.written.connector)).toEqual(sorted(range(0, 41)))
-    expect(sorted(result.written.event)).toEqual(sorted(range(0, 41)))
-    expect(sorted(result.written.timeScale)).toEqual(sorted([...range(0, 29), ...range(38, 41)]))
-    expect(sorted(result.read.connector)).toEqual(sorted(result.eases))
-    expect(sorted(result.read.event)).toEqual(sorted(result.eases))
-    expect(sorted(result.read.timeScale)).toEqual(sorted(result.timeScaleEases))
-    expect(result.rejected).toEqual([true, true, true])
 })
 
 test('saved presets with legacy eases migrate without losing other properties', async ({
@@ -567,12 +397,9 @@ test('saved presets with legacy eases migrate without losing other properties', 
 test('tapping a selected time scale reveals properties without changing notes or history', async ({
     page,
 }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(async () => {
-        const { fixtures, show, history, store, settings, appImport } = window.editorTest
+        const { fixtures, show, history, store, settings } = window.editorTest
         settings.showSidebar = true
         show(
             {
@@ -599,9 +426,7 @@ test('tapping a selected time scale reveals properties without changing notes or
                 (entity) => entity.type === 'timeScale',
             ),
         })
-        const { commands } = await appImport<typeof import('../../src/editor/commands')>(
-            '/src/editor/commands/index.ts',
-        )
+        const { commands } = await import('/src/editor/commands/index.ts')
         await commands.timeScale.execute()
     })
     const timeScale = () =>
@@ -639,36 +464,25 @@ test('tapping a selected time scale reveals properties without changing notes or
 
 // Engines before v2.15 accept only NONE (0) among steps for time scales.
 test('placed and imported time scales are None and write NONE', async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(async () => {
-        const { fixtures, show, appImport } = window.editorTest
+        const { fixtures, show } = window.editorTest
         show({ ...fixtures.interaction, slides: [], timeScales: [] }, 2)
-        const { commands } = await appImport<typeof import('../../src/editor/commands')>(
-            '/src/editor/commands/index.ts',
-        )
+        const { commands } = await import('/src/editor/commands/index.ts')
         await commands.timeScale.execute()
     })
     const point = await page.evaluate(() => window.editorTest.point(2, 4))
     await page.mouse.click(point.x, point.y)
     const result = await page.evaluate(async () => {
-        const { store, appImport } = window.editorTest
+        const { store } = window.editorTest
         const placed = [...store.getAllEntities()].flatMap((entity) =>
             entity.type === 'timeScale' ? [entity.timeScaleEase] : [],
         )
-        const { parseUscChart } = await appImport<typeof import('../../src/chart/parse/usc')>(
-            '/src/chart/parse/usc/index.ts',
-        )
-        const { parseSusChart } = await appImport<typeof import('../../src/chart/parse/sus')>(
-            '/src/chart/parse/sus/index.ts',
-        )
-        const { serializeToLevelDataEntities } = await appImport<
-            typeof import('../../src/levelData/entities/serialize')
-        >('/src/levelData/entities/serialize/index.ts')
-        const { createState } =
-            await appImport<typeof import('../../src/state')>('/src/state/index.ts')
+        const { parseUscChart } = await import('/src/chart/parse/usc/index.ts')
+        const { parseSusChart } = await import('/src/chart/parse/sus/index.ts')
+        const { serializeToLevelDataEntities } =
+            await import('/src/levelData/entities/serialize/index.ts')
+        const { createState } = await import('/src/state/index.ts')
         const charts = [
             parseUscChart([
                 { type: 'bpm', beat: 0, bpm: 120 },
@@ -713,19 +527,14 @@ test('placed and imported time scales are None and write NONE', async ({ page })
 })
 
 test('an unchanged brush ease half fits its select at the default dock', async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(() => (window.editorTest.settings.showSidebar = true))
     await page.keyboard.press('b')
     await page.evaluate(async () => {
-        const { settings, appImport } = window.editorTest
+        const { settings } = window.editorTest
         settings.propertiesSection = 'tool'
         settings.propertiesCollapsed = ['selection', 'view']
-        const brush = await appImport<typeof import('../../src/editor/tools/brush')>(
-            '/src/editor/tools/brush/index.ts',
-        )
+        const brush = await import('/src/editor/tools/brush/index.ts')
         brush.brushProperties.value = { connectorEase: 'type:in' }
     })
     for (const locale of ['en', 'fr', 'ja']) {

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 const runtimeErrors = new WeakMap<Page, string[]>()
 
@@ -25,10 +25,7 @@ const selectPadding = (page: Page, label: string) =>
         .evaluate((select) => getComputedStyle(select).paddingLeft)
 
 const open = async (page: Page, settings: Record<string, unknown> = {}) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate((settings) => {
         const { history, fixtures } = window.editorTest
         const chart = structuredClone(fixtures.interaction)

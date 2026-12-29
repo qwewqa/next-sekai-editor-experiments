@@ -1,16 +1,13 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture, touchInput } from './editorFixture'
+import { installEditorFixture, openEditor, touchInput } from './editorFixture'
 
 // Run the real clock and view watchers, controlling only the browser clock inputs.
 const exerciseClock = async (scenario: 'motion' | 'activation') => {
-    const { appImport, nextTick, settings, view } = window.editorTest
-    const { time } = await appImport<typeof import('../../src/time')>('/src/time.ts')
-    const { scrollViewYBy } =
-        await appImport<typeof import('../../src/editor/view')>('/src/editor/view.ts')
-    const { editorNavigation } = await appImport<typeof import('../../src/editor/navigation')>(
-        '/src/editor/navigation.ts',
-    )
-    const { isFrameOpen } = await appImport<typeof import('../../src/frame')>('/src/frame.ts')
+    const { nextTick, settings, view } = window.editorTest
+    const { time } = await import('/src/time.ts')
+    const { scrollViewYBy } = await import('/src/editor/view.ts')
+    const { editorNavigation } = await import('/src/editor/navigation.ts')
+    const { isFrameOpen } = await import('/src/frame.ts')
     const raf = window.requestAnimationFrame
     const cancel = window.cancelAnimationFrame
     const nowDescriptor = Object.getOwnPropertyDescriptor(performance, 'now')
@@ -140,10 +137,7 @@ const exerciseClock = async (scenario: 'motion' | 'activation') => {
 }
 
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
 })
 
 test('editor easing and inertia follow frame timestamps despite callback delay', async ({
@@ -210,12 +204,9 @@ declare global {
 
 const countTicks = (page: Page) =>
     page.evaluate(async () => {
-        const { appImport, view } = window.editorTest
-        const { time } = await appImport<typeof import('../../src/time')>('/src/time.ts')
-        const vue = performance
-            .getEntriesByType('resource')
-            .find((entry) => new URL(entry.name).pathname.endsWith('/deps/vue.js'))!.name
-        const { watch } = (await import(vue)) as typeof import('vue')
+        const { view } = window.editorTest
+        const { time } = await import('/src/time.ts')
+        const { watch } = await import('/tests/helpers/vue.ts')
         window.clockTicks = 0
         window.inertiaStarts = []
         watch(time, () => window.clockTicks++, { flush: 'sync' })
@@ -283,9 +274,8 @@ test('playback wakes an idle clock, moves the cursor on its ticks and lets it st
     await countTicks(page)
     await expectIdle(page)
     const start = await page.evaluate(async () => {
-        const { appImport, view } = window.editorTest
-        const { startOrStopPlayer } =
-            await appImport<typeof import('../../src/editor/player')>('/src/editor/player.ts')
+        const { view } = window.editorTest
+        const { startOrStopPlayer } = await import('/src/editor/player.ts')
         view.cursorTime = 1
         startOrStopPlayer()
         return window.clockTicks
@@ -295,9 +285,7 @@ test('playback wakes an idle clock, moves the cursor on its ticks and lets it st
         .toBeGreaterThan(1.2)
     expect((await ticks(page)) - start).toBeGreaterThan(5)
     await page.evaluate(async () => {
-        const { appImport } = window.editorTest
-        const { startOrStopPlayer } =
-            await appImport<typeof import('../../src/editor/player')>('/src/editor/player.ts')
+        const { startOrStopPlayer } = await import('/src/editor/player.ts')
         startOrStopPlayer()
     })
     await expectIdle(page)

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor, settle } from './editorFixture'
 
 type AudioStart = { offset: number; duration?: number }
 
@@ -26,14 +26,6 @@ const installAudioProbe = () => {
     }
 }
 
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
-
 const point = (page: Page, lane: number, beat: number) =>
     page.evaluate(({ lane, beat }) => window.editorTest.point(lane, beat), { lane, beat })
 
@@ -50,11 +42,8 @@ const snapshot = (page: Page) =>
     }))
 
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
     await page.addInitScript(installAudioProbe)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(() => {
         const { settings, history } = window.editorTest
         settings.playPreviewDuration = 120
@@ -274,11 +263,8 @@ test('disabled audio previews keep note clicks silent without seeking', async ({
 
 test('a second note audition stops the previous snippet', async ({ page }) => {
     const result = await page.evaluate(async () => {
-        const url = performance
-            .getEntriesByType('resource')
-            .find((entry) => new URL(entry.name).pathname === '/src/editor/tools/index.ts')!.name
-        const { tools } = (await import(url)) as typeof import('../../src/editor/tools')
         const { settings, point, nextTick, view } = window.editorTest
+        const { tools } = await import('/src/editor/tools/index.ts')
         settings.playPreviewDuration = 1000
         const modifiers = { ctrl: false, shift: false }
         // Run both selections in the same browser task, so the first snippet

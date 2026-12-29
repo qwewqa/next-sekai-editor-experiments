@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import type english from '../../src/i18n/en/index.json'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 // A toggle's notice names the state it left, not the action.
 
@@ -18,10 +18,7 @@ test.beforeEach(async ({ page }) => {
     const errors: string[] = []
     runtimeErrors.set(page, errors)
     page.on('pageerror', (error) => errors.push(error.message))
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
 })
 
 test.afterEach(({ page }) => {
@@ -33,9 +30,7 @@ const run = (
     name: 'toggleBgmVolume' | 'toggleSfxVolume' | 'cycleVisibilities' | 'noteVisibility',
 ) =>
     page.evaluate(async (name) => {
-        const commands = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands')
-        >('/src/editor/commands/index.ts')
+        const commands = await import('/src/editor/commands/index.ts')
         await commands.commands[name].execute()
     }, name)
 
@@ -142,9 +137,7 @@ test.describe('fullscreen', () => {
         page.evaluate(async (works) => {
             document.body.requestFullscreen = () =>
                 works ? Promise.resolve() : Promise.reject(new Error('unsupported'))
-            const commands = await window.editorTest.appImport<
-                typeof import('../../src/editor/commands')
-            >('/src/editor/commands/index.ts')
+            const commands = await import('/src/editor/commands/index.ts')
             await commands.commands.fullscreen.execute()
         }, works)
 

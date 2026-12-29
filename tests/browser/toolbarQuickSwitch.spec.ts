@@ -1,11 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture, touchInput } from './editorFixture'
+import { openEditor, touchInput } from './editorFixture'
 
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(() => {
         const { settings } = window.editorTest
         settings.showPreview = false
@@ -22,14 +19,7 @@ const row = (page: Page, title: string) =>
         .and(page.getByTitle(title, { exact: true }))
 const isOpen = (page: Page) => toolbar(page).locator('[aria-expanded="true"]').count()
 const toolName = (page: Page) =>
-    page.evaluate(
-        async () =>
-            (
-                await window.editorTest.appImport<typeof import('../../src/editor/tools/state')>(
-                    '/src/editor/tools/state.ts',
-                )
-            ).toolName.value,
-    )
+    page.evaluate(async () => (await import('/src/editor/tools/state.ts')).toolName.value)
 const centre = async (page: Page, locator: ReturnType<typeof face>) => {
     const box = (await locator.boundingBox())!
     return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
@@ -436,25 +426,19 @@ test('a dialog or the context menu opening closes a flyout', async ({ page }) =>
     await page.keyboard.press('Enter')
     expect(await isOpen(page)).toBe(1)
     await page.evaluate(async () => {
-        const { openContextMenu } = await window.editorTest.appImport<
-            typeof import('../../src/editor/contextMenu')
-        >('/src/editor/contextMenu.ts')
+        const { openContextMenu } = await import('/src/editor/contextMenu.ts')
         openContextMenu(700, 300)
     })
     await expect.poll(() => isOpen(page)).toBe(0)
     await page.evaluate(async () => {
-        const { closeContextMenu } = await window.editorTest.appImport<
-            typeof import('../../src/editor/contextMenu')
-        >('/src/editor/contextMenu.ts')
+        const { closeContextMenu } = await import('/src/editor/contextMenu.ts')
         closeContextMenu()
     })
     await face(page, select).focus()
     await page.keyboard.press('Enter')
     expect(await isOpen(page)).toBe(1)
     await page.evaluate(async () => {
-        const { commands } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands')
-        >('/src/editor/commands/index.ts')
+        const { commands } = await import('/src/editor/commands/index.ts')
         void commands.help.execute()
     })
     await expect(page.locator('dialog[open]')).toBeVisible()

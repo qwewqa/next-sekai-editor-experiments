@@ -83,17 +83,10 @@ export const seed = async (page: Page, elevation = false, three = false) => {
                 .flat()
                 .slice(0, three ? 3 : 2)
             history.replaceState({ ...source, selectedEntities })
-            const urls = new Map(
-                performance
-                    .getEntriesByType('resource')
-                    .map((entry) => [new URL(entry.name).pathname, entry.name]),
-            )
             window.scalingTest = {
                 source: history.state.value,
-                preview: await import(urls.get('/src/preview/edit.ts') ?? '/src/preview/edit.ts'),
-                scene: await import(
-                    urls.get('/src/editor/elevation/scene.ts') ?? '/src/editor/elevation/scene.ts'
-                ),
+                preview: await import('/src/preview/edit.ts'),
+                scene: await import('/src/editor/elevation/scene.ts'),
             }
         },
         { elevation, three },

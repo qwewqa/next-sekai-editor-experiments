@@ -98,10 +98,7 @@ const lifeOf = async (page: Page) => (await liveOf(page)).initialLife
 /** The slots that hold a state, and the head's index. */
 const slots = (page: Page) =>
     page.evaluate(async () => {
-        const stack =
-            await window.editorTest.appImport<typeof import('../../src/history/stack')>(
-                '/src/history/stack.ts',
-            )
+        const stack = await import('/src/history/stack.ts')
         return stack.loadedSlotsForTests()
     })
 
@@ -145,12 +142,9 @@ const tapWhileHeld = async (page: Page, { lane, beat }: { lane: number; beat: nu
     await useTool(page, 'note')
     const at = await page.evaluate(
         async ([lane, beat]) => {
-            const { appImport, view, settings } = window.editorTest
-            const { bpms } =
-                await appImport<typeof import('../../src/history/bpms')>('/src/history/bpms.ts')
-            const { beatToTime } = await appImport<typeof import('../../src/state/integrals/bpms')>(
-                '/src/state/integrals/bpms.ts',
-            )
+            const { view, settings } = window.editorTest
+            const { bpms } = await import('/src/history/bpms.ts')
+            const { beatToTime } = await import('/src/state/integrals/bpms.ts')
             return {
                 x: view.x + view.w * (0.5 + (lane - view.lane) / settings.width),
                 y: view.y + view.h / 2 - (beatToTime(bpms.value, beat) - view.time) * settings.pps,
@@ -196,21 +190,12 @@ const settled = (page: Page) =>
  * A copy of the journey helper's `installReloaded`, evaluated in the page.
  */
 const installRestored = async () => {
-    const moduleUrls = new Map(
-        performance
-            .getEntriesByType('resource')
-            .map((entry) => [new URL(entry.name).pathname, entry.name]),
-    )
-    const resolve = (pathname: string) => moduleUrls.get(pathname) ?? pathname
-    const appImport = <T>(pathname: string): Promise<T> => import(resolve(pathname))
-    const history = await appImport<typeof import('../../src/history')>('/src/history/index.ts')
-    const store = await appImport<typeof import('../../src/history/store')>('/src/history/store.ts')
-    const historySteps = await appImport<typeof import('../helpers/historySteps')>(
-        '/tests/helpers/historySteps.ts',
-    )
-    const { settings } = await appImport<typeof import('../../src/settings')>('/src/settings.ts')
-    const { view } = await appImport<typeof import('../../src/editor/view')>('/src/editor/view.ts')
-    const { nextTick } = await appImport<typeof import('../helpers/vue')>('/tests/helpers/vue.ts')
+    const history = await import('/src/history/index.ts')
+    const store = await import('/src/history/store.ts')
+    const historySteps = await import('/tests/helpers/historySteps.ts')
+    const { settings } = await import('/src/settings.ts')
+    const { view } = await import('/src/editor/view.ts')
+    const { nextTick } = await import('/tests/helpers/vue.ts')
     settings.mouseSmoothScrolling = false
     settings.dragToPanX = false
     settings.dragToPanY = false
@@ -226,7 +211,6 @@ const installRestored = async () => {
         settings,
         view,
         nextTick,
-        appImport,
     } as unknown as typeof window.editorTest
 }
 

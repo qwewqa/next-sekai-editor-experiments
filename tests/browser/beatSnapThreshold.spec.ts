@@ -1,12 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 type Kind = 'note' | 'bpm' | 'timeScale' | 'stageMaskEventJoint'
 
@@ -22,7 +17,7 @@ const setup = (
 ) =>
     page.evaluate(
         async ({ tool, kind = 'note', beats = [4.375], mode = 'absolute', layout = 'basic' }) => {
-            const { show, fixtures, view, history, appImport } = window.editorTest
+            const { show, fixtures, view, history } = window.editorTest
             const base = fixtures.interaction.slides[0]![0]!
             const chart = {
                 ...fixtures.interaction,
@@ -62,9 +57,7 @@ const setup = (
             view.layout = layout
             view.division = 4
             view.snapping = mode
-            const { switchToolTo } = await appImport<typeof import('../../src/editor/tools')>(
-                '/src/editor/tools/index.ts',
-            )
+            const { switchToolTo } = await import('/src/editor/tools/index.ts')
             switchToolTo(tool as never)
             if (tool === 'select') {
                 const source = history.state.value
@@ -231,7 +224,7 @@ test('Composed and attached ticks snap from the grabbed beat', async ({ page }) 
             [4.65, 0.13, 5],
         ] as const) {
             await page.evaluate(async (layout) => {
-                const { show, fixtures, view, settings, history, appImport } = window.editorTest
+                const { show, fixtures, view, settings, history } = window.editorTest
                 const base = fixtures.interaction.slides[0]![0]!
                 show(
                     {
@@ -251,9 +244,7 @@ test('Composed and attached ticks snap from the grabbed beat', async ({ page }) 
                 view.division = 4
                 view.snapping = 'absolute'
                 settings.pps = 200
-                const { switchToolTo } = await appImport<typeof import('../../src/editor/tools')>(
-                    '/src/editor/tools/index.ts',
-                )
+                const { switchToolTo } = await import('/src/editor/tools/index.ts')
                 switchToolTo('select')
                 const source = history.state.value
                 history.replaceState({

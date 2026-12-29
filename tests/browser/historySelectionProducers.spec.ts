@@ -1,13 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { NoteObject } from '../../src/chart/note'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 const seed = (page: Page, slides: Partial<NoteObject>[][]) =>
     page.evaluate((slides) => {
@@ -49,7 +44,7 @@ test('Cut retains protected BPM and excludes derived connector operands from act
 }) => {
     await seed(page, [[{ beat: 2 }, { beat: 4 }]])
     await page.evaluate(async () => {
-        const { history, store, appImport } = window.editorTest
+        const { history, store } = window.editorTest
         const all = [...store.getAllEntities()]
         history.replaceState({
             ...history.state.value,
@@ -59,9 +54,7 @@ test('Cut retains protected BPM and excludes derived connector operands from act
                 all.find((entity) => entity.type === 'connector')!,
             ],
         })
-        const { cut } = await appImport<typeof import('../../src/editor/commands/cut')>(
-            '/src/editor/commands/cut/index.ts',
-        )
+        const { cut } = await import('/src/editor/commands/cut/index.ts')
         cut.execute()
     })
     const result = await summary(page)
@@ -85,16 +78,14 @@ test('Cut retains protected BPM and excludes derived connector operands from act
 test('connector-only Cut copies and leaves no step', async ({ page }) => {
     await seed(page, [[{ beat: 2 }, { beat: 4 }]])
     await page.evaluate(async () => {
-        const { history, store, appImport } = window.editorTest
+        const { history, store } = window.editorTest
         history.replaceState({
             ...history.state.value,
             selectedEntities: [...store.getAllEntities()].filter(
                 (entity) => entity.type === 'connector',
             ),
         })
-        const { cut } = await appImport<typeof import('../../src/editor/commands/cut')>(
-            '/src/editor/commands/cut/index.ts',
-        )
+        const { cut } = await import('/src/editor/commands/cut/index.ts')
         cut.execute()
     })
     const result = await summary(page)
@@ -107,7 +98,7 @@ test('connector-only Cut copies and leaves no step', async ({ page }) => {
 test('Cut of only the protected initial BPM copies it and leaves no step', async ({ page }) => {
     await seed(page, [[{ beat: 2 }, { beat: 4 }]])
     await page.evaluate(async () => {
-        const { history, store, appImport } = window.editorTest
+        const { history, store } = window.editorTest
         history.replaceState({
             ...history.state.value,
             selectedEntities: [
@@ -116,9 +107,7 @@ test('Cut of only the protected initial BPM copies it and leaves no step', async
                 )!,
             ],
         })
-        const { cut } = await appImport<typeof import('../../src/editor/commands/cut')>(
-            '/src/editor/commands/cut/index.ts',
-        )
+        const { cut } = await import('/src/editor/commands/cut/index.ts')
         cut.execute()
     })
     const result = await summary(page)
@@ -134,15 +123,13 @@ test('horizontal Flip counts only changed operands and a net-zero roundtrip reta
 }) => {
     await seed(page, [[{ beat: 2 }], [{ beat: 4, left: 2 }]])
     const result = await page.evaluate(async () => {
-        const { history, store, appImport } = window.editorTest
+        const { history, store } = window.editorTest
         const initial = [...store.getAllEntities()].find((entity) => entity.type === 'bpm')!
         history.replaceState({
             ...history.state.value,
             selectedEntities: [...history.state.value.selectedEntities, initial],
         })
-        const { flip } = await appImport<typeof import('../../src/editor/commands/flip')>(
-            '/src/editor/commands/flip/index.ts',
-        )
+        const { flip } = await import('/src/editor/commands/flip/index.ts')
         flip.execute()
         const first = history.headStep.value
         flip.execute()
@@ -172,9 +159,7 @@ test('Scale captures uniform accepted parameters before Apply resets the session
 }) => {
     await seed(page, [[{ beat: 2 }], [{ beat: 4 }]])
     await page.evaluate(async () => {
-        const session = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands/scaleSelection/session')
-        >('/src/editor/commands/scaleSelection/session.ts')
+        const session = await import('/src/editor/commands/scaleSelection/session.ts')
         session.beginScalingSession('beat')
         session.setScalingFactor(3)
         session.setScalingFactor(2)
@@ -197,12 +182,8 @@ test('Scale captures uniform accepted parameters before Apply resets the session
 test('Scale records composed accepted adjustments', async ({ page }) => {
     await seed(page, [[{ beat: 2 }], [{ beat: 4 }]])
     await page.evaluate(async () => {
-        const { appImport } = window.editorTest
-        const session = await appImport<
-            typeof import('../../src/editor/commands/scaleSelection/session')
-        >('/src/editor/commands/scaleSelection/session.ts')
-        const preview =
-            await appImport<typeof import('../../src/preview/edit')>('/src/preview/edit.ts')
+        const session = await import('/src/editor/commands/scaleSelection/session.ts')
+        const preview = await import('/src/preview/edit.ts')
         session.beginScalingSession('beat')
         session.setScalingFactor(2)
         const draft = preview.getPreviewState(window.editorTest.history.state.value)
@@ -229,12 +210,9 @@ test('Scale cancellation restores the prior uniform receipt and accepted outcome
 }) => {
     await seed(page, [[{ beat: 2 }], [{ beat: 4 }]])
     await page.evaluate(async () => {
-        const { appImport, history } = window.editorTest
-        const session = await appImport<
-            typeof import('../../src/editor/commands/scaleSelection/session')
-        >('/src/editor/commands/scaleSelection/session.ts')
-        const preview =
-            await appImport<typeof import('../../src/preview/edit')>('/src/preview/edit.ts')
+        const { history } = window.editorTest
+        const session = await import('/src/editor/commands/scaleSelection/session.ts')
+        const preview = await import('/src/preview/edit.ts')
         session.beginScalingSession('beat')
         session.setScalingFactor(2)
         const last = preview
@@ -257,7 +235,7 @@ test('Scale cancellation restores the prior uniform receipt and accepted outcome
 
 test('Scale keeps converging twins and their lineage for a later drag', async ({ page }) => {
     const result = await page.evaluate(async () => {
-        const { fixtures, show, history, appImport, view } = window.editorTest
+        const { fixtures, show, history, view } = window.editorTest
         view.division = 1
         const template = fixtures.events.timeScales[0]!
         show({
@@ -274,11 +252,8 @@ test('Scale keeps converging twins and their lineage for a later drag', async ({
             .flatMap((bucket) => [...bucket])
             .find((bpm) => bpm.beat === 0)!
         history.replaceState({ ...history.state.value, selectedEntities: [initial, ...originals] })
-        const session = await appImport<
-            typeof import('../../src/editor/commands/scaleSelection/session')
-        >('/src/editor/commands/scaleSelection/session.ts')
-        const preview =
-            await appImport<typeof import('../../src/preview/edit')>('/src/preview/edit.ts')
+        const session = await import('/src/editor/commands/scaleSelection/session.ts')
+        const preview = await import('/src/preview/edit.ts')
         session.beginScalingSession('beat')
         session.setScalingFactor(2)
         const draft = preview.getPreviewState(history.state.value)
@@ -326,7 +301,7 @@ test('a scale session stacks moved events after those at their destination and c
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { fixtures, show, history, appImport, view } = window.editorTest
+        const { fixtures, show, history, view } = window.editorTest
         view.division = 1
         const camera = fixtures.events.cameraEvents[0]!
         show({
@@ -376,11 +351,8 @@ test('a scale session stacks moved events after those at their destination and c
             ),
         })
         const before = history.state.value
-        const session = await appImport<
-            typeof import('../../src/editor/commands/scaleSelection/session')
-        >('/src/editor/commands/scaleSelection/session.ts')
-        const preview =
-            await appImport<typeof import('../../src/preview/edit')>('/src/preview/edit.ts')
+        const session = await import('/src/editor/commands/scaleSelection/session.ts')
+        const preview = await import('/src/preview/edit.ts')
         // Cancel leaves the chart as it was.
         session.beginScalingSession('beat')
         session.setScalingFactor(2)
@@ -465,7 +437,7 @@ test('Flip Vertical stacks a moved event after those at its destination and reco
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { fixtures, show, history, appImport } = window.editorTest
+        const { fixtures, show, history } = window.editorTest
         const camera = fixtures.events.cameraEvents[0]!
         show({
             ...fixtures.events,
@@ -488,9 +460,7 @@ test('Flip Vertical stacks a moved event after those at its destination and reco
             selectedEntities: cameras(source).filter((entity) => entity.cameraZoom !== 9),
         })
         const before = chart(history.state.value)
-        const { flipVertical } = await appImport<
-            typeof import('../../src/editor/commands/flipVertical')
-        >('/src/editor/commands/flipVertical/index.ts')
+        const { flipVertical } = await import('/src/editor/commands/flipVertical/index.ts')
         flipVertical.execute()
         const flipped = history.state.value
         const step = history.headStep.value?.operation
@@ -533,12 +503,9 @@ test('Flip Vertical stacks a moved event after those at its destination and reco
 test('a net-zero Scale Apply pushes no step', async ({ page }) => {
     await seed(page, [[{ beat: 2 }], [{ beat: 4 }]])
     await page.evaluate(async () => {
-        const { appImport, history } = window.editorTest
-        const session = await appImport<
-            typeof import('../../src/editor/commands/scaleSelection/session')
-        >('/src/editor/commands/scaleSelection/session.ts')
-        const preview =
-            await appImport<typeof import('../../src/preview/edit')>('/src/preview/edit.ts')
+        const { history } = window.editorTest
+        const session = await import('/src/editor/commands/scaleSelection/session.ts')
+        const preview = await import('/src/preview/edit.ts')
         session.beginScalingSession('beat')
         session.setScalingFactor(2)
         const last = preview
@@ -559,10 +526,8 @@ test('a net-zero Scale Apply pushes no step', async ({ page }) => {
 test('Scale Apply after a source-equivalent State replacement pushes no step', async ({ page }) => {
     await seed(page, [[{ beat: 2 }], [{ beat: 4 }]])
     await page.evaluate(async () => {
-        const { appImport, history } = window.editorTest
-        const session = await appImport<
-            typeof import('../../src/editor/commands/scaleSelection/session')
-        >('/src/editor/commands/scaleSelection/session.ts')
+        const { history } = window.editorTest
+        const session = await import('/src/editor/commands/scaleSelection/session.ts')
         session.beginScalingSession('beat')
         history.replaceState({ ...history.state.value })
         session.applyScalingSession()
@@ -579,10 +544,8 @@ for (const route of ['drag', 'promotedNumeric'] as const) {
     }) => {
         await seed(page, [[{ beat: 2 }], [{ beat: 4 }]])
         await page.evaluate(async (route) => {
-            const { appImport, history } = window.editorTest
-            const session = await appImport<
-                typeof import('../../src/editor/commands/scaleSelection/session')
-            >('/src/editor/commands/scaleSelection/session.ts')
+            const { history } = window.editorTest
+            const session = await import('/src/editor/commands/scaleSelection/session.ts')
             session.beginScalingSession('beat')
             history.replaceState({ ...history.state.value })
             const last = history.state.value.selectedEntities.find(
@@ -615,12 +578,9 @@ for (const previewKind of ['numeric', 'pointer'] as const) {
     }) => {
         await seed(page, [[{ beat: 2 }], [{ beat: 4, left: 10 }]])
         const result = await page.evaluate(async (previewKind) => {
-            const { appImport, history, settings } = window.editorTest
-            const session = await appImport<
-                typeof import('../../src/editor/commands/scaleSelection/session')
-            >('/src/editor/commands/scaleSelection/session.ts')
-            const preview =
-                await appImport<typeof import('../../src/preview/edit')>('/src/preview/edit.ts')
+            const { history, settings } = window.editorTest
+            const session = await import('/src/editor/commands/scaleSelection/session.ts')
+            const preview = await import('/src/preview/edit.ts')
             settings.maxLane = 6
             const original = history.state.value.selectedEntities.find(
                 (entity) => entity.type === 'note' && entity.beat === 4,
@@ -671,9 +631,8 @@ for (const previewKind of ['numeric', 'pointer'] as const) {
 test('Properties emits changed primary fields with effective relative values', async ({ page }) => {
     await seed(page, [[{ beat: 2, size: 2 }], [{ beat: 4, size: 4 }]])
     await page.evaluate(async () => {
-        const { editSelectedEditableEntities } = await window.editorTest.appImport<
-            typeof import('../../src/editor/sidebars/default')
-        >('/src/editor/sidebars/default/index.ts')
+        const { editSelectedEditableEntities } =
+            await import('/src/editor/sidebars/default/index.ts')
         editSelectedEditableEntities({ size: 1 }, undefined, (entity) =>
             entity.type === 'note' ? { size: entity.size + 1 } : {},
         )
@@ -697,10 +656,9 @@ test('Properties records coupled primary flags and preserves no-change gating', 
 }) => {
     await seed(page, [[{ beat: 2, isCritical: false, connectorActiveIsCritical: true }]])
     const result = await page.evaluate(async () => {
-        const { history, appImport } = window.editorTest
-        const { editSelectedEditableEntities } = await appImport<
-            typeof import('../../src/editor/sidebars/default')
-        >('/src/editor/sidebars/default/index.ts')
+        const { history } = window.editorTest
+        const { editSelectedEditableEntities } =
+            await import('/src/editor/sidebars/default/index.ts')
         editSelectedEditableEntities({ isCritical: false })
         const step = history.headStep.value
         const note = history.state.value.selectedEntities[0]
@@ -734,9 +692,7 @@ test('Make Vertical counts elevation reset and detach effects on actual notes', 
 }) => {
     await seed(page, [[{ beat: 2, elevation: 5 }, { beat: 3, isAttached: true }, { beat: 4 }]])
     await page.evaluate(async () => {
-        const { makeVertical } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands/makeVertical')
-        >('/src/editor/commands/makeVertical/index.ts')
+        const { makeVertical } = await import('/src/editor/commands/makeVertical/index.ts')
         makeVertical.execute()
     })
     const result = await summary(page)
@@ -758,16 +714,14 @@ test('Combine counts all participating notes and Split counts unique eligible cu
         [{ beat: 6 }, { beat: 8 }],
     ])
     const result = await page.evaluate(async () => {
-        const { history, appImport } = window.editorTest
+        const { history } = window.editorTest
         history.replaceState({
             ...history.state.value,
             selectedEntities: [...history.state.value.store.slides.note.values()].map(
                 (notes) => notes[0]!,
             ),
         })
-        const { combineNotes } = await appImport<
-            typeof import('../../src/editor/commands/combineNotes')
-        >('/src/editor/commands/combineNotes/index.ts')
+        const { combineNotes } = await import('/src/editor/commands/combineNotes/index.ts')
         combineNotes.execute()
         const combined = history.headStep.value
         const notes = history.state.value.selectedEntities.filter(
@@ -777,9 +731,7 @@ test('Combine counts all participating notes and Split counts unique eligible cu
             ...history.state.value,
             selectedEntities: [notes[0]!, notes[0]!, notes[3]!],
         })
-        const { splitHold } = await appImport<typeof import('../../src/editor/commands/splitHold')>(
-            '/src/editor/commands/splitHold/index.ts',
-        )
+        const { splitHold } = await import('/src/editor/commands/splitHold/index.ts')
         splitHold.execute()
         return {
             combined,
@@ -801,12 +753,9 @@ test('Scale Apply after dragging part of a stack away and back keeps the chart a
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { appImport, fixtures, history, show, store } = window.editorTest
-        const session = await appImport<
-            typeof import('../../src/editor/commands/scaleSelection/session')
-        >('/src/editor/commands/scaleSelection/session.ts')
-        const preview =
-            await appImport<typeof import('../../src/preview/edit')>('/src/preview/edit.ts')
+        const { fixtures, history, show, store } = window.editorTest
+        const session = await import('/src/editor/commands/scaleSelection/session.ts')
+        const preview = await import('/src/preview/edit.ts')
         const camera = fixtures.events.cameraEvents[0]!
         // S (1) and P (2) share beat 4; P stays unselected.
         show({

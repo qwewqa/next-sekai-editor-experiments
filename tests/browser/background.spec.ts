@@ -1,5 +1,5 @@
-import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { expect, test } from '@playwright/test'
+import { openEditor, settle } from './editorFixture'
 
 declare global {
     interface Window {
@@ -15,37 +15,13 @@ declare global {
     }
 }
 
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
-
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(async () => {
-        const urls = new Map(
-            performance
-                .getEntriesByType('resource')
-                .map((entry) => [new URL(entry.name).pathname, entry.name]),
-        )
-        const { isAppActive } = (await import(
-            urls.get('/src/activity.ts')!
-        )) as typeof import('../../src/activity')
-        const { time } = (await import(
-            urls.get('/src/time.ts')!
-        )) as typeof import('../../src/time')
-        const { isPlaying } = (await import(
-            urls.get('/src/player.ts')!
-        )) as typeof import('../../src/player')
-        const { startOrStopPlayer } = (await import(
-            urls.get('/src/editor/player.ts')!
-        )) as typeof import('../../src/editor/player')
+        const { isAppActive } = await import('/src/activity.ts')
+        const { time } = await import('/src/time.ts')
+        const { isPlaying } = await import('/src/player.ts')
+        const { startOrStopPlayer } = await import('/src/editor/player.ts')
         window.backgroundTest = {
             frames: 0,
             audioStarts: 0,
@@ -188,12 +164,7 @@ test('loading an initially unfocused tab schedules no frames until focus', async
     await page.evaluate(async () => {
         // Reload creates a new rendering class and discards the fixture's GPU
         // observers. Install counters without activating or seeding the editor.
-        const url = performance
-            .getEntriesByType('resource')
-            .find((entry) => new URL(entry.name).pathname === '/src/rendering/context.ts')!.name
-        window.installEditorRendering!(
-            (await import(url)) as typeof import('../../src/rendering/context'),
-        )
+        window.installEditorRendering!(await import('/src/rendering/context.ts'))
     })
     await page.waitForTimeout(200)
     expect(
@@ -207,10 +178,7 @@ test('loading an initially unfocused tab schedules no frames until focus', async
     })
 
     const resumed = await page.evaluate(async () => {
-        const url = performance
-            .getEntriesByType('resource')
-            .find((entry) => new URL(entry.name).pathname === '/src/time.ts')!.name
-        const { time } = (await import(url)) as typeof import('../../src/time')
+        const { time } = await import('/src/time.ts')
         const before = time.value
         delete (document as Partial<Document>).hasFocus
         window.dispatchEvent(new Event('focus'))

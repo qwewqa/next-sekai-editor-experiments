@@ -44,8 +44,6 @@ declare global {
             settings: (typeof import('../../src/settings'))['settings']
             view: (typeof import('../../src/editor/view'))['view']
             nextTick: (typeof import('vue'))['nextTick']
-            /** Imports an app module as the page loaded it, sharing its state. */
-            appImport: <T>(pathname: string) => Promise<T>
             fixtures: { interaction: Chart; notes: Chart; connectors: Chart; events: Chart }
             show: (chart: Chart, time?: number) => void
             addWaveform: () => Promise<void>
@@ -62,11 +60,7 @@ declare global {
 
 // Observe the renderer's drawing calls without adding application test hooks or
 // readbacks. Native 2D remains available for independent SVG/reference rasters.
-export const installCanvasCounters = (legacyCanvas = false) => {
-    // The Vite app loads more modules than the browser's default 250-entry
-    // resource timing buffer. Retain their URLs for fixtures that must import
-    // the same reactive module instances, including any HMR timestamps.
-    performance.setResourceTimingBufferSize(5000)
+export const installCanvasCounters = () => {
     window.editorFrames = { chart: 0, overlay: 0 }
     const count = (ctx: { canvas: object }) => {
         if (!(ctx.canvas instanceof HTMLCanvasElement)) return
@@ -111,10 +105,6 @@ export const installCanvasCounters = (legacyCanvas = false) => {
     localStorage.setItem('sonolus-next-sekai-editor.lastAppVersion', JSON.stringify('0.6.0'))
     // The agreement counts as given; its own specs remove the record.
     localStorage.setItem('sonolus-next-sekai-editor.agreement', '{"terms":999,"privacy":999}')
-    // Only the explicitly configured historical parity server uses this path.
-    // A missing GPU module in the current app must fail rather than silently
-    // make its rendering assertions exercise a different implementation.
-    if (legacyCanvas) return
     const observed = new WeakSet<object>()
     window.installEditorRendering = (rendering) => {
         const prototype = rendering.WebGLDrawContext.prototype
@@ -174,16 +164,7 @@ export const withAgreement = async (context: BrowserContext) => {
  */
 const expectNoAgreement = async (page: Page) => {
     const state = await page.evaluate(async () => {
-        // The app's own copy of the module, under the URL it was loaded by.
-        const url =
-            performance
-                .getEntriesByType('resource')
-                .map((entry) => entry.name)
-                .find((name) => new URL(name).pathname === '/src/editor/agreement/agreement.ts') ??
-            '/src/editor/agreement/agreement.ts'
-        const { agreementState } = (await import(
-            url
-        )) as typeof import('../../src/editor/agreement/agreement')
+        const { agreementState } = await import('/src/editor/agreement/agreement.ts')
         return agreementState.value
     })
     if (state !== 'notDue' && state !== 'done')
@@ -202,16 +183,7 @@ export const waitForStartup = async (page: Page, { agreement = false } = {}) => 
         .poll(
             () =>
                 page.evaluate(async () => {
-                    // The app's own copy of the module, under the URL it was loaded by.
-                    const url =
-                        performance
-                            .getEntriesByType('resource')
-                            .map((entry) => entry.name)
-                            .find((name) => new URL(name).pathname === '/src/startup/gate.ts') ??
-                        '/src/startup/gate.ts'
-                    const { startupGate } = (await import(
-                        url
-                    )) as typeof import('../../src/startup/gate')
+                    const { startupGate } = await import('/src/startup/gate.ts')
                     return startupGate.phase
                 }),
             { timeout: 20_000 },
@@ -246,19 +218,9 @@ export const installTestPlatform = ({ filePicker, ...override }: TestPlatform) =
 // This function is evaluated inside the page. Seed charts through the existing
 // model API; subsequent edit tests use real mouse and keyboard events.
 export const installEditorFixture = async (waitForRendering: boolean | void = true) => {
-    const moduleUrls = new Map(
-        performance
-            .getEntriesByType('resource')
-            .map((entry) => [new URL(entry.name).pathname, entry.name]),
-    )
-    // Reuse the live Vite URL, including any HMR timestamp, to avoid importing a
-    // second copy of a module that owns reactive state.
-    const resolve = (pathname: string) => moduleUrls.get(pathname) ?? pathname
-    const appImport = <T>(pathname: string): Promise<T> => import(resolve(pathname))
     // The startup gate swallows input until the session is open, and a chart
     // shown before then would be replaced by the stored session it opens.
-    const { startupGate } =
-        await appImport<typeof import('../../src/startup/gate')>('/src/startup/gate.ts')
+    const { startupGate } = await import('/src/startup/gate.ts')
     // A spec that holds startup open, or makes it fail (the gate's own), drives it itself.
     const flags =
         sessionStorage.getItem('nse.test.startup') ?? localStorage.getItem('nse.test.startup') ?? ''
@@ -271,9 +233,7 @@ export const installEditorFixture = async (waitForRendering: boolean | void = tr
     if (window.nseStartupError) throw new Error(`Startup failed: ${window.nseStartupError}`)
     // A spec that forgets the agreement record fails here, not behind the dialog.
     if (!held && !/"fail"/.test(flags)) {
-        const { agreementState } = await appImport<
-            typeof import('../../src/editor/agreement/agreement')
-        >('/src/editor/agreement/agreement.ts')
+        const { agreementState } = await import('/src/editor/agreement/agreement.ts')
         const state = agreementState.value
         if (state !== 'notDue' && state !== 'done')
             throw new Error(
@@ -281,25 +241,18 @@ export const installEditorFixture = async (waitForRendering: boolean | void = tr
             )
     }
     if (window.installEditorRendering) {
-        // Use the exact module instance the app loaded, including a Vite HMR
-        // timestamp. Importing during addInitScript could create a second class
-        // whose probes and context registry never see the displayed surfaces.
-        window.installEditorRendering(
-            await appImport<typeof import('../../src/rendering/context')>(
-                '/src/rendering/context.ts',
-            ),
-        )
+        window.installEditorRendering(await import('/src/rendering/context.ts'))
     }
-    const history = await appImport<typeof import('../../src/history')>('/src/history/index.ts')
-    const store = await appImport<typeof import('../../src/history/store')>('/src/history/store.ts')
-    const historySteps = await appImport<typeof import('../helpers/historySteps')>(
-        '/tests/helpers/historySteps.ts',
-    )
-    const { settings } = await appImport<typeof import('../../src/settings')>('/src/settings.ts')
-    const { view } = await appImport<typeof import('../../src/editor/view')>('/src/editor/view.ts')
-    const { nextTick } = await appImport<typeof import('../helpers/vue')>('/tests/helpers/vue.ts')
-    const { createWaveform } =
-        await appImport<typeof import('../../src/waveform')>('/src/waveform.ts')
+    const [history, store, historySteps, { settings }, { view }, { nextTick }, { createWaveform }] =
+        await Promise.all([
+            import('/src/history/index.ts'),
+            import('/src/history/store.ts'),
+            import('/tests/helpers/historySteps.ts'),
+            import('/src/settings.ts'),
+            import('/src/editor/view.ts'),
+            import('/tests/helpers/vue.ts'),
+            import('/src/waveform.ts'),
+        ])
     settings.mouseSmoothScrolling = false
     settings.dragToPanX = false
     settings.dragToPanY = false
@@ -542,9 +495,7 @@ export const installEditorFixture = async (waitForRendering: boolean | void = tr
     })
     window.editorTest = {
         exportVideo: async (options) => {
-            const { exportVideoTest } = await appImport<
-                typeof import('../../src/editor/exportVideo/test')
-            >('/src/editor/exportVideo/test.ts')
+            const { exportVideoTest } = await import('/src/editor/exportVideo/test.ts')
             return exportVideoTest(options)
         },
         history,
@@ -553,7 +504,6 @@ export const installEditorFixture = async (waitForRendering: boolean | void = tr
         settings,
         view,
         nextTick,
-        appImport,
         fixtures: { interaction, notes, connectors, events },
         show,
         async addWaveform() {
@@ -632,9 +582,7 @@ export const expectNoPageErrors = async (page: Page) => {
 
 export const useTool = (page: Page, name: string) =>
     page.evaluate(async (name) => {
-        const { switchToolTo } = await window.editorTest.appImport<
-            typeof import('../../src/editor/tools')
-        >('/src/editor/tools/index.ts')
+        const { switchToolTo } = await import('/src/editor/tools/index.ts')
         switchToolTo(name as never)
         await window.editorTest.nextTick()
     }, name)

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import type { EditorDrawContext } from '../../src/editor/canvas/types'
 import type { NoteEntity } from '../../src/state/entities/slides/note'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 for (const pixelRatio of [1, 1.25]) {
     test.describe(`note atlas at DPR ${pixelRatio}`, () => {
@@ -10,19 +10,12 @@ for (const pixelRatio of [1, 1.25]) {
         test('cache overflow and eviction preserve complete faded artwork', async ({
             page,
         }, testInfo) => {
-            await page.addInitScript(installCanvasCounters)
-            await page.goto('/')
-            await expect(page.locator('canvas.editor-chart')).toBeVisible()
-            await page.evaluate(installEditorFixture)
+            await openEditor(page)
 
             const result = await page.evaluate(async () => {
-                const { appImport, fixtures, show, history } = window.editorTest
-                const { createNoteRenderer } = await appImport<
-                    typeof import('../../src/editor/canvas/notes')
-                >('/src/editor/canvas/notes.ts')
-                const { RenderSurface, getDrawContext } = await appImport<
-                    typeof import('../../src/rendering/context')
-                >('/src/rendering/context.ts')
+                const { fixtures, show, history } = window.editorTest
+                const { createNoteRenderer } = await import('/src/editor/canvas/notes.ts')
+                const { RenderSurface, getDrawContext } = await import('/src/rendering/context.ts')
                 show(fixtures.interaction)
                 const state = history.state.value
                 const base = [...state.store.slides.note.values()].flat()[0]!

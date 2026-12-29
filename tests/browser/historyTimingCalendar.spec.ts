@@ -11,15 +11,11 @@ test('buildRows of 5,000 entries is warm within 30 ms', async ({ page, browserNa
     test.setTimeout(120_000)
     await load(page)
     const median = await page.evaluate(async () => {
-        const { appImport, historySteps } = window.editorTest
+        const { historySteps } = window.editorTest
         const [{ buildRows }, { calendarAt }, { resolveZone }] = await Promise.all([
-            appImport<typeof import('../../src/editor/history/rows')>(
-                '/src/editor/history/rows.ts',
-            ),
-            appImport<typeof import('../../src/editor/history/calendarClock')>(
-                '/src/editor/history/calendarClock.ts',
-            ),
-            appImport<typeof import('../../src/calendar/calendar')>('/src/calendar/calendar.ts'),
+            import('/src/editor/history/rows.ts'),
+            import('/src/editor/history/calendarClock.ts'),
+            import('/src/calendar/calendar.ts'),
         ])
         const now = Date.now()
         const step = historySteps.editStep(historySteps.futureFixtureOperation('timing'))
@@ -58,10 +54,7 @@ test('buildRows of 5,000 entries is warm within 30 ms', async ({ page, browserNa
 /** Seeds an opened file's session of `count` rows two minutes apart, and reads its index. */
 const measure = async (page: Page, count: number) =>
     page.evaluate(async (count) => {
-        const start =
-            await window.editorTest.appImport<typeof import('../../src/local/start')>(
-                '/src/local/start.ts',
-            )
+        const start = await import('/src/local/start.ts')
         const worker = start.storageWorker as unknown as {
             call: (name: string, ...args: unknown[]) => Promise<unknown>
         }

@@ -31,8 +31,7 @@ const storedRows = (page: Page) =>
 
 const lifeOf = (page: Page) =>
     page.evaluate(async () => {
-        const { state } =
-            (await import('/src/history/index.ts')) as typeof import('../../src/history')
+        const { state } = await import('/src/history/index.ts')
         return state.value.initialLife
     })
 
@@ -115,8 +114,7 @@ test('safe mode has no Delete Sessions… button, and the command says why', asy
     await expect(row(page, 'Alpha')).toBeVisible()
     await expect(page.locator('[data-history-delete-sessions]')).toHaveCount(0)
     await page.evaluate(async () => {
-        const { commands } =
-            (await import('/src/editor/commands/index.ts')) as typeof import('../../src/editor/commands')
+        const { commands } = await import('/src/editor/commands/index.ts')
         void commands.deleteSessions.execute()
     })
     await expect(notice(page, messages.safe.bar)).toBeVisible()

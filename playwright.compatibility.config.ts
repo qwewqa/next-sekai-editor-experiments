@@ -19,7 +19,7 @@ const coreStorageSpecs = [
     // Saving where there's no save picker: the download flow.
     'saveDownload.spec.ts',
 ]
-// The slow specs, which browsers-full.yml adds: about 12 of the 18 minutes of Firefox storage.
+// Browsers Full adds these slower storage tests.
 const slowStorageSpecs = [
     // Startup, the recovery order and the auto save migration.
     'startupSessions.spec.ts',

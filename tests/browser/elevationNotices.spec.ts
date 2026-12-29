@@ -1,46 +1,27 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { expectNoPageErrors, openEditor, settle } from './editorFixture'
 
 // The Elevation Editor says what its taps and drags do, with the chart's notices and history labels.
 
-type Scene = typeof import('../../src/editor/elevation/scene')
-type Notification = typeof import('../../src/editor/notification')
-const scenePath = '/src/editor/elevation/scene.ts'
-const notificationPath = '/src/editor/notification.ts'
-
-const errors = new WeakMap<Page, string[]>()
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
 const at = async (page: Page, lane: number, elevation: number) => {
     const local = await page.evaluate(
-        async ({ scenePath, lane, elevation }) => {
-            const { xAt, yAt } = (await window.editorTest.appImport<Scene>(scenePath))
-                .elevationLayout.value
+        async ({ lane, elevation }) => {
+            const { xAt, yAt } = (await import('/src/editor/elevation/scene.ts')).elevationLayout
+                .value
             return { x: xAt(lane), y: yAt(elevation) }
         },
-        { scenePath, lane, elevation },
+        { lane, elevation },
     )
     const box = (await page.locator('.elevation-canvas').boundingBox())!
     return { x: box.x + local.x, y: box.y + local.y }
 }
 // The notice shown now, if any.
 const notice = (page: Page) =>
-    page.evaluate(
-        async (path) =>
-            (await window.editorTest.appImport<Notification>(path)).notification.value.message?.(),
-        notificationPath,
+    page.evaluate(async () =>
+        (await import('/src/editor/notification.ts')).notification.value.message?.(),
     )
 const noticeId = (page: Page) =>
-    page.evaluate(
-        async (path) =>
-            (await window.editorTest.appImport<Notification>(path)).notification.value.id,
-        notificationPath,
-    )
+    page.evaluate(async () => (await import('/src/editor/notification.ts')).notification.value.id)
 const click = async (page: Page, lane: number, elevation: number, modifiers: string[] = []) => {
     const { x, y } = await at(page, lane, elevation)
     for (const key of modifiers) await page.keyboard.down(key)
@@ -69,13 +50,7 @@ const selectBoth = (page: Page) =>
     })
 
 test.beforeEach(async ({ page }) => {
-    const pageErrors: string[] = []
-    errors.set(page, pageErrors)
-    page.on('pageerror', (error) => pageErrors.push(error.message))
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(() => {
         const { fixtures, show, view, settings } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
@@ -100,9 +75,7 @@ test.beforeEach(async ({ page }) => {
     await settle(page)
 })
 
-test.afterEach(async ({ page }) => {
-    expect(errors.get(page)).toEqual([])
-})
+test.afterEach(({ page }) => expectNoPageErrors(page))
 
 test('taps say what they select and deselect', async ({ page }) => {
     await click(page, -3, 1)
@@ -136,8 +109,7 @@ test("the context menu's selection says it as Select does, whatever the tool", a
 test('an empty tap with the Eraser deselects in its own words', async ({ page }) => {
     // The locales word Select's and the Eraser's alike, so the Eraser's is marked here.
     const { eraser, select } = await page.evaluate(async () => {
-        const { i18n } =
-            await window.editorTest.appImport<typeof import('../../src/i18n')>('/src/i18n/index.ts')
+        const { i18n } = await import('/src/i18n/index.ts')
         i18n.value.tools.eraser.deselected = 'Eraser deselected all objects'
         return {
             eraser: i18n.value.tools.eraser.deselected,
@@ -275,12 +247,12 @@ test('the Note tool names its moves and elevation changes as the chart does', as
 test('a card in the full-screen Elevation Editor sits above its toolbar, and a tap keeps it', async ({
     page,
 }) => {
-    await page.evaluate(async (path) => {
-        const { notify } = await window.editorTest.appImport<Notification>(path)
+    await page.evaluate(async () => {
+        const { notify } = await import('/src/editor/notification.ts')
         notify(() => 'Nothing to undo', {
             action: { label: () => 'Open History', run: () => undefined },
         })
-    }, notificationPath)
+    })
     const card = page.locator('.elevation-editor [data-notice-card]')
     await expect(card).toBeVisible()
     await expect(card.getByRole('button', { name: 'Close' })).toBeVisible()

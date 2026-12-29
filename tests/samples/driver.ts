@@ -24,14 +24,17 @@ export class SampleClock {
     async install() {
         this.offset = this.start - Date.now()
         // The worker's Date, from the offset at its load; jumps reach it through `__sampleOffset`.
-        await this.context.route(/storage\.worker\.ts\?worker_file/, async (route) => {
-            const response = await route.fetch()
-            const shim =
-                `{const R=Date;const off=()=>self.__sampleOffset??${this.offset};` +
-                'class D extends R{constructor(...a){if(a.length)super(...a);else super(R.now()+off())}' +
-                'static now(){return R.now()+off()}};self.Date=D}\n'
-            await route.fulfill({ response, body: shim + (await response.text()) })
-        })
+        await this.context.route(
+            /\/storage\.worker(?:\.ts\?worker_file|-[\w-]+\.js$)/,
+            async (route) => {
+                const response = await route.fetch()
+                const shim =
+                    `{const R=Date;const off=()=>self.__sampleOffset??${this.offset};` +
+                    'class D extends R{constructor(...a){if(a.length)super(...a);else super(R.now()+off())}' +
+                    'static now(){return R.now()+off()}};self.Date=D}\n'
+                await route.fulfill({ response, body: shim + (await response.text()) })
+            },
+        )
         // The fake clock hides the page's own Performance, so the buffer is raised before it installs:
         // the app has more than 250 modules, and the driver finds each one's URL in the resource timing.
         await this.context.addInitScript(() => performance.setResourceTimingBufferSize(5000))

@@ -1,6 +1,6 @@
-import { expect, test, type Page, type TestInfo } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { installCanvasCounters, installEditorFixture, seedLongRpcTimeout } from './editorFixture'
-import { resource } from './previewResourceFixture'
+import { expectPreviewHost, resource } from './previewResourceFixture'
 
 declare global {
     interface Window {
@@ -16,10 +16,10 @@ declare global {
     }
 }
 
-/** These tests set the worker host themselves, so the worker project would only repeat them. */
-const controlWorker = (page: Page, testInfo: TestInfo) => {
-    test.skip(testInfo.project.name === 'chromium-worker', 'The test sets the host itself')
-    return page.addInitScript(() => {
+// These tests set the worker host themselves, so run them in just one project.
+const mainOnly = { tag: '@previewMain' }
+const controlWorker = (page: Page) =>
+    page.addInitScript(() => {
         localStorage.setItem('nse.test.previewHost', 'worker')
         window.atlasCopyTest = {
             holdFrames: false,
@@ -45,13 +45,10 @@ const controlWorker = (page: Page, testInfo: TestInfo) => {
             return Reflect.apply(post, this, args) as void
         }
     })
-}
 
 const requestDuringTransition = (page: Page) =>
     page.evaluate(async () => {
-        const { copyPreviewAtlases } = await window.editorTest.appImport<
-            typeof import('../../src/preview/copyPreviewAtlases')
-        >('/src/preview/copyPreviewAtlases.ts')
+        const { copyPreviewAtlases } = await import('/src/preview/copyPreviewAtlases.ts')
         const cancelled = new AbortController()
         const requests = [new AbortController(), new AbortController(), cancelled].map(
             async (controller, index) => {
@@ -119,14 +116,10 @@ const open = async (page: Page) => {
 
 const copyAndClose = (page: Page) =>
     page.evaluate(async () => {
-        const { copyPreviewAtlases } = await window.editorTest.appImport<
-            typeof import('../../src/preview/copyPreviewAtlases')
-        >('/src/preview/copyPreviewAtlases.ts')
+        const { copyPreviewAtlases } = await import('/src/preview/copyPreviewAtlases.ts')
         const result = await copyPreviewAtlases(new AbortController().signal)
         if (result.status !== 'copied') return { status: result.status }
-        const { assetSession } = await window.editorTest.appImport<
-            typeof import('../../src/preview/assets')
-        >('/src/preview/assets/index.ts')
+        const { assetSession } = await import('/src/preview/assets/index.ts')
         const canvas = new OffscreenCanvas(1, 1)
         const context = canvas.getContext('2d')!
         const read = (bitmap: ImageBitmap) => {
@@ -159,7 +152,7 @@ const copyAndClose = (page: Page) =>
         }
     })
 
-const showPreview = async (page: Page) => {
+const showPreview = async (page: Page, forced?: 'worker') => {
     const frames = await page.evaluate(() => {
         const { settings, show, fixtures, view } = window.editorTest
         show(fixtures.notes)
@@ -168,10 +161,10 @@ const showPreview = async (page: Page) => {
         return window.previewTest.frames
     })
     await expect.poll(() => page.evaluate(() => window.previewTest.frames)).toBeGreaterThan(frames)
+    await expectPreviewHost(page, forced)
 }
 
-test.afterEach(async ({ page }, testInfo) => {
-    if (testInfo.status === 'skipped') return
+test.afterEach(async ({ page }) => {
     expect(await page.evaluate(() => window.previewTest.errors)).toEqual([])
 })
 
@@ -182,10 +175,7 @@ test('copies made during playback can be closed while the preview keeps drawing'
     await showPreview(page)
     await expect.poll(() => page.evaluate(() => window.previewTest.bitmaps)).toBe(2)
     await page.evaluate(async () => {
-        const { startOrStopPlayer } =
-            await window.editorTest.appImport<typeof import('../../src/editor/player')>(
-                '/src/editor/player.ts',
-            )
+        const { startOrStopPlayer } = await import('/src/editor/player.ts')
         startOrStopPlayer()
     })
     expect(await copyAndClose(page)).toEqual({
@@ -205,10 +195,7 @@ test('copies made during playback can be closed while the preview keeps drawing'
     expect(await copyAndClose(page)).toMatchObject({ status: 'copied', skin: { width: 1 } })
     expect(
         await page.evaluate(async () => {
-            const { isPlaying } =
-                await window.editorTest.appImport<typeof import('../../src/player')>(
-                    '/src/player.ts',
-                )
+            const { isPlaying } = await import('/src/player.ts')
             return isPlaying.value
         }),
     ).toBe(true)
@@ -235,9 +222,7 @@ test('a failed skin load returns failed and the normal retry permits copying', a
     expect(await copyAndClose(page)).toEqual({ status: 'failed' })
     await page.unroute(/\/(resource|builtin)\/skin\.scp/)
     await page.evaluate(async () => {
-        const { reloadPreviewResources } = await window.editorTest.appImport<
-            typeof import('../../src/preview/usePreviewResources')
-        >('/src/preview/usePreviewResources.ts')
+        const { reloadPreviewResources } = await import('/src/preview/usePreviewResources.ts')
         reloadPreviewResources()
     })
     expect(await copyAndClose(page)).toMatchObject({ status: 'copied', skin: { title: 'Fixture' } })
@@ -266,9 +251,7 @@ test('cancelling while loading leaves the shared load available to the preview',
     await open(page)
     expect(
         await page.evaluate(async () => {
-            const { copyPreviewAtlases } = await window.editorTest.appImport<
-                typeof import('../../src/preview/copyPreviewAtlases')
-            >('/src/preview/copyPreviewAtlases.ts')
+            const { copyPreviewAtlases } = await import('/src/preview/copyPreviewAtlases.ts')
             const controller = new AbortController()
             const pending = copyPreviewAtlases(controller.signal)
             controller.abort()
@@ -287,9 +270,7 @@ test('cancelling one copy request leaves a concurrent request and the preview us
     await showPreview(page)
     expect(
         await page.evaluate(async () => {
-            const { copyPreviewAtlases } = await window.editorTest.appImport<
-                typeof import('../../src/preview/copyPreviewAtlases')
-            >('/src/preview/copyPreviewAtlases.ts')
+            const { copyPreviewAtlases } = await import('/src/preview/copyPreviewAtlases.ts')
             const controller = new AbortController()
             const cancelled = copyPreviewAtlases(controller.signal)
             const kept = copyPreviewAtlases(new AbortController().signal)
@@ -312,9 +293,7 @@ test('cancelling closes copies made after cancellation', async ({ page }) => {
     expect(await copyAndClose(page)).toMatchObject({ status: 'copied' })
     expect(
         await page.evaluate(async () => {
-            const { copyPreviewAtlases } = await window.editorTest.appImport<
-                typeof import('../../src/preview/copyPreviewAtlases')
-            >('/src/preview/copyPreviewAtlases.ts')
+            const { copyPreviewAtlases } = await import('/src/preview/copyPreviewAtlases.ts')
             const original = window.createImageBitmap
             const originalClose = ImageBitmap.prototype.close
             const copies: ImageBitmap[] = []
@@ -365,9 +344,7 @@ test('atlases are copied after an asset load takes longer than 30 seconds', asyn
     await page.clock.install()
     const requested = page.waitForRequest('**/resource/skin.scp*')
     await page.evaluate(async () => {
-        const { copyPreviewAtlases } = await window.editorTest.appImport<
-            typeof import('../../src/preview/copyPreviewAtlases')
-        >('/src/preview/copyPreviewAtlases.ts')
+        const { copyPreviewAtlases } = await import('/src/preview/copyPreviewAtlases.ts')
         Reflect.set(window, 'slowCopy', 'pending')
         void copyPreviewAtlases(new AbortController().signal).then((result) => {
             Reflect.set(window, 'slowCopy', result.status)
@@ -384,10 +361,10 @@ test('atlases are copied after an asset load takes longer than 30 seconds', asyn
     await expect.poll(() => page.evaluate(() => Reflect.get(window, 'slowCopy'))).toBe('copied')
 })
 
-test('copies wait for held recovery loads after a worker timeout', async ({ page }, testInfo) => {
-    await controlWorker(page, testInfo)
+test('copies wait for held recovery loads after a worker timeout', mainOnly, async ({ page }) => {
+    await controlWorker(page)
     await open(page)
-    await showPreview(page)
+    await showPreview(page, 'worker')
     await page.evaluate(() => window.nsePreviewTest!.settled())
     await page.clock.install()
     let releaseSkin!: () => void
@@ -421,9 +398,7 @@ test('copies wait for held recovery loads after a worker timeout', async ({ page
         await expect
             .poll(() =>
                 page.evaluate(async () => {
-                    const { assetSession } = await window.editorTest.appImport<
-                        typeof import('../../src/preview/assets')
-                    >('/src/preview/assets/index.ts')
+                    const { assetSession } = await import('/src/preview/assets/index.ts')
                     return assetSession.slots.skin.value.value?.title
                 }),
             )
@@ -441,14 +416,12 @@ test('copies wait for held recovery loads after a worker timeout', async ({ page
     }
 })
 
-test('copies wait while the worker hands its atlases back', async ({ page }, testInfo) => {
-    await controlWorker(page, testInfo)
+test('copies wait while the worker hands its atlases back', mainOnly, async ({ page }) => {
+    await controlWorker(page)
     await open(page)
-    await showPreview(page)
+    await showPreview(page, 'worker')
     await page.evaluate(async () => {
-        const { previewWorker } = await window.editorTest.appImport<
-            typeof import('../../src/preview/worker/host')
-        >('/src/preview/worker/host.ts')
+        const { previewWorker } = await import('/src/preview/worker/host.ts')
         window.atlasCopyTest.holdReturn = true
         void previewWorker().stop()
     })
@@ -471,16 +444,9 @@ test('copying restarts after a skin change and closes partial copies', async ({ 
     )
     expect(
         await page.evaluate(async () => {
-            const { copyPreviewAtlases } = await window.editorTest.appImport<
-                typeof import('../../src/preview/copyPreviewAtlases')
-            >('/src/preview/copyPreviewAtlases.ts')
-            const { assetSession } = await window.editorTest.appImport<
-                typeof import('../../src/preview/assets')
-            >('/src/preview/assets/index.ts')
-            const { watch } =
-                await window.editorTest.appImport<typeof import('../helpers/vue')>(
-                    '/tests/helpers/vue.ts',
-                )
+            const { copyPreviewAtlases } = await import('/src/preview/copyPreviewAtlases.ts')
+            const { assetSession } = await import('/src/preview/assets/index.ts')
+            const { watch } = await import('/tests/helpers/vue.ts')
             const original = window.createImageBitmap
             const skin = assetSession.slots.skin.value.value!
             const particle = assetSession.slots.particle.value.value!

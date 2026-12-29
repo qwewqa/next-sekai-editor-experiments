@@ -1,23 +1,16 @@
 import { expect, test, type Page } from '@playwright/test'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { installCanvasCounters, installEditorFixture, useTool } from './editorFixture'
+import { openEditor, useTool } from './editorFixture'
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 // A chart point at the current tempo, which the fixture's point() assumes is 120 BPM.
 const at = (page: Page, lane: number, beat: number) =>
     page.evaluate(
         async ({ lane, beat }) => {
-            const { view, settings, history, appImport } = window.editorTest
-            const { beatToTime } = await appImport<typeof import('../../src/state/integrals/bpms')>(
-                '/src/state/integrals/bpms.ts',
-            )
+            const { view, settings, history } = window.editorTest
+            const { beatToTime } = await import('/src/state/integrals/bpms.ts')
             const time = beatToTime(history.state.value.bpms, beat)
             return {
                 x: view.x + view.w * (0.5 + (lane - view.lane) / settings.width),
@@ -45,7 +38,7 @@ const editor = (page: Page) => page.locator('.editor-chart').locator('..')
 // Slide 1593 of level 15003: a tail at 148 with the attached ticks before it 1/8 beat apart.
 const showOverlap = (page: Page, layout: 'basic' | 'composed') =>
     page.evaluate(async (layout) => {
-        const { show, fixtures, view, settings, history, appImport } = window.editorTest
+        const { show, fixtures, view, settings, history } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
         show(
             {
@@ -71,9 +64,7 @@ const showOverlap = (page: Page, layout: 'basic' | 'composed') =>
         view.layout = layout
         view.laneDivision = 1
         settings.pps = 400
-        const { beatToTime } = await appImport<typeof import('../../src/state/integrals/bpms')>(
-            '/src/state/integrals/bpms.ts',
-        )
+        const { beatToTime } = await import('/src/state/integrals/bpms.ts')
         view.time = beatToTime(history.state.value.bpms, 148)
         view.lane = -4
     }, layout)
@@ -156,15 +147,10 @@ test('of a same-beat pair, the one drawn on top is hit first', async ({ page }) 
     await useTool(page, 'select')
     const point = await at(page, 1, 4)
     const order = await page.evaluate(async (point) => {
-        const { history, view, settings, appImport } = window.editorTest
-        const { orderEntities } = await appImport<
-            typeof import('../../src/editor/canvas/ordering')
-        >('/src/editor/canvas/ordering.ts')
-        const { pointHitsAt } = await appImport<typeof import('../../src/editor/tools/utils')>(
-            '/src/editor/tools/utils.ts',
-        )
-        const { scopeLookup } =
-            await appImport<typeof import('../../src/editor/scope')>('/src/editor/scope.ts')
+        const { history, view, settings } = window.editorTest
+        const { orderEntities } = await import('/src/editor/canvas/ordering.ts')
+        const { pointHitsAt } = await import('/src/editor/tools/utils.ts')
+        const { scopeLookup } = await import('/src/editor/scope.ts')
         const notes = [...history.state.value.store.slides.note.values()].flat()
         const drawn = orderEntities(notes, new Set(), {
             scope: scopeLookup.value,
@@ -222,9 +208,7 @@ test('the Elevation Editor hits the row drawn on top', async ({ page }) => {
         history.replaceState({ ...history.state.value, selectedEntities: [] })
     })
     const target = await page.evaluate(async () => {
-        const { elevationLayout } = await window.editorTest.appImport<
-            typeof import('../../src/editor/elevation/scene')
-        >('/src/editor/elevation/scene.ts')
+        const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
         const layout = elevationLayout.value
         const box = document.querySelector('canvas.elevation-canvas')!.getBoundingClientRect()
         // Later rows are drawn over earlier ones.
@@ -280,10 +264,7 @@ test("a press on a selected tick's diamond over a selected note's edge moves the
     await show(0.1)
     // The note sits 0.1 lane above the tick (120 BPM): earlier beats draw on top.
     const gap = await page.evaluate(async () => {
-        const { ups } =
-            await window.editorTest.appImport<typeof import('../../src/editor/view')>(
-                '/src/editor/view.ts',
-            )
+        const { ups } = await import('/src/editor/view.ts')
         return (0.1 / Math.abs(ups.value)) * 2
     })
     await show(gap)
@@ -349,10 +330,8 @@ test('a forceNonTick attached note shown at another size is hit on its body', as
     })
     const point = await at(page, 4, 4)
     const order = await page.evaluate(async (point) => {
-        const { history, appImport } = window.editorTest
-        const { orderPointHits } = await appImport<typeof import('../../src/editor/tools/utils')>(
-            '/src/editor/tools/utils.ts',
-        )
+        const { history } = window.editorTest
+        const { orderPointHits } = await import('/src/editor/tools/utils.ts')
         const source = history.state.value
         const [head, tick] = [...source.store.slides.note.values()].flat()
         // Shown a lane wider; the point is on its body, a lane and a half from its diamond.
@@ -412,15 +391,11 @@ test('a joint of a raised chain drawn over a note is hit first, as drawn', async
         const point = await at(page, 0, 4)
         return page.evaluate(
             async ({ point, selection }) => {
-                const { history, view, settings, appImport } = window.editorTest
-                const { orderEntities, toDrawSteps } = await appImport<
-                    typeof import('../../src/editor/canvas/ordering')
-                >('/src/editor/canvas/ordering.ts')
-                const { pointHitsAt } = await appImport<
-                    typeof import('../../src/editor/tools/utils')
-                >('/src/editor/tools/utils.ts')
-                const { scopeLookup } =
-                    await appImport<typeof import('../../src/editor/scope')>('/src/editor/scope.ts')
+                const { history, view, settings } = window.editorTest
+                const { orderEntities, toDrawSteps } =
+                    await import('/src/editor/canvas/ordering.ts')
+                const { pointHitsAt } = await import('/src/editor/tools/utils.ts')
+                const { scopeLookup } = await import('/src/editor/scope.ts')
                 type Hit = ReturnType<typeof pointHitsAt>['hits'][number]
                 const key = (entity: Hit) =>
                     `${entity.type}:${entity.beat}${'stageId' in entity ? `:${entity.stageId}` : ''}`
@@ -473,16 +448,13 @@ const level = levels && join(levels, 'coconut-next-sekai-15003', 'data')
 test('level 15003: a press on slide tails at pps 400 resizes the tail', async ({ page }) => {
     test.skip(!level || !existsSync(level), 'Set SEKAI_LEVELS to the engine level cache')
     await page.evaluate(async (data) => {
-        const { history, nextTick, appImport } = window.editorTest
+        const { history, nextTick } = window.editorTest
         const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
         const text = await new Response(
             new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')),
         ).text()
-        const { parseLevelData } =
-            await appImport<typeof import('../../src/levelData/parse')>('/src/levelData/parse.ts')
-        const { parseLevelDataChart } = await appImport<
-            typeof import('../../src/chart/parse/levelData')
-        >('/src/chart/parse/levelData/index.ts')
+        const { parseLevelData } = await import('/src/levelData/parse.ts')
+        const { parseLevelDataChart } = await import('/src/chart/parse/levelData/index.ts')
         const levelData = parseLevelData(JSON.parse(text))
         history.resetState(false, parseLevelDataChart(levelData.entities), levelData.bgmOffset)
         await nextTick()
@@ -493,10 +465,8 @@ test('level 15003: a press on slide tails at pps 400 resizes the tail', async ({
         for (const beat of [148, 165]) {
             const tail = await page.evaluate(
                 async ({ beat, layout }) => {
-                    const { view, settings, history, appImport } = window.editorTest
-                    const { beatToTime } = await appImport<
-                        typeof import('../../src/state/integrals/bpms')
-                    >('/src/state/integrals/bpms.ts')
+                    const { view, settings, history } = window.editorTest
+                    const { beatToTime } = await import('/src/state/integrals/bpms.ts')
                     view.layout = layout
                     settings.pps = 400
                     history.replaceState({ ...history.state.value, selectedEntities: [] })
@@ -506,10 +476,7 @@ test('level 15003: a press on slide tails at pps 400 resizes the tail', async ({
                             notes.some((note) => !note.isAttached && note.beat === beat),
                     )!
                     const tail = notes.find((note) => note.beat === beat)!
-                    const { groupScope } =
-                        await appImport<typeof import('../../src/editor/scope')>(
-                            '/src/editor/scope.ts',
-                        )
+                    const { groupScope } = await import('/src/editor/scope.ts')
                     // Keep the real chart visible while editing this slide's group;
                     // decorative notes in other groups overlap its tail.
                     settings.showOtherGroups = true

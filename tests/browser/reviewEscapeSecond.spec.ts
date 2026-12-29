@@ -1,23 +1,18 @@
 import { expect, test } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 for (const cancelKind of ['pointercancel', 'lostcapture'] as const) {
     test(`${cancelKind} releases resize Escape ownership without altering selection`, async ({
         page,
     }) => {
-        await page.addInitScript(installCanvasCounters)
-        await page.goto('/')
-        await expect(page.locator('canvas.editor-chart')).toBeVisible()
-        await page.evaluate(installEditorFixture)
+        await openEditor(page)
         await page.evaluate(async () => {
-            const { show, fixtures, settings, history, appImport } = window.editorTest
+            const { show, fixtures, settings, history } = window.editorTest
             show({ ...fixtures.interaction, isDynamicStages: true }, 3)
             settings.showSidebar = false
             settings.showPreview = false
             settings.elevationEditorSideBySide = 'allow'
-            const elevation = await appImport<typeof import('../../src/editor/elevation/state')>(
-                '/src/editor/elevation/state.ts',
-            )
+            const elevation = await import('/src/editor/elevation/state.ts')
             elevation.openElevationEditor(3)
             history.replaceState({
                 ...history.state.value,
@@ -70,9 +65,7 @@ for (const cancelKind of ['pointercancel', 'lostcapture'] as const) {
         )
         expect(
             await page.evaluate(async () => {
-                const { resizeEscapes } = await window.editorTest.appImport<
-                    typeof import('../../src/editor/controls')
-                >('/src/editor/controls/index.ts')
+                const { resizeEscapes } = await import('/src/editor/controls/index.ts')
                 return resizeEscapes.size
             }),
         ).toBe(0)

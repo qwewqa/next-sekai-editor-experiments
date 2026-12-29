@@ -1,16 +1,11 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { Chart } from '../../src/chart'
-import { installCanvasCounters, installEditorFixture, useTool } from './editorFixture'
+import { openEditor, useTool } from './editorFixture'
 
 // Clicks that jitter a pixel either side of an edge, where one note comes into reach as another
 // goes, still reach every object of the stack each lap; the hover shows each click's pick.
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 // Two wide notes over lane 0, plus one ending there and one starting there.
 const stack = [
@@ -97,9 +92,7 @@ test('a right click by a cycled pick gone out of reach selects the top note', as
     const hits = (x: number) =>
         page.evaluate(
             async ({ x, y }) => {
-                const { pointHitsAt } = await window.editorTest.appImport<
-                    typeof import('../../src/editor/tools/utils')
-                >('/src/editor/tools/utils.ts')
+                const { pointHitsAt } = await import('/src/editor/tools/utils.ts')
                 return pointHitsAt(x, y).set.map((entity) =>
                     entity.type === 'note' ? entity.left : entity.type,
                 )
@@ -124,7 +117,7 @@ test('a right click by a cycled pick gone out of reach selects the top note', as
 
 test('Elevation Editor: one-pixel jitter reaches every row each lap', async ({ page }) => {
     await page.evaluate(async (stack) => {
-        const { show, fixtures, settings, appImport } = window.editorTest
+        const { show, fixtures, settings } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
         show(
             {
@@ -138,18 +131,14 @@ test('Elevation Editor: one-pixel jitter reaches every row each lap', async ({ p
         settings.showSidebar = false
         settings.showPreview = false
         settings.elevationEditorSideBySide = 'disallow'
-        const { openElevationEditor } = await appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
+        const { openElevationEditor } = await import('/src/editor/elevation/state.ts')
         openElevationEditor(3)
     }, stack)
     await useTool(page, 'select')
     await expect(page.locator('.elevation-canvas')).toBeVisible()
     const edge = await page.evaluate(async () => {
-        const { appImport, nextTick } = window.editorTest
-        const { elevationLayout } = await appImport<
-            typeof import('../../src/editor/elevation/scene')
-        >('/src/editor/elevation/scene.ts')
+        const { nextTick } = window.editorTest
+        const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
         await nextTick()
         const layout = elevationLayout.value
         const box = document.querySelector('canvas.elevation-canvas')!.getBoundingClientRect()

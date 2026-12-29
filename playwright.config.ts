@@ -1,12 +1,14 @@
 import { defineConfig } from '@playwright/test'
-import { AGREED, AGREEMENT_KEY } from './tests/helpers/agreement'
+import { availableParallelism } from 'node:os'
+import { bundled, devURL, metal, port, seeded, software } from './tests/browser/server'
 
 // The specs build dates in Node and read them from the page: both run in UTC, whatever the machine uses.
 process.env.TZ = 'UTC'
 
-// NSE_DEV_CSP=1 serves the web policy, and editorFixture.ts fails a spec on a violation.
-// Parallel local runs can each choose a free development server port.
-const port = process.env.PLAYWRIGHT_PORT ?? '5210'
+// Playwright clears this folder at startup, including active traces from another run.
+const outputDir =
+    process.env.PLAYWRIGHT_PORT && !process.env.CI ? `test-results-${port}` : 'test-results'
+
 const timingSpecs = [
     'renderPacing.spec.ts',
     'flushTiming.spec.ts',
@@ -102,33 +104,12 @@ const ciExcluded =
                   ),
           )
         : []
-const baseURL = `http://127.0.0.1:${port}`
-// Which host draws the preview, whatever the setting says. Every page also starts without the
-// startup guard's question about an opening that did not finish, which a spec that reloads or
-// closes soon after an open would otherwise meet on a slow machine; the guard's own specs clear
-// `nse.test.noOpeningGuard`. The agreement counts as given; its own specs remove the record.
-const seeded = (value: 'main' | 'worker') => ({
-    storageState: {
-        cookies: [],
-        origins: [
-            {
-                origin: baseURL,
-                localStorage: [
-                    { name: 'nse.test.previewHost', value },
-                    { name: 'nse.test.noOpeningGuard', value: 'true' },
-                    { name: AGREEMENT_KEY, value: AGREED },
-                ],
-            },
-        ],
-    },
-})
-
 export default defineConfig({
     testDir: './tests/browser',
     testMatch: '**/*.spec.ts',
     fullyParallel: true,
-    // More workers don't help: the dev server is the limit. Concurrent runs should pass --workers.
-    workers: '25%',
+    workers:
+        bundled && !process.env.CI ? Math.min(6, Math.ceil(availableParallelism() / 2)) : '25%',
     forbidOnly: !!process.env.CI,
     // CI runners are about five times slower than a fast desktop. A test that passes on a retry is
     // reported as flaky.
@@ -139,46 +120,57 @@ export default defineConfig({
     grepInvert: ciExcluded.length && !runExcluded ? ciExcluded : undefined,
     // On CI the JSON report feeds scripts/flaky-report.mjs, which lists the tests that passed only on a retry.
     reporter: process.env.CI ? [['list'], ['json', { outputFile: 'flaky/raw.json' }]] : 'list',
-    outputDir: 'test-results',
+    outputDir,
     use: {
+        baseURL: devURL,
         browserName: 'chromium',
-        baseURL,
+        launchOptions: metal
+            ? {
+                  executablePath: software.executablePath,
+                  args: ['--enable-gpu', '--use-angle=metal', '--enable-unsafe-swiftshader'],
+              }
+            : software,
         // The app picks its language from the browser's, and dates follow the time zone.
         locale: 'en-US',
         timezoneId: 'UTC',
         viewport: { width: 1600, height: 1000 },
-        trace: 'retain-on-failure',
+        // On macOS recording screenshots throughout the trace can stall SwiftShader workers.
+        // Keep the DOM snapshots, network activity and the screenshot on failure.
+        trace: { mode: 'retain-on-failure', screenshots: process.platform !== 'darwin' },
         screenshot: 'only-on-failure',
-        launchOptions: {
-            executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
-            // Exercise WebGL consistently, including the stale-overlay regression,
-            // without requiring a hardware GPU.
-            args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
-        },
     },
     projects: [
         // The specs were written for the main host, which these projects keep; the preview's
         // specs run again in the worker host, the default where the browser can run it.
         { name: 'chromium', testIgnore: timingSpecs, use: seeded('main') },
-        { name: 'chromium-worker', testMatch: previewHostSpecs, use: seeded('worker') },
+        {
+            name: 'chromium-worker',
+            testMatch: previewHostSpecs,
+            // The controls and layout stay on the page. Check them once, along with the
+            // cases that patch WebGL on the page. Keep the top-level CI exclusions too.
+            grepInvert: runExcluded ? undefined : [...ciExcluded, /@previewMain/],
+            use: seeded('worker'),
+        },
         // Measures real frame timing, so it runs alone after the parallel batch.
         // In npx playwright test any chromium failure skips it; npm run test:browser
         // runs it after chromium regardless, and npm run test:timing runs it alone.
         {
             name: 'timing',
             testMatch: timingSpecs,
-            use: seeded('main'),
+            use: seeded('main', devURL),
             dependencies: ['chromium'],
             workers: 1,
             // Its own folder, so running it after chromium keeps chromium's failure output.
-            outputDir: 'test-results/timing',
+            outputDir: `${outputDir}/timing`,
         },
     ],
     webServer: {
-        command: `npm run dev -- --configLoader runner --host 127.0.0.1 --port ${port} --strictPort`,
-        url: `http://127.0.0.1:${port}`,
+        command: bundled
+            ? 'node scripts/stage-dev-assets.mjs && node scripts/serve-browser-tests.mjs'
+            : `npm run dev -- --configLoader runner --host 127.0.0.1 --port ${port} --strictPort`,
+        url: devURL,
         reuseExistingServer: false,
-        timeout: 30_000,
+        timeout: bundled ? 60_000 : 30_000,
         env: { NSE_TEST_FONT: '1', NSE_PLAYWRIGHT: '1' },
     },
 })

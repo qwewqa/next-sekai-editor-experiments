@@ -1,19 +1,14 @@
 import { expect, test } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 for (const command of ['flip', 'flipVertical'] as const) {
     test(`${command} transforms endpoints while preserving cross-stage attachment semantics`, async ({
         page,
     }) => {
         const result = await page.evaluate(async (command) => {
-            const { history, fixtures, show, view, appImport } = window.editorTest
+            const { history, fixtures, show, view } = window.editorTest
             const chart = fixtures.interaction
             const base = chart.slides[0]![0]!
             const [stageA, stageB] = [...chart.stages.keys()]
@@ -56,14 +51,10 @@ for (const command of ['flip', 'flipVertical'] as const) {
             }
             const before = positions()
             if (command === 'flip') {
-                const { flip } = await appImport<typeof import('../../src/editor/commands/flip')>(
-                    '/src/editor/commands/flip/index.ts',
-                )
+                const { flip } = await import('/src/editor/commands/flip/index.ts')
                 flip.execute()
             } else {
-                const { flipVertical } = await appImport<
-                    typeof import('../../src/editor/commands/flipVertical')
-                >('/src/editor/commands/flipVertical/index.ts')
+                const { flipVertical } = await import('/src/editor/commands/flipVertical/index.ts')
                 flipVertical.execute()
             }
             const after = positions()
@@ -101,7 +92,7 @@ for (const command of ['combineNotes', 'splitHold'] as const) {
         page,
     }) => {
         const result = await page.evaluate(async (command) => {
-            const { history, fixtures, show, view, appImport } = window.editorTest
+            const { history, fixtures, show, view } = window.editorTest
             const chart = fixtures.interaction
             const base = chart.slides[0]![0]!
             const [stageA, stageB] = [...chart.stages.keys()]
@@ -187,9 +178,8 @@ for (const command of ['combineNotes', 'splitHold'] as const) {
             const selected =
                 command === 'combineNotes' ? notes : [notes.find((note) => note.beat === 2)!]
             history.replaceState({ ...source, selectedEntities: selected })
-            const { getMaterializedNotePositions } = await appImport<
-                typeof import('../../src/state/operations/notePositions')
-            >('/src/state/operations/notePositions.ts')
+            const { getMaterializedNotePositions } =
+                await import('/src/state/operations/notePositions.ts')
             const materialized = getMaterializedNotePositions(source, notes)
             const expected = notes
                 .map((note) => ({
@@ -213,14 +203,10 @@ for (const command of ['combineNotes', 'splitHold'] as const) {
             }
             const before = snapshot()
             if (command === 'combineNotes') {
-                const { combineNotes } = await appImport<
-                    typeof import('../../src/editor/commands/combineNotes')
-                >('/src/editor/commands/combineNotes/index.ts')
+                const { combineNotes } = await import('/src/editor/commands/combineNotes/index.ts')
                 combineNotes.execute()
             } else {
-                const { splitHold } = await appImport<
-                    typeof import('../../src/editor/commands/splitHold')
-                >('/src/editor/commands/splitHold/index.ts')
+                const { splitHold } = await import('/src/editor/commands/splitHold/index.ts')
                 splitHold.execute()
             }
             const after = snapshot()

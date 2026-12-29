@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { installEditorFixture, openEditor } from './editorFixture'
 
 // Whether a button is painted with the on fill (the accent token).
 const isOnFill = (locator: Locator) =>
@@ -11,10 +11,7 @@ const isOnFill = (locator: Locator) =>
     })
 
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(() => {
         const { settings, show, fixtures } = window.editorTest
         show(fixtures.events, 3)
@@ -111,9 +108,7 @@ test('non-dynamic charts omit the layout field and composed pressed state', asyn
     })
     await expect(choice(page, 'Composed')).toHaveCount(0)
     const pressed = await page.evaluate(async () => {
-        const { commandState } = await window.editorTest.appImport<
-            typeof import('../../src/editor/toolbar/pressed')
-        >('/src/editor/toolbar/pressed.ts')
+        const { commandState } = await import('/src/editor/toolbar/pressed.ts')
         return commandState('editorLayout', ['editorLayout'])?.current
     })
     expect(pressed).toBeUndefined()
@@ -154,23 +149,17 @@ test('switching layout cancels an active gesture and clears transient editing st
     await page.mouse.move(point.x + 40, point.y - 20, { steps: 4 })
     expect(
         await page.evaluate(async () => {
-            const { isDragging } = await window.editorTest.appImport<
-                typeof import('../../src/editor/controls/gestures/recognizers/drag')
-            >('/src/editor/controls/gestures/recognizers/drag.ts')
+            const { isDragging } = await import('/src/editor/controls/gestures/recognizers/drag.ts')
             return !!isDragging.value
         }),
     ).toBe(true)
     await page.evaluate(async () => {
-        const { commands } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands')
-        >('/src/editor/commands/index.ts')
+        const { commands } = await import('/src/editor/commands/index.ts')
         await commands.editorLayout.execute()
     })
     expect(
         await page.evaluate(async () => {
-            const { isDragging } = await window.editorTest.appImport<
-                typeof import('../../src/editor/controls/gestures/recognizers/drag')
-            >('/src/editor/controls/gestures/recognizers/drag.ts')
+            const { isDragging } = await import('/src/editor/controls/gestures/recognizers/drag.ts')
             const { view } = window.editorTest
             return {
                 dragging: !!isDragging.value,
@@ -194,10 +183,8 @@ test('layout preference does not interrupt an ordinary chart drag', async ({ pag
     await page.mouse.down()
     await page.mouse.move(start.x + 40, start.y, { steps: 4 })
     const active = await page.evaluate(async () => {
-        const { appImport, view } = window.editorTest
-        const { isDragging } = await appImport<
-            typeof import('../../src/editor/controls/gestures/recognizers/drag')
-        >('/src/editor/controls/gestures/recognizers/drag.ts')
+        const { view } = window.editorTest
+        const { isDragging } = await import('/src/editor/controls/gestures/recognizers/drag.ts')
         const before = view.entities.creating
         view.layout = 'composed'
         return { dragging: !!isDragging.value, preserved: view.entities.creating === before }
@@ -218,15 +205,12 @@ for (const dynamic of [false, true]) {
         page,
     }) => {
         const result = await page.evaluate(async (dynamic) => {
-            const { appImport, show, fixtures, history, store, view } = window.editorTest
+            const { show, fixtures, history, store, view } = window.editorTest
             show({ ...fixtures.interaction, isDynamicStages: dynamic }, 3)
             const note = [...store.getAllEntities()].find((entity) => entity.type === 'note')!
             history.replaceState({ ...history.state.value, selectedEntities: [note] })
-            const session = await appImport<
-                typeof import('../../src/editor/commands/scaleSelection/session')
-            >('/src/editor/commands/scaleSelection/session.ts')
-            const edit =
-                await appImport<typeof import('../../src/preview/edit')>('/src/preview/edit.ts')
+            const session = await import('/src/editor/commands/scaleSelection/session.ts')
+            const edit = await import('/src/preview/edit.ts')
             const started = !!session.beginScalingSession('width')
             const changed = session.setScalingFactor(2)
             const before = edit.previewEdit.value
@@ -259,13 +243,11 @@ test('changing dynamic layout closes an old context menu and preserves its selec
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { appImport, show, fixtures, history, store, view, point } = window.editorTest
+        const { show, fixtures, history, store, view, point } = window.editorTest
         show({ ...fixtures.interaction, isDynamicStages: true }, 3)
         const note = [...store.getAllEntities()].find((entity) => entity.type === 'note')!
         history.replaceState({ ...history.state.value, selectedEntities: [note] })
-        const { contextMenu, openSelectionContextMenu } = await appImport<
-            typeof import('../../src/editor/contextMenu')
-        >('/src/editor/contextMenu.ts')
+        const { contextMenu, openSelectionContextMenu } = await import('/src/editor/contextMenu.ts')
         view.pointer = { ...view.pointer, ...point(-3, 3) }
         openSelectionContextMenu()
         const opened = !!contextMenu.value
@@ -284,18 +266,12 @@ test('layout change cancels touch contacts without committing on release or open
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { appImport, show, fixtures, history, view, point, settings } = window.editorTest
+        const { show, fixtures, history, view, point, settings } = window.editorTest
         show({ ...fixtures.interaction, isDynamicStages: true }, 3)
         settings.touchLongPressContextMenu = true
-        const { hasTouchControls } = await appImport<
-            typeof import('../../src/editor/controls/touch')
-        >('/src/editor/controls/touch.ts')
-        const { contextMenu } = await appImport<typeof import('../../src/editor/contextMenu')>(
-            '/src/editor/contextMenu.ts',
-        )
-        const { isDragging } = await appImport<
-            typeof import('../../src/editor/controls/gestures/recognizers/drag')
-        >('/src/editor/controls/gestures/recognizers/drag.ts')
+        const { hasTouchControls } = await import('/src/editor/controls/touch.ts')
+        const { contextMenu } = await import('/src/editor/contextMenu.ts')
+        const { isDragging } = await import('/src/editor/controls/gestures/recognizers/drag.ts')
         const target = document.querySelector('canvas.editor-chart')!.closest('.editor')!
         const start = point(-3, 3)
         const dispatch = (type: string, x = start.x) => {
@@ -379,10 +355,7 @@ test('toolbar upgrade runs once and intentional removal survives reload and sett
         ),
     ).toBe(false)
     await page.evaluate(async () => {
-        const { resetSettings } =
-            await window.editorTest.appImport<typeof import('../../src/settings')>(
-                '/src/settings.ts',
-            )
+        const { resetSettings } = await import('/src/settings.ts')
         resetSettings()
     })
     expect(

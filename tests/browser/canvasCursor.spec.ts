@@ -77,18 +77,9 @@ const seed = (page: Page, extra?: { left: number; size: number; beat: number }) 
         view.division = 4
         settings.width = 20
         settings.mouseSecondaryTool = 'selectContextMenu'
-        const urls = new Map(
-            performance
-                .getEntriesByType('resource')
-                .map((entry) => [new URL(entry.name).pathname, entry.name]),
-        )
         window.cursorTest = {
-            tools: await import(
-                urls.get('/src/editor/tools/index.ts') ?? '/src/editor/tools/index.ts'
-            ),
-            scene: await import(
-                urls.get('/src/editor/elevation/scene.ts') ?? '/src/editor/elevation/scene.ts'
-            ),
+            tools: await import('/src/editor/tools/index.ts'),
+            scene: await import('/src/editor/elevation/scene.ts'),
         }
         window.cursorTest.tools.switchToolTo('select')
     }, extra)

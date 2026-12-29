@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { notes, point, setup } from './crossStageSlide'
-import { installCanvasCounters, installEditorFixture, useTool } from './editorFixture'
+import { openEditor, useTool } from './editorFixture'
 
 // In Basic, a drag that moves a slide's unmoved ticks, along their connector or past an end,
 // draws the slide as it drops.
@@ -10,10 +10,7 @@ test.beforeEach(async ({ page }) => {
     const pageErrors: string[] = []
     errors.set(page, pageErrors)
     page.on('pageerror', (error) => pageErrors.push(error.message))
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
 })
 
 test.afterEach(async ({ page }) => {
@@ -37,9 +34,7 @@ const brief = ({
 /** The previewed slides' notes, as the chart draws them; undefined when none. */
 const previewed = (page: Page) =>
     page.evaluate(async () => {
-        const { previewSlides } = await window.editorTest.appImport<
-            typeof import('../../src/editor/sceneState')
-        >('/src/editor/sceneState.ts')
+        const { previewSlides } = await import('/src/editor/sceneState.ts')
         const preview = previewSlides.value
         if (!preview) return
         return [...preview.entities]
@@ -340,12 +335,9 @@ test('a pending property draft under a Slide tool hover draws as the scene, not 
     const before = await chart()
     await page.mouse.move(empty.x + 4, empty.y)
     const pending = await page.evaluate(async () => {
-        const { appImport, view, history } = window.editorTest
-        const { previewEdit } =
-            await appImport<typeof import('../../src/preview/edit')>('/src/preview/edit.ts')
-        const { previewSlides } = await appImport<typeof import('../../src/editor/sceneState')>(
-            '/src/editor/sceneState.ts',
-        )
+        const { view, history } = window.editorTest
+        const { previewEdit } = await import('/src/preview/edit.ts')
+        const { previewSlides } = await import('/src/editor/sceneState.ts')
         const [slideId] = history.state.value.store.slides.note.keys()
         return {
             edit: !!previewEdit.value,
@@ -363,18 +355,11 @@ test('under a hover ghost, only a drag preview edit previews slides', async ({ p
     await showSlide(page)
     await useTool(page, 'slide')
     const previews = await page.evaluate(async () => {
-        const { appImport, view, history } = window.editorTest
-        const { clearPreviewEdit, setPreviewEdit } =
-            await appImport<typeof import('../../src/preview/edit')>('/src/preview/edit.ts')
-        const { previewSlides } = await appImport<typeof import('../../src/editor/sceneState')>(
-            '/src/editor/sceneState.ts',
-        )
-        const { createTransaction } = await appImport<typeof import('../../src/state/transaction')>(
-            '/src/state/transaction.ts',
-        )
-        const { editSelectedNote } = await appImport<
-            typeof import('../../src/state/operations/note')
-        >('/src/state/operations/note.ts')
+        const { view, history } = window.editorTest
+        const { clearPreviewEdit, setPreviewEdit } = await import('/src/preview/edit.ts')
+        const { previewSlides } = await import('/src/editor/sceneState.ts')
+        const { createTransaction } = await import('/src/state/transaction.ts')
+        const { editSelectedNote } = await import('/src/state/operations/note.ts')
         const source = history.state.value
         const head = [...source.store.slides.note.values()].flat().find(({ beat }) => beat === 2)!
         // The head moved sideways moves its tick along the connector; the tempo is kept.

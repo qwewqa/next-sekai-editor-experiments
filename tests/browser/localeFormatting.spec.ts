@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 import { resource } from './previewResourceFixture'
 
 // Counts, decimals and sentence joins in notices and names follow the interface language.
@@ -9,10 +9,7 @@ test.beforeEach(async ({ page }) => {
     await page.route('**/resource/particle.scp*', (route) =>
         route.fulfill({ body: resource('particles') }),
     )
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
 })
 
 const setLocale = (page: Page, locale: string) =>
@@ -23,10 +20,7 @@ const setLocale = (page: Page, locale: string) =>
 test("the playback speed notice uses the language's decimal mark", async ({ page }) => {
     await setLocale(page, 'fr')
     await page.evaluate(async () => {
-        const player =
-            await window.editorTest.appImport<typeof import('../../src/editor/player')>(
-                '/src/editor/player.ts',
-            )
+        const player = await import('/src/editor/player.ts')
         player.changePlayerSpeed(-1)
     })
     await expect(page.getByRole('status').filter({ hasText: '0,75' })).toBeVisible()

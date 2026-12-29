@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { readFileSync } from 'node:fs'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 const ja = JSON.parse(
     readFileSync(new URL('../../src/i18n/ja/index.json', import.meta.url), 'utf8'),
@@ -9,10 +9,7 @@ const ja = JSON.parse(
 }
 
 test("shared-binding notes list commands in the locale's punctuation", async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(() => {
         const { settings } = window.editorTest
         settings.locale = 'ja'

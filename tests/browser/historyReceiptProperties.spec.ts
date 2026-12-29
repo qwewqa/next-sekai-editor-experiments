@@ -1,12 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 // Property tests over seeded random charts and selections that run the real Select move
 // (`moveEntities`) and the real Scale session, rather than a stand-in for them. The receipt's
@@ -27,26 +22,16 @@ type Outcome = {
 const run = (page: Page, mode: 'move' | 'scale', seeds: number): Promise<Outcome> =>
     page.evaluate(
         async ({ mode, seeds }) => {
-            const { fixtures, show, history, appImport, view } = window.editorTest
+            const { fixtures, show, history, view } = window.editorTest
             // Whole beats, so scaled objects snap onto each other and collide.
             view.division = 1
-            const select = await appImport<typeof import('../../src/editor/tools/select')>(
-                '/src/editor/tools/select.ts',
-            )
-            const session = await appImport<
-                typeof import('../../src/editor/commands/scaleSelection/session')
-            >('/src/editor/commands/scaleSelection/session.ts')
-            const preview =
-                await appImport<typeof import('../../src/preview/edit')>('/src/preview/edit.ts')
-            const receipts = await appImport<
-                typeof import('../../src/state/operations/historyReceipts')
-            >('/src/state/operations/historyReceipts.ts')
-            const { createHistoryOperation } = await appImport<
-                typeof import('../../src/history/createHistoryOperation')
-            >('/src/history/createHistoryOperation.ts')
-            const { decodeOperation } = await appImport<
-                typeof import('../../src/history/operations')
-            >('/src/history/operations/index.ts')
+            const select = await import('/src/editor/tools/select.ts')
+            const session = await import('/src/editor/commands/scaleSelection/session.ts')
+            const preview = await import('/src/preview/edit.ts')
+            const receipts = await import('/src/state/operations/historyReceipts.ts')
+            const { createHistoryOperation } =
+                await import('/src/history/createHistoryOperation.ts')
+            const { decodeOperation } = await import('/src/history/operations/index.ts')
             type State = typeof history.state.value
             type Entity = State['selectedEntities'][number]
 

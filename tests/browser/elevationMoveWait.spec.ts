@@ -1,12 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 type Setup = {
     layout: 'basic' | 'composed'
@@ -20,7 +15,7 @@ type Setup = {
 const setup = async (page: Page, options: Setup) => {
     await page.evaluate(
         async ({ layout, elevations = [], slide, snap = 4, snapping = 'absolute' }) => {
-            const { show, fixtures, view, settings, history, appImport } = window.editorTest
+            const { show, fixtures, view, settings, history } = window.editorTest
             const base = fixtures.interaction.slides[0]![0]!
             show(
                 {
@@ -68,13 +63,9 @@ const setup = async (page: Page, options: Setup) => {
                 ...source,
                 selectedEntities: [...source.store.slides.note.values()].flat(),
             })
-            const { openElevationEditor } = await appImport<
-                typeof import('../../src/editor/elevation/state')
-            >('/src/editor/elevation/state.ts')
+            const { openElevationEditor } = await import('/src/editor/elevation/state.ts')
             openElevationEditor(3)
-            const { switchToolTo } = await appImport<typeof import('../../src/editor/tools')>(
-                '/src/editor/tools/index.ts',
-            )
+            const { switchToolTo } = await import('/src/editor/tools/index.ts')
             switchToolTo('select')
         },
         options,
@@ -83,9 +74,7 @@ const setup = async (page: Page, options: Setup) => {
     // The vertical drags of 0.2 are 24px, past the 20px a drag starts at.
     await page.evaluate(async () => {
         await new Promise((resolve) => requestAnimationFrame(resolve))
-        const { elevationViewport } = await window.editorTest.appImport<
-            typeof import('../../src/editor/elevation/viewport')
-        >('/src/editor/elevation/viewport.ts')
+        const { elevationViewport } = await import('/src/editor/elevation/viewport.ts')
         Object.assign(elevationViewport, { center: 2.5, scale: 120 })
     })
 }
@@ -93,9 +82,7 @@ const setup = async (page: Page, options: Setup) => {
 // Drags the row at beat 3 drawn at this elevation (the first one) by dx lanes and up by dy.
 const drag = async (page: Page, dx: number, dy: number, row = 0) => {
     const point = await page.evaluate(async (row) => {
-        const { elevationLayout } = await window.editorTest.appImport<
-            typeof import('../../src/editor/elevation/scene')
-        >('/src/editor/elevation/scene.ts')
+        const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
         const layout = elevationLayout.value
         const target = [...layout.rows].sort((a, b) => a.note.left - b.note.left)[row]!
         const box = document.querySelector('canvas.elevation-canvas')!.getBoundingClientRect()
@@ -114,9 +101,8 @@ const drag = async (page: Page, dx: number, dy: number, row = 0) => {
 
 const stored = (page: Page) =>
     page.evaluate(async () => {
-        const { history, appImport } = window.editorTest
-        const { canUndo } =
-            await appImport<typeof import('../../src/history')>('/src/history/index.ts')
+        const { history } = window.editorTest
+        const { canUndo } = await import('/src/history/index.ts')
         return {
             notes: [...history.state.value.store.slides.note.values()]
                 .flat()

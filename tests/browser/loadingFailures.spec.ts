@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 // A failed loading task names the failure in the UI locale; the browser's English text is only in
 // the Error Details disclosure.
@@ -24,12 +24,7 @@ const chooseFile = async (page: Page, name: string, mimeType: string, buffer: Bu
 
 const text = (content: string) => Buffer.from(content)
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 const failure = (page: Page) => page.getByRole('dialog').last()
 

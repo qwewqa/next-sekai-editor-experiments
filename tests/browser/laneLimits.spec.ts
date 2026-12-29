@@ -1,15 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor, settle, useTool } from './editorFixture'
 
 test.use({ hasTouch: true })
 
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
 const point = (page: Page, lane: number, beat = 4) =>
     page.evaluate(({ lane, beat }) => window.editorTest.point(lane, beat), { lane, beat })
 const notes = (page: Page) =>
@@ -47,10 +40,7 @@ test.beforeEach(async ({ page }) => {
     page.on('pageerror', (error) => {
         throw error
     })
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
 })
 
 const elevationPoint = (page: Page, lane: number, elevation: number) =>
@@ -101,58 +91,44 @@ test('lane commands have their own default group, persist and accept a custom ra
     ).toBe(2.5)
 })
 
-for (const tool of [
-    'note',
-    'slide',
-    'cameraEvent',
-    'stageMaskEvent',
-    'stagePivotEvent',
-    'stageStyleEvent',
-    'stageTransformEvent',
-    'timeScale',
-] as const) {
-    test(`${tool} hover and placement agree at both lane boundaries`, async ({ page }) => {
-        for (const lane of [-9, 9]) {
-            await seed(page)
-            await page.evaluate(async (name) => {
-                const { switchToolTo } = await import('/src/editor/tools/index.ts')
-                switchToolTo(name)
-            }, tool)
-            const target = await point(page, lane)
-            await page.mouse.move(target.x, target.y)
-            await settle(page)
-            const ghost = await page.evaluate(() => {
-                const entity = window.editorTest.view.entities.creating[0]!
-                return {
-                    type: entity.type,
-                    min:
-                        entity.hitbox!.lane -
-                        (entity.hitbox!.w - (entity.type === 'note' ? 0 : 0.2)),
-                    max:
-                        entity.hitbox!.lane +
-                        (entity.hitbox!.w - (entity.type === 'note' ? 0 : 0.2)),
-                }
+test('hover and placement agree at both lane boundaries for every tool', async ({ page }) => {
+    const bounds = (ghost: boolean) =>
+        page.evaluate((ghost) => {
+            const { history, view } = window.editorTest
+            const entity = ghost
+                ? view.entities.creating[0]!
+                : history.state.value.selectedEntities[0]!
+            const { lane, w } = entity.hitbox!
+            const radius = w - (entity.type === 'note' ? 0 : 0.2)
+            return { type: entity.type, min: lane - radius, max: lane + radius }
+        }, ghost)
+
+    for (const tool of [
+        'note',
+        'slide',
+        'cameraEvent',
+        'stageMaskEvent',
+        'stagePivotEvent',
+        'stageStyleEvent',
+        'stageTransformEvent',
+        'timeScale',
+    ] as const) {
+        for (const lane of [-9, 9])
+            await test.step(`${tool} at lane ${lane}`, async () => {
+                await seed(page)
+                await useTool(page, tool)
+                const target = await point(page, lane)
+                await page.mouse.move(target.x, target.y)
+                await settle(page)
+                const ghost = await bounds(true)
+                expect(ghost.min, tool).toBeGreaterThanOrEqual(-6)
+                expect(ghost.max, tool).toBeLessThanOrEqual(6)
+                await page.mouse.click(target.x, target.y)
+                expect(await bounds(false), tool).toEqual(ghost)
+                await page.keyboard.press('Escape')
             })
-            expect(ghost.min).toBeGreaterThanOrEqual(-6)
-            expect(ghost.max).toBeLessThanOrEqual(6)
-            await page.mouse.click(target.x, target.y)
-            const placed = await page.evaluate(() => {
-                const entity = window.editorTest.history.state.value.selectedEntities[0]!
-                return {
-                    type: entity.type,
-                    min:
-                        entity.hitbox!.lane -
-                        (entity.hitbox!.w - (entity.type === 'note' ? 0 : 0.2)),
-                    max:
-                        entity.hitbox!.lane +
-                        (entity.hitbox!.w - (entity.type === 'note' ? 0 : 0.2)),
-                }
-            })
-            expect(placed).toEqual(ghost)
-            await page.keyboard.press('Escape')
-        }
-    })
-}
+    }
+})
 
 test('a selection drag brings a group past the limit within it whole, with matching preview and undo', async ({
     page,
@@ -336,10 +312,8 @@ test('an attached tick left at the end of its slide is held to the limit, alone 
 
 test('a selection drag moves notes and events as one group', async ({ page }) => {
     const moved = await page.evaluate(async () => {
-        const { show, fixtures, history, store, settings, appImport } = window.editorTest
-        const select = await appImport<typeof import('../../src/editor/tools/select')>(
-            '/src/editor/tools/select.ts',
-        )
+        const { show, fixtures, history, store, settings } = window.editorTest
+        const select = await import('/src/editor/tools/select.ts')
         settings.maxLane = 6
         const note = fixtures.interaction.slides[0]![0]!
         show({
@@ -489,21 +463,16 @@ test('switching limits refreshes a stationary hover ghost without changing the c
     expect(await notes(page)).toEqual([])
 })
 
-for (const tool of ['select', 'note', 'slide'] as const) {
-    test(`${tool} resize of one note stops at the boundary and preserves the opposite edge`, async ({
-        page,
-    }) => {
+test('resizing a selected note stops at the boundary and preserves the opposite edge', async ({
+    page,
+}) => {
+    for (const tool of ['select', 'note', 'slide'] as const) {
         await seedSlides(page, [[{ beat: 4, left: 0, size: 2 }]])
-        await page.evaluate(async (name) => {
-            const { switchToolTo } = await import('/src/editor/tools/index.ts')
-            switchToolTo(name)
-        }, tool)
+        await useTool(page, tool)
         await drag(page, await point(page, 1.95), await point(page, 9))
-        const first = (await notes(page))[0]!
-        expect(first.left).toBe(0)
-        expect(first.size).toBe(6)
-    })
-}
+        expect((await notes(page))[0], tool).toMatchObject({ left: 0, size: 6 })
+    }
+})
 
 test('a selection resize moves every right edge by one shift, stopping at the limit', async ({
     page,
@@ -573,10 +542,8 @@ test('a selection resize leaves edges already past the limit there, and lets the
     page,
 }) => {
     const resized = await page.evaluate(async () => {
-        const { show, fixtures, history, store, settings, view, appImport } = window.editorTest
-        const select = await appImport<typeof import('../../src/editor/tools/select')>(
-            '/src/editor/tools/select.ts',
-        )
+        const { show, fixtures, history, store, settings, view } = window.editorTest
+        const select = await import('/src/editor/tools/select.ts')
         const note = fixtures.interaction.slides[0]![0]!
         const results = []
         for (const lane of [18.95, 16.95]) {
@@ -673,7 +640,7 @@ const seedLayout = (
         { layout, slides, cameras, masks },
     )
 
-const useTool = (page: Page, key: string, name: string, how: 'hotkey' | 'command') =>
+const activateTool = (page: Page, key: string, name: string, how: 'hotkey' | 'command') =>
     how === 'hotkey'
         ? page.keyboard.press(key)
         : page.evaluate(async (name) => {
@@ -693,7 +660,7 @@ for (const [key, name] of [
             for (const how of ['hotkey', 'command'] as const) {
                 const resized = async (note: Seeded, from: number, to: number) => {
                     await seedLayout(page, layout, { slides: [[note]] })
-                    await useTool(page, key, name, how)
+                    await activateTool(page, key, name, how)
                     const before = await placed(page)
                     const preview = await dragChart(page, [from, 4], [to, 4])
                     const after = await placed(page)
@@ -818,76 +785,64 @@ test('an Elevation Editor resize of a note narrower than the minimum width at th
     }
 })
 
-for (const [key, name, type] of [
-    ['f', 'select', 'camera'],
-    ['f', 'select', 'mask'],
-    [undefined, 'cameraEvent', 'camera'],
-    [undefined, 'stageMaskEvent', 'mask'],
-] as const) {
-    test(`a ${name} resize of one ${type} past the limit moves only its dragged edge`, async ({
-        page,
-    }) => {
-        const ranges = async () =>
-            page.evaluate(() =>
-                [...window.editorTest.store.getAllEntities()].flatMap((entity) =>
-                    entity.type === 'cameraEventJoint'
-                        ? [{ left: entity.cameraLeft, size: entity.cameraSize }]
-                        : entity.type === 'stageMaskEventJoint'
-                          ? [{ left: entity.maskLeft, size: entity.maskSize }]
-                          : [],
-                ),
-            )
-        await seedLayout(page, 'basic', {
-            [type === 'camera' ? 'cameras' : 'masks']: [{ beat: 4, left: 2, size: 8 }],
+test('resizing a camera or mask past the limit moves only its dragged edge', async ({ page }) => {
+    const ranges = async () =>
+        page.evaluate(() =>
+            [...window.editorTest.store.getAllEntities()].flatMap((entity) =>
+                entity.type === 'cameraEventJoint'
+                    ? [{ left: entity.cameraLeft, size: entity.cameraSize }]
+                    : entity.type === 'stageMaskEventJoint'
+                      ? [{ left: entity.maskLeft, size: entity.maskSize }]
+                      : [],
+            ),
+        )
+    for (const [key, name, type] of [
+        ['f', 'select', 'camera'],
+        ['f', 'select', 'mask'],
+        [undefined, 'cameraEvent', 'camera'],
+        [undefined, 'stageMaskEvent', 'mask'],
+    ] as const)
+        await test.step(`${name} resizes ${type}`, async () => {
+            await seedLayout(page, 'basic', {
+                [type === 'camera' ? 'cameras' : 'masks']: [{ beat: 4, left: 2, size: 8 }],
+            })
+            if (key) await page.keyboard.press(key)
+            else await useTool(page, name)
+            const start = await point(page, 2.1, 4)
+            const end = await point(page, 3.1, 4)
+            await page.mouse.move(start.x, start.y)
+            await page.mouse.down()
+            await page.mouse.move(end.x, end.y, { steps: 5 })
+            await settle(page)
+            const preview = await page.evaluate(async () => {
+                const { getPreviewState } = await import('/src/preview/edit.ts')
+                // The event tools show a resize as a ghost; Select, as a preview of the chart.
+                const entity =
+                    window.editorTest.view.entities.creating[0] ??
+                    getPreviewState(window.editorTest.history.state.value).selectedEntities[0]!
+                return entity.type === 'cameraEventJoint'
+                    ? { left: entity.cameraLeft, size: entity.cameraSize }
+                    : entity.type === 'stageMaskEventJoint'
+                      ? { left: entity.maskLeft, size: entity.maskSize }
+                      : undefined
+            })
+            await page.mouse.up()
+            // The left edge comes one lane on; the right edge at 10 stays past the limit.
+            expect(await ranges(), name).toEqual([{ left: 3, size: 7 }])
+            expect(preview, name).toEqual({ left: 3, size: 7 })
+            await page.keyboard.press('z')
+            expect(await ranges(), name).toEqual([{ left: 2, size: 8 }])
         })
-        if (key) await page.keyboard.press(key)
-        else
-            await page.evaluate(async (name) => {
-                const { switchToolTo } = await import('/src/editor/tools/index.ts')
-                switchToolTo(name)
-            }, name)
-        const start = await point(page, 2.1, 4)
-        const end = await point(page, 3.1, 4)
-        await page.mouse.move(start.x, start.y)
-        await page.mouse.down()
-        await page.mouse.move(end.x, end.y, { steps: 5 })
-        await settle(page)
-        const preview = await page.evaluate(async () => {
-            const { getPreviewState } = await import('/src/preview/edit.ts')
-            // The event tools show a resize as a ghost; Select, as a preview of the chart.
-            const entity =
-                window.editorTest.view.entities.creating[0] ??
-                getPreviewState(window.editorTest.history.state.value).selectedEntities[0]!
-            return entity.type === 'cameraEventJoint'
-                ? { left: entity.cameraLeft, size: entity.cameraSize }
-                : entity.type === 'stageMaskEventJoint'
-                  ? { left: entity.maskLeft, size: entity.maskSize }
-                  : undefined
-        })
-        await page.mouse.up()
-        // The left edge comes one lane on; the right edge at 10 stays past the limit.
-        expect(await ranges()).toEqual([{ left: 3, size: 7 }])
-        expect(preview).toEqual({ left: 3, size: 7 })
-        await page.keyboard.press('z')
-        expect(await ranges()).toEqual([{ left: 2, size: 8 }])
-    })
-}
+})
 
-for (const [key, name] of [
-    ['f', 'select'],
-    [undefined, 'cameraEvent'],
-] as const) {
-    test(`a ${name} resize of a camera onto or past its fixed edge at the limit keeps the camera on its side`, async ({
-        page,
-    }) => {
+test('a camera stays on its side when resized onto or past its fixed edge at the limit', async ({
+    page,
+}) => {
+    for (const tool of ['select', 'cameraEvent'] as const) {
         for (const to of [6.1, 9]) {
             await seedLayout(page, 'basic', { cameras: [{ beat: 4, left: 0, size: 6 }] })
-            if (key) await page.keyboard.press(key)
-            else
-                await page.evaluate(async (name) => {
-                    const { switchToolTo } = await import('/src/editor/tools/index.ts')
-                    switchToolTo(name)
-                }, name)
+            if (tool === 'select') await page.keyboard.press('f')
+            else await useTool(page, tool)
             await drag(page, await point(page, 0.1, 4), await point(page, to, 4))
             // Its minimum width of 6 fits only where it is.
             expect(
@@ -900,8 +855,8 @@ for (const [key, name] of [
                 ),
             ).toEqual([{ left: 0, size: 6 }])
         }
-    })
-}
+    }
+})
 
 test('a narrow custom limit keeps camera events valid and centered', async ({ page }) => {
     await seed(page)
@@ -979,15 +934,10 @@ test('a paste leaves a time scale lane it does not move, in Basic and Composed, 
     page,
 }) => {
     const lanes = await page.evaluate(async () => {
-        const { show, fixtures, history, store, settings, view, appImport } = window.editorTest
-        const { clipboardEntry } =
-            await appImport<typeof import('../../src/clipboard')>('/src/clipboard/index.ts')
-        const { commands } = await appImport<typeof import('../../src/editor/commands')>(
-            '/src/editor/commands/index.ts',
-        )
-        const paste = await appImport<typeof import('../../src/editor/tools/paste')>(
-            '/src/editor/tools/paste/index.ts',
-        )
+        const { show, fixtures, history, store, settings, view } = window.editorTest
+        const { clipboardEntry } = await import('/src/clipboard/index.ts')
+        const { commands } = await import('/src/editor/commands/index.ts')
+        const paste = await import('/src/editor/tools/paste/index.ts')
         const note = fixtures.interaction.slides[0]![0]!
         const timeScale = fixtures.events.timeScales[0]!
         const results = []
@@ -1038,11 +988,9 @@ test('an Elevation Editor paste keeps the shape of a group against the limit', a
     await seedSlides(page, [[{ beat: 4, left: -2, size: 1 }], [{ beat: 4, left: 1, size: 3 }]])
     await page.keyboard.press('c')
     await page.evaluate(async () => {
-        const { appImport, nextTick } = window.editorTest
+        const { nextTick } = window.editorTest
         window.editorTest.settings.elevationEditorSideBySide = 'disallow'
-        const { openElevationEditor } = await appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
+        const { openElevationEditor } = await import('/src/editor/elevation/state.ts')
         openElevationEditor(8)
         await nextTick()
     })
@@ -1070,18 +1018,11 @@ test('an Elevation Editor paste of one note wider than the range lands as its gh
     page,
 }) => {
     const results = await page.evaluate(async () => {
-        const { show, fixtures, history, store, settings, view, appImport } = window.editorTest
-        const { commands } = await appImport<typeof import('../../src/editor/commands')>(
-            '/src/editor/commands/index.ts',
-        )
-        const { openElevationEditor } = await appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
-        const actions = await appImport<typeof import('../../src/editor/elevation/actions')>(
-            '/src/editor/elevation/actions.ts',
-        )
-        const { clipboardEntry } =
-            await appImport<typeof import('../../src/clipboard')>('/src/clipboard/index.ts')
+        const { show, fixtures, history, store, settings, view } = window.editorTest
+        const { commands } = await import('/src/editor/commands/index.ts')
+        const { openElevationEditor } = await import('/src/editor/elevation/state.ts')
+        const actions = await import('/src/editor/elevation/actions.ts')
+        const { clipboardEntry } = await import('/src/clipboard/index.ts')
         const note = fixtures.interaction.slides[0]![0]!
         const modifiers = { ctrl: false, shift: false } as never
         const results = []
@@ -1207,12 +1148,9 @@ for (const axis of ['beat', 'elevation'] as const) {
                 ],
             })
             const { scaled, preview, result, undone } = await page.evaluate(async (axis) => {
-                const { history, store, appImport } = window.editorTest
-                const session = await appImport<
-                    typeof import('../../src/editor/commands/scaleSelection/session')
-                >('/src/editor/commands/scaleSelection/session.ts')
-                const { getPreviewState } =
-                    await appImport<typeof import('../../src/preview/edit')>('/src/preview/edit.ts')
+                const { history, store } = window.editorTest
+                const session = await import('/src/editor/commands/scaleSelection/session.ts')
+                const { getPreviewState } = await import('/src/preview/edit.ts')
                 const lanes = (entities: readonly unknown[]) =>
                     (entities as { type: string; left: number; size: number; beat: number }[])
                         .filter((entity) => entity.type === 'note')

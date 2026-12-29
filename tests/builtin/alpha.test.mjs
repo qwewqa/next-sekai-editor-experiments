@@ -3,6 +3,10 @@ import { test } from 'node:test'
 import { readBuiltinItem } from './helpers.mjs'
 import { decode, pixelAt } from './pngDecode.mjs'
 
+const skin = readBuiltinItem('skin')
+const texture = decode(skin.resource('texture'))
+const { sprites } = skin.json('data')
+
 // Pixels from a transparent pixel or the sprite's border that count as the antialiased edge.
 const edgeBand = 2
 
@@ -79,7 +83,7 @@ const allowance = (name) => translucent.find(({ pattern }) => pattern.test(name)
  * The alphas of a sprite's interior: covered pixels at least edgeBand from clear pixels and the
  * border, where pixels under core count as clear.
  */
-function interior(texture, { x, y, w, h }, core = 0) {
+function interior({ x, y, w, h }, core = 0) {
     const alpha = (column, row) => {
         const value = pixelAt(texture, x + column, y + row)[3]
         return value < core * 255 ? 0 : value
@@ -99,13 +103,11 @@ function interior(texture, { x, y, w, h }, core = 0) {
 }
 
 test("skin sprites have opaque interiors unless the base skin's same sprite is translucent", () => {
-    const skin = readBuiltinItem('skin')
-    const texture = decode(skin.resource('texture'))
     const failures = []
     const used = new Set()
-    for (const sprite of skin.json('data').sprites) {
+    for (const sprite of sprites) {
         const allowed = allowance(sprite.name)
-        const alphas = interior(texture, sprite, allowed?.core)
+        const alphas = interior(sprite, allowed?.core)
         assert.ok(alphas.length > 0, `${sprite.name} has no interior to measure`)
         if (allowed) {
             used.add(allowed)
@@ -148,11 +150,9 @@ function depthInKite([x, y]) {
 // or missing face. Here the whole kite, both faces, must be opaque from 3 texels inside its outline,
 // past the soft edge.
 test('diamonds and ticks are opaque across the whole kite inside its soft outline', () => {
-    const skin = readBuiltinItem('skin')
-    const texture = decode(skin.resource('texture'))
     const failures = []
     let measured = 0
-    for (const sprite of skin.json('data').sprites) {
+    for (const sprite of sprites) {
         if (!kites.test(sprite.name)) continue
         measured++
         const [origin, view] = kiteView(sprite.name)

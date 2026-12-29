@@ -1,5 +1,5 @@
 import { expect, test, type CDPSession, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 import { resource } from './previewResourceFixture'
 
 const shots = process.env.RAIL_MENU_SHOTS
@@ -37,10 +37,7 @@ test.beforeEach(async ({ page }) => {
     await page.route('**/resource/particle.scp*', (route) =>
         route.fulfill({ body: resource('particles') }),
     )
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     // The fixture closes Properties; the menu offers Close only for open panels.
     await setSettings(page, { showSidebar: true })
     await expect(tab(page, 'Properties')).toHaveAttribute('aria-selected', 'true')

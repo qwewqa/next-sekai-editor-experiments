@@ -228,14 +228,6 @@ for (const lifecycle of ['reload', 'reload gap', 'switch and reopen']) {
     }) => {
         const other = lifecycle === 'reload gap' ? await context.newPage() : undefined
         if (other) {
-            await other.addInitScript(() => {
-                const idle = window.requestIdleCallback
-                window.requestIdleCallback = (callback, options) => {
-                    if (callback.name !== 'sweep') return idle(callback, options)
-                    callback({ didTimeout: false, timeRemaining: () => 50 })
-                    return 0
-                }
-            })
             await start(other)
             await edit(other, 9)
             await flushed(other)
@@ -265,22 +257,27 @@ for (const lifecycle of ['reload', 'reload gap', 'switch and reopen']) {
         }
         const opened = (await sessionOf(page)).sessionId
         if (other) {
-            await page.goto('about:blank')
-            await other.reload()
-            await waitForStartup(other)
-            expect(
-                await other.evaluate(
+            const held = () =>
+                other.evaluate(
                     async (id) =>
                         (await navigator.locks.query()).held?.some(
                             (lock) => lock.name === `nse-session:${id}`,
                         ),
                     opened,
-                ),
-            ).toBe(false)
+                )
+            expect(await held()).toBe(true)
+            await page.goto('about:blank')
+            await expect.poll(held).toBe(false)
+            await other.reload()
+            await waitForStartup(other)
+            expect(await held()).toBe(false)
             await page.goto('/')
         } else await page.reload()
         await waitForStartup(page)
-        expect((await sessionOf(page)).sessionId).toBe(opened)
+        const restored = await sessionOf(page)
+        expect(restored.sessionId).toBe(opened)
+        expect(restored.file).toBeUndefined()
+        expect((await chainOf(page)).partialImport).toBe(true)
         await edit(page, 4)
         await queuePicks(page, ['coconut.nxsp'])
         await pressSave(page)
@@ -296,8 +293,7 @@ test('a Save that throws while reserved leaves the next Save able to run', async
     await edit(page, 1)
     // nse-bind refused once: the pick's identity check throws.
     await page.evaluate(async () => {
-        const module =
-            (await import('/src/platform/index.ts')) as typeof import('../../src/platform')
+        const module = await import('/src/platform/index.ts')
         const own = module.platform
         let failed = false
         module.setPlatformForTests({
@@ -492,8 +488,7 @@ for (const how of ['a new visit', 'Reopen']) {
             await start(page)
         } else {
             await page.evaluate(async () => {
-                const { resetState } =
-                    (await import('/src/history/index.ts')) as typeof import('../../src/history')
+                const { resetState } = await import('/src/history/index.ts')
                 resetState(false)
             })
             const reopened = await page.evaluate(async () => {
@@ -501,8 +496,7 @@ for (const how of ['a new visit', 'Reopen']) {
                     for (let i = 0; i < 100 && !ok(); i++)
                         await new Promise((r) => setTimeout(r, 50))
                 }
-                const api =
-                    (await import('/src/local/startup/api.ts')) as typeof import('../../src/local/startup/api')
+                const api = await import('/src/local/startup/api.ts')
                 await until(() => api.previousSession.value !== undefined)
                 return api.reopen()
             })

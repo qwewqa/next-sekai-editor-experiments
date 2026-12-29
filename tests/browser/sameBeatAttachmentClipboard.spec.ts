@@ -1,19 +1,14 @@
 import { expect, test } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 for (const layout of ['basic', 'composed'] as const)
     test(`${layout} copy/paste preserves authored attachment elevation, ghost geometry and undo`, async ({
         page,
     }) => {
         const result = await page.evaluate(async (layout) => {
-            const { appImport, fixtures, show, history, view, settings, point } = window.editorTest
+            const { fixtures, show, history, view, settings, point } = window.editorTest
             const base = fixtures.interaction.slides[0]![0]!
             show(
                 {
@@ -48,14 +43,9 @@ for (const layout of ['basic', 'composed'] as const)
             })
             // No hovered note: retain the existing first selected anchor.
             view.pointer = { ...view.pointer, ...point(30, 2) }
-            const { copy } = await appImport<typeof import('../../src/editor/commands/copy')>(
-                '/src/editor/commands/copy/index.ts',
-            )
-            const { clipboardEntry } =
-                await appImport<typeof import('../../src/clipboard')>('/src/clipboard/index.ts')
-            const { paste, pasteAtPosition } = await appImport<
-                typeof import('../../src/editor/tools/paste')
-            >('/src/editor/tools/paste/index.ts')
+            const { copy } = await import('/src/editor/commands/copy/index.ts')
+            const { clipboardEntry } = await import('/src/clipboard/index.ts')
+            const { paste, pasteAtPosition } = await import('/src/editor/tools/paste/index.ts')
             copy.execute()
             const copiedElevations = clipboardEntry
                 .value!.data!.chart.slides.flat()
@@ -76,8 +66,7 @@ for (const layout of ['basic', 'composed'] as const)
             const ghost = snapshot(view.entities.creating)
             await pasteAtPosition(lane, 4, { ctrl: false, shift: false }, { composed: true })
             const committed = snapshot(history.state.value.selectedEntities)
-            const { undoState, redoState } =
-                await appImport<typeof import('../../src/history')>('/src/history/index.ts')
+            const { undoState, redoState } = await import('/src/history/index.ts')
             undoState()
             const undo = snapshot([...history.state.value.store.slides.note.values()].flat())
             redoState()

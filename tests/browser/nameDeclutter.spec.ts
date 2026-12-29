@@ -23,10 +23,8 @@ test('a trusted pointer hover reveals an overlapping name without changing its n
     await page.locator('canvas.editor-chart').waitFor()
     await page.evaluate(installEditorFixture)
     const before = await page.evaluate(async () => {
-        const { appImport, fixtures, show, settings, view, nextTick, point } = window.editorTest
-        const { NameLayout } = await appImport<typeof import('../../src/editor/canvas/nameLayout')>(
-            '/src/editor/canvas/nameLayout.ts',
-        )
+        const { fixtures, show, settings, view, nextTick, point } = window.editorTest
+        const { NameLayout } = await import('/src/editor/canvas/nameLayout.ts')
         const { WebGLDrawContext } = window.editorRendering
         const probe: Window['nameDeclutterProbe'] = {
             submitted: [],

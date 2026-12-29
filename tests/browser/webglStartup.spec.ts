@@ -1,6 +1,7 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 import { installCanvasCounters, installEditorFixture } from './editorFixture'
 import { outlinePixels, resource } from './previewResourceFixture'
+import { devTest as test } from './server'
 
 declare global {
     interface Window {
@@ -158,9 +159,7 @@ test('a late initialization rejection after pane teardown stays rejected without
         const canvas = document.querySelector<HTMLCanvasElement>('.elevation-canvas')!
         const { peekDrawContext } = await window.editorRenderingReady
         const context = peekDrawContext(canvas)!
-        const { closeElevationEditor } = await window.editorTest.appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
+        const { closeElevationEditor } = await import('/src/editor/elevation/state.ts')
         closeElevationEditor()
         await window.editorTest.nextTick()
         window.rendererInitProbe.reject!(new Error('Late renderer failure'))

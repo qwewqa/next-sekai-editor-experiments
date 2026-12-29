@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor, settle } from './editorFixture'
 
 declare global {
     interface Window {
@@ -7,24 +7,12 @@ declare global {
     }
 }
 
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
 const frames = (page: Page) => page.evaluate(() => window.elevationHoverFrames)
 
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(async () => {
-        const { WebGLDrawContext } = await window.editorTest.appImport<
-            typeof import('../../src/rendering/context')
-        >('/src/rendering/context.ts')
+        const { WebGLDrawContext } = await import('/src/rendering/context.ts')
         window.elevationHoverFrames = 0
         const clear = WebGLDrawContext.prototype.clear
         WebGLDrawContext.prototype.clear = function () {
@@ -37,7 +25,7 @@ test.beforeEach(async ({ page }) => {
         }
     })
     await page.evaluate(async () => {
-        const { fixtures, show, settings, appImport } = window.editorTest
+        const { fixtures, show, settings } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
         show(
             {
@@ -53,13 +41,9 @@ test.beforeEach(async ({ page }) => {
         settings.elevationEditorSideBySide = 'allow'
         settings.showPreview = false
         settings.showSidebar = false
-        const { openElevationEditor } = await appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
+        const { openElevationEditor } = await import('/src/editor/elevation/state.ts')
         openElevationEditor(3)
-        const { switchToolTo } = await appImport<typeof import('../../src/editor/tools')>(
-            '/src/editor/tools/index.ts',
-        )
+        const { switchToolTo } = await import('/src/editor/tools/index.ts')
         switchToolTo('select')
     })
     await expect(page.locator('.elevation-canvas')).toBeVisible()

@@ -26,18 +26,12 @@ const details = (page: Page) => page.locator('dialog[open]')
 const openDetails = async (page: Page, specs: Spec[], options: Options = {}) => {
     await page.evaluate(
         async ({ specs, options, T0 }) => {
-            const { appImport, historySteps } = window.editorTest
+            const { historySteps } = window.editorTest
             const [{ openOperationDetails }, { captureOperationRecipe }, operations] =
                 await Promise.all([
-                    appImport<typeof import('../../src/editor/history/operationDetails')>(
-                        '/src/editor/history/operationDetails.ts',
-                    ),
-                    appImport<typeof import('../../src/history/operationPresentation')>(
-                        '/src/history/operationPresentation/index.ts',
-                    ),
-                    appImport<typeof import('../../src/history/operations')>(
-                        '/src/history/operations/index.ts',
-                    ),
+                    import('/src/editor/history/operationDetails.ts'),
+                    import('/src/history/operationPresentation/index.ts'),
+                    import('/src/history/operations/index.ts'),
                 ])
             void operations
             const members = specs.map((spec, i) => ({
@@ -94,22 +88,12 @@ test('a title that says everything shows the minimal form: the title and the met
     await expect(root(page).locator(':scope > *')).toHaveCount(1)
 })
 
-const RECORDS: [string, Spec][] = [
-    ['note add', op('nse.note.add', { created: 3 })],
-    ['object add', op('nse.object.add', { subject: 'timeScale', created: 2 })],
-    ['bpm move', op('nse.object.move', { subject: 'bpm', changed: { bpm: 1 } })],
-    [
-        'mixed move',
-        op('nse.object.move', {
-            subject: 'objects',
-            changed: { note: 6, bpm: 2, cameraEvent: 1 },
-            displaced: { bpm: 2 },
-            retainedInitialBpm: true,
-        }),
-    ],
-    ['empty changes', op('nse.object.edit', { subject: 'note', changed: {} })],
-    [
-        'paste',
+// historyOperationDetails.test.ts checks the text of every operation in every locale.
+// A paste puts two lists of counts, two plain values and a fact in the same record.
+test('a paste lists what it added and replaced, the layout, the location and the flip', async ({
+    page,
+}) => {
+    await openDetails(page, [
         op('nse.object.paste', {
             placed: { note: 3, bpm: 1, timeScale: 2 },
             displaced: { bpm: 1, timeScale: 1 },
@@ -117,109 +101,29 @@ const RECORDS: [string, Spec][] = [
             flipped: true,
             at: 'position',
         }),
-    ],
-    [
-        'property set',
-        op('nse.property.set', {
-            subject: 'note',
-            changed: { note: 2 },
-            assignments: [
-                {
-                    field: 'left',
-                    before: { mode: 'varying' },
-                    after: { mode: 'uniform', value: 3 },
-                },
-            ],
-        }),
-    ],
-    ['delete', op('nse.object.delete', { removed: { note: 3, bpm: 1 } })],
-    [
-        'flip',
-        op('nse.object.flip', {
-            axis: 'vertical',
-            subject: 'objects',
-            changed: { note: 2, bpm: 1 },
-            displaced: { note: 1 },
-        }),
-    ],
-    ['initial life', op('nse.header.set', { field: 'initialLife', before: 1000, after: 900 })],
-    [
-        'bgm',
-        op('nse.bgm.change', {
-            file: { before: { text: 'old.mp3' }, after: { text: 'new.mp3' } },
-            offset: { before: -0.5, after: 0.25 },
-        }),
-    ],
-    ['bgm removed', op('nse.bgm.change', { file: { before: { text: 'old.mp3' }, after: null } })],
-    [
-        'owner move',
-        op('nse.owner.move', {
-            target: { kind: 'group', id: 3, name: { text: 'Alpha' } },
-            destination: null,
-            category: 'reorder',
-            fromIndex: 2,
-            toIndex: 0,
-        }),
-    ],
-    [
-        'owner delete',
-        op('nse.owner.delete', {
-            domain: 'group',
-            removed: { group: 1 },
-            target: { kind: 'group', id: 3, name: { text: 'Alpha' } },
-            objects: { note: 800, timeScale: 12 },
-            replacement: { kind: 'group', id: 4, name: { text: 'Group 1' } },
-        }),
-    ],
-    [
-        'owner set',
-        op('nse.owner.set', {
-            target: { kind: 'group', id: 3, name: { text: 'Alpha' } },
-            changes: [{ field: 'forceNoteSpeed', before: null, after: 1.5 }],
-        }),
-    ],
-    ['continue', op('nse.continue', { fromTime: T0 - 86_400_000 })],
-    ['recovery', op('nse.recovery', { droppedSteps: 0 })],
-    ['external', op('nse.externalChange', {})],
-]
-
-for (const [name, spec] of RECORDS)
-    test(`${name}: no empty block, no zero, no internal id and no title repeated`, async ({
-        page,
-    }) => {
-        await openDetails(page, [spec])
-        const body = root(page)
-        const title = await text(body.locator('[data-operation-description]'))
-        expect(title).not.toBe('')
-        // Every heading, label and value has text; no heading stands over nothing.
-        for (const element of await body.locator('h3, dt, dd, li').all())
-            expect(await text(element)).not.toBe('')
-        for (const heading of await body.locator('h3').all())
-            expect(
-                await heading.evaluate((h) => {
-                    const next = h.nextElementSibling
-                    return !!next && (next.textContent ?? '').trim() !== ''
-                }),
-            ).toBe(true)
-        // A label never equals its value, another label or the title, and a row never restates the
-        // title.
-        const labels = await body.locator('dt').allTextContents()
-        expect(new Set(labels).size).toBe(labels.length)
-        for (const row of await body.locator('[data-operation-field]').all()) {
-            const label = await text(row.locator('dt'))
-            const value = await text(row.locator('dd'))
-            expect(value).not.toBe(label)
-            expect(value).not.toBe(title)
-        }
-        for (const fact of await body.locator('[data-operation-fact]').all())
-            expect(await text(fact)).not.toBe(title)
-        const all = await text(body)
-        expect(all).not.toMatch(/#\d/)
-        expect(all).not.toContain('Not present')
-        // No count phrase of zero.
-        for (const item of await body.locator('dd li').allTextContents())
-            expect(item).not.toMatch(/^0\s/)
-    })
+    ])
+    const body = root(page)
+    await expect(body.locator('[data-operation-description]')).toHaveText('Pasted 6 objects')
+    await expect(body.locator('dt')).toHaveText([
+        'Pasted',
+        'Replaced',
+        'Editor Layout',
+        'Paste Location',
+    ])
+    const field = (name: string) => body.locator(`[data-operation-field="${name}"] dd`)
+    await expect(field('placed').getByRole('listitem')).toHaveText([
+        '3 notes',
+        '1 BPM change',
+        '2 time scales',
+    ])
+    await expect(field('displaced').getByRole('listitem')).toHaveText([
+        '1 BPM change',
+        '1 time scale',
+    ])
+    await expect(field('layout')).toHaveText('Composed')
+    await expect(field('at')).toHaveText('Chosen Position')
+    await expect(body.locator('[data-operation-fact]')).toHaveText('Pasted flipped')
+})
 
 test('a change reads before, then after, with the chevron between and screen-reader words', async ({
     page,
@@ -522,14 +426,10 @@ test('an undo or redo parent has no count heading, which its title already carri
 
 test('Earlier Actions is ruled like the steps list', async ({ page }) => {
     await page.evaluate(async () => {
-        const { appImport, historySteps } = window.editorTest
+        const { historySteps } = window.editorTest
         const [{ openOperationDetails }, { captureOperationRecipe }] = await Promise.all([
-            appImport<typeof import('../../src/editor/history/operationDetails')>(
-                '/src/editor/history/operationDetails.ts',
-            ),
-            appImport<typeof import('../../src/history/operationPresentation')>(
-                '/src/history/operationPresentation/index.ts',
-            ),
+            import('/src/editor/history/operationDetails.ts'),
+            import('/src/history/operationPresentation/index.ts'),
         ])
         const head = historySteps.editStep(
             historySteps.futureFixtureOperation('recovery-head', {}, 'Source metadata'),
@@ -584,14 +484,10 @@ test('Earlier Actions is ruled like the steps list', async ({ page }) => {
 
 test('an unreadable step shows its title and one note', async ({ page }) => {
     await page.evaluate(async () => {
-        const { appImport, historySteps } = window.editorTest
+        const { historySteps } = window.editorTest
         const [{ openOperationDetails }, { captureOperationRecipe }] = await Promise.all([
-            appImport<typeof import('../../src/editor/history/operationDetails')>(
-                '/src/editor/history/operationDetails.ts',
-            ),
-            appImport<typeof import('../../src/history/operationPresentation')>(
-                '/src/history/operationPresentation/index.ts',
-            ),
+            import('/src/editor/history/operationDetails.ts'),
+            import('/src/history/operationPresentation/index.ts'),
         ])
         void openOperationDetails(
             captureOperationRecipe([

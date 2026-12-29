@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import type { StageId } from '../../src/chart/stages'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 // Selection temporarily isolates one entry; All restores its saved visibility choices.
 
@@ -10,10 +10,7 @@ test.beforeEach(async ({ page }) => {
     const errors: string[] = []
     runtimeErrors.set(page, errors)
     page.on('pageerror', (error) => errors.push(error.message))
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(() => {
         const { history, view, fixtures, settings } = window.editorTest
         const chart = structuredClone(fixtures.notes)
@@ -70,14 +67,7 @@ const nameButton = (panel: Locator, name: string) =>
 const scope = (page: Page, kind: 'groups' | 'stages') =>
     page.evaluate(async (kind) => {
         const { history, view } = window.editorTest
-        const urls = new Map(
-            performance
-                .getEntriesByType('resource')
-                .map((entry) => [new URL(entry.name).pathname, entry.name]),
-        )
-        const { groupScope, stageScope } = (await import(
-            urls.get('/src/editor/scope.ts') ?? '/src/editor/scope.ts'
-        )) as typeof import('../../src/editor/scope')
+        const { groupScope, stageScope } = await import('/src/editor/scope.ts')
         const entries = kind === 'groups' ? history.state.value.groups : history.state.value.stages
         const scope = (kind === 'groups' ? groupScope : stageScope) as typeof groupScope
         const focus = kind === 'groups' ? view.groupId : view.stageId
@@ -246,9 +236,8 @@ for (const kind of ['groups', 'stages'] as const) {
     }) => {
         const panel = await openManager(page, kind)
         const result = await page.evaluate(async (kind) => {
-            const { appImport, settings, view } = window.editorTest
-            const { groupScope, stageScope } =
-                await appImport<typeof import('../../src/editor/scope')>('/src/editor/scope.ts')
+            const { settings, view } = window.editorTest
+            const { groupScope, stageScope } = await import('/src/editor/scope.ts')
             if (kind === 'groups') settings.showOtherGroups = true
             else settings.showOtherStages = true
             const scope = (kind === 'groups' ? groupScope : stageScope) as typeof groupScope
@@ -366,7 +355,7 @@ for (const kind of ['groups', 'stages'] as const) {
         page,
     }) => {
         await page.evaluate(async (kind) => {
-            const { history, settings, appImport } = window.editorTest
+            const { history, settings } = window.editorTest
             const current = history.state.value
             const key = kind === 'groups' ? 'groups' : 'stages'
             const folderKey = kind === 'groups' ? 'groupFolders' : 'stageFolders'
@@ -382,8 +371,7 @@ for (const kind of ['groups', 'stages'] as const) {
             })
             if (kind === 'groups') settings.showOtherGroups = true
             else settings.showOtherStages = true
-            const { groupScope, stageScope } =
-                await appImport<typeof import('../../src/editor/scope')>('/src/editor/scope.ts')
+            const { groupScope, stageScope } = await import('/src/editor/scope.ts')
             const scope = (kind === 'groups' ? groupScope : stageScope) as typeof groupScope
             scope.setAllShown(false)
             scope.focus(2 as never)
@@ -394,10 +382,7 @@ for (const kind of ['groups', 'stages'] as const) {
         const all = kind === 'groups' ? 'All Groups' : 'All Stages'
         const saved = () =>
             page.evaluate(async (kind) => {
-                const { groupScope, stageScope } =
-                    await window.editorTest.appImport<typeof import('../../src/editor/scope')>(
-                        '/src/editor/scope.ts',
-                    )
+                const { groupScope, stageScope } = await import('/src/editor/scope.ts')
                 const scope = (kind === 'groups' ? groupScope : stageScope) as typeof groupScope
                 return [1, 2, 3].map((id) => scope.isShownInAll(id as never))
             }, kind)
@@ -438,7 +423,7 @@ for (const kind of ['groups', 'stages'] as const) {
         page,
     }) => {
         await page.evaluate(async (kind) => {
-            const { history, settings, appImport } = window.editorTest
+            const { history, settings } = window.editorTest
             const current = history.state.value
             const key = kind === 'groups' ? 'groups' : 'stages'
             const folderKey = kind === 'groups' ? 'groupFolders' : 'stageFolders'
@@ -454,8 +439,7 @@ for (const kind of ['groups', 'stages'] as const) {
             })
             if (kind === 'groups') settings.showOtherGroups = true
             else settings.showOtherStages = true
-            const { groupScope, stageScope } =
-                await appImport<typeof import('../../src/editor/scope')>('/src/editor/scope.ts')
+            const { groupScope, stageScope } = await import('/src/editor/scope.ts')
             const scope = (kind === 'groups' ? groupScope : stageScope) as typeof groupScope
             scope.setShown(2 as never, false)
             scope.focus(2 as never)
@@ -465,10 +449,7 @@ for (const kind of ['groups', 'stages'] as const) {
         const all = kind === 'groups' ? 'All Groups' : 'All Stages'
         const saved = () =>
             page.evaluate(async (kind) => {
-                const { groupScope, stageScope } =
-                    await window.editorTest.appImport<typeof import('../../src/editor/scope')>(
-                        '/src/editor/scope.ts',
-                    )
+                const { groupScope, stageScope } = await import('/src/editor/scope.ts')
                 const scope = (kind === 'groups' ? groupScope : stageScope) as typeof groupScope
                 return [1, 2, 3].map((id) => scope.isShownInAll(id as never))
             }, kind)
@@ -482,10 +463,7 @@ for (const kind of ['groups', 'stages'] as const) {
         await panel.getByRole('button', { name: `Show ${all}`, exact: true }).click()
         expect(await saved()).toEqual([true, true, true])
         await page.evaluate(async (kind) => {
-            const { groupScope, stageScope } =
-                await window.editorTest.appImport<typeof import('../../src/editor/scope')>(
-                    '/src/editor/scope.ts',
-                )
+            const { groupScope, stageScope } = await import('/src/editor/scope.ts')
             ;(kind === 'groups' ? groupScope : stageScope).setSomeShown([2 as never], false)
         }, kind)
         await panel.getByRole('button', { name: 'Hide Collection', exact: true }).click()
@@ -509,7 +487,7 @@ for (const kind of ['groups', 'stages'] as const) {
         page,
     }) => {
         await page.evaluate(async (kind) => {
-            const { history, settings, appImport } = window.editorTest
+            const { history, settings } = window.editorTest
             const current = history.state.value
             const key = kind === 'groups' ? 'groups' : 'stages'
             const folderKey = kind === 'groups' ? 'groupFolders' : 'stageFolders'
@@ -525,8 +503,7 @@ for (const kind of ['groups', 'stages'] as const) {
             })
             if (kind === 'groups') settings.showOtherGroups = true
             else settings.showOtherStages = true
-            const { groupScope, stageScope } =
-                await appImport<typeof import('../../src/editor/scope')>('/src/editor/scope.ts')
+            const { groupScope, stageScope } = await import('/src/editor/scope.ts')
             const scope = (kind === 'groups' ? groupScope : stageScope) as typeof groupScope
             scope.setShown(2 as never, false)
             scope.focus(2 as never)
@@ -556,7 +533,7 @@ for (const kind of ['groups', 'stages'] as const) {
         page,
     }) => {
         await page.evaluate(async (kind) => {
-            const { history, fixtures, settings, appImport } = window.editorTest
+            const { history, fixtures, settings } = window.editorTest
             const chart = structuredClone(fixtures.interaction)
             chart.isDynamicStages = true
             chart.groups = new Map([[1 as never, { name: 'Only Group' }]])
@@ -568,8 +545,7 @@ for (const kind of ['groups', 'stages'] as const) {
             history.resetState(false, chart)
             if (kind === 'groups') settings.showOtherGroups = true
             else settings.showOtherStages = true
-            const { groupScope, stageScope } =
-                await appImport<typeof import('../../src/editor/scope')>('/src/editor/scope.ts')
+            const { groupScope, stageScope } = await import('/src/editor/scope.ts')
             const scope = (kind === 'groups' ? groupScope : stageScope) as typeof groupScope
             scope.setShown(1 as never, false)
             scope.focus(1 as never)
@@ -587,9 +563,8 @@ for (const kind of ['groups', 'stages'] as const) {
         page,
     }) => {
         const result = await page.evaluate(async (kind) => {
-            const { appImport, history, view, nextTick } = window.editorTest
-            const { groupScope, stageScope } =
-                await appImport<typeof import('../../src/editor/scope')>('/src/editor/scope.ts')
+            const { history, view, nextTick } = window.editorTest
+            const { groupScope, stageScope } = await import('/src/editor/scope.ts')
             const scope = (kind === 'groups' ? groupScope : stageScope) as typeof groupScope
             const id = 2 as never
             const first = 1 as never
@@ -605,14 +580,10 @@ for (const kind of ['groups', 'stages'] as const) {
             const guarded = map() === original
             const isolated = [scope.visibility(first), scope.visibility(id)]
             if (kind === 'groups') {
-                const { deleteGroup } = await appImport<
-                    typeof import('../../src/editor/workspace/manager/groups')
-                >('/src/editor/workspace/manager/groups.ts')
+                const { deleteGroup } = await import('/src/editor/workspace/manager/groups.ts')
                 deleteGroup(id)
             } else {
-                const { deleteStage } = await appImport<
-                    typeof import('../../src/editor/workspace/manager/stages')
-                >('/src/editor/workspace/manager/stages.ts')
+                const { deleteStage } = await import('/src/editor/workspace/manager/stages.ts')
                 deleteStage(id)
             }
             await nextTick()
@@ -640,11 +611,8 @@ for (const showOtherGroups of [false, true]) {
         }) => {
             const result = await page.evaluate(
                 async ({ showOtherGroups, showOtherStages }) => {
-                    const { appImport, settings, view } = window.editorTest
-                    const { groupScope, stageScope } =
-                        await appImport<typeof import('../../src/editor/scope')>(
-                            '/src/editor/scope.ts',
-                        )
+                    const { settings, view } = window.editorTest
+                    const { groupScope, stageScope } = await import('/src/editor/scope.ts')
                     settings.showOtherGroups = showOtherGroups
                     settings.showOtherStages = showOtherStages
                     groupScope.setShown(3 as never, false)
@@ -711,7 +679,7 @@ for (const kind of ['groups', 'stages'] as const) {
         }) => {
             await page.evaluate(
                 async ({ kind, showOthers }) => {
-                    const { history, settings, appImport } = window.editorTest
+                    const { history, settings } = window.editorTest
                     const current = history.state.value
                     const key = kind === 'groups' ? 'groups' : 'stages'
                     const folderKey = kind === 'groups' ? 'groupFolders' : 'stageFolders'
@@ -727,10 +695,7 @@ for (const kind of ['groups', 'stages'] as const) {
                     })
                     if (kind === 'groups') settings.showOtherGroups = showOthers
                     else settings.showOtherStages = showOthers
-                    const { groupScope, stageScope } =
-                        await appImport<typeof import('../../src/editor/scope')>(
-                            '/src/editor/scope.ts',
-                        )
+                    const { groupScope, stageScope } = await import('/src/editor/scope.ts')
                     const scope = (kind === 'groups' ? groupScope : stageScope) as typeof groupScope
                     scope.setShown(2 as never, false)
                 },
@@ -852,7 +817,7 @@ for (const kind of ['groups', 'stages'] as const) {
             expect(await saved()).toEqual(mask)
 
             await page.evaluate(async (kind) => {
-                const { history, fixtures, appImport } = window.editorTest
+                const { history, fixtures } = window.editorTest
                 const chart = structuredClone(fixtures.interaction)
                 chart.isDynamicStages = true
                 chart.groups = new Map([[1 as never, { name: 'Only Group' }]])
@@ -863,8 +828,7 @@ for (const kind of ['groups', 'stages'] as const) {
                     notes.map((note) => ({ ...note, groupId: 1 as never, stageId: 1 as never })),
                 )
                 history.resetState(false, chart)
-                const { groupScope, stageScope } =
-                    await appImport<typeof import('../../src/editor/scope')>('/src/editor/scope.ts')
+                const { groupScope, stageScope } = await import('/src/editor/scope.ts')
                 ;(kind === 'groups' ? groupScope : stageScope).setShown(1 as never, false)
             }, kind)
             for (const key of [next, previous]) {
@@ -891,10 +855,8 @@ test('deleting the focused group and stage clears the focus and the brush; Undo 
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { history, view, nextTick, appImport, historySteps } = window.editorTest
-        const { brushProperties } = await appImport<typeof import('../../src/editor/tools/brush')>(
-            '/src/editor/tools/brush/index.ts',
-        )
+        const { history, view, nextTick, historySteps } = window.editorTest
+        const { brushProperties } = await import('/src/editor/tools/brush/index.ts')
         const focus = async (group: number, stage: number) => {
             view.groupId = group as never
             view.stageId = stage as never
@@ -944,13 +906,11 @@ test('a peek of a step from before the focused group existed leaves the focus an
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { history, view, nextTick, appImport } = window.editorTest
+        const { history, view, nextTick } = window.editorTest
         const [{ brushProperties }, peek, { flusher }] = await Promise.all([
-            appImport<typeof import('../../src/editor/tools/brush')>(
-                '/src/editor/tools/brush/index.ts',
-            ),
-            appImport<typeof import('../../src/history/peek')>('/src/history/peek.ts'),
-            appImport<typeof import('../../src/local/storing')>('/src/local/storing.ts'),
+            import('/src/editor/tools/brush/index.ts'),
+            import('/src/history/peek.ts'),
+            import('/src/local/storing.ts'),
         ])
         // A step that adds group 4, focused and set as the brush's group.
         const state = history.state.value
@@ -979,12 +939,12 @@ test('a peek of a step from before dynamic stages were on leaves an event tool c
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { history, nextTick, appImport, historySteps } = window.editorTest
+        const { history, nextTick, historySteps } = window.editorTest
         const [{ switchToolTo }, { toolName }, peek, { flusher }] = await Promise.all([
-            appImport<typeof import('../../src/editor/tools')>('/src/editor/tools/index.ts'),
-            appImport<typeof import('../../src/editor/tools/state')>('/src/editor/tools/state.ts'),
-            appImport<typeof import('../../src/history/peek')>('/src/history/peek.ts'),
-            appImport<typeof import('../../src/local/storing')>('/src/local/storing.ts'),
+            import('/src/editor/tools/index.ts'),
+            import('/src/editor/tools/state.ts'),
+            import('/src/history/peek.ts'),
+            import('/src/local/storing.ts'),
         ])
         // A step without dynamic stages, then one with them, and a stage event tool.
         const state = history.state.value

@@ -1,5 +1,6 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 import { installCanvasCounters, installEditorFixture, waitForStartup } from './editorFixture'
+import { devTest as test } from './server'
 
 // A History dialog or Step Details chunk that fails to load (offline after a deploy): the editor
 // stays as it was, and the user, who asked, is told.
@@ -33,7 +34,7 @@ test('a History dialog that fails to load leaves the Elevation Editor open and s
 }) => {
     await load(page, '**/HistoryDialog.vue*')
     await page.evaluate(async () => {
-        const { show, fixtures, settings, history, appImport } = window.editorTest
+        const { show, fixtures, settings, history } = window.editorTest
         show({ ...fixtures.interaction, isDynamicStages: true })
         settings.elevationEditorSideBySide = 'disallow'
         const source = history.state.value
@@ -41,20 +42,15 @@ test('a History dialog that fails to load leaves the Elevation Editor open and s
             ...source,
             selectedEntities: [...source.store.slides.note.values()].flat(),
         })
-        const { openElevationEditor } = await appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
+        const { openElevationEditor } = await import('/src/editor/elevation/state.ts')
         openElevationEditor(3)
     })
     await expect(page.locator('.elevation-canvas')).toBeVisible()
     const result = await page.evaluate(async () => {
-        const { openHistoryDialog } = await window.editorTest.appImport<
-            typeof import('../../src/editor/history/openHistory')
-        >('/src/editor/history/openHistory.ts')
+        const { openHistoryDialog } = await import('/src/editor/history/openHistory.ts')
         await openHistoryDialog('timeline')
-        const { isElevationEditorOpen, elevationBeat } = await window.editorTest.appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
+        const { isElevationEditorOpen, elevationBeat } =
+            await import('/src/editor/elevation/state.ts')
         return { open: isElevationEditorOpen.value, beat: elevationBeat.value }
     })
     expect(result).toEqual({ open: true, beat: 3 })
@@ -71,13 +67,10 @@ test('a History dialog that fails to load leaves the Elevation Editor open and s
 test('a Step Details chunk that fails to load says so and rejects nothing', async ({ page }) => {
     await load(page, '**/StepDetailsModal.vue*')
     await page.evaluate(async () => {
-        const { appImport, historySteps } = window.editorTest
-        const { captureOperationRecipe } = await appImport<
-            typeof import('../../src/history/operationPresentation')
-        >('/src/history/operationPresentation/index.ts')
-        const { openOperationDetails } = await appImport<
-            typeof import('../../src/editor/history/operationDetails')
-        >('/src/editor/history/operationDetails.ts')
+        const { historySteps } = window.editorTest
+        const { captureOperationRecipe } =
+            await import('/src/history/operationPresentation/index.ts')
+        const { openOperationDetails } = await import('/src/editor/history/operationDetails.ts')
         await openOperationDetails(
             captureOperationRecipe([
                 {

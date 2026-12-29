@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 // The Open Context Menu command opens at the selected note where it is drawn, so its
 // Paste lands on the note in both layouts.
@@ -12,10 +12,7 @@ test.beforeEach(async ({ page }) => {
     const pageErrors: string[] = []
     errors.set(page, pageErrors)
     page.on('pageerror', (error) => pageErrors.push(error.message))
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
 })
 
 test.afterEach(async ({ page }) => {
@@ -168,17 +165,11 @@ for (const id of ['16471', '21888']) {
             }
             const picked = await page.evaluate(
                 async ({ data, layout }) => {
-                    const { appImport, show, view, history, settings } = window.editorTest
-                    const { parseLevelDataChart } = await appImport<
-                        typeof import('../../src/chart/parse/levelData')
-                    >('/src/chart/parse/levelData/index.ts')
-                    const { createComposedLayout } =
-                        await appImport<typeof import('../../src/editor/composed')>(
-                            '/src/editor/composed.ts',
-                        )
-                    const { beatToTime } = await appImport<
-                        typeof import('../../src/state/integrals/bpms')
-                    >('/src/state/integrals/bpms.ts')
+                    const { show, view, history, settings } = window.editorTest
+                    const { parseLevelDataChart } =
+                        await import('/src/chart/parse/levelData/index.ts')
+                    const { createComposedLayout } = await import('/src/editor/composed.ts')
+                    const { beatToTime } = await import('/src/state/integrals/bpms.ts')
                     show(
                         parseLevelDataChart(
                             data.entities as Parameters<typeof parseLevelDataChart>[0],

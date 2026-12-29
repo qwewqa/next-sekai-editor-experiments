@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 // Native scrollbars take room only when shown, which headless Chromium hides.
 test.use({
@@ -22,10 +22,7 @@ const frames = (page: Page) =>
 
 /** Opens Properties full of a multi-kind selection. */
 const open = async (page: Page, values: Record<string, unknown> = {}) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(async (values) => {
         const { history, store, nextTick, fixtures, settings, show } = window.editorTest
         show(fixtures.events)
@@ -43,6 +40,23 @@ const open = async (page: Page, values: Record<string, unknown> = {}) => {
 
 const gutter = (element: Locator) =>
     element.evaluate((element: HTMLElement) => element.offsetWidth - element.clientWidth)
+
+// A native scrollbar can overlay the list, as on macOS. Measure its gutter in this browser.
+const expectNativeGutter = async (list: Locator) => {
+    await expect(list).not.toHaveCSS('scrollbar-width', 'none')
+    const width = await list.evaluate((element) => {
+        const box = document.createElement('div')
+        box.style.cssText =
+            'position: fixed; visibility: hidden; width: 100px; height: 100px; overflow: scroll'
+        box.style.scrollbarWidth = getComputedStyle(element).scrollbarWidth
+        document.body.append(box)
+        const width = box.offsetWidth - box.clientWidth
+        box.remove()
+        return width
+    })
+    expect(await gutter(list)).toBe(width)
+    return width
+}
 
 const overflows = (element: Locator) =>
     element.evaluate((element) => element.scrollHeight > element.clientHeight + 1)
@@ -263,12 +277,13 @@ test('forced colors keep the native scrollbar and its gutter', async ({ page }) 
     await page.emulateMedia({ forcedColors: 'active' })
     await open(page, { showGroups: true })
     await expect(bar(properties(page))).toHaveCount(0)
-    expect(await gutter(scroller(page))).toBeGreaterThan(0)
+    await expectNativeGutter(scroller(page))
     // The manager list and its band reserve the same gutter.
     const groups = page.locator('#workspace-panel-groups')
     await expect(groups.locator('.manager-entry').first()).toBeVisible()
     await expect(bar(groups)).toHaveCount(0)
-    expect(await gutter(groups.locator('.manager-entries'))).toBeGreaterThan(0)
+    await expect(groups.locator('.manager-entries')).toHaveCSS('scrollbar-gutter', 'stable')
+    await expectNativeGutter(groups.locator('.manager-entries'))
     const ends = await groups.evaluate((panel) => ({
         band: panel.querySelector('.manager-all')!.getBoundingClientRect().right,
         row: panel.querySelector('.manager-entry')!.getBoundingClientRect().right,
@@ -482,7 +497,9 @@ test('a manager list follows forced colors turned on or off after it mounts', as
     const list = groups.locator('.manager-entries')
     await expect(list.locator('.manager-entry').first()).toBeVisible()
     const inline = () => list.evaluate((element: HTMLElement) => element.style.paddingRight)
-    expect(await inline()).not.toBe('')
+    const width = await expectNativeGutter(list)
+    const padding = width ? `${Math.max(0, 6 - width)}px` : ''
+    await expect.poll(inline).toBe(padding)
 
     await page.emulateMedia({ forcedColors: 'none' })
     await expect(list).toHaveAttribute('data-scrollable')
@@ -499,18 +516,16 @@ test('a manager list follows forced colors turned on or off after it mounts', as
 
     // Back in forced colors, the rows give way to the native gutter again.
     await page.emulateMedia({ forcedColors: 'active' })
-    await expect.poll(inline).not.toBe('')
-    expect(await gutter(list)).toBeGreaterThan(0)
+    await expect(bar(groups)).toHaveCount(0)
+    await expectNativeGutter(list)
+    await expect.poll(inline).toBe(padding)
 })
 
 test('Preview Settings keep their width and height whether or not they scroll', async ({
     page,
 }) => {
     await page.setViewportSize({ width: 1600, height: 1000 })
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(async () => {
         const { settings, nextTick, fixtures, show } = window.editorTest
         Object.assign(settings, {

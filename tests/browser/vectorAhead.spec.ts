@@ -17,10 +17,8 @@ for (const layout of ['basic', 'composed'] as const) {
             readFileSync('tests/fixtures/generated-large.json'),
         )
         const result = await page.evaluate(async (layout) => {
-            const { appImport, settings, view, nextTick } = window.editorTest
-            const { VectorRanges } = await appImport<
-                typeof import('../../src/editor/canvas/vectorRanges')
-            >('/src/editor/canvas/vectorRanges.ts')
+            const { settings, view, nextTick } = window.editorTest
+            const { VectorRanges } = await import('/src/editor/canvas/vectorRanges.ts')
             type Ranges = InstanceType<typeof VectorRanges>
             const ranges = new Set<Ranges>()
             const begin = VectorRanges.prototype.beginFrame

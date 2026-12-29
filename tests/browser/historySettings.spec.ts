@@ -11,6 +11,7 @@ import {
     release,
     reloadAndWait,
     timeline,
+    timelineRead,
 } from './historyJourney'
 import { confirmReset } from './resetConfirm'
 
@@ -220,6 +221,7 @@ test.describe('the first key after opening History is kept', () => {
         await load(page)
         await placeTap(page, { lane: 0, beat: 1 })
         await openHistory(page)
+        await timelineRead(page)
         const now = timeline(page).getByRole('row', { name: /^Now/ })
         await expect(now).toBeFocused()
         // The container holds focus for a moment as the list opens, before the cursor's row takes
@@ -242,26 +244,30 @@ test.describe('the first key after opening History is kept', () => {
     test('while the read is held, keys act on the rows already shown', async ({ page }) => {
         errorsFail(page)
         await load(page)
-        await placeTap(page, { lane: 0, beat: 1 })
+        await flush(page)
+        // Keep the new row available while the read is blocked.
         await page.evaluate(() => {
-            const active = document.activeElement
-            if (active instanceof HTMLElement && active !== document.body) active.blur()
+            window.nseFlushTest!.stall = true
         })
         const hold = await holdWorker(page, 'readTimeline')
+        const now = timeline(page).getByRole('row', { name: /^Now/ })
         try {
-            await page.keyboard.press('Shift+H')
+            await placeTap(page, { lane: 0, beat: 1 })
+            await openHistory(page)
             await hold.reached()
-            const now = timeline(page).getByRole('row', { name: /^Now/ })
-            await expect(now).toBeFocused()
+            await expect(timeline(page).getByRole('row').nth(1)).toBeVisible()
             await page.keyboard.press('ArrowDown')
             await expect(page.locator('[data-peek-bar]')).toBeVisible()
             await expect(rovingEntries(page)).toHaveCount(1)
             await expect(now).not.toBeFocused()
         } finally {
+            await page.evaluate(() => {
+                window.nseFlushTest!.stall = false
+            })
             await release(page)
         }
-        // The rows that arrive do not take the focus back.
-        await expect(timeline(page).getByRole('row', { name: /^Now/ })).not.toBeFocused()
+        await timelineRead(page)
+        await expect(now).not.toBeFocused()
         await expect(timeline(page).getByRole('row', { selected: true })).toHaveCount(1)
         await expect(rovingEntries(page)).toHaveCount(1)
     })
@@ -270,16 +276,12 @@ test.describe('the first key after opening History is kept', () => {
         errorsFail(page)
         await load(page)
         await placeTap(page, { lane: 0, beat: 1 })
-        await page.evaluate(() => {
-            const active = document.activeElement
-            if (active instanceof HTMLElement && active !== document.body) active.blur()
-        })
+        await flush(page)
         const hold = await holdWorker(page, 'readTimeline')
         let pressed: JSHandle | undefined
         try {
-            await page.keyboard.press('Shift+H')
+            await openHistory(page)
             await hold.reached()
-            await expect(timeline(page).getByRole('row', { name: /^Now/ })).toBeFocused()
             // A pointer press on another control moves the focus there.
             await page.locator('[data-history-focus="goto"]').click()
             await expect(timeline(page).getByRole('row', { name: /^Now/ })).not.toBeFocused()
@@ -287,7 +289,7 @@ test.describe('the first key after opening History is kept', () => {
         } finally {
             await release(page)
         }
-        await expect(timeline(page).locator('[data-history-row]')).not.toHaveCount(0)
+        await timelineRead(page)
         // The rows arriving did not take the focus from where the press put it.
         await expect(focusedRow(page)).toHaveCount(0)
         expect(await page.evaluate((el) => el === document.activeElement, pressed)).toBe(true)

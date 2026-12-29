@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { installEditorFixture, openEditor } from './editorFixture'
 
 const errors = new WeakMap<Page, string[]>()
 const settle = (page: Page) =>
@@ -11,14 +11,9 @@ const settle = (page: Page) =>
     })
 const elevation = (page: Page) =>
     page.evaluate(async () => {
-        const { appImport } = window.editorTest
         const [viewport, scene] = await Promise.all([
-            appImport<typeof import('../../src/editor/elevation/viewport')>(
-                '/src/editor/elevation/viewport.ts',
-            ),
-            appImport<typeof import('../../src/editor/elevation/scene')>(
-                '/src/editor/elevation/scene.ts',
-            ),
+            import('/src/editor/elevation/viewport.ts'),
+            import('/src/editor/elevation/scene.ts'),
         ])
         const { center, scale } = viewport.elevationViewport
         const { laneScale, height, yAt } = scene.elevationLayout.value
@@ -72,10 +67,7 @@ test.beforeEach(async ({ page }) => {
     const pageErrors: string[] = []
     errors.set(page, pageErrors)
     page.on('pageerror', (error) => pageErrors.push(error.message))
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     // At beat 8, a note past the lanes on the right.
     await showChart(page, [2, [3, 30]])
     await page.evaluate(() => {

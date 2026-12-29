@@ -4,19 +4,10 @@ import { writeFile } from 'node:fs/promises'
 test('WebGL retained paths preserve native Canvas geometry and strokes', async ({
     page,
 }, testInfo) => {
-    await page.addInitScript(() => performance.setResourceTimingBufferSize(5000))
     await page.goto('/')
     const results = await page.evaluate(async () => {
-        const appImport = <T>(url: string): Promise<T> => import(/* @vite-ignore */ url)
-        const { getDrawContext, disposeDrawContext } = await appImport<
-            typeof import('../../src/rendering/context')
-        >('/src/rendering/context.ts')
-        const pathUrl = performance
-            .getEntriesByType('resource')
-            .reverse()
-            .find(({ name }) => new URL(name).pathname === '/src/rendering/path.ts')?.name
-        if (!pathUrl) throw new Error('The renderer did not load its path implementation')
-        const { DrawPath } = await appImport<typeof import('../../src/rendering/path')>(pathUrl)
+        const { getDrawContext, disposeDrawContext, DrawPath } =
+            await import('/tests/helpers/rendering.ts')
         const size = 160
         const reference = document.createElement('canvas')
         reference.width = reference.height = size
@@ -255,7 +246,6 @@ test('WebGL retained paths preserve native Canvas geometry and strokes', async (
 test("a frame's own paths leave the path cache after the frame while passed paths stay", async ({
     page,
 }) => {
-    await page.addInitScript(() => performance.setResourceTimingBufferSize(5000))
     await page.route('**/__path-cache', (route) =>
         route.fulfill({
             contentType: 'text/html',
@@ -264,14 +254,8 @@ test("a frame's own paths leave the path cache after the frame while passed path
     )
     await page.goto('/__path-cache')
     const frames = await page.evaluate(async () => {
-        const { getDrawContext, disposeDrawContext } = await import('/src/rendering/context.ts')
-        // The context's own module instance, so the passed path is recognized as one.
-        const pathUrl = performance
-            .getEntriesByType('resource')
-            .reverse()
-            .find(({ name }) => new URL(name).pathname === '/src/rendering/path.ts')?.name
-        if (!pathUrl) throw new Error('The renderer did not load its path implementation')
-        const { DrawPath } = (await import(pathUrl)) as typeof import('/src/rendering/path.ts')
+        const { getDrawContext, disposeDrawContext, DrawPath } =
+            await import('/tests/helpers/rendering.ts')
         const canvas = document.createElement('canvas')
         canvas.width = canvas.height = 64
         const ctx = getDrawContext(canvas)

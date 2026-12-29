@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 // With the Slide preset Attached on, the add ghost is drawn where the tick lands on the path.
 const errors = new WeakMap<Page, string[]>()
@@ -8,10 +8,7 @@ test.beforeEach(async ({ page }) => {
     const pageErrors: string[] = []
     errors.set(page, pageErrors)
     page.on('pageerror', (error) => pageErrors.push(error.message))
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
 })
 
 test.afterEach(async ({ page }) => {
@@ -106,10 +103,8 @@ const point = (page: Page, lane: number, beat: number) =>
 /** Where the layout draws the add ghost, and where it draws the note at the beat. */
 const drawn = (page: Page, beat: number) =>
     page.evaluate(async (beat) => {
-        const { appImport, history, view } = window.editorTest
-        const { getComposedLayout } = await appImport<
-            typeof import('../../src/editor/composedView')
-        >('/src/editor/composedView.ts')
+        const { history, view } = window.editorTest
+        const { getComposedLayout } = await import('/src/editor/composedView.ts')
         const source = history.state.value
         const layout = getComposedLayout(source)
         const at = (note: (typeof view.entities.creating)[number] | undefined) => {
@@ -201,13 +196,9 @@ test('composed: a tick an add re-attaches across stages is ghosted where it land
     await page.mouse.move(target.x, target.y)
     const placed = () =>
         page.evaluate(async () => {
-            const { appImport, history, view } = window.editorTest
-            const { getComposedLayout } = await appImport<
-                typeof import('../../src/editor/composedView')
-            >('/src/editor/composedView.ts')
-            const { slideAddGhost } = await appImport<
-                typeof import('../../src/editor/tools/slide/addPreview')
-            >('/src/editor/tools/slide/addPreview.ts')
+            const { history, view } = window.editorTest
+            const { getComposedLayout } = await import('/src/editor/composedView.ts')
+            const { slideAddGhost } = await import('/src/editor/tools/slide/addPreview.ts')
             const preview = slideAddGhost(view.entities.creating)
             const [tick] = preview?.ticks ?? []
             if (!preview || !tick) return
@@ -241,10 +232,8 @@ test('composed: a tick an add re-attaches across stages is ghosted where it land
         .toBeGreaterThan(120)
     await page.mouse.click(target.x, target.y)
     const committed = await page.evaluate(async () => {
-        const { appImport, history } = window.editorTest
-        const { getComposedLayout } = await appImport<
-            typeof import('../../src/editor/composedView')
-        >('/src/editor/composedView.ts')
+        const { history } = window.editorTest
+        const { getComposedLayout } = await import('/src/editor/composedView.ts')
         const [slide] = history.state.value.store.slides.note.values()
         const tick = slide!.find((note) => note.beat === 3)!
         const { left, size } = getComposedLayout(history.state.value)!.notePosition(tick)

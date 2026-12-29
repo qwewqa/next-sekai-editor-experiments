@@ -1,20 +1,14 @@
 import { expect, test } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 test('mixed stage and tempo flips round-trip projected geometry and preserve selection identities', async ({
     page,
 }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     const failures = await page.evaluate(async () => {
-        const { appImport, fixtures, show, view, history, store, settings } = window.editorTest
-        const { flip } = await appImport<typeof import('../../src/editor/commands/flip')>(
-            '/src/editor/commands/flip/index.ts',
-        )
-        const { createComposedLayout } =
-            await appImport<typeof import('../../src/editor/composed')>('/src/editor/composed.ts')
+        const { fixtures, show, view, history, store, settings } = window.editorTest
+        const { flip } = await import('/src/editor/commands/flip/index.ts')
+        const { createComposedLayout } = await import('/src/editor/composed.ts')
         const base = fixtures.interaction.slides[0]![0]!
         const pivot = fixtures.events.stagePivotEvents[0]!
         const transform = fixtures.events.stageTransformEvents[0]!

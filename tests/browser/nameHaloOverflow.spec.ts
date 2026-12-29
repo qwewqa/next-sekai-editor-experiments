@@ -1,5 +1,6 @@
-import { expect, test } from '@playwright/test'
+import { expect } from '@playwright/test'
 import type { EditorDrawContext } from '../../src/editor/canvas/types'
+import { devTest as test } from './server'
 
 test.describe('name halo overflow WebGL2', () => {
     test.beforeEach(async ({ page }) => {

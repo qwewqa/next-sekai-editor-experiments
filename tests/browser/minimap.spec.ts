@@ -1,6 +1,13 @@
 import { expect, test, type Page } from '@playwright/test'
 import { createMapping } from '../../src/editor/minimap/mapping'
-import { installCanvasCounters, installEditorFixture, touchInput, useTool } from './editorFixture'
+import {
+    expectNoPageErrors,
+    installCanvasCounters,
+    installEditorFixture,
+    settle,
+    touchInput,
+    useTool,
+} from './editorFixture'
 import { row as historyRow } from './historyJourney'
 import { confirmReset } from './resetConfirm'
 
@@ -45,14 +52,6 @@ const frames = (page: Page, count = 60) =>
         count,
     )
 
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
-
 /** The interaction chart with one note at 120 s, so the strip's range is long. */
 const longChart = (page: Page, time = 3) =>
     page.evaluate((time) => {
@@ -83,9 +82,7 @@ const open = async (page: Page, { size, minimap = true, long = true }: OpenOptio
 
 const statsOf = (page: Page) =>
     page.evaluate(async () => {
-        const { minimapStats } = await window.editorTest.appImport<
-            typeof import('../../src/editor/minimap/pipeline')
-        >('/src/editor/minimap/pipeline.ts')
+        const { minimapStats } = await import('/src/editor/minimap/pipeline.ts')
         return { ...minimapStats }
     })
 
@@ -118,12 +115,10 @@ type Overflow = 'none' | 'cursor' | 'partial' | 'nearlyPast' | 'full' | 'combine
 /** Puts the cursor, the view or both past the range end, or both in range for `none`. */
 const overflow = (page: Page, state: Overflow) =>
     page.evaluate(async (state) => {
-        const { view, appImport, nextTick } = window.editorTest
+        const { view, nextTick } = window.editorTest
         const [{ minimapStats }, { times }] = await Promise.all([
-            appImport<typeof import('../../src/editor/minimap/pipeline')>(
-                '/src/editor/minimap/pipeline.ts',
-            ),
-            appImport<typeof import('../../src/editor')>('/src/editor/index.ts'),
+            import('/src/editor/minimap/pipeline.ts'),
+            import('/src/editor/index.ts'),
         ])
         const { end } = minimapStats
         const half = times.value.max - view.time
@@ -258,17 +253,13 @@ const toolbar = (page: Page) => page.locator('[data-editor-toolbar]')
 
 const isPlaying = (page: Page) =>
     page.evaluate(async () => {
-        const { isPlaying } =
-            await window.editorTest.appImport<typeof import('../../src/player')>('/src/player.ts')
+        const { isPlaying } = await import('/src/player.ts')
         return isPlaying.value
     })
 
 const startPlayback = (page: Page) =>
     page.evaluate(async () => {
-        const { startOrStopPlayer } =
-            await window.editorTest.appImport<typeof import('../../src/editor/player')>(
-                '/src/editor/player.ts',
-            )
+        const { startOrStopPlayer } = await import('/src/editor/player.ts')
         startOrStopPlayer()
     })
 
@@ -747,9 +738,7 @@ test.describe('mouse', () => {
         await page.keyboard.press('t')
         const navigation = () =>
             page.evaluate(async () => {
-                const { editorNavigation } = await window.editorTest.appImport<
-                    typeof import('../../src/editor/navigation')
-                >('/src/editor/navigation.ts')
+                const { editorNavigation } = await import('/src/editor/navigation.ts')
                 return editorNavigation.value !== undefined
             })
         // The pointer entering the Elevation pane gives it the navigation.
@@ -1082,10 +1071,7 @@ test.describe('indicator', () => {
     /** A preview seek: the scrubber's own path. */
     const scrubTo = (page: Page, seconds: number) =>
         page.evaluate(async (seconds) => {
-            const player =
-                await window.editorTest.appImport<typeof import('../../src/editor/player')>(
-                    '/src/editor/player.ts',
-                )
+            const player = await import('/src/editor/player.ts')
             player.beginPreviewScrub('locked')
             player.scrubPreviewTo(seconds)
             player.endPreviewScrub()
@@ -1335,20 +1321,16 @@ test.describe('peek', () => {
 
     const newestSeq = (page: Page) =>
         page.evaluate(async () => {
-            const { flusher } =
-                await window.editorTest.appImport<typeof import('../../src/local/storing')>(
-                    '/src/local/storing.ts',
-                )
+            const { flusher } = await import('/src/local/storing.ts')
             return flusher!.newestSeq(flusher!.session!)
         })
 
     const act = (page: Page, action: 'peekEntry' | 'leavePeek', seq = 0) =>
         page.evaluate(
             async ([action, seq]) => {
-                const { appImport } = window.editorTest
                 const [peek, { flusher }] = await Promise.all([
-                    appImport<typeof import('../../src/history/peek')>('/src/history/peek.ts'),
-                    appImport<typeof import('../../src/local/storing')>('/src/local/storing.ts'),
+                    import('/src/history/peek.ts'),
+                    import('/src/local/storing.ts'),
                 ])
                 if (action === 'leavePeek') peek.leavePeek()
                 else await peek[action](peek.entryKey(flusher!.session!.id, seq))
@@ -1362,9 +1344,7 @@ test.describe('peek', () => {
     const pixelsAround = (page: Page, time: number) =>
         page.evaluate(
             async ([time]) => {
-                const { minimapStats } = await window.editorTest.appImport<
-                    typeof import('../../src/editor/minimap/pipeline')
-                >('/src/editor/minimap/pipeline.ts')
+                const { minimapStats } = await import('/src/editor/minimap/pipeline.ts')
                 const canvas = document.querySelector<HTMLCanvasElement>('[data-minimap] canvas')!
                 const ctx = canvas.getContext('2d')!
                 const cssHeight = canvas.clientHeight
@@ -1384,15 +1364,9 @@ test.describe('peek', () => {
         )
 
     // A missed edit path throws in development (pushState while viewing history).
-    const errors = new WeakMap<Page, string[]>()
-    test.afterEach(({ page }) => {
-        expect(errors.get(page)).toEqual([])
-    })
+    test.afterEach(({ page }) => expectNoPageErrors(page))
 
     test.beforeEach(async ({ page }) => {
-        const seen: string[] = []
-        errors.set(page, seen)
-        page.on('pageerror', (error) => seen.push(error.message))
         await open(page, { size: { width: 1280, height: 800 }, long: false })
         await expect(minimapStrip(page).box).toBeVisible()
         // The short chart's note is an edit away from a long one; storing follows the shown chart.
@@ -1469,24 +1443,14 @@ test.describe('peek', () => {
     const pushStep = (page: Page, label: string, step: Step) =>
         page.evaluate(
             async ({ label, step }) => {
-                const { appImport, history, historySteps } = window.editorTest
+                const { history, historySteps } = window.editorTest
                 const [{ createTransaction }, notes, bpm, { noteObjectOf }, { createSlideId }] =
                     await Promise.all([
-                        appImport<typeof import('../../src/state/transaction')>(
-                            '/src/state/transaction.ts',
-                        ),
-                        appImport<typeof import('../../src/state/mutations/slides/note')>(
-                            '/src/state/mutations/slides/note.ts',
-                        ),
-                        appImport<typeof import('../../src/state/mutations/bpm')>(
-                            '/src/state/mutations/bpm.ts',
-                        ),
-                        appImport<typeof import('../../src/local/records/extract')>(
-                            '/src/local/records/extract.ts',
-                        ),
-                        appImport<typeof import('../../src/state/entities/slides')>(
-                            '/src/state/entities/slides/index.ts',
-                        ),
+                        import('/src/state/transaction.ts'),
+                        import('/src/state/mutations/slides/note.ts'),
+                        import('/src/state/mutations/bpm.ts'),
+                        import('/src/local/records/extract.ts'),
+                        import('/src/state/entities/slides/index.ts'),
                     ])
                 const state = history.state.value
                 const transaction = createTransaction(state)
@@ -1682,9 +1646,8 @@ test.describe('peek', () => {
         await expect
             .poll(() =>
                 page.evaluate(async () => {
-                    const { comparisonStatus, changeMarks } = await window.editorTest.appImport<
-                        typeof import('../../src/editor/history/changes')
-                    >('/src/editor/history/changes.ts')
+                    const { comparisonStatus, changeMarks } =
+                        await import('/src/editor/history/changes.ts')
                     return [comparisonStatus.value, changeMarks.value]
                 }),
             )
@@ -1751,10 +1714,10 @@ test.describe('peek', () => {
                         resize === 'narrowest' ? 24 : 160,
                     ),
                 )
+            await expect.poll(async () => near(await tickRows(page), 17), resize).toBe(true)
             const [strip, content, change] = await surfaces()
             expect(content, resize).toEqual(strip)
             expect(change, resize).toEqual(strip)
-            await expect.poll(async () => near(await tickRows(page), 17), resize).toBe(true)
             expect(
                 (await tickRows(page)).every(([top]) => top >= 13),
                 resize,

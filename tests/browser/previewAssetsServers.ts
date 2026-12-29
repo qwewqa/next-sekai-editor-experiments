@@ -1,5 +1,4 @@
-import type { Page } from '@playwright/test'
-import { ZipReader } from '../../src/zip'
+import type { JSHandle, Page } from '@playwright/test'
 
 // Fake Sonolus servers for the From a Server specs. The web build fetches no servers, so the
 // page gets the apps' capability through a test platform whose `fetchServer` asks these servers,
@@ -11,22 +10,14 @@ export const BASE = `${ORIGIN}/api`
 
 export type Files = Map<string, Uint8Array>
 
-/** Every entry of a package, by its path. */
-export const filesOf = async (bytes: Uint8Array): Promise<Files> => {
-    const reader = await ZipReader.open(new Blob([new Uint8Array(bytes)]))
-    const files: Files = new Map()
-    for (const entry of reader.entries)
-        if (!entry.isDirectory)
-            files.set(entry.name, await reader.read(entry, { maxSize: 64 * 1024 * 1024 }))
-    return files
-}
-
 export type ServerOptions = {
     origin?: string
     /** The server address's path, with no trailing slash */
     path?: string
     title?: string
     files?: Files
+    /** While held, resource requests wait for the client to abort them. */
+    holdDownloads?: JSHandle<AbortSignal[]>
     /** Answers a list request itself (the fields: category, query). */
     list?: (category: string, query: URLSearchParams) => unknown
     /** Delays answers whose path (and query) matches, in ms. */
@@ -55,12 +46,9 @@ const answer = (url: URL, status: number, body: Uint8Array = new Uint8Array()): 
 })
 
 /** Gives the page the apps' server capability, its fetch answered by the servers served here. */
-export const installServers = async (page: Page) => {
-    await page.evaluate(async () => {
-        const module =
-            await window.editorTest.appImport<typeof import('../../src/platform')>(
-                '/src/platform/index.ts',
-            )
+const installServers = async (page: Page, downloads?: ServerOptions['holdDownloads']) => {
+    await page.evaluate(async (downloads) => {
+        const module = await import('/src/platform/index.ts')
         const ask = (window as unknown as { nseServerFetch: (url: string) => Promise<Answer> })
             .nseServerFetch
         const base = module.platform
@@ -75,6 +63,10 @@ export const installServers = async (page: Page) => {
                                 reject(new DOMException('The request was aborted', 'AbortError'))
                             if (signal?.aborted) return abort()
                             signal?.addEventListener('abort', abort, { once: true })
+                            if (downloads && signal && url.includes('/repository/')) {
+                                downloads.push(signal)
+                                return
+                            }
                             void ask(url).then((result) => {
                                 if (signal?.aborted) return
                                 if ('failed' in result)
@@ -93,7 +85,7 @@ export const installServers = async (page: Page) => {
                 },
             }) as typeof base,
         )
-    })
+    }, downloads)
 }
 
 /** Serves the files of a server at `https://server.test/api`, and lets the page fetch it. */
@@ -137,6 +129,6 @@ export const serve = async (page: Page, options: ServerOptions = {}) => {
     }
     // A later server at the same origin takes its place.
     servers.set(origin, handle)
-    await installServers(page)
+    await installServers(page, options.holdDownloads)
     return { state, files, origin, base: `${origin}${path}` }
 }

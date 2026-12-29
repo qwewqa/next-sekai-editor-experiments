@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { installEditorFixture, waitForStartup } from './editorFixture'
-import { insideAnHour } from './historyJourney'
+import { holdWorker, insideAnHour } from './historyJourney'
 
 const presentation = (page: Page) => page.locator('[data-history-presentation]')
 const list = (page: Page) => presentation(page).locator('[data-history-list]')
@@ -26,7 +26,6 @@ const load = async (page: Page, sameHour = false) => {
     errors.set(page, caught)
     page.on('pageerror', (error) => caught.push(error.message))
     await page.addInitScript(() => {
-        performance.setResourceTimingBufferSize(5000)
         localStorage.setItem('nse.test.storage', '{}')
         for (const setting of ['showPreview', 'showSidebar'])
             localStorage.setItem(`sonolus-next-sekai-editor.${setting}`, 'false')
@@ -37,29 +36,30 @@ const load = async (page: Page, sameHour = false) => {
     await page.evaluate(installEditorFixture)
     // Tests tagged @sameHour group these steps in one Timeline row.
     if (sameHour) await insideAnHour(page)
-    await page.evaluate(async () => {
-        const { history } = window.editorTest
-        for (let i = 1; i <= 30; i++)
-            history.pushState(
-                window.editorTest.historySteps.futureInitialLife(
-                    history.state.value.initialLife,
-                    history.state.value.initialLife + 1,
-                    `Property ${i}`,
-                ),
-                {
-                    ...history.state.value,
-                    initialLife: history.state.value.initialLife + 1,
-                },
-            )
-        await window.nseFlushTest!.flusher.flush({ strict: true })
-    })
+    await pushProperties(page, 1, 30)
 }
+
+// Future extensions keep these rows separate. A second batch gives End a gap above the
+// oldest page of 100 entries, leaving both the selected entry and its neighbor outside it.
+const pushProperties = (page: Page, first: number, last: number) =>
+    page.evaluate(
+        async ({ first, last }) => {
+            const { history, historySteps } = window.editorTest
+            for (let i = first; i <= last; i++) {
+                const before = history.state.value.initialLife
+                history.pushState(
+                    historySteps.futureInitialLife(before, before + 1, `Property ${i}`),
+                    { ...history.state.value, initialLife: before + 1 },
+                )
+            }
+            await window.nseFlushTest!.flusher.flush({ strict: true })
+        },
+        { first, last },
+    )
 
 const open = async (page: Page) => {
     await page.evaluate(async () => {
-        const history = await window.editorTest.appImport<
-            typeof import('../../src/editor/history/openHistory')
-        >('/src/editor/history/openHistory.ts')
+        const history = await import('/src/editor/history/openHistory.ts')
         void history.openHistoryDialog('timeline')
     })
     await expect(presentation(page)).toBeVisible()
@@ -76,18 +76,10 @@ const listed = (page: Page) =>
 const selected = (page: Page) =>
     page.evaluate(async () => {
         const [peek, selection, clock, format] = await Promise.all([
-            window.editorTest.appImport<typeof import('../../src/history/peek')>(
-                '/src/history/peek.ts',
-            ),
-            window.editorTest.appImport<typeof import('../../src/editor/history/selection')>(
-                '/src/editor/history/selection.ts',
-            ),
-            window.editorTest.appImport<typeof import('../../src/editor/history/calendarClock')>(
-                '/src/editor/history/calendarClock.ts',
-            ),
-            window.editorTest.appImport<
-                typeof import('../../src/editor/history/historyOperationContext')
-            >('/src/editor/history/historyOperationContext.ts'),
+            import('/src/history/peek.ts'),
+            import('/src/editor/history/selection.ts'),
+            import('/src/editor/history/calendarClock.ts'),
+            import('/src/editor/history/historyOperationContext.ts'),
         ])
         return {
             requested: peek.peekedKey.value,
@@ -110,7 +102,7 @@ test.afterEach(({ page }) => {
 const seedNativeLifeGroup = async (page: Page, unavailable = false) => {
     await insideAnHour(page)
     await page.evaluate(async (unavailable) => {
-        const { history, historySteps, appImport } = window.editorTest
+        const { history, historySteps } = window.editorTest
         for (let i = 0; i < 2; i++) {
             const before = history.state.value.initialLife
             history.pushState(historySteps.initialLife(before, before + 1), {
@@ -121,9 +113,7 @@ const seedNativeLifeGroup = async (page: Page, unavailable = false) => {
         const flusher = window.nseFlushTest!.flusher
         await flusher.flush({ strict: true })
         if (unavailable) {
-            const { damagedEntries, keyOf } = await appImport<
-                typeof import('../../src/editor/history/selection')
-            >('/src/editor/history/selection.ts')
+            const { damagedEntries, keyOf } = await import('/src/editor/history/selection.ts')
             const seq = flusher.newestSeq(flusher.session!)
             damagedEntries.value = new Set(
                 [seq, seq - 1].map((seq) => keyOf({ sessionId: flusher.session!.id, seq })),
@@ -193,10 +183,7 @@ for (const action of ['Home', 'Tab', 'outside', 'blur'] as const)
         const details = page.getByRole('dialog', { name: 'Step Details', exact: true })
         await expect(details).toBeVisible()
         const closing = await details.evaluate(async (element, action) => {
-            const { modals } =
-                await window.editorTest.appImport<typeof import('../../src/modals')>(
-                    '/src/modals/index.ts',
-                )
+            const { modals } = await import('/src/modals/index.ts')
             const owner = modals.at(-1)
             ;(element as HTMLDialogElement).close()
             const returned = document.activeElement as HTMLElement
@@ -237,10 +224,8 @@ test('Details completion leaves a newer modal focused', async ({ page }) => {
     await expect(details).toBeVisible()
     await page.evaluate(async () => {
         const [{ showModal }, { default: InfoModal }] = await Promise.all([
-            window.editorTest.appImport<typeof import('../../src/modals')>('/src/modals/index.ts'),
-            window.editorTest.appImport<typeof import('../../src/modals/InfoModal.vue')>(
-                '/src/modals/InfoModal.vue',
-            ),
+            import('/src/modals/index.ts'),
+            import('/src/modals/InfoModal.vue'),
         ])
         void showModal(InfoModal, {
             title: () => 'Newer dialog',
@@ -269,9 +254,7 @@ test('Details uses a surviving row when its removed opener has no native return 
     const details = page.getByRole('dialog', { name: 'Step Details', exact: true })
     await expect(details).toBeVisible()
     await page.evaluate(async () => {
-        const { historyFilter } = await window.editorTest.appImport<
-            typeof import('../../src/editor/history/state')
-        >('/src/editor/history/state.ts')
+        const { historyFilter } = await import('/src/editor/history/state.ts')
         historyFilter.value = 'saves'
     })
     await expect(row(page, 'Changed Initial Life')).toHaveCount(0)
@@ -295,9 +278,7 @@ test('filtering out the active peek does not announce Now as selected or replace
         .toBe(true)
     const before = await selected(page)
     await page.evaluate(async () => {
-        const { historyFilter } = await window.editorTest.appImport<
-            typeof import('../../src/editor/history/state')
-        >('/src/editor/history/state.ts')
+        const { historyFilter } = await import('/src/editor/history/state.ts')
         historyFilter.value = 'saves'
     })
     await expect(list(page).getByRole('row', { selected: true })).toHaveCount(0)
@@ -307,29 +288,12 @@ test('filtering out the active peek does not announce Now as selected or replace
     )
     expect(await selected(page)).toEqual(before)
     await page.evaluate(async () => {
-        const { historyFilter } = await window.editorTest.appImport<
-            typeof import('../../src/editor/history/state')
-        >('/src/editor/history/state.ts')
+        const { historyFilter } = await import('/src/editor/history/state.ts')
         historyFilter.value = 'all'
     })
     await expect(row(page, 'Property 30')).toHaveAttribute('aria-selected', 'true')
     expect(await selected(page)).toEqual(before)
 })
-
-const seedPagingEntries = async (page: Page) => {
-    await page.evaluate(async () => {
-        const { history, historySteps } = window.editorTest
-        // Future extensions keep this paging fixture's rows individually navigable.
-        for (let i = 31; i <= 250; i++) {
-            const before = history.state.value.initialLife
-            history.pushState(historySteps.futureInitialLife(before, before + 1, `Property ${i}`), {
-                ...history.state.value,
-                initialLife: before + 1,
-            })
-        }
-        await window.nseFlushTest!.flusher.flush({ strict: true })
-    })
-}
 
 for (const outcome of [
     'complete',
@@ -343,66 +307,42 @@ for (const outcome of [
     test(`oldest window replacement preserves navigation ownership: ${outcome}`, async ({
         page,
     }) => {
-        await seedPagingEntries(page)
+        await pushProperties(page, 31, 150)
         await open(page)
-        await row(page, 'Property 250').click()
-        await expect.poll(async () => (await selected(page)).label).toBe('Property 250')
-        await page.evaluate(async () => {
-            const { storageWorker } =
-                await window.editorTest.appImport<typeof import('../../src/local/start')>(
-                    '/src/local/start.ts',
-                )
+        await row(page, 'Property 150').click()
+        await expect.poll(async () => (await selected(page)).label).toBe('Property 150')
+        const before = await page.evaluate(async () => {
+            const { storageWorker } = await import('/src/local/start.ts')
             const index = await storageWorker!.call('readTimelineIndex', {
                 sessionId: window.nseFlushTest!.flusher.session!.id,
                 zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
             })
-            const oldestBefore = index.pieces.at(-1)!.oldestSeq + 1
-            const control = window as unknown as { releaseOldest?: (fail: boolean) => void }
-            storageWorker!.call = new Proxy(storageWorker!.call, {
-                async apply(target, self, args) {
-                    const result = await Reflect.apply(target, self, args)
-                    if (args[0] === 'readTimeline' && args[1]?.before === oldestBefore)
-                        await new Promise<void>((resolve, reject) => {
-                            control.releaseOldest = (fail) => {
-                                control.releaseOldest = undefined
-                                if (fail) reject(new Error('unreadable oldest window'))
-                                else resolve()
-                            }
-                        })
-                    return result
-                },
-            })
+            return index.pieces.at(-1)!.oldestSeq + 1
+        })
+        const oldestRead = await holdWorker(page, 'readTimeline', {
+            when: { before },
+            afterRead: true,
         })
         await page.keyboard.press('End')
-        await expect
-            .poll(() =>
-                page.evaluate(
-                    () => typeof (window as unknown as { releaseOldest?: unknown }).releaseOldest,
-                ),
-            )
-            .toBe('function')
+        await oldestRead.reached()
         if (outcome === 'keyboard') {
             await page.keyboard.press('ArrowDown')
-            await expect.poll(async () => (await selected(page)).label).toBe('Property 249')
+            await expect.poll(async () => (await selected(page)).label).toBe('Property 149')
         } else if (outcome === 'filter') {
             await page.evaluate(async () => {
-                const { historyFilter } = await window.editorTest.appImport<
-                    typeof import('../../src/editor/history/state')
-                >('/src/editor/history/state.ts')
+                const { historyFilter } = await import('/src/editor/history/state.ts')
                 historyFilter.value = 'saves'
             })
             await expect(list(page).getByRole('row', { name: /^Now/ })).toBeFocused()
         } else if (outcome === 'outside') {
             await presentation(page).locator('[data-history-close]').focus()
         } else if (outcome === 'blur') {
-            await row(page, 'Property 250').evaluate((element) => (element as HTMLElement).blur())
+            await row(page, 'Property 150').evaluate((element) => (element as HTMLElement).blur())
         } else if (outcome === 'reset') {
             await page.evaluate(() => window.editorTest.history.resetState(false))
             await expect(list(page).getByRole('row', { name: /^Now/ })).toBeFocused()
         }
-        await page.evaluate((fail) => {
-            ;(window as unknown as { releaseOldest: (fail: boolean) => void }).releaseOldest(fail)
-        }, outcome === 'failed')
+        await oldestRead.release(outcome === 'failed')
         if (outcome === 'complete') {
             const oldest = row(page, 'Imported a level')
             await expect(oldest).toHaveAttribute('aria-selected', 'true')
@@ -415,11 +355,11 @@ for (const outcome of [
             await expect(list(page).getByRole('row', { name: /^Now/ })).toBeFocused()
         } else {
             if (outcome === 'failed') {
-                await expect(row(page, 'Property 250')).toBeFocused()
+                await expect(row(page, 'Property 150')).toBeFocused()
             } else if (outcome === 'filter') {
                 await expect(list(page).getByRole('row')).toHaveCount(1)
             } else {
-                await expect(row(page, 'Property 250')).toHaveCount(0)
+                await expect(row(page, 'Property 150')).toHaveCount(0)
                 await expect(list(page).getByRole('row', { name: /^Now/ })).toHaveAttribute(
                     'tabindex',
                     '0',
@@ -427,7 +367,7 @@ for (const outcome of [
             }
             await expect
                 .poll(async () => (await selected(page)).label)
-                .toBe(outcome === 'keyboard' ? 'Property 249' : 'Property 250')
+                .toBe(outcome === 'keyboard' ? 'Property 149' : 'Property 150')
             if (outcome === 'outside')
                 await expect(presentation(page).locator('[data-history-close]')).toBeFocused()
             if (outcome === 'filter' || outcome === 'keyboard') {
@@ -445,89 +385,48 @@ for (const interruption of ['reset', 'newer jump', 'newest reset'] as const)
     test(`oldest index request cannot replace the source after ${interruption}`, async ({
         page,
     }) => {
-        await seedPagingEntries(page)
+        await pushProperties(page, 31, 150)
         await open(page)
-        const originalSession = await page.evaluate(() => window.nseFlushTest!.flusher.session!.id)
-        await row(page, 'Property 250').click()
-        await page.evaluate(async () => {
-            const { storageWorker } =
-                await window.editorTest.appImport<typeof import('../../src/local/start')>(
-                    '/src/local/start.ts',
-                )
-            const control = window as unknown as {
-                releaseIndex?: () => void
-                newerJump?: Promise<unknown>
+        await row(page, 'Property 150').click()
+        const current = await page.evaluate(async (interruption) => {
+            const { history } = window.editorTest
+            const { storageWorker } = await import('/src/local/start.ts')
+            const source = await import('/src/editor/history/source.ts')
+            const sessionId = window.nseFlushTest!.flusher.session!.id
+            // Hold the actual result so a session reset cannot change what the read returns.
+            let release: (() => void) | undefined
+            const held = new Promise<void>((ready) => {
+                storageWorker!.call = new Proxy(storageWorker!.call, {
+                    async apply(target, self, args) {
+                        const result = await Reflect.apply(target, self, args)
+                        if (args[0] === 'readTimelineIndex') {
+                            storageWorker!.call = target
+                            await new Promise<void>((resolve) => {
+                                release = resolve
+                                ready()
+                            })
+                        }
+                        return result
+                    },
+                })
+            })
+            const oldest = source.jumpToOldest('all')
+            await Promise.race([held, oldest])
+            if (!release) throw new Error('End finished without reading the Timeline index')
+            let newer: ReturnType<typeof source.jumpTo> | undefined
+            try {
+                if (interruption === 'reset') history.resetState(false)
+                else if (interruption === 'newest reset') await source.resetToNewest()
+                else newer = source.jumpTo({ sessionId, seq: 120 }, 'all')
+            } finally {
+                release()
             }
-            storageWorker!.call = new Proxy(storageWorker!.call, {
-                async apply(target, self, args) {
-                    const result = await Reflect.apply(target, self, args)
-                    if (args[0] === 'readTimelineIndex')
-                        await new Promise<void>((resolve) => {
-                            control.releaseIndex = resolve
-                        })
-                    return result
-                },
-            })
-        })
-        await page.evaluate(async () => {
-            const source = await window.editorTest.appImport<
-                typeof import('../../src/editor/history/source')
-            >('/src/editor/history/source.ts')
-            ;(window as unknown as { pendingEnd: Promise<unknown> }).pendingEnd =
-                source.jumpToOldest('all')
-        })
-        await expect
-            .poll(() =>
-                page.evaluate(
-                    () => typeof (window as unknown as { releaseIndex?: unknown }).releaseIndex,
-                ),
-            )
-            .toBe('function')
-        if (interruption === 'reset') {
-            await page.evaluate(() => window.editorTest.history.resetState(false))
-        } else if (interruption === 'newest reset') {
-            await page.evaluate(async () => {
-                const source = await window.editorTest.appImport<
-                    typeof import('../../src/editor/history/source')
-                >('/src/editor/history/source.ts')
-                await source.resetToNewest()
-            })
-        } else {
-            await page.evaluate(async () => {
-                const source = await window.editorTest.appImport<
-                    typeof import('../../src/editor/history/source')
-                >('/src/editor/history/source.ts')
-                const sessionId = window.nseFlushTest!.flusher.session!.id
-                ;(window as unknown as { newerJump: Promise<unknown> }).newerJump = source.jumpTo(
-                    { sessionId, seq: 200 },
-                    'all',
-                )
-            })
-        }
-        await page.evaluate(async () => {
-            const control = window as unknown as {
-                releaseIndex: () => void
-                pendingEnd: Promise<unknown>
-            }
-            control.releaseIndex()
-            await control.pendingEnd
-        })
-        if (interruption === 'newer jump') {
-            const target = await page.evaluate(
-                async () =>
-                    (
-                        await (
-                            window as unknown as { newerJump: Promise<{ seq: number } | undefined> }
-                        ).newerJump
-                    )?.seq,
-            )
-            expect(target).toBe(200)
-        }
-        const current = await page.evaluate(async () => {
-            const source = await window.editorTest.appImport<
-                typeof import('../../src/editor/history/source')
-            >('/src/editor/history/source.ts')
+            await oldest
+            const target = await newer
+            await window.editorTest.nextTick()
             return {
+                target: target?.seq,
+                originalSession: sessionId,
                 session: window.nseFlushTest!.flusher.session!.id,
                 rows: source.entries.value.map((entry) => ({
                     sessionId: entry.sessionId,
@@ -536,9 +435,9 @@ for (const interruption of ['reset', 'newer jump', 'newest reset'] as const)
                     ...(entry.kind === 'init' ? { operation: entry.operation } : {}),
                 })),
             }
-        })
+        }, interruption)
         if (interruption === 'reset') {
-            expect(current.session).not.toBe(originalSession)
+            expect(current.session).not.toBe(current.originalSession)
             expect(current.rows).toEqual([
                 {
                     sessionId: current.session,
@@ -550,24 +449,20 @@ for (const interruption of ['reset', 'newer jump', 'newest reset'] as const)
                     }),
                 },
             ])
-        } else {
-            const sourceRows = current.rows.map(({ seq }) => seq)
-            expect(sourceRows).toContain(interruption === 'newer jump' ? 200 : 250)
-            expect(sourceRows).not.toContain(1)
-        }
-        if (interruption === 'reset') {
             await expect(page.locator('[data-peek-bar]')).toHaveCount(0)
             await expect(list(page).getByRole('row', { name: /^Now/ })).toBeFocused()
+        } else {
+            if (interruption === 'newer jump') expect(current.target).toBe(120)
+            const sourceRows = current.rows.map(({ seq }) => seq)
+            expect(sourceRows).toContain(interruption === 'newer jump' ? 120 : 150)
+            expect(sourceRows).not.toContain(1)
         }
     })
 
 for (const outcome of ['complete', 'failed'] as const)
     test(`Go To Now replaces a held initial Timeline read: ${outcome}`, async ({ page }) => {
         await page.evaluate(async (outcome) => {
-            const { storageWorker } =
-                await window.editorTest.appImport<typeof import('../../src/local/start')>(
-                    '/src/local/start.ts',
-                )
+            const { storageWorker } = await import('/src/local/start.ts')
             const control = window as unknown as {
                 initialReads: number
                 releaseInitial: () => void
@@ -627,12 +522,8 @@ test('refresh rejection affects only its current source generation', async ({ pa
     await open(page)
     await page.evaluate(async () => {
         const [{ storageWorker }, source] = await Promise.all([
-            window.editorTest.appImport<typeof import('../../src/local/start')>(
-                '/src/local/start.ts',
-            ),
-            window.editorTest.appImport<typeof import('../../src/editor/history/source')>(
-                '/src/editor/history/source.ts',
-            ),
+            import('/src/local/start.ts'),
+            import('/src/editor/history/source.ts'),
         ])
         const control = window as unknown as {
             rejectRefresh?: () => void
@@ -659,19 +550,10 @@ test('refresh rejection affects only its current source generation', async ({ pa
         await control.pendingRefresh
     })
     const status = () =>
-        page.evaluate(
-            async () =>
-                (
-                    await window.editorTest.appImport<
-                        typeof import('../../src/editor/history/source')
-                    >('/src/editor/history/source.ts')
-                ).status.value,
-        )
+        page.evaluate(async () => (await import('/src/editor/history/source.ts')).status.value)
     expect(await status()).toBe('loading')
     await page.evaluate(async () => {
-        const source = await window.editorTest.appImport<
-            typeof import('../../src/editor/history/source')
-        >('/src/editor/history/source.ts')
+        const source = await import('/src/editor/history/source.ts')
         const pending = source.refresh()
         ;(window as unknown as { rejectRefresh: () => void }).rejectRefresh()
         await pending
@@ -683,15 +565,11 @@ test('rejected Restore from a reset session cannot damage or leave the newer pee
     page,
 }) => {
     await page.evaluate(async () => {
-        const { history, historySteps, appImport } = window.editorTest
+        const { history, historySteps } = window.editorTest
         const [peek, selection, presentation] = await Promise.all([
-            appImport<typeof import('../../src/history/peek')>('/src/history/peek.ts'),
-            appImport<typeof import('../../src/editor/history/selection')>(
-                '/src/editor/history/selection.ts',
-            ),
-            appImport<typeof import('../../src/history/operationPresentation')>(
-                '/src/history/operationPresentation/index.ts',
-            ),
+            import('/src/history/peek.ts'),
+            import('/src/editor/history/selection.ts'),
+            import('/src/history/operationPresentation/index.ts'),
         ])
         const pending = window as unknown as { rejectRestore: () => void; restoring: Promise<void> }
         peek.setPeekSource({
@@ -737,16 +615,12 @@ test('rejected Restore from a reset session cannot damage or leave the newer pee
     expect(await selected(page)).toEqual(before)
     expect(
         await page.evaluate(async () => {
-            const { damagedEntries } = await window.editorTest.appImport<
-                typeof import('../../src/editor/history/selection')
-            >('/src/editor/history/selection.ts')
+            const { damagedEntries } = await import('/src/editor/history/selection.ts')
             return damagedEntries.value.has('older:1')
         }),
     ).toBe(false)
     await page.evaluate(async () => {
-        const { requestRestore } = await window.editorTest.appImport<
-            typeof import('../../src/editor/history/selection')
-        >('/src/editor/history/selection.ts')
+        const { requestRestore } = await import('/src/editor/history/selection.ts')
         const pending = window as unknown as { rejectRestore: () => void; restoring: Promise<void> }
         pending.restoring = requestRestore('ordinary:1')
         window.editorTest.settings.locale = 'fr'
@@ -756,9 +630,7 @@ test('rejected Restore from a reset session cannot damage or leave the newer pee
     })
     expect(
         await page.evaluate(async () => {
-            const { damagedEntries } = await window.editorTest.appImport<
-                typeof import('../../src/editor/history/selection')
-            >('/src/editor/history/selection.ts')
+            const { damagedEntries } = await import('/src/editor/history/selection.ts')
             return damagedEntries.value.has('ordinary:1')
         }),
     ).toBe(true)
@@ -769,14 +641,10 @@ test('Details renders exact numbers, literal unknown fallback and one paged reco
     page,
 }) => {
     await page.evaluate(async () => {
-        const { appImport, historySteps } = window.editorTest
+        const { historySteps } = window.editorTest
         const [{ openOperationDetails }, { captureOperationRecipe }] = await Promise.all([
-            appImport<typeof import('../../src/editor/history/operationDetails')>(
-                '/src/editor/history/operationDetails.ts',
-            ),
-            appImport<typeof import('../../src/history/operationPresentation')>(
-                '/src/history/operationPresentation/index.ts',
-            ),
+            import('/src/editor/history/operationDetails.ts'),
+            import('/src/history/operationPresentation/index.ts'),
         ])
         void openOperationDetails(
             captureOperationRecipe([
@@ -809,14 +677,10 @@ test('Details renders exact numbers, literal unknown fallback and one paged reco
     await page.keyboard.press('Escape')
     await expect(details).toHaveCount(0)
     await page.evaluate(async () => {
-        const { appImport, historySteps } = window.editorTest
+        const { historySteps } = window.editorTest
         const [{ openOperationDetails }, { captureOperationRecipe }] = await Promise.all([
-            appImport<typeof import('../../src/editor/history/operationDetails')>(
-                '/src/editor/history/operationDetails.ts',
-            ),
-            appImport<typeof import('../../src/history/operationPresentation')>(
-                '/src/history/operationPresentation/index.ts',
-            ),
+            import('/src/editor/history/operationDetails.ts'),
+            import('/src/history/operationPresentation/index.ts'),
         ])
         void openOperationDetails(
             captureOperationRecipe([
@@ -843,14 +707,10 @@ test('Details renders exact numbers, literal unknown fallback and one paged reco
     await page.keyboard.press('Escape')
     await expect(details).toHaveCount(0)
     await page.evaluate(async () => {
-        const { appImport, historySteps } = window.editorTest
+        const { historySteps } = window.editorTest
         const [{ openOperationDetails }, { captureOperationRecipe }] = await Promise.all([
-            appImport<typeof import('../../src/editor/history/operationDetails')>(
-                '/src/editor/history/operationDetails.ts',
-            ),
-            appImport<typeof import('../../src/history/operationPresentation')>(
-                '/src/history/operationPresentation/index.ts',
-            ),
+            import('/src/editor/history/operationDetails.ts'),
+            import('/src/history/operationPresentation/index.ts'),
         ])
         const head = historySteps.editStep(
             historySteps.futureFixtureOperation('recovery-head', {}, 'Source metadata'),
@@ -984,10 +844,7 @@ test('unavailable Details is keyboard reachable at Now and source replacement di
     await page.keyboard.press('Enter')
     await expect(details).toBeVisible()
     await page.evaluate(async () => {
-        const { setPeekSource } =
-            await window.editorTest.appImport<typeof import('../../src/history/peek')>(
-                '/src/history/peek.ts',
-            )
+        const { setPeekSource } = await import('/src/history/peek.ts')
         setPeekSource(undefined)
     })
     await expect(details).toHaveCount(0)
@@ -1001,9 +858,7 @@ test('selected Details keeps exact members and request identity while text reloc
     await open(page)
     await row(page, 'Changed Initial Life').click()
     await page.evaluate(async () => {
-        const { peekedInfo } = await window.editorTest.appImport<
-            typeof import('../../src/editor/history/selection')
-        >('/src/editor/history/selection.ts')
+        const { peekedInfo } = await import('/src/editor/history/selection.ts')
         ;(window as unknown as { selectedRecipe: unknown }).selectedRecipe = peekedInfo.value
     })
     await row(page, 'Changed Initial Life').click({ button: 'right' })
@@ -1029,9 +884,7 @@ test('selected Details keeps exact members and request identity while text reloc
     await expect(page.locator('[data-operation-description]').first()).not.toHaveText(before!)
     expect(
         await page.evaluate(async () => {
-            const { peekedInfo } = await window.editorTest.appImport<
-                typeof import('../../src/editor/history/selection')
-            >('/src/editor/history/selection.ts')
+            const { peekedInfo } = await import('/src/editor/history/selection.ts')
             return (
                 peekedInfo.value ===
                 (window as unknown as { selectedRecipe: unknown }).selectedRecipe
@@ -1095,10 +948,7 @@ test(
     { tag: '@sameHour' },
     async ({ page }) => {
         await page.evaluate(async () => {
-            const { storageWorker } =
-                await window.editorTest.appImport<typeof import('../../src/local/start')>(
-                    '/src/local/start.ts',
-                )
+            const { storageWorker } = await import('/src/local/start.ts')
             storageWorker!.call = new Proxy(storageWorker!.call, {
                 async apply(target, self, args) {
                     const result = await Reflect.apply(target, self, args)
@@ -1143,12 +993,8 @@ test(
         const top = await list(page).evaluate((element) => element.scrollTop)
         await page.evaluate(async () => {
             const [{ listedEntries }, { damagedEntries, keyOf }] = await Promise.all([
-                window.editorTest.appImport<typeof import('../../src/editor/history/source')>(
-                    '/src/editor/history/source.ts',
-                ),
-                window.editorTest.appImport<typeof import('../../src/editor/history/selection')>(
-                    '/src/editor/history/selection.ts',
-                ),
+                import('/src/editor/history/source.ts'),
+                import('/src/editor/history/selection.ts'),
             ])
             damagedEntries.value = new Set(listedEntries.value.slice(0, 2).map(keyOf))
         })
@@ -1188,10 +1034,7 @@ test(
     { tag: '@sameHour' },
     async ({ page }) => {
         await page.evaluate(async () => {
-            const { storageWorker } =
-                await window.editorTest.appImport<typeof import('../../src/local/start')>(
-                    '/src/local/start.ts',
-                )
+            const { storageWorker } = await import('/src/local/start.ts')
             storageWorker!.call = new Proxy(storageWorker!.call, {
                 async apply(target, self, args) {
                     if (args[0] === 'readTimeline' && args[1]?.before === 0)
@@ -1242,9 +1085,7 @@ test(
                 propertiesPosition: 'disabled',
                 showHistory: true,
             })
-            const { showHistoryLink } = await window.editorTest.appImport<
-                typeof import('../../src/editor/history/openHistory')
-            >('/src/editor/history/openHistory.ts')
+            const { showHistoryLink } = await import('/src/editor/history/openHistory.ts')
             showHistoryLink('timeline')
         })
         const dockList = page.locator('[data-history-surface="panel"] [data-history-list]')
@@ -1296,25 +1137,17 @@ for (const width of [1600, 390, 320]) {
         }) => {
             await insideAnHour(page)
             await page.evaluate(async () => {
-                const { history, historySteps, appImport } = window.editorTest
+                const { history, historySteps } = window.editorTest
                 const [
                     { createTransaction },
                     { addNote, replaceNote },
                     { noteObjectOf },
                     { createSlideId },
                 ] = await Promise.all([
-                    appImport<typeof import('../../src/state/transaction')>(
-                        '/src/state/transaction.ts',
-                    ),
-                    appImport<typeof import('../../src/state/mutations/slides/note')>(
-                        '/src/state/mutations/slides/note.ts',
-                    ),
-                    appImport<typeof import('../../src/local/records/extract')>(
-                        '/src/local/records/extract.ts',
-                    ),
-                    appImport<typeof import('../../src/state/entities/slides')>(
-                        '/src/state/entities/slides/index.ts',
-                    ),
+                    import('/src/state/transaction.ts'),
+                    import('/src/state/mutations/slides/note.ts'),
+                    import('/src/local/records/extract.ts'),
+                    import('/src/state/entities/slides/index.ts'),
                 ])
                 for (const beat of [40, 50]) {
                     const state = history.state.value
@@ -1459,9 +1292,7 @@ for (const size of [
             await page.setViewportSize(size)
             if (filtered)
                 await page.evaluate(async () => {
-                    const state = await window.editorTest.appImport<
-                        typeof import('../../src/editor/history/state')
-                    >('/src/editor/history/state.ts')
+                    const state = await import('/src/editor/history/state.ts')
                     state.historyFilter.value = 'saves'
                 })
             await open(page)
@@ -1519,10 +1350,7 @@ test('a portrait sheet promotes once without ending peek, losing the cursor or r
     await capture(page, 'portrait-sheet-peek')
     const before = await selected(page)
     await page.evaluate(async () => {
-        const peek =
-            await window.editorTest.appImport<typeof import('../../src/history/peek')>(
-                '/src/history/peek.ts',
-            )
+        const peek = await import('/src/history/peek.ts')
         const target = window as unknown as { historyExits: number }
         target.historyExits = 0
         peek.onPeekLeft(() => target.historyExits++)
@@ -1551,12 +1379,8 @@ test('View Chart is disabled for the placeholder and for a pending different end
     await expect(viewChart(page)).toBeDisabled()
     await page.evaluate(async () => {
         const [peek, selection] = await Promise.all([
-            window.editorTest.appImport<typeof import('../../src/history/peek')>(
-                '/src/history/peek.ts',
-            ),
-            window.editorTest.appImport<typeof import('../../src/editor/history/selection')>(
-                '/src/editor/history/selection.ts',
-            ),
+            import('/src/history/peek.ts'),
+            import('/src/editor/history/selection.ts'),
         ])
         const target = window as unknown as {
             releaseHistory: () => void
@@ -1579,9 +1403,8 @@ test('View Chart is disabled for the placeholder and for a pending different end
                 }),
             sameSnapshot: (left, right) => left === right,
         })
-        const { captureOperationRecipe } = await window.editorTest.appImport<
-            typeof import('../../src/history/operationPresentation')
-        >('/src/history/operationPresentation/index.ts')
+        const { captureOperationRecipe } =
+            await import('/src/history/operationPresentation/index.ts')
         const recipe = (name: string) =>
             captureOperationRecipe([
                 {
@@ -1620,16 +1443,12 @@ for (const leave of ['Escape', 'Back to Now'])
     test(`View Chart defers fullscreen elevation restoration until ${leave}`, async ({ page }) => {
         await page.setViewportSize({ width: 520, height: 320 })
         await page.evaluate(async () => {
-            const elevation = await window.editorTest.appImport<
-                typeof import('../../src/editor/elevation/state')
-            >('/src/editor/elevation/state.ts')
+            const elevation = await import('/src/editor/elevation/state.ts')
             elevation.openElevationEditor(12)
         })
         const elevation = () =>
             page.evaluate(async () => {
-                const state = await window.editorTest.appImport<
-                    typeof import('../../src/editor/elevation/state')
-                >('/src/editor/elevation/state.ts')
+                const state = await import('/src/editor/elevation/state.ts')
                 return { open: state.isElevationEditorOpen.value, beat: state.elevationBeat.value }
             })
         await expect.poll(elevation).toEqual({ open: true, beat: 12 })
@@ -1681,9 +1500,7 @@ test('reopening restores the scroll anchor without selecting again; command clos
 test('reset clears view memory and discards the deferred elevation return', async ({ page }) => {
     await page.setViewportSize({ width: 520, height: 320 })
     await page.evaluate(async () => {
-        const elevation = await window.editorTest.appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
+        const elevation = await import('/src/editor/elevation/state.ts')
         elevation.openElevationEditor(12)
     })
     await open(page)
@@ -1698,12 +1515,8 @@ test('reset clears view memory and discards the deferred elevation return', asyn
     expect(
         await page.evaluate(async () => {
             const [elevation, memory] = await Promise.all([
-                window.editorTest.appImport<typeof import('../../src/editor/elevation/state')>(
-                    '/src/editor/elevation/state.ts',
-                ),
-                window.editorTest.appImport<typeof import('../../src/editor/history/state')>(
-                    '/src/editor/history/state.ts',
-                ),
+                import('/src/editor/elevation/state.ts'),
+                import('/src/editor/history/state.ts'),
             ])
             return {
                 open: elevation.isElevationEditorOpen.value,
@@ -1721,15 +1534,9 @@ test('promotion waits for an interrupted Edits Here scan before restoring its an
     await expect(row(page, 'Property 29')).toBeVisible()
     await page.evaluate(async () => {
         const [start, source, state] = await Promise.all([
-            window.editorTest.appImport<typeof import('../../src/local/start')>(
-                '/src/local/start.ts',
-            ),
-            window.editorTest.appImport<typeof import('../../src/editor/history/source')>(
-                '/src/editor/history/source.ts',
-            ),
-            window.editorTest.appImport<typeof import('../../src/editor/history/state')>(
-                '/src/editor/history/state.ts',
-            ),
+            import('/src/local/start.ts'),
+            import('/src/editor/history/source.ts'),
+            import('/src/editor/history/state.ts'),
         ])
         const target = window as unknown as { hereCalls: number; releaseHere: () => void }
         target.hereCalls = 0
@@ -1774,9 +1581,7 @@ test('promotion waits for an interrupted Edits Here scan before restoring its an
     expect(top).toBeGreaterThan(0)
     const pinned = () =>
         page.evaluate(async () => {
-            const selection = await window.editorTest.appImport<
-                typeof import('../../src/editor/history/selection')
-            >('/src/editor/history/selection.ts')
+            const selection = await import('/src/editor/history/selection.ts')
             return selection.peekedInfo.value?.pinned
         })
     const beforePinned = await pinned()
@@ -1958,18 +1763,12 @@ test('520×320 uses identical fine and coarse History geometry and preserves Sho
             expect(chart.gap).toBe(8)
             expect(chart.stack).toBe(84)
             const clearance = await page.evaluate(async () => {
-                const { appImport, view } = window.editorTest
+                const { view } = window.editorTest
                 const [{ changeBand }, { peekClearance }, { prospectivePeekClearance }] =
                     await Promise.all([
-                        appImport<typeof import('../../src/editor/history/changes')>(
-                            '/src/editor/history/changes.ts',
-                        ),
-                        appImport<typeof import('../../src/editor/toolModals')>(
-                            '/src/editor/toolModals.ts',
-                        ),
-                        appImport<typeof import('../../src/editor/sheetGeometry')>(
-                            '/src/editor/sheetGeometry.ts',
-                        ),
+                        import('/src/editor/history/changes.ts'),
+                        import('/src/editor/toolModals.ts'),
+                        import('/src/editor/sheetGeometry.ts'),
                     ])
                 const pane = document.querySelector('.chart-pane')!.getBoundingClientRect()
                 const bar = document.querySelector('[data-peek-bar]')!.getBoundingClientRect()

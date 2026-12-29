@@ -1,261 +1,128 @@
-import { expect, test } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { expect, test, type Page } from '@playwright/test'
+import { openEditor } from './editorFixture'
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
-for (const direction of [-1, 1]) {
-    for (const connectorEase of ['inQuad', 'outQuad', 'none', 'inOutStep'] as const) {
-        test(`${connectorEase} eases same-beat connectors over ${direction > 0 ? 'ascending' : 'descending'} elevation`, async ({
-            page,
-        }) => {
-            await page.evaluate(
-                ({ direction, connectorEase }) => {
-                    const { fixtures, show, view } = window.editorTest
-                    const base = fixtures.interaction.slides[0]![0]!
-                    show(
-                        {
-                            ...fixtures.interaction,
-                            slides: [
-                                [
-                                    {
-                                        ...base,
-                                        beat: 6,
-                                        left: -4,
-                                        size: 1,
-                                        elevation: direction > 0 ? 0 : 4,
-                                        connectorEase,
-                                    },
-                                    {
-                                        ...base,
-                                        beat: 6,
-                                        left: 4,
-                                        size: 1,
-                                        elevation: direction > 0 ? 4 : 0,
-                                    },
-                                ],
-                            ],
-                        },
-                        3,
-                    )
-                    view.cursorTime = 3
-                },
-                { direction, connectorEase },
-            )
-            await page.keyboard.press('t')
-            await expect(page.locator('.elevation-canvas')).toBeVisible()
-            const sample = async () =>
-                page.evaluate(
-                    async ({ connectorEase }) => {
-                        const { appImport, nextTick } = window.editorTest
-                        const { elevationLayout } = await appImport<
-                            typeof import('../../src/editor/elevation/scene')
-                        >('/src/editor/elevation/scene.ts')
-                        await nextTick()
-                        await new Promise<void>((resolve) =>
-                            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-                        )
-                        const canvas =
-                            document.querySelector<HTMLCanvasElement>('.elevation-canvas')!
-                        const layout = elevationLayout.value
-                        const [head, tail] = [...layout.rows].sort((a, b) => a.order - b.order)
-                        const u = connectorEase === 'inOutStep' ? 0.25 : 0.5
-                        const q =
-                            connectorEase === 'inQuad'
-                                ? 0.25
-                                : connectorEase === 'outQuad'
-                                  ? 0.75
-                                  : 0
-                        const x = head!.x + (tail!.x - head!.x) * q
-                        const y = head!.y + (tail!.y - head!.y) * u
-                        return [
-                            ...window.editorRendering
-                                .getDrawContext(canvas)
-                                .getImageData(
-                                    Math.round((x * canvas.width) / layout.width),
-                                    Math.round((y * canvas.height) / layout.height),
-                                    1,
-                                    1,
-                                ).data,
-                        ]
-                    },
-                    { connectorEase },
-                )
-            const filled = await sample()
-            await page.evaluate(() => {
-                window.editorTest.view.visibilities = {
-                    ...window.editorTest.view.visibilities,
-                    connector: false,
-                }
-            })
-            const empty = await sample()
-            expect(filled).not.toEqual(empty)
-            expect(filled[3]).toBeGreaterThan(empty[3]!)
-        })
-    }
-}
-
-for (const separator of [false, true]) {
-    test(`stored attached elevation follows the parent curve${separator ? ' across separator slices' : ''}`, async ({
-        page,
-    }) => {
-        await page.evaluate((separator) => {
-            const { fixtures, show, view } = window.editorTest
-            const base = fixtures.interaction.slides[0]![0]!
-            show(
-                {
-                    ...fixtures.interaction,
-                    slides: [
-                        [
-                            {
-                                ...base,
-                                beat: 6,
-                                left: -4,
-                                size: 1,
-                                elevation: 0,
-                                connectorEase: 'inQuad',
-                            },
-                            {
-                                ...base,
-                                beat: 6,
-                                left: 10,
-                                size: 1,
-                                elevation: 1,
-                                isAttached: true,
-                                isConnectorSeparator: separator,
-                            },
-                            { ...base, beat: 6, left: 4, size: 1, elevation: 4 },
-                        ],
-                    ],
-                },
-                3,
-            )
-            view.cursorTime = 3
-        }, separator)
-        await page.keyboard.press('t')
-        await expect(page.locator('.elevation-canvas')).toBeVisible()
-        const sample = async () =>
-            page.evaluate(async () => {
-                const { appImport, nextTick } = window.editorTest
-                const { elevationLayout } = await appImport<
-                    typeof import('../../src/editor/elevation/scene')
-                >('/src/editor/elevation/scene.ts')
+// Sample the expected point between the outer rows with the connector shown and hidden.
+const expectConnectorAt = async (page: Page, laneFraction: number, heightFraction: number) => {
+    await page.keyboard.press('t')
+    await expect(page.locator('.elevation-canvas')).toBeVisible()
+    const sample = () =>
+        page.evaluate(
+            async ({ laneFraction, heightFraction }) => {
+                const { nextTick } = window.editorTest
+                const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
                 await nextTick()
                 await new Promise<void>((resolve) =>
                     requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
                 )
                 const layout = elevationLayout.value
                 const rows = [...layout.rows].sort((a, b) => a.order - b.order)
-                const [head, , tail] = rows
-                const x = head!.x + (tail!.x - head!.x) * 0.625 ** 2
-                const y = head!.y + (tail!.y - head!.y) * 0.625
+                const head = rows[0]!
+                const tail = rows.at(-1)!
+                const x = head.x + (tail.x - head.x) * laneFraction
+                const y = head.y + (tail.y - head.y) * heightFraction
                 const canvas = document.querySelector<HTMLCanvasElement>('.elevation-canvas')!
+                const pixel = window.editorRendering
+                    .getDrawContext(canvas)
+                    .getImageData(
+                        Math.round((x * canvas.width) / layout.width),
+                        Math.round((y * canvas.height) / layout.height),
+                        1,
+                        1,
+                    )
+                const second = rows[1]!
                 return {
-                    attached: {
-                        elevation: rows[1]!.elevation,
-                        lane: rows[1]!.lane,
-                        rawLeft: rows[1]!.note.left,
+                    pixel: [...pixel.data],
+                    second: {
+                        elevation: second.elevation,
+                        lane: second.lane,
+                        rawLeft: second.note.left,
                     },
-                    pixel: [
-                        ...window.editorRendering
-                            .getDrawContext(canvas)
-                            .getImageData(
-                                Math.round((x * canvas.width) / layout.width),
-                                Math.round((y * canvas.height) / layout.height),
-                                1,
-                                1,
-                            ).data,
-                    ],
                 }
+            },
+            { laneFraction, heightFraction },
+        )
+    const filled = await sample()
+    await page.evaluate(() => {
+        const { view } = window.editorTest
+        view.visibilities = { ...view.visibilities, connector: false }
+    })
+    const empty = await sample()
+    expect(filled.pixel).not.toEqual(empty.pixel)
+    expect(filled.pixel[3]).toBeGreaterThan(empty.pixel[3]!)
+    return filled.second
+}
+
+for (const [start, end] of [
+    [4, 0],
+    [0, 4],
+] as const) {
+    test(`same-beat connectors ease over ${start < end ? 'ascending' : 'descending'} elevation`, async ({
+        page,
+    }) => {
+        for (const [connectorEase, lane, height] of [
+            ['inQuad', 0.25, 0.5],
+            ['outQuad', 0.75, 0.5],
+            ['none', 0, 0.5],
+            ['inOutStep', 0, 0.25],
+        ] as const) {
+            await test.step(connectorEase, async () => {
+                await page.evaluate(
+                    ({ start, end, connectorEase }) => {
+                        const { fixtures, show, view } = window.editorTest
+                        const base = { ...fixtures.interaction.slides[0]![0]!, beat: 6, size: 1 }
+                        const slide = [
+                            { ...base, left: -4, elevation: start, connectorEase },
+                            { ...base, left: 4, elevation: end },
+                        ]
+                        show({ ...fixtures.interaction, slides: [slide] }, 3)
+                        view.cursorTime = 3
+                        view.visibilities = { ...view.visibilities, connector: true }
+                    },
+                    { start, end, connectorEase },
+                )
+                await expectConnectorAt(page, lane, height)
+                await page.keyboard.press('t')
+                await expect(page.locator('.elevation-canvas')).toHaveCount(0)
             })
-        const filled = await sample()
-        expect(filled.attached).toEqual({ elevation: 1, lane: -3, rawLeft: -3.5 })
-        await page.evaluate(() => {
-            window.editorTest.view.visibilities = {
-                ...window.editorTest.view.visibilities,
-                connector: false,
-            }
-        })
-        const empty = await sample()
-        expect(filled.pixel).not.toEqual(empty.pixel)
-        expect(filled.pixel[3]).toBeGreaterThan(empty.pixel[3]!)
+        }
+    })
+}
+
+const showAttached = (
+    page: Page,
+    options: {
+        separator: boolean
+        tailBeat: number
+        connectorEase: 'inQuad' | 'outStep'
+    },
+) =>
+    page.evaluate(({ separator, tailBeat, connectorEase }) => {
+        const { fixtures, show, view } = window.editorTest
+        const base = { ...fixtures.interaction.slides[0]![0]!, beat: 6, size: 1 }
+        const slide = [
+            { ...base, left: -4, elevation: 0, connectorEase },
+            { ...base, left: 10, elevation: 1, isAttached: true, isConnectorSeparator: separator },
+            { ...base, beat: tailBeat, left: 4, elevation: 4 },
+        ]
+        show({ ...fixtures.interaction, slides: [slide] }, 3)
+        view.cursorTime = 3
+    }, options)
+
+for (const separator of [false, true]) {
+    test(`stored attached elevation follows the parent curve${separator ? ' across separator slices' : ''}`, async ({
+        page,
+    }) => {
+        await showAttached(page, { separator, tailBeat: 6, connectorEase: 'inQuad' })
+        const attached = await expectConnectorAt(page, 0.625 ** 2, 0.625)
+        expect(attached).toEqual({ elevation: 1, lane: -3, rawLeft: -3.5 })
     })
 }
 
 test('a same-beat piece of a time-based attachment eases over its displayed elevation', async ({
     page,
 }) => {
-    await page.evaluate(() => {
-        const { fixtures, show, view } = window.editorTest
-        const base = fixtures.interaction.slides[0]![0]!
-        show(
-            {
-                ...fixtures.interaction,
-                slides: [
-                    [
-                        {
-                            ...base,
-                            beat: 6,
-                            left: -4,
-                            size: 1,
-                            elevation: 0,
-                            connectorEase: 'outStep',
-                        },
-                        {
-                            ...base,
-                            beat: 6,
-                            left: 10,
-                            size: 1,
-                            elevation: 1,
-                            isAttached: true,
-                            isConnectorSeparator: true,
-                        },
-                        { ...base, beat: 8, left: 4, size: 1, elevation: 4 },
-                    ],
-                ],
-            },
-            3,
-        )
-        view.cursorTime = 3
-    })
-    await page.keyboard.press('t')
-    await expect(page.locator('.elevation-canvas')).toBeVisible()
-    const sample = async () =>
-        page.evaluate(async () => {
-            const { appImport, nextTick } = window.editorTest
-            const { elevationLayout } = await appImport<
-                typeof import('../../src/editor/elevation/scene')
-            >('/src/editor/elevation/scene.ts')
-            await nextTick()
-            await new Promise<void>((resolve) =>
-                requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-            )
-            const layout = elevationLayout.value
-            const [head, tail] = [...layout.rows].sort((a, b) => a.order - b.order)
-            const canvas = document.querySelector<HTMLCanvasElement>('.elevation-canvas')!
-            return [
-                ...window.editorRendering
-                    .getDrawContext(canvas)
-                    .getImageData(
-                        Math.round((tail!.x * canvas.width) / layout.width),
-                        Math.round((((head!.y + tail!.y) / 2) * canvas.height) / layout.height),
-                        1,
-                        1,
-                    ).data,
-            ]
-        })
-    const filled = await sample()
-    await page.evaluate(() => {
-        window.editorTest.view.visibilities = {
-            ...window.editorTest.view.visibilities,
-            connector: false,
-        }
-    })
-    const empty = await sample()
-    expect(filled).not.toEqual(empty)
-    expect(filled[3]).toBeGreaterThan(empty[3]!)
+    await showAttached(page, { separator: true, tailBeat: 8, connectorEase: 'outStep' })
+    await expectConnectorAt(page, 1, 0.5)
 })

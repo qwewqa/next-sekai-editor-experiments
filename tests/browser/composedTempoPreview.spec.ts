@@ -1,19 +1,14 @@
 import { expect, test } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 for (const layout of ['basic', 'composed'] as const) {
     test(`${layout}: a BPM drag keeps the chart under the pointer until it drops`, async ({
         page,
     }) => {
         const result = await page.evaluate(async (layout) => {
-            const { fixtures, show, view, point, history, appImport } = window.editorTest
+            const { fixtures, show, view, point, history } = window.editorTest
             const base = fixtures.interaction.slides[0]![0]!
             const pivot = fixtures.events.stagePivotEvents[0]!
             show(
@@ -31,17 +26,10 @@ for (const layout of ['basic', 'composed'] as const) {
             )
             view.layout = layout
             view.division = 1
-            const { tools } = await appImport<typeof import('../../src/editor/tools')>(
-                '/src/editor/tools/index.ts',
-            )
-            const { sceneState, isScenePreview } = await appImport<
-                typeof import('../../src/editor/sceneState')
-            >('/src/editor/sceneState.ts')
-            const { beatToTime } = await appImport<typeof import('../../src/state/integrals/bpms')>(
-                '/src/state/integrals/bpms.ts',
-            )
-            const { previewEdit } =
-                await appImport<typeof import('../../src/preview/edit')>('/src/preview/edit.ts')
+            const { tools } = await import('/src/editor/tools/index.ts')
+            const { sceneState, isScenePreview } = await import('/src/editor/sceneState.ts')
+            const { beatToTime } = await import('/src/state/integrals/bpms.ts')
+            const { previewEdit } = await import('/src/preview/edit.ts')
             const modifiers = { ctrl: false, shift: false }
             // The fixture's point() assumes 120 BPM: beat 6 is the pointer at 3 s, beat 8 of the chart.
             const start = point(0, 4)
@@ -74,7 +62,7 @@ for (const layout of ['basic', 'composed'] as const) {
 
 test('composed: note drags still draw the live preview', async ({ page }) => {
     const result = await page.evaluate(async () => {
-        const { fixtures, show, view, point, appImport } = window.editorTest
+        const { fixtures, show, view, point } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
         const pivot = fixtures.events.stagePivotEvents[0]!
         show(
@@ -88,12 +76,8 @@ test('composed: note drags still draw the live preview', async ({ page }) => {
         )
         view.layout = 'composed'
         view.division = 1
-        const { tools } = await appImport<typeof import('../../src/editor/tools')>(
-            '/src/editor/tools/index.ts',
-        )
-        const { isScenePreview } = await appImport<typeof import('../../src/editor/sceneState')>(
-            '/src/editor/sceneState.ts',
-        )
+        const { tools } = await import('/src/editor/tools/index.ts')
+        const { isScenePreview } = await import('/src/editor/sceneState.ts')
         const modifiers = { ctrl: false, shift: false }
         const start = point(3, 4)
         const end = point(5, 5)

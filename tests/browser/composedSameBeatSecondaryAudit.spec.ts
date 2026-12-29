@@ -1,18 +1,15 @@
 import { expect, test } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 for (const layout of ['basic', 'composed'] as const)
     for (const sameBeat of [false, true])
         test(`${layout}: brushing attachment elevation respects its domain and a hidden overlapping stage (${sameBeat})`, async ({
             page,
         }) => {
-            await page.addInitScript(installCanvasCounters)
-            await page.goto('/')
-            await expect(page.locator('canvas.editor-chart')).toBeVisible()
-            await page.evaluate(installEditorFixture)
+            await openEditor(page)
             const result = await page.evaluate(
                 async ({ layout, sameBeat }) => {
-                    const { fixtures, show, history, view, point, appImport } = window.editorTest
+                    const { fixtures, show, history, view, point } = window.editorTest
                     const base = fixtures.interaction.slides[0]![0]!
                     show(
                         {
@@ -74,9 +71,8 @@ for (const layout of ['basic', 'composed'] as const)
                     const tick = source.store.slides.note.get(ids[0]!)![1]!
                     history.replaceState({ ...source, selectedEntities: [tick] })
                     const selected = history.state.value
-                    const { brush, brushProperties } = await appImport<
-                        typeof import('../../src/editor/tools/brush')
-                    >('/src/editor/tools/brush/index.ts')
+                    const { brush, brushProperties } =
+                        await import('/src/editor/tools/brush/index.ts')
                     brushProperties.value = { elevation: 2 }
                     const p = point(tick.left + tick.size / 2 + (layout === 'composed' ? 4 : 0), 3)
                     brush.hover?.(p.x, p.y, { ctrl: false, shift: false })

@@ -11,23 +11,13 @@ for (const layout of ['basic', 'composed'] as const) {
         await page.evaluate(installEditorFixture)
 
         const results = await page.evaluate(async (layout) => {
-            const { appImport, fixtures, history, settings, show, store, view, nextTick } =
-                window.editorTest
-            const { VectorRanges } = await appImport<
-                typeof import('../../src/editor/canvas/vectorRanges')
-            >('/src/editor/canvas/vectorRanges.ts')
-            const { createTransaction } = await appImport<
-                typeof import('../../src/state/transaction')
-            >('/src/state/transaction.ts')
-            const { replaceNote } = await appImport<
-                typeof import('../../src/state/mutations/slides/note')
-            >('/src/state/mutations/slides/note.ts')
-            const { replaceBpm } = await appImport<typeof import('../../src/state/mutations/bpm')>(
-                '/src/state/mutations/bpm.ts',
-            )
-            const { replaceStageTransformEventJoint } = await appImport<
-                typeof import('../../src/state/mutations/events/stage/transform')
-            >('/src/state/mutations/events/stage/transform.ts')
+            const { fixtures, history, settings, show, store, view, nextTick } = window.editorTest
+            const { VectorRanges } = await import('/src/editor/canvas/vectorRanges.ts')
+            const { createTransaction } = await import('/src/state/transaction.ts')
+            const { replaceNote } = await import('/src/state/mutations/slides/note.ts')
+            const { replaceBpm } = await import('/src/state/mutations/bpm.ts')
+            const { replaceStageTransformEventJoint } =
+                await import('/src/state/mutations/events/stage/transform.ts')
             const ranges = new Set<InstanceType<typeof VectorRanges>>()
             const originalBegin = VectorRanges.prototype.beginFrame
             VectorRanges.prototype.beginFrame = function (...args) {

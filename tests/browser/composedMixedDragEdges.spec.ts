@@ -1,20 +1,14 @@
 import { expect, test } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 for (const beatDelta of [-1, 0, 2]) {
     test(`mixed drag ${beatDelta} preserves notes through paired pivot jumps, transforms, and BPM edits`, async ({
         page,
     }) => {
         const result = await page.evaluate(async (beatDelta) => {
-            const { fixtures, show, view, settings, history, store, point, appImport } =
-                window.editorTest
+            const { fixtures, show, view, settings, history, store, point } = window.editorTest
             const base = fixtures.interaction.slides[0]![0]!
             const pivot = fixtures.events.stagePivotEvents[0]!
             const transform = fixtures.events.stageTransformEvents[0]!
@@ -42,21 +36,11 @@ for (const beatDelta of [-1, 0, 2]) {
             view.laneDivision = 1_000_000
             view.laneSnapping = 'relative'
             settings.maxLane = 0
-            const { createComposedLayout } =
-                await appImport<typeof import('../../src/editor/composed')>(
-                    '/src/editor/composed.ts',
-                )
-            const { select } = await appImport<typeof import('../../src/editor/tools/select')>(
-                '/src/editor/tools/select.ts',
-            )
-            const { isScenePreview, sceneState } = await appImport<
-                typeof import('../../src/editor/sceneState')
-            >('/src/editor/sceneState.ts')
-            const { getPreviewState } =
-                await appImport<typeof import('../../src/preview/edit')>('/src/preview/edit.ts')
-            const { beatToTime } = await appImport<typeof import('../../src/state/integrals/bpms')>(
-                '/src/state/integrals/bpms.ts',
-            )
+            const { createComposedLayout } = await import('/src/editor/composed.ts')
+            const { select } = await import('/src/editor/tools/select.ts')
+            const { isScenePreview, sceneState } = await import('/src/editor/sceneState.ts')
+            const { getPreviewState } = await import('/src/preview/edit.ts')
+            const { beatToTime } = await import('/src/state/integrals/bpms.ts')
             const source = history.state.value
             const notes = [...source.store.slides.note.values()].flat()
             const layout = createComposedLayout(source)

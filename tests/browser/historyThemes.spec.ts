@@ -35,10 +35,7 @@ const synthesise = (page: Page, count: number) =>
 /** Adds an older stored entry that was not kept: an unavailable row. */
 const seedRemoved = (page: Page) =>
     page.evaluate(async () => {
-        const start =
-            await window.editorTest.appImport<typeof import('../../src/local/start')>(
-                '/src/local/start.ts',
-            )
+        const start = await import('/src/local/start.ts')
         const worker = start.storageWorker as unknown as {
             call: (name: string, ...args: unknown[]) => Promise<unknown>
         }

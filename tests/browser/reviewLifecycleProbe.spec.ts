@@ -1,20 +1,15 @@
 import { expect, test } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(async () => {
-        const { show, fixtures, settings, appImport } = window.editorTest
+        const { show, fixtures, settings } = window.editorTest
         show({ ...fixtures.interaction, isDynamicStages: true }, 3)
         settings.showPreview = false
         settings.showSidebar = false
         settings.elevationEditorSideBySide = 'disallow'
-        const elevation = await appImport<typeof import('../../src/editor/elevation/state')>(
-            '/src/editor/elevation/state.ts',
-        )
+        const elevation = await import('/src/editor/elevation/state.ts')
         elevation.openElevationEditor(3)
     })
     await expect(page.locator('.elevation-canvas')).toBeVisible()
@@ -48,15 +43,11 @@ test('review: closing Elevation with Select during a drag cancels recognizer and
     page,
 }) => {
     await page.evaluate(async () => {
-        const { switchToolTo } = await window.editorTest.appImport<
-            typeof import('../../src/editor/tools')
-        >('/src/editor/tools/index.ts')
+        const { switchToolTo } = await import('/src/editor/tools/index.ts')
         switchToolTo('select')
     })
     const local = await page.evaluate(async () => {
-        const { elevationLayout } = await window.editorTest.appImport<
-            typeof import('../../src/editor/elevation/scene')
-        >('/src/editor/elevation/scene.ts')
+        const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
         const row = elevationLayout.value.rows[0]!
         return { x: row.x, y: row.y }
     })
@@ -66,24 +57,18 @@ test('review: closing Elevation with Select during a drag cancels recognizer and
     await page.mouse.move(box.x + local.x + 50, box.y + local.y - 40, { steps: 4 })
     expect(
         await page.evaluate(async () => {
-            const { isDragging } = await window.editorTest.appImport<
-                typeof import('../../src/editor/controls/gestures/recognizers/drag')
-            >('/src/editor/controls/gestures/recognizers/drag.ts')
+            const { isDragging } = await import('/src/editor/controls/gestures/recognizers/drag.ts')
             return !!isDragging.value
         }),
     ).toBe(true)
     await page.evaluate(async () => {
-        const { closeElevationEditor } = await window.editorTest.appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
+        const { closeElevationEditor } = await import('/src/editor/elevation/state.ts')
         closeElevationEditor()
     })
     await expect(page.locator('.elevation-canvas')).toHaveCount(0)
     expect(
         await page.evaluate(async () => {
-            const { isDragging } = await window.editorTest.appImport<
-                typeof import('../../src/editor/controls/gestures/recognizers/drag')
-            >('/src/editor/controls/gestures/recognizers/drag.ts')
+            const { isDragging } = await import('/src/editor/controls/gestures/recognizers/drag.ts')
             return !!isDragging.value
         }),
     ).toBe(false)
@@ -129,9 +114,7 @@ test('review: IME Escape keeps a note drag active, ordinary Escape cancels once'
     page,
 }) => {
     const local = await page.evaluate(async () => {
-        const { elevationLayout } = await window.editorTest.appImport<
-            typeof import('../../src/editor/elevation/scene')
-        >('/src/editor/elevation/scene.ts')
+        const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
         const row = elevationLayout.value.rows[0]!
         return { x: row.x, y: row.y }
     })
@@ -141,9 +124,7 @@ test('review: IME Escape keeps a note drag active, ordinary Escape cancels once'
     await page.mouse.move(box.x + local.x + 50, box.y + local.y - 40, { steps: 4 })
     const dragging = () =>
         page.evaluate(async () => {
-            const { isDragging } = await window.editorTest.appImport<
-                typeof import('../../src/editor/controls/gestures/recognizers/drag')
-            >('/src/editor/controls/gestures/recognizers/drag.ts')
+            const { isDragging } = await import('/src/editor/controls/gestures/recognizers/drag.ts')
             return !!isDragging.value
         })
     expect(await dragging()).toBe(true)

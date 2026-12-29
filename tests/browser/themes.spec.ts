@@ -1,17 +1,11 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 import { confirmReset } from './resetConfirm'
+import { devTest } from './server'
 
 const key = 'sonolus-next-sekai-editor.theme'
 const light = 'rgb(64, 68, 100)'
 const dark = 'rgb(35, 37, 57)'
-
-const open = async (page: Page) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-}
 
 const look = (page: Page) =>
     page.evaluate(() => {
@@ -24,7 +18,7 @@ const look = (page: Page) =>
     })
 
 test('the setting picks the theme, and System follows the device live', async ({ page }) => {
-    await open(page)
+    await openEditor(page)
     expect(await look(page)).toEqual({
         theme: 'light',
         scheme: 'light only',
@@ -62,40 +56,39 @@ for (const [stored, colorScheme, theme] of [
     ['"unknown"', 'light', 'light'],
     ['{', 'dark', 'dark'],
 ] as const)
-    test(`the theme applies before the app loads (${stored ?? 'unset'}, ${colorScheme} device)`, async ({
-        page,
-    }) => {
-        await page.emulateMedia({ colorScheme })
-        if (stored)
-            await page.addInitScript(([key, stored]) => localStorage.setItem(key, stored), [
-                key,
-                stored,
-            ] as const)
-        let release!: () => void
-        const held = new Promise<void>((resolve) => (release = resolve))
-        await page.route(/\/src\/index\.ts$/, async (route) => {
-            await held
-            await route.continue()
-        })
-        // The development server loads styles with the app; builds link them in the head.
-        await page.goto('/', { waitUntil: 'commit' })
-        await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
-        release()
-        await page.waitForLoadState('load')
-        await expect(page.locator('canvas.editor-chart')).toBeVisible()
-        await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
-        await expect(page.locator('body')).toHaveCSS(
-            'background-color',
-            theme === 'dark' ? dark : light,
-        )
-    })
+    devTest(
+        `the theme applies before the app loads (${stored ?? 'unset'}, ${colorScheme} device)`,
+        async ({ page }) => {
+            await page.emulateMedia({ colorScheme })
+            if (stored)
+                await page.addInitScript(([key, stored]) => localStorage.setItem(key, stored), [
+                    key,
+                    stored,
+                ] as const)
+            let release!: () => void
+            const held = new Promise<void>((resolve) => (release = resolve))
+            await page.route(/\/src\/index\.ts$/, async (route) => {
+                await held
+                await route.continue()
+            })
+            // The development server loads styles with the app; builds link them in the head.
+            await page.goto('/', { waitUntil: 'commit' })
+            await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+            release()
+            await page.waitForLoadState('load')
+            await expect(page.locator('canvas.editor-chart')).toBeVisible()
+            await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+            await expect(page.locator('body')).toHaveCSS(
+                'background-color',
+                theme === 'dark' ? dark : light,
+            )
+        },
+    )
 
 test('Settings offers the theme after the language', async ({ page }) => {
-    await open(page)
+    await openEditor(page)
     await page.evaluate(async () => {
-        const { settings } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands/settings')
-        >('/src/editor/commands/settings/index.ts')
+        const { settings } = await import('/src/editor/commands/settings/index.ts')
         settings.execute()
     })
     const dialog = page.getByRole('dialog')
@@ -118,11 +111,9 @@ test('Settings offers the theme after the language', async ({ page }) => {
 test('dialog backdrops get theme colours without inheriting them, as older browsers need', async ({
     page,
 }) => {
-    await open(page)
+    await openEditor(page)
     await page.evaluate(async () => {
-        const { settings } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands/settings')
-        >('/src/editor/commands/settings/index.ts')
+        const { settings } = await import('/src/editor/commands/settings/index.ts')
         settings.execute()
     })
     // The backdrop's colour as painted, in RGBA bytes (the computed value may be in any colour space).
@@ -145,7 +136,7 @@ for (const forcedColors of ['none', 'active'] as const) {
         page,
     }) => {
         await page.emulateMedia({ colorScheme: 'dark', forcedColors })
-        await open(page)
+        await openEditor(page)
         const frame = async (selector: string) => {
             const pane = page.locator(selector)
             const box = (await pane.boundingBox())!

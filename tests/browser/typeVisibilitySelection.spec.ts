@@ -1,18 +1,10 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { expectNoPageErrors, openEditor, settle } from './editorFixture'
 
 // Objects of a hidden type leave the selection, as objects in hidden groups and stages do.
 
-const runtimeErrors = new WeakMap<Page, string[]>()
-
 test.beforeEach(async ({ page }) => {
-    const errors: string[] = []
-    runtimeErrors.set(page, errors)
-    page.on('pageerror', (error) => errors.push(error.message))
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(() => {
         const { fixtures, show } = window.editorTest
         show(fixtures.events, 2.5)
@@ -20,17 +12,7 @@ test.beforeEach(async ({ page }) => {
     await settle(page)
 })
 
-test.afterEach(({ page }) => {
-    expect(runtimeErrors.get(page)).toEqual([])
-})
-
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
+test.afterEach(({ page }) => expectNoPageErrors(page))
 
 const point = (page: Page, lane: number, beat: number) =>
     page.evaluate(({ lane, beat }) => window.editorTest.point(lane, beat), { lane, beat })

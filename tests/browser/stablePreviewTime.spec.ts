@@ -1,13 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
-
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
+import { openEditor, settle } from './editorFixture'
 
 const point = (page: Page, lane: number, beat: number) =>
     page.evaluate(({ lane, beat }) => window.editorTest.point(lane, beat), { lane, beat })
@@ -20,12 +12,7 @@ const click = async (page: Page, lane: number, beat: number) => {
 
 const snapshot = (page: Page) =>
     page.evaluate(async () => {
-        const entry = performance
-            .getEntriesByType('resource')
-            .find((entry) => new URL(entry.name).pathname === '/src/preview/edit.ts')
-        const { getPreviewState, previewEdit } = (await import(
-            entry?.name ?? '/src/preview/edit.ts'
-        )) as typeof import('../../src/preview/edit')
+        const { getPreviewState, previewEdit } = await import('/src/preview/edit.ts')
         const { history, view } = window.editorTest
         const preview = getPreviewState(history.state.value)
         return {
@@ -41,10 +28,7 @@ const snapshot = (page: Page) =>
     })
 
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await settle(page)
 })
 

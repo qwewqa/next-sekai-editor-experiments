@@ -1,11 +1,16 @@
-import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import type { GroupId } from '../../src/chart/groups'
 import type { EntryDescription } from '../../src/history/operations'
 import type { EntryKey } from '../../src/history/peek'
 import type english from '../../src/i18n/en/index.json'
 import type { State } from '../../src/state'
-import { installCanvasCounters, installEditorFixture, waitForStartup } from './editorFixture'
+import {
+    installCanvasCounters,
+    installEditorFixture,
+    pauseClock,
+    waitForStartup,
+} from './editorFixture'
 
 declare global {
     interface Window {
@@ -46,10 +51,7 @@ test.beforeEach(async ({ page }) => {
     await expect
         .poll(() =>
             page.evaluate(async (startup) => {
-                const { flusher } =
-                    await window.editorTest.appImport<typeof import('../../src/local/storing')>(
-                        '/src/local/storing.ts',
-                    )
+                const { flusher } = await import('/src/local/storing.ts')
                 const session = flusher?.session
                 return !!session && session.id !== startup && flusher.newestSeq(session) > 0
             }, startup),
@@ -66,15 +68,12 @@ const seed = async (
     mode: 'basic' | 'rows' | 'items' | 'folders' | 'groups' = 'basic',
 ) => {
     await page.evaluate(async (mode) => {
-        const { appImport, history, historySteps, settings } = window.editorTest
-        const { captureOperationRecipe } = await appImport<
-            typeof import('../../src/history/operationPresentation')
-        >('/src/history/operationPresentation/index.ts')
+        const { history, historySteps, settings } = window.editorTest
+        const { captureOperationRecipe } =
+            await import('/src/history/operationPresentation/index.ts')
         const [peek, selection] = await Promise.all([
-            appImport<typeof import('../../src/history/peek')>('/src/history/peek.ts'),
-            appImport<typeof import('../../src/editor/history/selection')>(
-                '/src/editor/history/selection.ts',
-            ),
+            import('/src/history/peek.ts'),
+            import('/src/editor/history/selection.ts'),
         ])
         const live = history.liveState.value
         const defaultEdits = (settings.dimUnchangedObjects = true)
@@ -326,9 +325,8 @@ const seedSpatial = async (page: Page, total = 2) => {
     await seed(page)
     await page.locator('[data-peek-back]').click()
     await page.evaluate(async (total) => {
-        const { appImport, fixtures, settings, view } = window.editorTest
-        const { createState } =
-            await appImport<typeof import('../../src/state')>('/src/state/index.ts')
+        const { fixtures, settings, view } = window.editorTest
+        const { createState } = await import('/src/state/index.ts')
         const chart = structuredClone(fixtures.notes)
         const template = chart.slides[0]![0]!
         chart.slides = Array.from({ length: total }, (_, index) => [
@@ -422,28 +420,9 @@ const expectStateLine = async (line: Locator) => {
     expect(await line.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
 }
 
-const captureContours = async (page: Page, testInfo: TestInfo, state: string) => {
-    const navigation = page.locator('[data-peek-navigation]')
-    try {
-        for (const radius of [12, 16]) {
-            await navigation.evaluate((element, radius) => {
-                element.style.borderRadius = `${radius}px`
-            }, radius)
-            await page.screenshot({
-                path: testInfo.outputPath(`bar-${state}-radius${radius}.png`),
-                animations: 'disabled',
-            })
-        }
-    } finally {
-        await navigation.evaluate((element) => {
-            element.style.removeProperty('border-radius')
-        })
-    }
-}
-
 test('navigation retains arrow and count positions when its last target becomes zero', async ({
     page,
-}, testInfo) => {
+}) => {
     await seedSpatial(page)
     await expectCounts(page, [1, 1])
     const geometry = () =>
@@ -456,7 +435,7 @@ test('navigation retains arrow and count positions when its last target becomes 
                 return {
                     button: rect(arrow),
                     icon: rect(arrow.querySelector('svg')!),
-                    count: rect(arrow.querySelector('span')!),
+                    count: rect(arrow.querySelector('.change-count')!),
                 }
             }),
         )
@@ -481,9 +460,7 @@ test('navigation retains arrow and count positions when its last target becomes 
         expect(await position()).toEqual(atLast)
     }
     await page.evaluate(async () => {
-        const { changeBand } = await window.editorTest.appImport<
-            typeof import('../../src/editor/history/changes')
-        >('/src/editor/history/changes.ts')
+        const { changeBand } = await import('/src/editor/history/changes.ts')
         changeBand.value = { top: window.editorTest.view.h, bottom: 1 }
     })
     await expectCounts(page)
@@ -495,7 +472,6 @@ test('navigation retains arrow and count positions when its last target becomes 
     await page.keyboard.press('Enter')
     expect(await position()).toEqual(atLast)
     expect(await geometry()).toEqual(before)
-    await captureContours(page, testInfo, 'covered')
 })
 
 test('omitted counts retain real spatial navigation and fixed dash slots', async ({ page }) => {
@@ -514,17 +490,14 @@ for (const scenario of [
     { width: 390, height: 844, locale: 'ko' },
     { width: 1440, height: 900, locale: 'fr' },
 ] as const) {
-    test(`paired bar contours at ${scenario.width} ${scenario.locale}`, async ({
-        page,
-    }, testInfo) => {
+    test(`paired bar contours at ${scenario.width} ${scenario.locale}`, async ({ page }) => {
         await page.setViewportSize({ width: scenario.width, height: scenario.height })
         await seedSpatial(page)
         await page.evaluate((locale) => {
             window.editorTest.settings.locale = locale
         }, scenario.locale)
-        const prefix = `${scenario.width}-${scenario.locale}`
-        await captureContours(page, testInfo, `${prefix}-positive`)
         const up = page.locator('[data-change-arrow="up"]')
+        await expect(up).toHaveAttribute('data-count', '1')
         await up.focus()
         await page.keyboard.press('Enter')
         await expect(up).toHaveAttribute('data-count', '0')
@@ -532,15 +505,12 @@ for (const scenario of [
             .poll(() => page.evaluate(() => !!window.editorTest.view.scrollingY))
             .toBe(false)
         await page.locator('[data-change-arrow="down"]').hover()
-        await captureContours(page, testInfo, `${prefix}-zero`)
         await page.locator('[data-show-edits]').click()
         await expect(page.locator('[data-show-edits]')).toHaveAttribute('aria-pressed', 'false')
-        await captureContours(page, testInfo, `${prefix}-off`)
         await page.evaluate(() => window.historyInspectionTest.hold(2))
         await select(page, 2, 1)
         await expect(page.locator('[data-change-arrow="up"] .change-count')).toHaveText('–')
         await expect(page.locator('[data-peek-change]')).not.toHaveText('')
-        await captureContours(page, testInfo, `${prefix}-loading`)
         await page.evaluate(() => window.historyInspectionTest.release(2))
     })
 }
@@ -548,7 +518,7 @@ for (const scenario of [
 for (const hasTouch of [false, true]) {
     test.describe(`short bar composition ${hasTouch ? 'coarse' : 'fine'}`, () => {
         test.use({ hasTouch })
-        test('keeps the same height and gap', async ({ page }, testInfo) => {
+        test('keeps the same height and gap', async ({ page }) => {
             await page.setViewportSize({ width: 520, height: 320 })
             await seedSpatial(page)
             const geometry = await page.locator('[data-peek-navigation]').evaluate((element) => {
@@ -561,14 +531,13 @@ for (const hasTouch of [false, true]) {
                 }
             })
             expect(geometry).toEqual({ height: 32, gap: 8, stack: 84 })
-            await captureContours(page, testInfo, `short-${hasTouch ? 'coarse' : 'fine'}`)
         })
     })
 }
 
 test('an added or removed entry shows its one value per row, under a singular folder label', async ({
     page,
-}, testInfo) => {
+}) => {
     await seed(page, 'folders')
     await open(page)
     const added = dialog(page).locator('[data-property-section="groupFolders:500"]')
@@ -589,7 +558,6 @@ test('an added or removed entry shows its one value per row, under a singular fo
     await expect(dialog(page)).not.toContainText('Not present')
     await expect(added.getByText(/^(Before|After)$/)).toHaveCount(0)
     await expect(removed.getByText(/^(Before|After)$/)).toHaveCount(0)
-    await page.screenshot({ path: testInfo.outputPath('property-one-sided.png') })
 })
 
 test('an unset value reads Not set, a file with an offset change is not badged, and no name carries an id', async ({
@@ -663,7 +631,7 @@ test('a removed media section keeps only its before value, and a placeholder is 
 
 test('property inspection keeps exact chronological values, whitespace and the live chart', async ({
     page,
-}, testInfo) => {
+}) => {
     await seed(page)
     await page.locator('[data-show-edits]').click()
     await open(page)
@@ -692,7 +660,6 @@ test('property inspection keeps exact chronological values, whitespace and the l
     await expect(dialog(page).locator('[data-property-badge]')).toHaveText('Added')
     await expect(dialog(page).locator('input, textarea, select, audio, video')).toHaveCount(0)
     await expect(dialog(page).getByRole('button', { name: /Restore|Apply/ })).toHaveCount(0)
-    await page.screenshot({ path: testInfo.outputPath('property-inspection.png') })
     await page.keyboard.press('Escape')
     await expect(dialog(page)).toHaveCount(0)
     await expect(page.locator('[data-property-summary]')).toBeFocused()
@@ -708,14 +675,11 @@ test('property inspection keeps exact chronological values, whitespace and the l
         'offsetHeight',
         36,
     )
-    await page.screenshot({ path: testInfo.outputPath('property-inspection-short-520x320.png') })
     await page.keyboard.press('Escape')
 })
 
 for (const width of [160, 179, 180, 240, 319, 320, 390]) {
-    test(`secondary History controls keep exact geometry at pane ${width}`, async ({
-        page,
-    }, testInfo) => {
+    test(`secondary History controls keep exact geometry at pane ${width}`, async ({ page }) => {
         await seed(page)
         await forcePane(page, width)
         const navigation = page.locator('[data-peek-navigation]')
@@ -920,19 +884,10 @@ for (const width of [160, 179, 180, 240, 319, 320, 390]) {
                 })),
             ).toEqual(beforePress)
         }
-        await page.screenshot({ path: testInfo.outputPath(`navigation-${width}.png`) })
         if (width < 320) {
             await page.locator('[data-change-options]').click()
             await expect(page.locator('[data-change-options-menu]')).toBeVisible()
-            await page.screenshot({ path: testInfo.outputPath(`navigation-menu-${width}.png`) })
             await page.keyboard.press('Escape')
-        }
-        if (width === 160) await captureContours(page, testInfo, 'tiny160')
-        if (width === 180) {
-            await page.evaluate(() => {
-                window.editorTest.settings.theme = 'dark'
-            })
-            await captureContours(page, testInfo, 'tiny180-dark')
         }
     })
 }
@@ -970,7 +925,7 @@ test('the opaque navigation spacer owns wheel input while the transparent gap sc
 
 test('full-app phone and desktop composition keeps passive states in the same strip', async ({
     page,
-}, testInfo) => {
+}) => {
     await seed(page)
     for (const size of [
         { width: 320, height: 568 },
@@ -985,9 +940,7 @@ test('full-app phone and desktop composition keeps passive states in the same st
         await expect
             .poll(() =>
                 page.evaluate(async () => {
-                    const { workspaceSize } = await window.editorTest.appImport<
-                        typeof import('../../src/editor/workspace')
-                    >('/src/editor/workspace/index.ts')
+                    const { workspaceSize } = await import('/src/editor/workspace/index.ts')
                     const pane = document.querySelector('.chart-pane')!.getBoundingClientRect()
                     const strip = document
                         .querySelector('[data-peek-navigation]')!
@@ -1011,24 +964,15 @@ test('full-app phone and desktop composition keeps passive states in the same st
             .toBe(true)
         const geometry = await navigation.boundingBox()
         expect(geometry!.height).toBe(32)
-        await page.screenshot({
-            path: testInfo.outputPath(`composition-property-${size.width}.png`),
-        })
         await select(page, 3)
         await expect(page.locator('[data-peek-change]')).toHaveText('No changes')
         await expectCounts(page, [0, 0])
         await expect(page.locator('[data-property-summary]')).toHaveCount(0)
         expect(await navigation.boundingBox()).toEqual(geometry)
-        await page.screenshot({
-            path: testInfo.outputPath(`composition-no-change-${size.width}.png`),
-        })
         await page.evaluate(async () => {
-            const { requestPeek } = await window.editorTest.appImport<
-                typeof import('../../src/editor/history/selection')
-            >('/src/editor/history/selection.ts')
-            const { captureOperationRecipe } = await window.editorTest.appImport<
-                typeof import('../../src/history/operationPresentation')
-            >('/src/history/operationPresentation/index.ts')
+            const { requestPeek } = await import('/src/editor/history/selection.ts')
+            const { captureOperationRecipe } =
+                await import('/src/history/operationPresentation/index.ts')
             requestPeek({
                 key: 'inspection:0',
                 time: 1_720_000_000_000,
@@ -1052,9 +996,6 @@ test('full-app phone and desktop composition keeps passive states in the same st
         await expect(page.locator('[data-peek-change]')).toHaveText('Initial state')
         await expectCounts(page)
         expect(await navigation.boundingBox()).toEqual(geometry)
-        await page.screenshot({
-            path: testInfo.outputPath(`composition-initial-${size.width}.png`),
-        })
     }
 })
 
@@ -1181,9 +1122,7 @@ test('pending comparison keeps the fixed row and an explicit Off choice after se
     await expect(page.locator('[data-show-edits]')).toHaveAttribute('aria-pressed', 'false')
     expect(
         await page.evaluate(async () => {
-            const changes = await window.editorTest.appImport<
-                typeof import('../../src/editor/history/changes')
-            >('/src/editor/history/changes.ts')
+            const changes = await import('/src/editor/history/changes.ts')
             return { marks: changes.changeMarks.value, dim: changes.undimmed.value }
         }),
     ).toEqual({ marks: undefined, dim: undefined })
@@ -1223,19 +1162,16 @@ test('property rows and tag lists disclose exactly 100 items at a time', async (
 
 test('selection invalidates an open inspection without retargeting old values or focus', async ({
     page,
-}, testInfo) => {
+}) => {
     await seed(page)
     await open(page)
     await select(page, 2, 1)
     await expect(dialog(page)).toHaveCount(0)
     await expect(page.locator('[data-peek-change]')).toHaveText('Undo · Imported Metadata')
-    await page.screenshot({ path: testInfo.outputPath('selection-closed-inspection.png') })
     await open(page)
     await expect(row(page, 'title').locator('[data-property-after]')).toContainText('Before title')
     await page.evaluate(async () => {
-        const { backToNow } = await window.editorTest.appImport<
-            typeof import('../../src/editor/history/selection')
-        >('/src/editor/history/selection.ts')
+        const { backToNow } = await import('/src/editor/history/selection.ts')
         backToNow()
     })
     await expect(dialog(page)).toHaveCount(0)
@@ -1246,7 +1182,7 @@ test('selection invalidates an open inspection without retargeting old values or
 for (const outcome of ['resolve', 'unavailable', 'superseded'] as const) {
     test(`inspection delayed predecessor ${outcome} keeps the captured request`, async ({
         page,
-    }, testInfo) => {
+    }) => {
         await seed(page)
         await page.evaluate(() => window.historyInspectionTest.hold(0))
         await page.locator('[data-property-summary]').click()
@@ -1262,10 +1198,7 @@ for (const outcome of ['resolve', 'unavailable', 'superseded'] as const) {
             await select(page, 2, 1)
             await expect(dialog(page)).toHaveCount(0)
             await page.evaluate(async () => {
-                const { showChoice } =
-                    await window.editorTest.appImport<typeof import('../../src/modals/choice')>(
-                        '/src/modals/choice.ts',
-                    )
+                const { showChoice } = await import('/src/modals/choice.ts')
                 void showChoice({
                     title: () => 'Newer dialog',
                     choices: [{ value: 'keep', label: () => 'Keep Focus', default: true }],
@@ -1293,14 +1226,13 @@ for (const outcome of ['resolve', 'unavailable', 'superseded'] as const) {
             await expect(
                 page.getByRole('button', { name: 'Keep Focus', exact: true }),
             ).toBeFocused()
-            await page.screenshot({ path: testInfo.outputPath('newer-dialog-retains-focus.png') })
         }
     })
 }
 
 test('inspection close restores the current visible opener after a pane resize', async ({
     page,
-}, testInfo) => {
+}) => {
     await seed(page)
     await open(page)
     await forcePane(page, 240)
@@ -1312,12 +1244,11 @@ test('inspection close restores the current visible opener after a pane resize',
     await forcePane(page, 320)
     await page.keyboard.press('Escape')
     await expect(page.locator('[data-property-summary]')).toBeFocused()
-    await page.screenshot({ path: testInfo.outputPath('resized-inspection-focus.png') })
 })
 
 test('a chart reset closes inspection and cannot leave focus in a removed control', async ({
     page,
-}, testInfo) => {
+}) => {
     await seed(page)
     await open(page)
     await page.evaluate(() => {
@@ -1335,22 +1266,17 @@ test('a chart reset closes inspection and cannot leave focus in a removed contro
             )
         }),
     ).toBe(true)
-    await page.screenshot({ path: testInfo.outputPath('reset-closed-inspection.png') })
 })
 
 test("a header-only step's comparison opens for its own entry once it shows", async ({ page }) => {
     await page.clock.install()
-    await page.clock.pauseAt(new Date(Date.now() + 60_000))
+    await pauseClock(page)
     await page.evaluate(async () => {
-        const { appImport, history } = window.editorTest
+        const { history } = window.editorTest
         const [peek, selection, changes] = await Promise.all([
-            appImport<typeof import('../../src/history/peek')>('/src/history/peek.ts'),
-            appImport<typeof import('../../src/editor/history/selection')>(
-                '/src/editor/history/selection.ts',
-            ),
-            appImport<typeof import('../../src/editor/history/changes')>(
-                '/src/editor/history/changes.ts',
-            ),
+            import('/src/history/peek.ts'),
+            import('/src/editor/history/selection.ts'),
+            import('/src/editor/history/changes.ts'),
         ])
         const base = { ...history.liveState.value, initialLife: 1000 }
         const a = { ...base, initialLife: 1100 }
@@ -1365,9 +1291,8 @@ test("a header-only step's comparison opens for its own entry once it shows", as
             load: async (key) => ({ state: states.get(key)!, time: 1_720_000_000_000 }),
         })
         await Promise.all([...states.keys()].map(peek.loadEntryState))
-        const { captureOperationRecipe } = await appImport<
-            typeof import('../../src/history/operationPresentation')
-        >('/src/history/operationPresentation/index.ts')
+        const { captureOperationRecipe } =
+            await import('/src/history/operationPresentation/index.ts')
         selection.requestPeek({
             key: 'readiness:1',
             previous: { key: 'readiness:0' },
@@ -1396,13 +1321,8 @@ test("a header-only step's comparison opens for its own entry once it shows", as
     await expect
         .poll(() =>
             page.evaluate(async () => {
-                const peek =
-                    await window.editorTest.appImport<typeof import('../../src/history/peek')>(
-                        '/src/history/peek.ts',
-                    )
-                const changes = await window.editorTest.appImport<
-                    typeof import('../../src/editor/history/changes')
-                >('/src/editor/history/changes.ts')
+                const peek = await import('/src/history/peek.ts')
+                const changes = await import('/src/editor/history/changes.ts')
                 return {
                     displayed: peek.displayedPeekKey.value,
                     shown: changes.shownChange.value?.key,
@@ -1411,12 +1331,9 @@ test("a header-only step's comparison opens for its own entry once it shows", as
         )
         .toEqual({ displayed: 'readiness:1', shown: 'readiness:1' })
     await page.evaluate(async () => {
-        const { requestPeek } = await window.editorTest.appImport<
-            typeof import('../../src/editor/history/selection')
-        >('/src/editor/history/selection.ts')
-        const { captureOperationRecipe } = await window.editorTest.appImport<
-            typeof import('../../src/history/operationPresentation')
-        >('/src/history/operationPresentation/index.ts')
+        const { requestPeek } = await import('/src/editor/history/selection.ts')
+        const { captureOperationRecipe } =
+            await import('/src/history/operationPresentation/index.ts')
         requestPeek({
             key: 'readiness:2',
             previous: { key: 'readiness:0' },
@@ -1442,12 +1359,10 @@ test("a header-only step's comparison opens for its own entry once it shows", as
     await expect
         .poll(() =>
             page.evaluate(async () => {
-                const { appImport, history } = window.editorTest
+                const { history } = window.editorTest
                 const [peek, changes] = await Promise.all([
-                    appImport<typeof import('../../src/history/peek')>('/src/history/peek.ts'),
-                    appImport<typeof import('../../src/editor/history/changes')>(
-                        '/src/editor/history/changes.ts',
-                    ),
+                    import('/src/history/peek.ts'),
+                    import('/src/editor/history/changes.ts'),
                 ])
                 changes.closePropertyInspection()
                 changes.openPropertyInspection()
@@ -1492,7 +1407,7 @@ for (const locale of ['en', 'fr', 'ja', 'ko', 'tr', 'zhs', 'zht']) {
     ) as typeof english
     test(`${locale} property labels and exact values wrap in equal phone columns`, async ({
         page,
-    }, testInfo) => {
+    }) => {
         await seed(page)
         await page.setViewportSize({ width: 320, height: 844 })
         await forcePane(page, 320)
@@ -1543,7 +1458,6 @@ for (const locale of ['en', 'fr', 'ja', 'ko', 'tr', 'zhs', 'zht']) {
             expect(geometry.right).toBeLessThanOrEqual(geometry.room)
             expect(geometry.overflow).toBe(false)
         }
-        await page.screenshot({ path: testInfo.outputPath(`inspection-phone-${locale}.png`) })
         await page.keyboard.press('Escape')
         await page.setViewportSize({ width: 420, height: 844 })
         await forcePane(page, 320)
@@ -1556,9 +1470,6 @@ for (const locale of ['en', 'fr', 'ja', 'ko', 'tr', 'zhs', 'zht']) {
         await expect(stateLine.locator('..')).toHaveAttribute('title', messages.peek.loadingChanges)
         expect(await page.locator('[data-peek-navigation]').boundingBox()).toEqual(geometry)
         await expectStateLine(stateLine)
-        await page.screenshot({
-            path: testInfo.outputPath(`navigation-loading-${locale}-pane320.png`),
-        })
         await page.evaluate(() => window.historyInspectionTest.release(2))
         await expect(stateLine).toHaveText(`${messages.commands.undo.title} · Imported Metadata`)
         await select(page, 1, 99)
@@ -1576,22 +1487,14 @@ for (const locale of ['en', 'fr', 'ja', 'ko', 'tr', 'zhs', 'zht']) {
         )
         expect(await page.locator('[data-peek-navigation]').boundingBox()).toEqual(geometry)
         await expectStateLine(stateLine)
-        await page.screenshot({
-            path: testInfo.outputPath(`navigation-unavailable-${locale}-pane320.png`),
-        })
         await select(page, 3)
         await expect(stateLine).toHaveText(messages.peek.noChanges)
         expect(await page.locator('[data-peek-navigation]').boundingBox()).toEqual(geometry)
         await expectStateLine(stateLine)
-        await page.screenshot({
-            path: testInfo.outputPath(`navigation-no-change-${locale}-pane320.png`),
-        })
     })
 }
 
-test('forced colors preserves exposed control state and keyboard focus', async ({
-    page,
-}, testInfo) => {
+test('forced colors preserves exposed control state and keyboard focus', async ({ page }) => {
     await seed(page)
     await page.emulateMedia({ forcedColors: 'active' })
     await forcePane(page, 320)
@@ -1603,10 +1506,8 @@ test('forced colors preserves exposed control state and keyboard focus', async (
     const arrow = page.locator('[data-change-arrow="up"]')
     await expect(arrow).toHaveAttribute('aria-disabled', 'true')
     expect(await arrow.evaluate((element) => getComputedStyle(element).opacity)).toBe('1')
-    await page.screenshot({ path: testInfo.outputPath('inspection-forced-colors.png') })
     await page.keyboard.press('Space')
     await expect(eye).toHaveAttribute('aria-pressed', 'true')
-    await captureContours(page, testInfo, 'forced-colors')
     await page.keyboard.press('Space')
     await forcePane(page, 160)
     await page.locator('[data-change-options]').focus()
@@ -1616,7 +1517,6 @@ test('forced colors preserves exposed control state and keyboard focus', async (
     await expect(page.locator('[data-change-options-menu]')).toHaveCount(0)
     await page.locator('[data-change-options]').click()
     await expect(page.getByRole('menuitemcheckbox')).toHaveAttribute('aria-checked', 'true')
-    await page.screenshot({ path: testInfo.outputPath('inspection-menu-forced-colors.png') })
 })
 
 test.describe('touch inspection controls', () => {
@@ -1650,13 +1550,12 @@ test.describe('touch inspection controls', () => {
 
 test('composed old and new change destinations stay identical while Show Edits is Off', async ({
     page,
-}, testInfo) => {
+}) => {
     await seed(page)
     await page.locator('[data-peek-back]').click()
     await page.evaluate(async () => {
-        const { appImport, fixtures, view, settings } = window.editorTest
-        const { createState } =
-            await appImport<typeof import('../../src/state')>('/src/state/index.ts')
+        const { fixtures, view, settings } = window.editorTest
+        const { createState } = await import('/src/state/index.ts')
         const chart = structuredClone(fixtures.events)
         const template = fixtures.notes.slides[0]![0]!
         chart.cameraEvents = []
@@ -1698,9 +1597,7 @@ test('composed old and new change destinations stay identical while Show Edits i
         /properties changed/i,
     )
     const markKinds = await page.evaluate(async () => {
-        const { changeMarks } = await window.editorTest.appImport<
-            typeof import('../../src/editor/history/changes')
-        >('/src/editor/history/changes.ts')
+        const { changeMarks } = await import('/src/editor/history/changes.ts')
         const marks = changeMarks.value!
         return {
             added: marks.rings.filter((mark) => mark.added).length,
@@ -1723,9 +1620,7 @@ test('composed old and new change destinations stay identical while Show Edits i
     expect(markKinds.changed).toBeGreaterThan(0)
     const read = () =>
         page.evaluate(async () => {
-            const changes = await window.editorTest.appImport<
-                typeof import('../../src/editor/history/changes')
-            >('/src/editor/history/changes.ts')
+            const changes = await import('/src/editor/history/changes.ts')
             return {
                 off: changes.offBand.value,
                 line: changes.changeLine.value,
@@ -1770,15 +1665,11 @@ test('composed old and new change destinations stay identical while Show Edits i
     await page.keyboard.press('Escape')
     await expect(page.locator('[data-show-edits]')).toHaveAttribute('aria-pressed', 'false')
     const opacity = await page.evaluate(async () => {
-        const { appImport, history, view, settings } = window.editorTest
+        const { history, view, settings } = window.editorTest
         const [{ orderEntities }, { scopeLookup }, changes] = await Promise.all([
-            appImport<typeof import('../../src/editor/canvas/ordering')>(
-                '/src/editor/canvas/ordering.ts',
-            ),
-            appImport<typeof import('../../src/editor/scope')>('/src/editor/scope.ts'),
-            appImport<typeof import('../../src/editor/history/changes')>(
-                '/src/editor/history/changes.ts',
-            ),
+            import('/src/editor/canvas/ordering.ts'),
+            import('/src/editor/scope.ts'),
+            import('/src/editor/history/changes.ts'),
         ])
         const notes = [...history.state.value.store.slides.note.values()].flat()
         const draw = () =>
@@ -1807,7 +1698,6 @@ test('composed old and new change destinations stay identical while Show Edits i
     expect(opacity.typeDim.length).toBe(opacity.ordinary.length)
     expect(opacity.typeDim.every((value) => value === 0.25)).toBe(true)
     expect(opacity).toMatchObject({ typeHidden: 0, groupHidden: 0 })
-    await page.screenshot({ path: testInfo.outputPath('composed-navigation-edits-off.png') })
 })
 
 test('an outside press that closes Options for Changes gives focus back to its button', async ({

@@ -1,21 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { NoteObject } from '../../src/chart/note'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor, settle } from './editorFixture'
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
-
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
+test.beforeEach(({ page }) => openEditor(page))
 
 // At 150 BPM, a beat is 0.4 s.
 const pointAt = (page: Page, lane: number, beat: number) =>

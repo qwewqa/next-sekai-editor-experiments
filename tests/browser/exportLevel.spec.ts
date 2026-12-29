@@ -36,9 +36,7 @@ const writeFile = (page: Page, name: string, change: LevelChange = {}) =>
             let bytes: ArrayBuffer
             if (change.raw) bytes = new Uint8Array(change.raw).buffer
             else {
-                const { buildLevelData } = await window.editorTest.appImport<
-                    typeof import('../../src/editor/commands/exportLevel/build')
-                >('/src/editor/commands/exportLevel/build.ts')
+                const { buildLevelData } = await import('/src/editor/commands/exportLevel/build.ts')
                 const stream = (await buildLevelData())
                     .stream()
                     .pipeThrough(new DecompressionStream('gzip'))
@@ -165,9 +163,7 @@ test(
 /** Opens the Save dialog, which stays open, and says if its Export line leads the body. */
 const saveLineLeads = (page: Page) =>
     page.evaluate(async () => {
-        const { saveUi } = await window.editorTest.appImport<
-            typeof import('../../src/editor/save/dialogs')
-        >('/src/editor/save/dialogs.ts')
+        const { saveUi } = await import('/src/editor/save/dialogs.ts')
         void saveUi.saveDialog({
             kind: 'save',
             name: 'Coconut',
@@ -563,9 +559,7 @@ test('Export shows one name: the field and the picker agree, for the source and 
     await openFile(page, 'LevelData')
     // No target (as after another chain took it): the dialog shows the field.
     await page.evaluate(async () => {
-        const { exportMemory } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands/exportLevel/memory')
-        >('/src/editor/commands/exportLevel/memory.ts')
+        const { exportMemory } = await import('/src/editor/commands/exportLevel/memory.ts')
         delete exportMemory.target
     })
     await openExport(page)
@@ -584,9 +578,7 @@ test('Export shows one name: the field and the picker agree, for the source and 
 
     // The pick became the target; forget it again, then edit the name.
     await page.evaluate(async () => {
-        const { exportMemory } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands/exportLevel/memory')
-        >('/src/editor/commands/exportLevel/memory.ts')
+        const { exportMemory } = await import('/src/editor/commands/exportLevel/memory.ts')
         delete exportMemory.target
     })
     await openExport(page)
@@ -604,9 +596,7 @@ test('Export shows one name: the field and the picker agree, for the source and 
 test('plain-JSON level data gets no Export target', async ({ page }) => {
     await start(page, opfs)
     const json = await page.evaluate(async () => {
-        const { buildLevelData } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands/exportLevel/build')
-        >('/src/editor/commands/exportLevel/build.ts')
+        const { buildLevelData } = await import('/src/editor/commands/exportLevel/build.ts')
         const stream = (await buildLevelData())
             .stream()
             .pipeThrough(new DecompressionStream('gzip'))
@@ -628,10 +618,7 @@ test('while peeking, Export says it exports the current version', async ({ page 
     await page.keyboard.press('Escape')
     await expect(dialog(page)).toHaveCount(0)
     await page.evaluate(async () => {
-        const { peek, state } =
-            await window.editorTest.appImport<typeof import('../../src/history/stack')>(
-                '/src/history/stack.ts',
-            )
+        const { peek, state } = await import('/src/history/stack.ts')
         peek.value = { source: 'test', state: state.value }
     })
     await openExport(page)
@@ -682,9 +669,7 @@ test('an opened gzipped LevelData: p saves a project file, and Shift+P exports t
 test('on a download browser, an imported LevelData keeps its own name', async ({ page }) => {
     await start(page, { fileSystemAccess: false })
     const level = await page.evaluate(async () => {
-        const { buildLevelData } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands/exportLevel/build')
-        >('/src/editor/commands/exportLevel/build.ts')
+        const { buildLevelData } = await import('/src/editor/commands/exportLevel/build.ts')
         return Array.from(new Uint8Array(await (await buildLevelData()).arrayBuffer()))
     })
     const chooser = page.waitForEvent('filechooser')
@@ -912,10 +897,7 @@ test('Export Level Data onto the project writes level data and unbinds it', asyn
     await expect(notice(page)).toHaveText('Exported to own.nxsp')
     expect(await archetypes(page, 'own.nxsp')).toBeDefined()
     const binding = await page.evaluate(async () => {
-        const { session } =
-            await window.editorTest.appImport<typeof import('../../src/history/session')>(
-                '/src/history/session.ts',
-            )
+        const { session } = await import('/src/history/session.ts')
         return session.value.file
     })
     expect(binding).toBeUndefined()

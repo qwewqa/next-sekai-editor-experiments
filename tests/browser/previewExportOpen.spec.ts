@@ -4,7 +4,7 @@ import { installTextureAccount, type TextureAccount } from '../../src/preview/te
 import { installCanvasCounters, installEditorFixture } from './editorFixture'
 import { openVideoDialog, videoDialog } from './exportVideoDialog'
 import { patched } from './previewAssetsPackages'
-import { resource } from './previewResourceFixture'
+import { expectPreviewHost, resource } from './previewResourceFixture'
 
 // The preview frees its textures while Export Video is open and uploads them again when it
 // closes, in either host.
@@ -152,14 +152,13 @@ const boot = async (page: Page, { builtin = false, holdParticle = false }: Boot 
     await expect
         .poll(() =>
             page.evaluate(async () => {
-                const { assetSession } = await window.editorTest.appImport<
-                    typeof import('../../src/preview/assets')
-                >('/src/preview/assets/index.ts')
+                const { assetSession } = await import('/src/preview/assets/index.ts')
                 return assetSession.slots.background.value.state
             }),
         )
         .toBe('ready')
     await settle(page)
+    await expectPreviewHost(page)
     return releaseParticle
 }
 
@@ -203,6 +202,7 @@ const frameCount = async (page: Page) => (await account(page)).frames.length
 /** The frames drawn after the first `count`, once there is one. */
 const framesAfter = async (page: Page, count: number) => {
     await expect.poll(() => frameCount(page)).toBeGreaterThan(count)
+    await expectPreviewHost(page)
     return (await account(page)).frames.slice(count)
 }
 
@@ -213,8 +213,15 @@ const counts = (page: Page) =>
         allocations: window.previewTest.allocations ?? 0,
     }))
 
-const picture = (page: Page) =>
-    page.locator('.preview-viewport > canvas:not(.preview-selection)').screenshot()
+const picture = async (page: Page) => {
+    // The worker posts 'drawn' before its task ends and the canvas is committed.
+    if ((await host(page)) === 'worker')
+        await previewWorker(page).evaluate(() => new Promise(requestAnimationFrame))
+    // The settings button casts an animated shadow over the corner of the canvas.
+    return page
+        .locator('.preview-viewport > canvas:not(.preview-selection)')
+        .screenshot({ animations: 'disabled' })
+}
 
 const closeDialog = async (page: Page) => {
     await page.keyboard.press('Escape')
@@ -280,9 +287,7 @@ test('the atlases and the blur are freed while Export Video is open and come bac
 
 const particleState = async (page: Page) =>
     page.evaluate(async () => {
-        const { assetSession } = await window.editorTest.appImport<
-            typeof import('../../src/preview/assets')
-        >('/src/preview/assets/index.ts')
+        const { assetSession } = await import('/src/preview/assets/index.ts')
         return assetSession.slots.particle.value.state
     })
 
@@ -343,9 +348,7 @@ test('a skin replaced while Export Video is open is the one drawn when it closes
     await expect.poll(() => bytes(page)).toBe(0)
     // Every sprite of the fixture skin covers its whole atlas, so every note turns red.
     await page.evaluate(async () => {
-        const { assetSession } = await window.editorTest.appImport<
-            typeof import('../../src/preview/assets')
-        >('/src/preview/assets/index.ts')
+        const { assetSession } = await import('/src/preview/assets/index.ts')
         const slot = assetSession.slots.skin
         const image = new OffscreenCanvas(1, 1)
         const context = image.getContext('2d')!
@@ -375,16 +378,10 @@ test('a skin replaced while Export Video is open is the one drawn when it closes
 /** Opens Export Video as the toolbar does, and keeps the opening's promise. */
 const openTracked = async (page: Page) => {
     await page.evaluate(async () => {
-        const { appImport } = window.editorTest
-        const { openExportVideo } = await appImport<
-            typeof import('../../src/editor/exportVideo/open')
-        >('/src/editor/exportVideo/open.ts')
-        const { pageEnv } = await appImport<typeof import('../../src/editor/exportVideo/env')>(
-            '/src/editor/exportVideo/env.ts',
-        )
-        const env = pageEnv(
-            () => new Worker('/src/editor/exportVideo/export.worker.ts', { type: 'module' }),
-        )
+        const { openExportVideo } = await import('/src/editor/exportVideo/open.ts')
+        const { pageEnv } = await import('/src/editor/exportVideo/env.ts')
+        const { createExportWorker } = await import('/tests/helpers/exportVideo.ts')
+        const env = pageEnv(createExportWorker)
         Reflect.set(window, 'videoOpening', openExportVideo(env))
         Reflect.set(window, 'videoEnv', env)
     })
@@ -403,13 +400,8 @@ test('closing and opening Export Video again at once leaves the atlases freed, a
     await expect.poll(() => bytes(page)).toBe(0)
     // The second opening starts as soon as the first has ended, before the next animation frame.
     await page.evaluate(async () => {
-        const { modals, closeModal } =
-            await window.editorTest.appImport<typeof import('../../src/modals')>(
-                '/src/modals/index.ts',
-            )
-        const { openExportVideo } = await window.editorTest.appImport<
-            typeof import('../../src/editor/exportVideo/open')
-        >('/src/editor/exportVideo/open.ts')
+        const { modals, closeModal } = await import('/src/modals/index.ts')
+        const { openExportVideo } = await import('/src/editor/exportVideo/open.ts')
         const opening = Reflect.get(window, 'videoOpening') as Promise<void>
         closeModal(modals.at(-1)!)
         await opening
@@ -516,6 +508,7 @@ test('a context lost and restored while Export Video is open gets its atlases wh
         .poll(() => page.evaluate(() => window.previewTest.uploads))
         .toBe(counted.uploads + 2)
     await settle(page)
+    await expectPreviewHost(page)
     expect((await counts(page)).frames).toBeGreaterThan(counted.frames)
     expect(await drawnSlots(page)).toContain(0)
 })

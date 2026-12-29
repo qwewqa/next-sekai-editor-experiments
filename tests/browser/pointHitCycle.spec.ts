@@ -1,14 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 // Clicks cycle an overlap top to bottom, once per lap; selected objects and raised chains go first.
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 const selected = (page: Page) =>
     page.evaluate(() =>
@@ -26,7 +21,7 @@ test('three stacked notes cycle top to bottom, and another overlap starts at its
     page,
 }) => {
     await page.evaluate(async () => {
-        const { show, fixtures, settings, appImport } = window.editorTest
+        const { show, fixtures, settings } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
         show(
             {
@@ -44,9 +39,7 @@ test('three stacked notes cycle top to bottom, and another overlap starts at its
             2.5,
         )
         settings.pps = 240
-        const { switchToolTo } = await appImport<typeof import('../../src/editor/tools')>(
-            '/src/editor/tools/index.ts',
-        )
+        const { switchToolTo } = await import('/src/editor/tools/index.ts')
         switchToolTo('select')
     })
     const stack = await page.evaluate(() => window.editorTest.point(1, 4))
@@ -81,7 +74,7 @@ test('Elevation Editor: overlapping rows cycle top to bottom, and another overla
     page,
 }) => {
     await page.evaluate(async () => {
-        const { show, fixtures, settings, appImport } = window.editorTest
+        const { show, fixtures, settings } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
         show(
             {
@@ -98,24 +91,16 @@ test('Elevation Editor: overlapping rows cycle top to bottom, and another overla
         settings.showSidebar = false
         settings.showPreview = false
         settings.elevationEditorSideBySide = 'disallow'
-        const { openElevationEditor } = await appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
+        const { openElevationEditor } = await import('/src/editor/elevation/state.ts')
         openElevationEditor(3)
-        const { switchToolTo } = await appImport<typeof import('../../src/editor/tools')>(
-            '/src/editor/tools/index.ts',
-        )
+        const { switchToolTo } = await import('/src/editor/tools/index.ts')
         switchToolTo('select')
     })
     await expect(page.locator('.elevation-canvas')).toBeVisible()
     const points = await page.evaluate(async () => {
-        const { appImport, nextTick } = window.editorTest
-        const { elevationLayout } = await appImport<
-            typeof import('../../src/editor/elevation/scene')
-        >('/src/editor/elevation/scene.ts')
-        const { elevationBounds } = await appImport<
-            typeof import('../../src/editor/elevation/viewport')
-        >('/src/editor/elevation/viewport.ts')
+        const { nextTick } = window.editorTest
+        const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
+        const { elevationBounds } = await import('/src/editor/elevation/viewport.ts')
         await nextTick()
         const rows = elevationLayout.value.rows
         const row = (elevation: number) => rows.find((row) => row.note.elevation === elevation)!
@@ -148,7 +133,7 @@ test('a selection made elsewhere starts a new cycle in its spot, not an old cycl
     page,
 }) => {
     const taps = await page.evaluate(async () => {
-        const { show, fixtures, view, settings, history, appImport } = window.editorTest
+        const { show, fixtures, view, settings, history } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
         const events = fixtures.events
         show(
@@ -169,9 +154,7 @@ test('a selection made elsewhere starts a new cycle in its spot, not an old cycl
         )
         settings.width = 100
         view.lane = 0
-        const { select } = await appImport<typeof import('../../src/editor/tools/select')>(
-            '/src/editor/tools/select.ts',
-        )
+        const { select } = await import('/src/editor/tools/select.ts')
         const name = () => history.state.value.selectedEntities.map((entity) => entity.type).join()
         const tap = (lane: number) => {
             const { x, y } = window.editorTest.point(lane, 4)
@@ -195,7 +178,7 @@ test("with a joint selected, taps on a chain-mate's marker over a note start at 
     page,
 }) => {
     await page.evaluate(async () => {
-        const { show, fixtures, history, appImport } = window.editorTest
+        const { show, fixtures, history } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
         const events = fixtures.events
         const pivot = { ...events.stagePivotEvents[0]!, pivotLane: 0 }
@@ -216,9 +199,7 @@ test("with a joint selected, taps on a chain-mate's marker over a note start at 
             },
             2,
         )
-        const { switchToolTo } = await appImport<typeof import('../../src/editor/tools')>(
-            '/src/editor/tools/index.ts',
-        )
+        const { switchToolTo } = await import('/src/editor/tools/index.ts')
         switchToolTo('select')
         // The joint at beat 8 raises the chain, drawing the one at 4 over the note.
         history.replaceState({

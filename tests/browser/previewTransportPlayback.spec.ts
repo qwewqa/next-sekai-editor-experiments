@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { installCanvasCounters, installEditorFixture, pauseClock } from './editorFixture'
 
 type AudioStart = { id: number; offset: number; duration?: number; rate: number; bgm: boolean }
 
@@ -30,28 +30,17 @@ const continuousStarts = (page: Page) =>
     )
 
 test.beforeEach(async ({ page }, testInfo) => {
-    const usesClock = testInfo.titlePath.includes('preview follow')
-    if (usesClock) await page.clock.install({ time: new Date('2030-01-01T00:00:00Z') })
+    const usesClock = testInfo.tags.includes('@previewClock')
+    if (usesClock) await page.clock.install()
     await page.addInitScript(installCanvasCounters)
     await page.goto('/')
     await expect(page.locator('canvas.editor-chart')).toBeVisible()
     await page.keyboard.press('Shift')
     await page.evaluate(installEditorFixture)
     await page.evaluate(async () => {
-        const urls = new Map(
-            performance
-                .getEntriesByType('resource')
-                .map((entry) => [new URL(entry.name).pathname, entry.name]),
-        )
-        const player = (await import(
-            urls.get('/src/editor/player.ts') ?? '/src/editor/player.ts'
-        )) as typeof import('../../src/editor/player')
-        const audition = (await import(
-            urls.get('/src/editor/audioPreview.ts') ?? '/src/editor/audioPreview.ts'
-        )) as typeof import('../../src/editor/audioPreview')
-        const { isPlaying } = (await import(
-            urls.get('/src/player.ts') ?? '/src/player.ts'
-        )) as typeof import('../../src/player')
+        const player = await import('/src/editor/player.ts')
+        const audition = await import('/src/editor/audioPreview.ts')
+        const { isPlaying } = await import('/src/player.ts')
         window.previewTransport = {
             player,
             audition,
@@ -113,7 +102,7 @@ test.beforeEach(async ({ page }, testInfo) => {
         window.previewTransport.starts = []
         window.previewTransport.stops = []
     })
-    if (usesClock) await page.clock.pauseAt(new Date('2030-01-01T00:01:00Z'))
+    if (usesClock) await pauseClock(page)
 })
 
 test.afterEach(async ({ page }) => {
@@ -432,7 +421,7 @@ test('toolbar playback and exact stepping can take over an active preview scrub'
     expect(result.playingAfterStep).toBe(false)
 })
 
-test.describe('preview follow', () => {
+test.describe('preview follow', { tag: '@previewClock' }, () => {
     for (const [position, pps] of [
         [20, 120],
         [50, 240],

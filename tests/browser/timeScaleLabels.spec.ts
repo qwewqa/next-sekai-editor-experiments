@@ -1,28 +1,18 @@
 import { expect, test } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 type Ink = { left: number; right: number; top: number; bottom: number; alpha: number }
 
 test('retained ease glyphs match fresh drawing after chart and viewport changes', async ({
     page,
 }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     const results = await page.evaluate(async () => {
-        const { appImport } = window.editorTest
-        const { drawEvent } = await appImport<typeof import('../../src/editor/canvas/events')>(
-            '/src/editor/canvas/events.ts',
-        )
-        const { measureFigureMiddle, measureTextMiddle } = await appImport<
-            typeof import('../../src/editor/canvas/text')
-        >('/src/editor/canvas/text.ts')
-        const { createState } =
-            await appImport<typeof import('../../src/state')>('/src/state/index.ts')
-        const { toTimeScaleEntity } = await appImport<
-            typeof import('../../src/state/entities/timeScale')
-        >('/src/state/entities/timeScale.ts')
+        const { drawEvent } = await import('/src/editor/canvas/events.ts')
+        const { measureFigureMiddle, measureTextMiddle } =
+            await import('/src/editor/canvas/text.ts')
+        const { createState } = await import('/src/state/index.ts')
+        const { toTimeScaleEntity } = await import('/src/state/entities/timeScale.ts')
         const group = 1 as import('../../src/chart/groups').GroupId
         const base: import('../../src/chart/timeScale').TimeScaleObject = {
             groupId: group,
@@ -169,26 +159,12 @@ for (const pixelRatio of [1, 1.25, 2]) {
         await page.evaluate(() => document.fonts.ready)
         const results = await page.evaluate(async (pixelRatio) => {
             const { disposeDrawContext, getDrawContext } = await import('/src/rendering/context.ts')
-            const paths = {
-                events: '/src/editor/canvas/events.ts',
-                text: '/src/editor/canvas/text.ts',
-                glyph: '/src/easeGlyph.ts',
-                state: '/src/state/index.ts',
-                bpms: '/src/state/integrals/bpms.ts',
-            }
-            const { drawEvent } = (await import(
-                paths.events
-            )) as typeof import('../../src/editor/canvas/events')
-            const { measureFigureMiddle, measureTextMiddle } = (await import(
-                paths.text
-            )) as typeof import('../../src/editor/canvas/text')
-            const { easeGlyphPathD } = (await import(
-                paths.glyph
-            )) as typeof import('../../src/easeGlyph')
-            const { createState } = (await import(paths.state)) as typeof import('../../src/state')
-            const { beatToTime } = (await import(
-                paths.bpms
-            )) as typeof import('../../src/state/integrals/bpms')
+            const { drawEvent } = await import('/src/editor/canvas/events.ts')
+            const { measureFigureMiddle, measureTextMiddle } =
+                await import('/src/editor/canvas/text.ts')
+            const { easeGlyphPathD } = await import('/src/easeGlyph.ts')
+            const { createState } = await import('/src/state/index.ts')
+            const { beatToTime } = await import('/src/state/integrals/bpms.ts')
 
             const group = 1 as import('../../src/chart/groups').GroupId
             const timeScale = (
@@ -442,16 +418,11 @@ for (const pixelRatio of [1, 1.25, 2]) {
 test('a BPM label stays drawn on the chart where a time scale label reaches the beat column', async ({
     page,
 }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     const drawn = await page.evaluate(async () => {
         const { show, fixtures } = window.editorTest
         const texts: string[] = []
-        const { WebGLDrawContext } = await window.editorTest.appImport<
-            typeof import('../../src/rendering/context')
-        >('/src/rendering/context.ts')
+        const { WebGLDrawContext } = await import('/src/rendering/context.ts')
         const record = (ctx: InstanceType<typeof WebGLDrawContext>, text: string) => {
             if (
                 ctx.canvas instanceof HTMLCanvasElement &&

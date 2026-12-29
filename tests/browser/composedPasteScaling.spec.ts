@@ -1,11 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(() => {
         const { show, fixtures, view, settings } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
@@ -33,32 +30,24 @@ test.beforeEach(async ({ page }) => {
 
 const copy = (page: Page, events = false) =>
     page.evaluate(async (events) => {
-        const { history, view, appImport, point, store } = window.editorTest
+        const { history, view, point, store } = window.editorTest
         const selectedEntities = [...store.getAllEntities()].filter(
             (entity) =>
                 entity.type === 'note' || (events && entity.type === 'stagePivotEventJoint'),
         )
         history.replaceState({ ...history.state.value, selectedEntities })
         view.pointer = { ...view.pointer, ...point(5, 2) }
-        const { copy } = await appImport<typeof import('../../src/editor/commands/copy')>(
-            '/src/editor/commands/copy/index.ts',
-        )
+        const { copy } = await import('/src/editor/commands/copy/index.ts')
         copy.execute()
     }, events)
 
 const paste = (page: Page, lane: number, beatOffset: number, flip = false) =>
     page.evaluate(
         async ({ lane, beatOffset, flip }) => {
-            const { appImport, view, point, history } = window.editorTest
-            const module = await appImport<typeof import('../../src/editor/tools/paste')>(
-                '/src/editor/tools/paste/index.ts',
-            )
-            const { clipboardEntry } =
-                await appImport<typeof import('../../src/clipboard')>('/src/clipboard/index.ts')
-            const { createComposedLayout } =
-                await appImport<typeof import('../../src/editor/composed')>(
-                    '/src/editor/composed.ts',
-                )
+            const { view, point, history } = window.editorTest
+            const module = await import('/src/editor/tools/paste/index.ts')
+            const { clipboardEntry } = await import('/src/clipboard/index.ts')
+            const { createComposedLayout } = await import('/src/editor/composed.ts')
             const data = clipboardEntry.value!.data!
             const target = point(lane, data.beat + beatOffset)
             module.paste.hover?.(target.x, target.y, { ctrl: false, shift: flip })
@@ -150,11 +139,9 @@ test('copy keeps authored geometry across a new chart in either layout', async (
     expect(result.ghost).toEqual(result.landed)
     expect(result.landed.map(({ display }) => display)).toEqual([-2, 1])
     const basic = await page.evaluate(async () => {
-        const { view, appImport, history } = window.editorTest
+        const { view, history } = window.editorTest
         view.layout = 'basic'
-        const { pasteAtPosition } = await appImport<typeof import('../../src/editor/tools/paste')>(
-            '/src/editor/tools/paste/index.ts',
-        )
+        const { pasteAtPosition } = await import('/src/editor/tools/paste/index.ts')
         await pasteAtPosition(0, 0, { ctrl: false, shift: false }, { composed: true })
         return history.state.value.selectedEntities
             .filter((entity) => entity.type === 'note')
@@ -181,10 +168,8 @@ test('Basic clipboard paste follows the composed anchor without changing raw spa
 test('context paste uses display coordinates and remains undoable', async ({ page }) => {
     await copy(page)
     const result = await page.evaluate(async () => {
-        const { appImport, point, history } = window.editorTest
-        const { pasteAtContextPosition } = await appImport<
-            typeof import('../../src/editor/contextMenuPaste')
-        >('/src/editor/contextMenuPaste.ts')
+        const { point, history } = window.editorTest
+        const { pasteAtContextPosition } = await import('/src/editor/contextMenuPaste.ts')
         const target = point(-1, 6)
         const pasted = await pasteAtContextPosition(target.x, target.y)
         return {
@@ -205,17 +190,11 @@ for (const grabbed of [false, true]) {
         }) => {
             const result = await page.evaluate(
                 async ({ grabbed, flip }) => {
-                    const { appImport, fixtures, show, history, view, point } = window.editorTest
-                    const { copy } = await appImport<
-                        typeof import('../../src/editor/commands/copy')
-                    >('/src/editor/commands/copy/index.ts')
-                    const { clipboardEntry } =
-                        await appImport<typeof import('../../src/clipboard')>(
-                            '/src/clipboard/index.ts',
-                        )
-                    const { pasteAtContextPosition } = await appImport<
-                        typeof import('../../src/editor/contextMenuPaste')
-                    >('/src/editor/contextMenuPaste.ts')
+                    const { fixtures, show, history, view, point } = window.editorTest
+                    const { copy } = await import('/src/editor/commands/copy/index.ts')
+                    const { clipboardEntry } = await import('/src/clipboard/index.ts')
+                    const { pasteAtContextPosition } =
+                        await import('/src/editor/contextMenuPaste.ts')
                     const source = fixtures.interaction.slides[0]![0]!
                     const pivot = fixtures.events.stagePivotEvents[0]!
                     const results = []
@@ -292,17 +271,12 @@ for (const grabbed of [false, true]) {
 
 test('width scaling hits and resizes the projected edge', async ({ page }) => {
     const result = await page.evaluate(async () => {
-        const { appImport, history, point } = window.editorTest
+        const { history, point } = window.editorTest
         const note = [...history.state.value.store.slides.note.values()].flat()[0]!
         history.replaceState({ ...history.state.value, selectedEntities: [note] })
-        const session = await appImport<
-            typeof import('../../src/editor/commands/scaleSelection/session')
-        >('/src/editor/commands/scaleSelection/session.ts')
-        const { scalingTool } = await appImport<typeof import('../../src/editor/scaling/tool')>(
-            '/src/editor/scaling/tool.ts',
-        )
-        const { getPreviewState } =
-            await appImport<typeof import('../../src/preview/edit')>('/src/preview/edit.ts')
+        const session = await import('/src/editor/commands/scaleSelection/session.ts')
+        const { scalingTool } = await import('/src/editor/scaling/tool.ts')
+        const { getPreviewState } = await import('/src/preview/edit.ts')
         session.beginScalingSession('width')
         const start = point(5.9, 2)
         const end = point(7.9, 2)
@@ -324,21 +298,15 @@ for (const events of [false, true]) {
         page,
     }) => {
         const result = await page.evaluate(async (events) => {
-            const { appImport, history, store } = window.editorTest
+            const { history, store } = window.editorTest
             const selectedEntities = [...store.getAllEntities()].filter(
                 (entity) =>
                     entity.type === 'note' || (events && entity.type === 'stagePivotEventJoint'),
             )
             history.replaceState({ ...history.state.value, selectedEntities })
-            const session = await appImport<
-                typeof import('../../src/editor/commands/scaleSelection/session')
-            >('/src/editor/commands/scaleSelection/session.ts')
-            const { getPreviewState } =
-                await appImport<typeof import('../../src/preview/edit')>('/src/preview/edit.ts')
-            const { createComposedLayout } =
-                await appImport<typeof import('../../src/editor/composed')>(
-                    '/src/editor/composed.ts',
-                )
+            const session = await import('/src/editor/commands/scaleSelection/session.ts')
+            const { getPreviewState } = await import('/src/preview/edit.ts')
+            const { createComposedLayout } = await import('/src/editor/composed.ts')
             session.beginScalingSession('width')
             const valid = session.setScalingFactor(2)
             const draft = getPreviewState(history.state.value)
@@ -367,7 +335,7 @@ for (const events of [false, true]) {
 
 test('beat scaling keeps authored lanes while stage pivots slant the preview', async ({ page }) => {
     const result = await page.evaluate(async () => {
-        const { appImport, history, fixtures, show, view } = window.editorTest
+        const { history, fixtures, show, view } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
         const pivots = [...history.state.value.store.grid.stagePivotEventJoint.values()].flatMap(
             (bucket) => [...bucket],
@@ -389,13 +357,9 @@ test('beat scaling keeps authored lanes while stage pivots slant the preview', a
             ...history.state.value,
             selectedEntities: [...history.state.value.store.slides.note.values()].flat(),
         })
-        const session = await appImport<
-            typeof import('../../src/editor/commands/scaleSelection/session')
-        >('/src/editor/commands/scaleSelection/session.ts')
-        const { getPreviewState } =
-            await appImport<typeof import('../../src/preview/edit')>('/src/preview/edit.ts')
-        const { createComposedLayout } =
-            await appImport<typeof import('../../src/editor/composed')>('/src/editor/composed.ts')
+        const session = await import('/src/editor/commands/scaleSelection/session.ts')
+        const { getPreviewState } = await import('/src/preview/edit.ts')
+        const { createComposedLayout } = await import('/src/editor/composed.ts')
         session.beginScalingSession('beat')
         const valid = session.setScalingFactor(2)
         const draft = getPreviewState(history.state.value)
@@ -457,10 +421,8 @@ test('a dragged composed paste clamps at beat zero and commits exactly its ghost
 }) => {
     await copy(page)
     const result = await page.evaluate(async () => {
-        const { appImport, point, view, history } = window.editorTest
-        const { paste, pasteGhostState } = await appImport<
-            typeof import('../../src/editor/tools/paste')
-        >('/src/editor/tools/paste/index.ts')
+        const { point, view, history } = window.editorTest
+        const { paste, pasteGhostState } = await import('/src/editor/tools/paste/index.ts')
         const start = point(-1, 6)
         const end = point(-1, 0)
         const modifiers = { ctrl: false, shift: false }
@@ -490,15 +452,13 @@ test('cut retains authored lane spacing after removing the source notes and pivo
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { appImport, history, view, point, store } = window.editorTest
+        const { history, view, point, store } = window.editorTest
         const selectedEntities = [...store.getAllEntities()].filter(
             (entity) => entity.type === 'note' || entity.type === 'stagePivotEventJoint',
         )
         history.replaceState({ ...history.state.value, selectedEntities })
         view.pointer = { ...view.pointer, ...point(5, 2) }
-        const { cut } = await appImport<typeof import('../../src/editor/commands/cut')>(
-            '/src/editor/commands/cut/index.ts',
-        )
+        const { cut } = await import('/src/editor/commands/cut/index.ts')
         cut.execute()
         return [...history.state.value.store.slides.note.values()].flat().length
     })
@@ -514,12 +474,10 @@ test('cut retains authored lane spacing after removing the source notes and pivo
 test('a non-dynamic destination retains Basic paste coordinates', async ({ page }) => {
     await copy(page)
     const result = await page.evaluate(async () => {
-        const { show, fixtures, appImport, history, view } = window.editorTest
+        const { show, fixtures, history, view } = window.editorTest
         show({ ...fixtures.interaction, slides: [] })
         view.layout = 'composed'
-        const { pasteAtPosition } = await appImport<typeof import('../../src/editor/tools/paste')>(
-            '/src/editor/tools/paste/index.ts',
-        )
+        const { pasteAtPosition } = await import('/src/editor/tools/paste/index.ts')
         await pasteAtPosition(0, 0, { ctrl: false, shift: false }, { composed: true })
         return history.state.value.selectedEntities
             .filter((entity) => entity.type === 'note')
@@ -530,18 +488,14 @@ test('a non-dynamic destination retains Basic paste coordinates', async ({ page 
 
 test('a Composed cut retains a raw anchor for a later Basic paste', async ({ page }) => {
     const result = await page.evaluate(async () => {
-        const { appImport, history, view, point } = window.editorTest
+        const { history, view, point } = window.editorTest
         const note = [...history.state.value.store.slides.note.values()].flat()[0]!
         history.replaceState({ ...history.state.value, selectedEntities: [note] })
         view.pointer = { ...view.pointer, ...point(5, 2) }
-        const { cut } = await appImport<typeof import('../../src/editor/commands/cut')>(
-            '/src/editor/commands/cut/index.ts',
-        )
+        const { cut } = await import('/src/editor/commands/cut/index.ts')
         cut.execute()
         view.layout = 'basic'
-        const { pasteAtPosition } = await appImport<typeof import('../../src/editor/tools/paste')>(
-            '/src/editor/tools/paste/index.ts',
-        )
+        const { pasteAtPosition } = await import('/src/editor/tools/paste/index.ts')
         await pasteAtPosition(0, 0, { ctrl: false, shift: false }, { composed: true })
         return history.state.value.selectedEntities
             .filter((entity) => entity.type === 'note')
@@ -555,10 +509,9 @@ test('context paste aborts when its layout changes while reading the clipboard',
 }) => {
     await copy(page)
     const result = await page.evaluate(async () => {
-        const { appImport, history, view, point } = window.editorTest
+        const { history, view, point } = window.editorTest
         const source = history.state.value
-        const { clipboardEntry } =
-            await appImport<typeof import('../../src/clipboard')>('/src/clipboard/index.ts')
+        const { clipboardEntry } = await import('/src/clipboard/index.ts')
         const text = clipboardEntry.value!.text
         Object.defineProperty(navigator.clipboard, 'readText', {
             configurable: true,
@@ -567,9 +520,7 @@ test('context paste aborts when its layout changes while reading the clipboard',
                 return text
             },
         })
-        const { pasteAtContextPosition } = await appImport<
-            typeof import('../../src/editor/contextMenuPaste')
-        >('/src/editor/contextMenuPaste.ts')
+        const { pasteAtContextPosition } = await import('/src/editor/contextMenuPaste.ts')
         const target = point(-1, 6)
         return {
             pasted: await pasteAtContextPosition(target.x, target.y),

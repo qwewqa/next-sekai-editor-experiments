@@ -1,15 +1,10 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture, useTool } from './editorFixture'
+import { openEditor, useTool } from './editorFixture'
 
 // The bottom tool row lies over the chart; over it, or off the pane, a click selects nothing
 // there, so nothing shows as hovered.
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 const hovered = (page: Page) =>
     page.evaluate(() => window.editorTest.snapshot().hovered.map((entity) => entity.type))
@@ -24,14 +19,13 @@ test('moving from the chart onto the tool row over it, or off the pane, clears t
     const y = button.y + button.height / 2
     // A wide note under the tool row, from the chart's left beside it.
     await page.evaluate(async (y) => {
-        const { show, fixtures, view, settings, appImport } = window.editorTest
+        const { show, fixtures, view, settings } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
         const chart = { ...fixtures.interaction, slides: [] }
         show(chart, 8)
         settings.width = view.w / 40
         view.lane = 0
-        const { yToBeat } =
-            await appImport<typeof import('../../src/editor/view')>('/src/editor/view.ts')
+        const { yToBeat } = await import('/src/editor/view.ts')
         show({ ...chart, slides: [[{ ...base, beat: yToBeat(y), left: -18, size: 36 }]] }, 8)
     }, y)
     await useTool(page, 'select')
@@ -53,7 +47,7 @@ test('moving from the chart onto the tool row over it, or off the pane, clears t
 
 test('Elevation Editor: moving onto its tool row clears the hover', async ({ page }) => {
     await page.evaluate(async () => {
-        const { show, fixtures, settings, appImport } = window.editorTest
+        const { show, fixtures, settings } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
         show(
             {
@@ -65,9 +59,7 @@ test('Elevation Editor: moving onto its tool row clears the hover', async ({ pag
         settings.showSidebar = false
         settings.showPreview = false
         settings.elevationEditorSideBySide = 'disallow'
-        const { openElevationEditor } = await appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
+        const { openElevationEditor } = await import('/src/editor/elevation/state.ts')
         openElevationEditor(3)
     })
     await useTool(page, 'select')
@@ -76,13 +68,10 @@ test('Elevation Editor: moving onto its tool row clears the hover', async ({ pag
     // The row scrolled to the tool row's height, beside it.
     const row = await page.evaluate(
         async (y) => {
-            const { appImport, nextTick } = window.editorTest
-            const { elevationLayout } = await appImport<
-                typeof import('../../src/editor/elevation/scene')
-            >('/src/editor/elevation/scene.ts')
-            const { elevationBounds, elevationViewport } = await appImport<
-                typeof import('../../src/editor/elevation/viewport')
-            >('/src/editor/elevation/viewport.ts')
+            const { nextTick } = window.editorTest
+            const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
+            const { elevationBounds, elevationViewport } =
+                await import('/src/editor/elevation/viewport.ts')
             elevationViewport.center =
                 2 - (elevationBounds.h / 2 - y + elevationBounds.y) / elevationViewport.scale
             await nextTick()

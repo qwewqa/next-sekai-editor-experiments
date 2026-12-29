@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 declare global {
     interface Window {
@@ -21,15 +21,10 @@ const settle = async (page: Page) =>
     })
 
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(async () => {
         window.stageSurfaceTest = { built: 0, drawn: 0, released: 0 }
-        const { WebGLDrawContext } = await window.editorTest.appImport<
-            typeof import('../../src/rendering/context')
-        >('/src/rendering/context.ts')
+        const { WebGLDrawContext } = await import('/src/rendering/context.ts')
         const chart = (ctx: InstanceType<typeof WebGLDrawContext>) =>
             ctx.canvas instanceof HTMLCanvasElement && ctx.canvas.classList.contains('editor-chart')
         const { createStageMesh, drawStageMesh, releaseStageMesh } = WebGLDrawContext.prototype
@@ -47,10 +42,8 @@ test.beforeEach(async ({ page }) => {
         }
     })
     await page.evaluate(async () => {
-        const { fixtures, show, view, settings, appImport } = window.editorTest
-        const { clearNotification } = await appImport<
-            typeof import('../../src/editor/notification')
-        >('/src/editor/notification.ts')
+        const { fixtures, show, view, settings } = window.editorTest
+        const { clearNotification } = await import('/src/editor/notification.ts')
         show(
             {
                 ...fixtures.events,
@@ -85,10 +78,7 @@ test('chart redraws reuse stage tiles; preview edits, scopes and zoom build them
     const canvas = page.locator('canvas.editor-chart')
     const original = await canvas.screenshot()
     const probes = await page.evaluate(async () => {
-        const { createComposedLayout } =
-            await window.editorTest.appImport<typeof import('../../src/editor/composed')>(
-                '/src/editor/composed.ts',
-            )
+        const { createComposedLayout } = await import('/src/editor/composed.ts')
         const { history, point, view } = window.editorTest
         const beat = 10.123
         const stage = createComposedLayout(history.state.value).stage(
@@ -148,13 +138,9 @@ test('chart redraws reuse stage tiles; preview edits, scopes and zoom build them
     // event grids. Moving the note and restoring it must also reuse the tiles.
     for (const delta of [1, -1]) {
         await page.evaluate(async (delta) => {
-            const { history, store, appImport } = window.editorTest
-            const { createTransaction } = await appImport<
-                typeof import('../../src/state/transaction')
-            >('/src/state/transaction.ts')
-            const { replaceNote } = await appImport<
-                typeof import('../../src/state/mutations/slides/note')
-            >('/src/state/mutations/slides/note.ts')
+            const { history, store } = window.editorTest
+            const { createTransaction } = await import('/src/state/transaction.ts')
+            const { replaceNote } = await import('/src/state/mutations/slides/note.ts')
             const note = [...store.getAllEntities()].find(
                 (entity) => entity.type === 'note' && entity.beat === 4,
             )!
@@ -168,15 +154,11 @@ test('chart redraws reuse stage tiles; preview edits, scopes and zoom build them
     }
 
     await page.evaluate(async () => {
-        const { history, appImport } = window.editorTest
-        const { createTransaction } = await appImport<typeof import('../../src/state/transaction')>(
-            '/src/state/transaction.ts',
-        )
-        const { setPreviewEdit } =
-            await appImport<typeof import('../../src/preview/edit')>('/src/preview/edit.ts')
-        const { replaceStageMaskEventJoint } = await appImport<
-            typeof import('../../src/state/mutations/events/stage/mask')
-        >('/src/state/mutations/events/stage/mask.ts')
+        const { history } = window.editorTest
+        const { createTransaction } = await import('/src/state/transaction.ts')
+        const { setPreviewEdit } = await import('/src/preview/edit.ts')
+        const { replaceStageMaskEventJoint } =
+            await import('/src/state/mutations/events/stage/mask.ts')
         const source = history.state.value
         setPreviewEdit(source, () => {
             const tx = createTransaction(source)
@@ -197,10 +179,7 @@ test('chart redraws reuse stage tiles; preview edits, scopes and zoom build them
     expect(preview.released).toBeGreaterThanOrEqual(baseline.built)
     expect(await sample(await canvas.screenshot())).not.toEqual(originalSamples)
     await page.evaluate(async () => {
-        const { clearPreviewEdit } =
-            await window.editorTest.appImport<typeof import('../../src/preview/edit')>(
-                '/src/preview/edit.ts',
-            )
+        const { clearPreviewEdit } = await import('/src/preview/edit.ts')
         clearPreviewEdit()
     })
     await settle(page)
@@ -320,26 +299,14 @@ test('retained stage tiles match newly built ones and the direct draw across edi
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { appImport, history, fixtures } = window.editorTest
-        const { createStageSurface } = await appImport<
-            typeof import('../../src/editor/canvas/stageSurface')
-        >('/src/editor/canvas/stageSurface.ts')
-        const { prepareSurface } = await appImport<
-            typeof import('../../src/editor/canvas/surface')
-        >('/src/editor/canvas/surface.ts')
-        const { drawComposedStages } = await appImport<
-            typeof import('../../src/editor/canvas/stages')
-        >('/src/editor/canvas/stages.ts')
-        const { createComposedLayout } =
-            await appImport<typeof import('../../src/editor/composed')>('/src/editor/composed.ts')
-        const { createState } =
-            await appImport<typeof import('../../src/state')>('/src/state/index.ts')
-        const { timeToBeat } = await appImport<typeof import('../../src/state/integrals/bpms')>(
-            '/src/state/integrals/bpms.ts',
-        )
-        const { fullScope, createScopeLookup } = await appImport<
-            typeof import('../../src/editor/scopeRules')
-        >('/src/editor/scopeRules.ts')
+        const { history, fixtures } = window.editorTest
+        const { createStageSurface } = await import('/src/editor/canvas/stageSurface.ts')
+        const { prepareSurface } = await import('/src/editor/canvas/surface.ts')
+        const { drawComposedStages } = await import('/src/editor/canvas/stages.ts')
+        const { createComposedLayout } = await import('/src/editor/composed.ts')
+        const { createState } = await import('/src/state/index.ts')
+        const { timeToBeat } = await import('/src/state/integrals/bpms.ts')
+        const { fullScope, createScopeLookup } = await import('/src/editor/scopeRules.ts')
         const surface = createStageSurface()
         let state = history.state.value
         let composed = createComposedLayout(state)
@@ -356,9 +323,7 @@ test('retained stage tiles match newly built ones and the direct draw across edi
         await Promise.all(
             canvases.map((canvas) => window.editorRendering.getDrawContext(canvas).ready),
         )
-        const { WebGLDrawContext } = await appImport<typeof import('../../src/rendering/context')>(
-            '/src/rendering/context.ts',
-        )
+        const { WebGLDrawContext } = await import('/src/rendering/context.ts')
         const create = WebGLDrawContext.prototype.createStageMesh
         let built = 0
         WebGLDrawContext.prototype.createStageMesh = function (...args) {
@@ -498,20 +463,12 @@ test('a stationary stage has no seams at tile edges at any scroll offset or frac
     page,
 }) => {
     const rows = await page.evaluate(async () => {
-        const { appImport, fixtures } = window.editorTest
-        const { createState } =
-            await appImport<typeof import('../../src/state')>('/src/state/index.ts')
-        const { createComposedLayout } =
-            await appImport<typeof import('../../src/editor/composed')>('/src/editor/composed.ts')
-        const { createStageSurface } = await appImport<
-            typeof import('../../src/editor/canvas/stageSurface')
-        >('/src/editor/canvas/stageSurface.ts')
-        const { prepareSurface } = await appImport<
-            typeof import('../../src/editor/canvas/surface')
-        >('/src/editor/canvas/surface.ts')
-        const { fullScope } = await appImport<typeof import('../../src/editor/scopeRules')>(
-            '/src/editor/scopeRules.ts',
-        )
+        const { fixtures } = window.editorTest
+        const { createState } = await import('/src/state/index.ts')
+        const { createComposedLayout } = await import('/src/editor/composed.ts')
+        const { createStageSurface } = await import('/src/editor/canvas/stageSurface.ts')
+        const { prepareSurface } = await import('/src/editor/canvas/surface.ts')
+        const { fullScope } = await import('/src/editor/scopeRules.ts')
         const source = fixtures.events
         const mask = source.stageMaskEvents[0]!
         const state = createState(

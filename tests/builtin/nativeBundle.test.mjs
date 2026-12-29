@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, rmdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, before, test } from 'node:test'
@@ -19,22 +19,11 @@ const planted = join(root, 'public/resource/skin.scp')
 let scratch
 let dist
 let createdDir // the first folder the test created, if any
+let plantedByTest = false
 
 const copyDist = async (name) => {
     const target = join(scratch, name)
-    await mkdir(target, { recursive: true })
-    for (const entry of await readdir(dist, { withFileTypes: true })) {
-        if (entry.name === 'tempo-detect') {
-            // Symlink unchanged immutable tempo-detect assets instead of copying 26 MB per tamper case.
-            const srcDir = join(dist, entry.name)
-            const dstDir = join(target, entry.name)
-            await mkdir(dstDir, { recursive: true })
-            for (const asset of await readdir(srcDir))
-                await symlink(join(srcDir, asset), join(dstDir, asset))
-            continue
-        }
-        await cp(join(dist, entry.name), join(target, entry.name), { recursive: true })
-    }
+    await cp(dist, target, { recursive: true })
     return target
 }
 
@@ -45,17 +34,21 @@ before(async () => {
     // A local public/resource/ must not reach the build; plant one when the checkout has none.
     if (!existsSync(planted)) {
         createdDir = await mkdir(dirname(planted), { recursive: true })
-        await writeFile(planted, 'planted')
+        await writeFile(planted, 'planted', { flag: 'wx' })
+        plantedByTest = true
     }
     dist = await buildNative({ root, outDir: join(scratch, 'dist-native') })
 })
 
 after(async () => {
     // Remove only what the test made: the planted file, and the folders it created.
-    if (existsSync(planted) && readFileSync(planted, 'utf8') === 'planted') {
+    if (plantedByTest && existsSync(planted) && readFileSync(planted, 'utf8') === 'planted')
         await rm(planted, { force: true })
-        if (createdDir) await rm(createdDir, { recursive: true, force: true })
-    }
+    if (createdDir)
+        await rmdir(createdDir).catch((error) => {
+            // A concurrent build may have staged its own packages.
+            if (error.code !== 'ENOTEMPTY' && error.code !== 'ENOENT') throw error
+        })
     await rm(scratch, { recursive: true, force: true })
 })
 
@@ -153,117 +146,76 @@ test("a page's local references are found", () => {
     )
 })
 
-test('the bundle check fails on each kind of web-only content', async () => {
-    assert.deepEqual(await problemsOf(await copyDist('clean')), [])
-    const tamper = async (name, change, expected, options) => {
-        const directory = await copyDist(name)
-        await change(directory)
-        const problems = await problemsOf(directory, options)
-        assert.ok(
-            problems.some((problem) => expected.test(problem)),
-            `${name}: ${problems.join('; ') || 'no problem'}`,
-        )
-        assert.equal(
-            problems.some((problem) => /tempo-detect/.test(problem)),
-            false,
-            `${name}: unexpected tempo-detect problem: ${problems.join('; ')}`,
-        )
-    }
-    const index = (directory) => join(directory, 'index.html')
-    const addToIndex = async (directory, text) =>
-        writeFile(
-            index(directory),
-            (await readFile(index(directory), 'utf8')).replace('</head>', `${text}</head>`),
-        )
-
+test('the bundle check names each script that uses a web package outside its descriptor', async () => {
+    const directory = await copyDist('references')
     const cases = [
-        tamper('sw', (d) => writeFile(join(d, 'sw.js'), '//'), /service worker/),
-        tamper('manifest', (d) => writeFile(join(d, 'app.webmanifest'), '{}'), /manifest/),
-        tamper('link', (d) => addToIndex(d, '<link rel="manifest" href="/m.json">'), /manifest/),
-        tamper(
-            'register',
-            (d) =>
-                writeFile(
-                    join(d, 'assets/sw-register.js'),
-                    'navigator.serviceWorker.register("x")',
-                ),
-            /service worker/,
-        ),
-        tamper(
-            'resource',
-            (d) => mkdir(join(d, 'resource')).then(() => writeFile(join(d, 'resource/a'), 'x')),
-            /resource\/ exists/,
-        ),
-        tamper(
-            'hash',
-            (d) => cp(join(root, 'src/preview/bg.png'), join(d, 'assets/picture-abcdefgh.png')),
-            /web-only file bg\.png/,
-        ),
-        tamper(
-            'reference',
-            (d) => writeFile(join(d, 'assets/x.js'), 'fetch("https://coconut.sonolus.com")'),
-            /reference coconut/,
-        ),
-        ...[
-            ['fetch-source', 'fetch("https://coconut.sonolus.com/next-sekai")'],
-            ['fetch-template', 'fetch(`https://coconut.sonolus.com/next-sekai`)'],
-            [
-                'source-endpoint',
-                'const x={source:"https://coconut.sonolus.com/next-sekai/levels/list"}',
-            ],
-            ['resource-host', 'fetch("https://resources.coconut.sonolus.com/data")'],
-            ['other-key', 'const x={othername:"coconut-next-sekai-1"}'],
-            [
-                'concatenated-source',
-                'const x={source:"https://coconut.sonolus.com/next-sekai"+"/levels"}',
-            ],
-            [
-                'interpolated-source',
-                'const x={source:`https://coconut.sonolus.com/next-sekai${path}`}',
-            ],
-            [
-                'concatenated-template',
-                'const x={source:`https://coconut.sonolus.com/next-sekai`+path}',
-            ],
-        ].map(([name, text]) =>
-            tamper(
-                name,
-                (directory) => writeFile(join(directory, 'assets/x.js'), text),
-                /reference coconut/,
-            ),
-        ),
-        tamper('og', (d) => addToIndex(d, '<meta property="og:image" content="x">'), /og:image/),
-        tamper(
-            'theme',
-            (d) => addToIndex(d, '<script src="/theme.js"></script>'),
-            /theme\.js, which is missing/,
-        ),
-        tamper('missing', (d) => rm(join(d, 'builtin/skin.scp')), /builtin\/skin\.scp is missing/),
-        tamper(
-            'lock',
-            async (d) => writeFile(join(d, 'builtin/skin.scp'), 'changed'),
-            /does not match builtin-assets\.lock\.json/,
-        ),
-        tamper('cc0', (d) => rm(join(d, 'notices/builtin-assets-CC0.txt')), /CC0/),
-        tamper(
-            'rten-notice',
-            (d) => writeFile(join(d, 'notices/rten-MIT-Apache-2.0.txt'), 'changed'),
-            /rten-MIT-Apache-2\.0\.txt/,
-        ),
-        tamper(
-            'brotli-notice',
-            (d) => writeFile(join(d, 'notices/Brotli-MIT.txt'), 'changed'),
-            /Brotli-MIT\.txt/,
-        ),
-        tamper(
-            'credit',
-            (d) => writeFile(join(d, 'THIRD_PARTY_NOTICES.txt'), 'nothing'),
-            /Font Awesome credit/,
-        ),
+        ['reference', 'fetch("https://coconut.sonolus.com")'],
+        ['fetch-source', 'fetch("https://coconut.sonolus.com/next-sekai")'],
+        ['fetch-template', 'fetch(`https://coconut.sonolus.com/next-sekai`)'],
+        [
+            'source-endpoint',
+            'const x={source:"https://coconut.sonolus.com/next-sekai/levels/list"}',
+        ],
+        ['resource-host', 'fetch("https://resources.coconut.sonolus.com/data")'],
+        ['other-key', 'const x={othername:"coconut-next-sekai-1"}'],
+        [
+            'concatenated-source',
+            'const x={source:"https://coconut.sonolus.com/next-sekai"+"/levels"}',
+        ],
+        ['interpolated-source', 'const x={source:`https://coconut.sonolus.com/next-sekai${path}`}'],
+        ['concatenated-template', 'const x={source:`https://coconut.sonolus.com/next-sekai`+path}'],
     ]
-    if (!existsSync(join(root, 'src-tauri/Cargo.lock')))
-        cases.push(tamper('full', async () => undefined, /Cargo\.lock is missing/, { full: true }))
-    await Promise.all(cases)
+    for (const [name, source] of cases)
+        await writeFile(join(directory, `assets/${name}.js`), source)
+    assert.deepEqual(
+        (await problemsOf(directory)).sort(),
+        cases.map(([name]) => `assets/${name}.js contains the web-only reference coconut`).sort(),
+    )
+})
+
+test('the bundle check reports web-only files and links, missing assets and bad notices', async () => {
+    const directory = await copyDist('damaged')
+    const path = (file) => join(directory, file)
+    await writeFile(path('sw.js'), '//')
+    await writeFile(path('app.webmanifest'), '{}')
+    await writeFile(path('assets/register.js'), 'navigator.serviceWorker.register("x")')
+    await mkdir(path('resource'))
+    await writeFile(path('resource/a'), 'x')
+    await cp(join(root, 'src/preview/bg.png'), path('assets/picture-abcdefgh.png'))
+    const html = await readFile(path('index.html'), 'utf8')
+    await writeFile(
+        path('index.html'),
+        html.replace(
+            '</head>',
+            '<link rel="manifest" href="/app.webmanifest"><meta property="og:image" content="x"><script src="/theme.js"></script></head>',
+        ),
+    )
+    await rm(path('builtin/skin.scp'))
+    await writeFile(path('builtin/particle.scp'), 'changed')
+    await rm(path('notices/builtin-assets-CC0.txt'))
+    await writeFile(path('notices/rten-MIT-Apache-2.0.txt'), 'changed')
+    await writeFile(path('notices/Brotli-MIT.txt'), 'changed')
+    await writeFile(path('THIRD_PARTY_NOTICES.txt'), 'nothing')
+
+    // The checker reports each problem with its path, so one scan can check all these cases.
+    const full = !existsSync(join(root, 'src-tauri/Cargo.lock'))
+    const report = (await problemsOf(directory, { full })).join('\n')
+    assert.match(report, /^sw\.js .*service worker/m)
+    assert.match(report, /^app\.webmanifest .*manifest/m)
+    assert.match(report, /^assets\/register\.js .*service worker/m)
+    assert.match(report, /^resource\/ exists/m)
+    assert.match(report, /^assets\/picture-abcdefgh\.png .*web-only file bg\.png/m)
+    assert.match(report, /^index\.html .*links a web app manifest/m)
+    assert.match(report, /^index\.html .*og:image/m)
+    assert.match(report, /^index\.html .*theme\.js, which is missing/m)
+    assert.match(report, /^builtin\/skin\.scp is missing/m)
+    assert.match(report, /^builtin\/particle\.scp does not match builtin-assets\.lock\.json/m)
+    assert.match(report, /^notices\/builtin-assets-CC0\.txt /m)
+    assert.match(report, /^notices\/rten-MIT-Apache-2\.0\.txt /m)
+    assert.match(report, /^notices\/Brotli-MIT\.txt /m)
+    assert.match(report, /Font Awesome credit/)
+    assert.doesNotMatch(report, /tempo-detect/)
+    if (full) assert.match(report, /Cargo\.lock is missing/)
 })
 
 test('a crate counts as named only by its whole name', () => {

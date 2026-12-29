@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 // With the Slide preset Attached on, the Elevation Editor's add ghost shows where the note lands.
 const errors = new WeakMap<Page, string[]>()
@@ -8,10 +8,7 @@ test.beforeEach(async ({ page }) => {
     const pageErrors: string[] = []
     errors.set(page, pageErrors)
     page.on('pageerror', (error) => pageErrors.push(error.message))
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
 })
 
 test.afterEach(async ({ page }) => {
@@ -25,8 +22,7 @@ type Point = { beat: number; stage: 1 | 2; left: number; size: number; elevation
 const setup = (page: Page, layout: Layout, slide: Point[]) =>
     page.evaluate(
         async ({ layout, slide }) => {
-            const { fixtures, show, view, settings, history, appImport, nextTick } =
-                window.editorTest
+            const { fixtures, show, view, settings, history, nextTick } = window.editorTest
             const base = fixtures.interaction.slides[0]![0]!
             const pivot = fixtures.events.stagePivotEvents[0]!
             const stage1 = base.stageId
@@ -81,14 +77,10 @@ const setup = (page: Page, layout: Layout, slide: Point[]) =>
             )
             const [head] = [...history.state.value.store.slides.note.values()].flat()
             history.replaceState({ ...history.state.value, selectedEntities: [head!] })
-            const { openElevationEditor } = await appImport<
-                typeof import('../../src/editor/elevation/state')
-            >('/src/editor/elevation/state.ts')
+            const { openElevationEditor } = await import('/src/editor/elevation/state.ts')
             openElevationEditor(3)
             await nextTick()
-            const { switchToolTo } = await appImport<typeof import('../../src/editor/tools')>(
-                '/src/editor/tools/index.ts',
-            )
+            const { switchToolTo } = await import('/src/editor/tools/index.ts')
             switchToolTo('slide')
         },
         { layout, slide },
@@ -97,9 +89,7 @@ const setup = (page: Page, layout: Layout, slide: Point[]) =>
 const at = (page: Page, lane: number, elevation: number) =>
     page.evaluate(
         async ({ lane, elevation }) => {
-            const scene = await window.editorTest.appImport<
-                typeof import('../../src/editor/elevation/scene')
-            >('/src/editor/elevation/scene.ts')
+            const scene = await import('/src/editor/elevation/scene.ts')
             const layout = scene.elevationLayout.value
             const box = document.querySelector('.elevation-canvas')!.getBoundingClientRect()
             return { x: box.x + layout.xAt(lane), y: box.y + layout.yAt(elevation) }
@@ -115,10 +105,8 @@ const row = ({ lane, size, elevation, attached }: Record<string, unknown>) =>
 /** The Elevation Editor's ghost row, and where the chart draws the shared ghost note. */
 const ghost = (page: Page) =>
     page.evaluate(async () => {
-        const { appImport, history, view } = window.editorTest
-        const { getComposedLayout } = await appImport<
-            typeof import('../../src/editor/composedView')
-        >('/src/editor/composedView.ts')
+        const { history, view } = window.editorTest
+        const { getComposedLayout } = await import('/src/editor/composedView.ts')
         // The rows the Elevation Editor draws, read from its dev-mode instance.
         const editor = (
             document.querySelector('.elevation-canvas') as unknown as {
@@ -139,13 +127,9 @@ const ghost = (page: Page) =>
 /** The added note's row and its chart position. */
 const landed = (page: Page, count: number) =>
     page.evaluate(async (count) => {
-        const { appImport, history } = window.editorTest
-        const scene = await appImport<typeof import('../../src/editor/elevation/scene')>(
-            '/src/editor/elevation/scene.ts',
-        )
-        const { getComposedLayout } = await appImport<
-            typeof import('../../src/editor/composedView')
-        >('/src/editor/composedView.ts')
+        const { history } = window.editorTest
+        const scene = await import('/src/editor/elevation/scene.ts')
+        const { getComposedLayout } = await import('/src/editor/composedView.ts')
         const notes = [...history.state.value.store.slides.note.values()].flat()
         if (notes.length !== count) return
         const note = notes.find((note) => note.isAttached)!

@@ -1,15 +1,10 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { Chart } from '../../src/chart'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 // Off every shape, the nearest one in reach takes the point: reach meets halfway.
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 type Build = 'sideBySide' | 'zeroWidth' | 'inTime' | 'marker' | 'tick'
 
@@ -85,9 +80,7 @@ const sweep = (
 ) =>
     page.evaluate(
         async ({ from, to, minimumNoteWidth }) => {
-            const utils = await window.editorTest.appImport<
-                typeof import('../../src/editor/tools/utils')
-            >('/src/editor/tools/utils.ts')
+            const utils = await import('/src/editor/tools/utils.ts')
             const steps = Math.round(Math.max(Math.abs(to.x - from.x), Math.abs(to.y - from.y)))
             return Array.from({ length: steps + 1 }, (_, i) => {
                 const x = from.x + ((to.x - from.x) * i) / steps
@@ -167,9 +160,7 @@ test("a tick's width box takes the point over a note in reach, and they meet hal
     const on = await at(page, 1.98, 4)
     expect(
         await page.evaluate(async (on) => {
-            const utils = await window.editorTest.appImport<
-                typeof import('../../src/editor/tools/utils')
-            >('/src/editor/tools/utils.ts')
+            const utils = await import('/src/editor/tools/utils.ts')
             return utils
                 .pointHitsAt(on.x, on.y)
                 .hits.map((hit) => `${hit.type}:${hit.beat}:${hit.type === 'note' ? hit.left : ''}`)
@@ -189,7 +180,7 @@ test("a tick's width box takes the point over a note in reach, and they meet hal
 
 test('Elevation Editor: rows side by side meet halfway', async ({ page }) => {
     await page.evaluate(async () => {
-        const { show, fixtures, settings, appImport } = window.editorTest
+        const { show, fixtures, settings } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
         show(
             {
@@ -204,24 +195,16 @@ test('Elevation Editor: rows side by side meet halfway', async ({ page }) => {
         settings.showSidebar = false
         settings.showPreview = false
         settings.elevationEditorSideBySide = 'disallow'
-        const { openElevationEditor } = await appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
+        const { openElevationEditor } = await import('/src/editor/elevation/state.ts')
         openElevationEditor(3)
     })
     await expect(page.locator('.elevation-canvas')).toBeVisible()
     const result = await page.evaluate(async () => {
-        const { appImport, nextTick } = window.editorTest
+        const { nextTick } = window.editorTest
         await nextTick()
-        const { elevationLayout } = await appImport<
-            typeof import('../../src/editor/elevation/scene')
-        >('/src/editor/elevation/scene.ts')
-        const { elevationBounds } = await appImport<
-            typeof import('../../src/editor/elevation/viewport')
-        >('/src/editor/elevation/viewport.ts')
-        const { editorNavigation } = await appImport<typeof import('../../src/editor/navigation')>(
-            '/src/editor/navigation.ts',
-        )
+        const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
+        const { elevationBounds } = await import('/src/editor/elevation/viewport.ts')
+        const { editorNavigation } = await import('/src/editor/navigation.ts')
         const layout = elevationLayout.value
         const middle = elevationBounds.x + layout.xAt(0)
         const y = elevationBounds.y + layout.rows[0]!.y

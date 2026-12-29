@@ -1,12 +1,7 @@
 import { expect, test } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 test('a command registered at run time shows in the toolbar and runs from its key', async ({
     page,
@@ -23,12 +18,8 @@ test('a command registered at run time shows in the toolbar and runs from its ke
     await page.keyboard.press('F9')
 
     await page.evaluate(async () => {
-        const { registerCommand } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands/index')
-        >('/src/editor/commands/index.ts')
-        const { default: UndoIcon } = await window.editorTest.appImport<{
-            default: import('vue').Component
-        }>('/src/editor/commands/undo/UndoIcon.vue')
+        const { registerCommand } = await import('/src/editor/commands/index.ts')
+        const { default: UndoIcon } = await import('/src/editor/commands/undo/UndoIcon.vue')
         const w = window as unknown as { lateRuns: number }
         w.lateRuns = 0
         registerCommand('lateTest', {
@@ -53,13 +44,9 @@ test('a chord bound only to an unregistered command leaves a plain binding worki
     page,
 }) => {
     await page.evaluate(async () => {
-        const { settings, appImport } = window.editorTest
-        const { registerCommand } = await appImport<
-            typeof import('../../src/editor/commands/index')
-        >('/src/editor/commands/index.ts')
-        const { default: UndoIcon } = await appImport<{ default: import('vue').Component }>(
-            '/src/editor/commands/undo/UndoIcon.vue',
-        )
+        const { settings } = window.editorTest
+        const { registerCommand } = await import('/src/editor/commands/index.ts')
+        const { default: UndoIcon } = await import('/src/editor/commands/undo/UndoIcon.vue')
         const w = window as unknown as { plainRuns: number }
         w.plainRuns = 0
         registerCommand('plainTest', {

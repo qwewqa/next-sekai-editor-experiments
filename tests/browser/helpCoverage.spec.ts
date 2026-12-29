@@ -1,23 +1,15 @@
 import { expect, test } from '@playwright/test'
 import type { HelpSectionDef } from '../../src/editor/help/content'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 // Help explains every built-in command in an entry, or lists it as needing none, so a new
 // command has to be placed in one of the two.
 
 test('every built-in command is in exactly one entry or on the no-entry list', async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     const result = await page.evaluate(async () => {
-        const { appImport } = window.editorTest
-        const { commands } = await appImport<typeof import('../../src/editor/commands')>(
-            '/src/editor/commands/index.ts',
-        )
-        const { helpSections, NO_ENTRY } = await appImport<
-            typeof import('../../src/editor/help/content')
-        >('/src/editor/help/content.ts')
+        const { commands } = await import('/src/editor/commands/index.ts')
+        const { helpSections, NO_ENTRY } = await import('/src/editor/help/content.ts')
         const sections: readonly HelpSectionDef[] = helpSections
         const entries = sections.flatMap((section) => section.entries)
         const owners = new Map<string, number>()

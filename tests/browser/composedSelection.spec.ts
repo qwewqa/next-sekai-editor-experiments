@@ -1,11 +1,8 @@
 import { expect, test } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(() => {
         const { fixtures, show, view, settings } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
@@ -51,10 +48,9 @@ test('point, box, brush, and eraser target projected notes, with scope filtering
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { appImport, point, view } = window.editorTest
-        const { pointHitsOfType, hitAllEntitiesInSelection } = await appImport<
-            typeof import('../../src/editor/tools/utils')
-        >('/src/editor/tools/utils.ts')
+        const { point, view } = window.editorTest
+        const { pointHitsOfType, hitAllEntitiesInSelection } =
+            await import('/src/editor/tools/utils.ts')
         const hits = (lane: number) => {
             const p = point(lane, 4)
             return pointHitsOfType('note', p.x, p.y).hits.map((note) => note.stageId)
@@ -72,11 +68,9 @@ test('point, box, brush, and eraser target projected notes, with scope filtering
     })
     expect(result).toEqual({ atDisplayed: [1], atRaw: [], boxed: 1, hidden: [] })
     await page.evaluate(async () => {
-        const { view, appImport, point } = window.editorTest
+        const { view, point } = window.editorTest
         view.stageId = undefined
-        const { brush, brushProperties } = await appImport<
-            typeof import('../../src/editor/tools/brush')
-        >('/src/editor/tools/brush/index.ts')
+        const { brush, brushProperties } = await import('/src/editor/tools/brush/index.ts')
         brushProperties.value = { isCritical: true }
         const p = point(3, 4)
         brush.tap!(p.x, p.y, { ctrl: false, shift: false })
@@ -89,10 +83,8 @@ test('point, box, brush, and eraser target projected notes, with scope filtering
         ),
     ).toEqual([true, false])
     await page.evaluate(async () => {
-        const { appImport, point } = window.editorTest
-        const { eraser } = await appImport<typeof import('../../src/editor/tools/eraser')>(
-            '/src/editor/tools/eraser.ts',
-        )
+        const { point } = window.editorTest
+        const { eraser } = await import('/src/editor/tools/eraser.ts')
         const p = point(3, 4)
         eraser.tap!(p.x, p.y, { ctrl: false, shift: false })
     })
@@ -148,10 +140,8 @@ test('select resizing uses the displayed edge and keeps the beat fixed', async (
 
 test('moving a note together with its pivot events composes only once', async ({ page }) => {
     const result = await page.evaluate(async () => {
-        const { history, appImport, point } = window.editorTest
-        const { select } = await appImport<typeof import('../../src/editor/tools/select')>(
-            '/src/editor/tools/select.ts',
-        )
+        const { history, point } = window.editorTest
+        const { select } = await import('/src/editor/tools/select.ts')
         const source = history.state.value
         const note = [...source.store.slides.note.values()].flat()[0]!
         const pivots = [
@@ -167,11 +157,8 @@ test('moving a note together with its pivot events composes only once', async ({
         const modifiers = { ctrl: false, shift: false }
         select.dragStart!(start.x, start.y, modifiers)
         select.dragUpdate!(end.x, end.y, modifiers)
-        const { sceneState } = await appImport<typeof import('../../src/editor/sceneState')>(
-            '/src/editor/sceneState.ts',
-        )
-        const { createComposedLayout } =
-            await appImport<typeof import('../../src/editor/composed')>('/src/editor/composed.ts')
+        const { sceneState } = await import('/src/editor/sceneState.ts')
+        const { createComposedLayout } = await import('/src/editor/composed.ts')
         const preview = sceneState.value
         const previewNote = [...preview.store.slides.note.values()].flat()[0]!
         const previewLeft = createComposedLayout(preview).noteLeft(previewNote)
@@ -189,7 +176,7 @@ test('moving a note together with its pivot events composes only once', async ({
 
 test('attached cross-stage notes hit at their interpolated stage position', async ({ page }) => {
     const result = await page.evaluate(async () => {
-        const { fixtures, show, view, appImport, point, history } = window.editorTest
+        const { fixtures, show, view, point, history } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
         const pivot = fixtures.events.stagePivotEvents[0]!
         show(
@@ -214,13 +201,10 @@ test('attached cross-stage notes hit at their interpolated stage position', asyn
         const attached = [...history.state.value.store.slides.note.values()]
             .flat()
             .find((note) => note.isAttached)!
-        const { createComposedLayout } =
-            await appImport<typeof import('../../src/editor/composed')>('/src/editor/composed.ts')
+        const { createComposedLayout } = await import('/src/editor/composed.ts')
         const layout = createComposedLayout(history.state.value)
         const p = point(layout.noteLeft(attached) + 1, 4)
-        const { pointHitsOfType } = await appImport<typeof import('../../src/editor/tools/utils')>(
-            '/src/editor/tools/utils.ts',
-        )
+        const { pointHitsOfType } = await import('/src/editor/tools/utils.ts')
         return {
             left: layout.noteLeft(attached),
             hits: pointHitsOfType('note', p.x, p.y).hits.map((note) => note.isAttached),
@@ -231,7 +215,7 @@ test('attached cross-stage notes hit at their interpolated stage position', asyn
 
 test('moving a BPM with an attached slide retains rebuilt note identities', async ({ page }) => {
     const result = await page.evaluate(async () => {
-        const { fixtures, show, view, appImport, point, history } = window.editorTest
+        const { fixtures, show, view, point, history } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
         const pivot = fixtures.events.stagePivotEvents[0]!
         show(
@@ -260,14 +244,9 @@ test('moving a BPM with an attached slide retains rebuilt note identities', asyn
             .flatMap((bucket) => [...bucket])
             .find((event) => event.beat === 3)!
         history.replaceState({ ...source, selectedEntities: [...notes, bpm] })
-        const { select } = await appImport<typeof import('../../src/editor/tools/select')>(
-            '/src/editor/tools/select.ts',
-        )
-        const { isScenePreview, sceneState } = await appImport<
-            typeof import('../../src/editor/sceneState')
-        >('/src/editor/sceneState.ts')
-        const { getPreviewState } =
-            await appImport<typeof import('../../src/preview/edit')>('/src/preview/edit.ts')
+        const { select } = await import('/src/editor/tools/select.ts')
+        const { isScenePreview, sceneState } = await import('/src/editor/sceneState.ts')
+        const { getPreviewState } = await import('/src/preview/edit.ts')
         const start = point(2, 2)
         const end = point(3, 3)
         const modifiers = { ctrl: false, shift: false }

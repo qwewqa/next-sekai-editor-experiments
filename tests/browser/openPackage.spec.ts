@@ -31,8 +31,7 @@ const openPackageFile = async (page: Page, name: string, bytes: Uint8Array) => {
 
 const live = (page: Page) =>
     page.evaluate(async () => {
-        const { state } =
-            (await import('/src/history/index.ts')) as typeof import('../../src/history')
+        const { state } = await import('/src/history/index.ts')
         const { levelInfo, bgm } = state.value
         return {
             levelInfo: {
@@ -301,8 +300,7 @@ const openUnconfirmed = (page: Page, name: string, bytes: Uint8Array) =>
 /** How many BPM changes the chart has: an edit adds one. */
 const bpmCount = (page: Page) =>
     page.evaluate(async () => {
-        const { state } =
-            (await import('/src/history/index.ts')) as typeof import('../../src/history')
+        const { state } = await import('/src/history/index.ts')
         return state.value.bpms.length
     })
 

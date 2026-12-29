@@ -88,10 +88,8 @@ for (const pixelRatio of [1, 1.25, 2]) {
         await page.evaluate(() => document.fonts.ready)
         const results = await page.evaluate(
             async ({ cases, pixelRatio }) => {
-                const modulePath = '/src/editor/canvas/text.ts'
-                const { drawText, measureFigureMiddle, measureTextMiddle } = (await import(
-                    modulePath
-                )) as typeof import('../../src/editor/canvas/text')
+                const { drawText, measureFigureMiddle, measureTextMiddle } =
+                    await import('/src/editor/canvas/text.ts')
                 const { disposeDrawContext, getDrawContext } =
                     await import('/src/rendering/context.ts')
                 const width = 512
@@ -120,7 +118,9 @@ for (const pixelRatio of [1, 1.25, 2]) {
                     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
                     svg.setAttribute('width', String(canvas.width))
                     svg.setAttribute('height', String(canvas.height))
-                    svg.setAttribute('viewBox', `0 0 ${width / item.scale} ${height / item.scale}`)
+                    // System fonts can change spacing with size. Use the same CSS pixel size
+                    // as Canvas before the device scale factor applies.
+                    svg.setAttribute('viewBox', `0 0 ${width} ${height}`)
                     svg.setAttribute('direction', parent.dir)
                     const anchorX = 256 / item.scale
                     const anchorY = 80 / item.scale
@@ -139,12 +139,15 @@ for (const pixelRatio of [1, 1.25, 2]) {
                             middle,
                         )
                         const text = document.createElementNS('http://www.w3.org/2000/svg', 'text')
-                        text.setAttribute('x', String(anchorX))
-                        text.setAttribute('y', String(anchorY))
+                        text.setAttribute('x', String(anchorX * item.scale))
+                        text.setAttribute('y', String(anchorY * item.scale))
                         // SVG middle lowered to the figure middle, as drawn on Canvas.
-                        text.setAttribute('dy', String((middle - context.fontMiddle) * size))
+                        text.setAttribute(
+                            'dy',
+                            String((middle - context.fontMiddle) * size * item.scale),
+                        )
                         text.setAttribute('font-family', item.fontFamily)
-                        text.setAttribute('font-size', String(size))
+                        text.setAttribute('font-size', String(size * item.scale))
                         text.setAttribute('dominant-baseline', 'middle')
                         text.setAttribute(
                             'text-anchor',
@@ -243,14 +246,8 @@ test('a split name draws each pixel once where a trace box and its diamond overl
 }) => {
     await page.goto('/')
     const [overlap, box] = await page.evaluate(async () => {
-        const notesPath = '/src/editor/canvas/notes.ts'
-        const namesPath = '/src/editor/canvas/names.ts'
-        const { createNoteRenderer } = (await import(
-            notesPath
-        )) as typeof import('../../src/editor/canvas/notes')
-        const { createNameLayer, placeNames } = (await import(
-            namesPath
-        )) as typeof import('../../src/editor/canvas/names')
+        const { createNoteRenderer } = await import('/src/editor/canvas/notes.ts')
+        const { createNameLayer, placeNames } = await import('/src/editor/canvas/names.ts')
         const canvas = document.createElement('canvas')
         canvas.width = 200
         canvas.height = 100

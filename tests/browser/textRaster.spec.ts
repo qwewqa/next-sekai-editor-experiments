@@ -7,10 +7,7 @@ test('WebGL text sprites preserve browser glyphs, baselines, transforms and lang
     await page.goto('/')
     await page.evaluate(() => document.fonts.ready)
     const results = await page.evaluate(async () => {
-        const modulePath = '/src/rendering/textRaster.ts'
-        const { getTextRaster } = (await import(
-            modulePath
-        )) as typeof import('../../src/rendering/textRaster')
+        const { getTextRaster } = await import('/src/rendering/textRaster.ts')
         const cases = [
             { text: 'AV Stage 1', font: '19.375px Arial', textAlign: 'center' },
             { text: 'مرحبا שלום', direction: 'rtl', textAlign: 'start' },
@@ -142,10 +139,8 @@ test('text raster cache reuses integer translations and invalidates when fonts c
 }) => {
     await page.goto('/')
     const results = await page.evaluate(async () => {
-        const modulePath = '/src/rendering/textRaster.ts'
-        const { clearTextRasterCache, getTextRaster, getTextRasterFontGeneration } = (await import(
-            modulePath
-        )) as typeof import('../../src/rendering/textRaster')
+        const { clearTextRasterCache, getTextRaster, getTextRasterFontGeneration } =
+            await import('/src/rendering/textRaster.ts')
         const request = {
             text: 'Stage AV',
             x: 100.25,
@@ -203,14 +198,8 @@ test('text raster cache reuses integer translations and invalidates when fonts c
 test('fractional-DPR label anchors snap to the same pixel as native Canvas', async ({ page }) => {
     await page.goto('/')
     const positions = await page.evaluate(async () => {
-        const modulePath = '/src/editor/canvas/labelSprites.ts'
-        const { createLabelSprites } = (await import(
-            modulePath
-        )) as typeof import('../../src/editor/canvas/labelSprites')
-        const contextPath = '/src/rendering/context.ts'
-        const { getDrawContext, disposeDrawContext } = (await import(
-            contextPath
-        )) as typeof import('../../src/rendering/context')
+        const { createLabelSprites } = await import('/src/editor/canvas/labelSprites.ts')
+        const { getDrawContext, disposeDrawContext } = await import('/src/rendering/context.ts')
         const scale = 1528 / 30
         const positions: number[][][] = []
         for (const gpu of [false, true]) {
@@ -254,10 +243,7 @@ test('transform state preserves native scalar conversion and composed precision'
 }) => {
     await page.goto('/')
     const results = await page.evaluate(async () => {
-        const contextPath = '/src/rendering/context.ts'
-        const { getDrawContext, disposeDrawContext } = (await import(
-            contextPath
-        )) as typeof import('../../src/rendering/context')
+        const { getDrawContext, disposeDrawContext } = await import('/src/rendering/context.ts')
         const canvas = document.createElement('canvas')
         const gpu = getDrawContext(canvas)
         await gpu.ready

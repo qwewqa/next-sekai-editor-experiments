@@ -1,13 +1,10 @@
 import { expect, test } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 test('the document language is a valid tag, so Chinese text gets its own fonts', async ({
     page,
 }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     const html = page.locator('html')
     for (const [locale, tag] of [
         ['zht', 'zh-Hant'],

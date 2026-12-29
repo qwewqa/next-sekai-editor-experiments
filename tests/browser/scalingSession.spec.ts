@@ -73,9 +73,7 @@ const prepareThree = async (page: Page, axis: 'beat' | 'elevation') => {
         await expect(page.locator('.elevation-canvas')).toBeVisible()
         // After the opening fit, a zoom where quarter steps pass the 20px a drag starts at.
         await page.evaluate(async () => {
-            const { elevationViewport } = await window.editorTest.appImport<
-                typeof import('../../src/editor/elevation/viewport')
-            >('/src/editor/elevation/viewport.ts')
+            const { elevationViewport } = await import('/src/editor/elevation/viewport.ts')
             Object.assign(elevationViewport, { center: 2.5, scale: 100 })
         })
     }
@@ -366,14 +364,7 @@ test('selection replacement and choosing a different tool cancel stale scaling',
     await open(page)
     await factor(page).fill('2')
     await page.evaluate(async () => {
-        const urls = new Map(
-            performance
-                .getEntriesByType('resource')
-                .map((entry) => [new URL(entry.name).pathname, entry.name]),
-        )
-        const { switchToolTo } = await import(
-            urls.get('/src/editor/tools/index.ts') ?? '/src/editor/tools/index.ts'
-        )
+        const { switchToolTo } = await import('/src/editor/tools/index.ts')
         switchToolTo('note')
     })
     await expect(panel(page)).toHaveCount(0)
@@ -407,15 +398,7 @@ test('an unrelated preview takes ownership without being erased by scaling cance
     await open(page)
     await factor(page).fill('2')
     const foreign = await page.evaluate(async () => {
-        const urls = new Map(
-            performance
-                .getEntriesByType('resource')
-                .map((entry) => [new URL(entry.name).pathname, entry.name]),
-        )
-        const { scalingSession } = await import(
-            urls.get('/src/editor/commands/scaleSelection/session.ts') ??
-                '/src/editor/commands/scaleSelection/session.ts'
-        )
+        const { scalingSession } = await import('/src/editor/commands/scaleSelection/session.ts')
         const session = scalingSession.value!
         const foreign = { ...session.source, initialLife: 123 }
         window.scalingTest.preview.setPreviewEdit(session.source, () => foreign, [session.id, 2])
@@ -443,14 +426,7 @@ test('note property panels render a live draft, block note drags, and let Escape
         history.replaceState({ ...history.state.value, selectedEntities: [selected] })
         view.time = 0
         window.scalingTest.source = history.state.value
-        const urls = new Map(
-            performance
-                .getEntriesByType('resource')
-                .map((entry) => [new URL(entry.name).pathname, entry.name]),
-        )
-        const { showToolModal } = await import(
-            urls.get('/src/editor/toolModals.ts') ?? '/src/editor/toolModals.ts'
-        )
+        const { showToolModal } = await import('/src/editor/toolModals.ts')
         const { default: properties } =
             await import('/src/editor/workspace/properties/SelectionPropertiesModal.vue')
         void showToolModal(properties, { kind: 'note' })
@@ -604,10 +580,7 @@ test('time-based attached interiors translate selected elevation endpoints witho
     await page.keyboard.press('t')
     await expect(page.locator('.elevation-canvas')).toBeVisible()
     await page.evaluate(async () => {
-        const { appImport } = window.editorTest
-        const { elevationBeat } = await appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
+        const { elevationBeat } = await import('/src/editor/elevation/state.ts')
         elevationBeat.value = 3
     })
     await settle(page)
@@ -618,22 +591,12 @@ test('time-based attached interiors translate selected elevation endpoints witho
     })
     await page.mouse.move(rowPoint.x, rowPoint.y)
     await page.evaluate(async () => {
-        const { scaleElevation } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands/scaleSelection')
-        >('/src/editor/commands/scaleSelection/index.ts')
+        const { scaleElevation } = await import('/src/editor/commands/scaleSelection/index.ts')
         void scaleElevation.execute()
     })
     await expect(panel(page)).toBeVisible()
     const begun = await page.evaluate(async () => {
-        const urls = new Map(
-            performance
-                .getEntriesByType('resource')
-                .map((entry) => [new URL(entry.name).pathname, entry.name]),
-        )
-        const session = await import(
-            urls.get('/src/editor/commands/scaleSelection/session.ts') ??
-                '/src/editor/commands/scaleSelection/session.ts'
-        )
+        const session = await import('/src/editor/commands/scaleSelection/session.ts')
         const note = window.scalingTest.source.selectedEntities.find(
             (entity) => entity.type === 'note' && entity.isAttached,
         )!

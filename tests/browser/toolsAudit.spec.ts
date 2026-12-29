@@ -1,19 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { CommandName } from '../../src/editor/commands'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { expectNoPageErrors, openEditor, settle } from './editorFixture'
 
 // Real pointer and keyboard input for tools and commands that other specs only
 // drive through direct calls, on a desktop mouse.
-
-const pageErrors = new WeakMap<Page, string[]>()
-
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
 
 const snapshot = (page: Page) => page.evaluate(() => window.editorTest.snapshot())
 const point = (page: Page, lane: number, beat: number) =>
@@ -62,17 +52,15 @@ const command = async (page: Page, name: CommandName) => {
 
 const run = (page: Page, name: CommandName) =>
     page.evaluate(async (name) => {
-        const path = '/src/editor/commands/index.ts'
-        const urls = new Map(
-            performance
-                .getEntriesByType('resource')
-                .map((entry) => [new URL(entry.name).pathname, entry.name]),
-        )
-        const { commands } = (await import(
-            urls.get(path) ?? path
-        )) as typeof import('../../src/editor/commands')
+        const { commands } = await import('/src/editor/commands/index.ts')
         void commands[name].execute()
     }, name)
+
+const activeTool = (page: Page) =>
+    page.evaluate(async () => {
+        const { toolName } = await import('/src/editor/tools/index.ts')
+        return toolName.value
+    })
 
 const undoCount = (page: Page) =>
     page.evaluate(() => {
@@ -91,13 +79,7 @@ const selectedBeats = async (page: Page) =>
     (await snapshot(page)).selected.map(({ beat }) => beat).sort((a, b) => a - b)
 
 test.beforeEach(async ({ page }) => {
-    const errors: string[] = []
-    pageErrors.set(page, errors)
-    page.on('pageerror', (error) => errors.push(error.message))
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(() => {
         window.editorTest.settings.mouseSecondaryTool = 'selectContextMenu'
     })
@@ -106,9 +88,7 @@ test.beforeEach(async ({ page }) => {
     expect(await beats(page)).toEqual([3, 5, 7, 9])
 })
 
-test.afterEach(({ page }) => {
-    expect(pageErrors.get(page), 'uncaught browser errors').toEqual([])
-})
+test.afterEach(({ page }) => expectNoPageErrors(page))
 
 test('Ctrl+click adds and removes notes; a plain click replaces the selection', async ({
     page,
@@ -165,15 +145,7 @@ test('the eraser removes a clicked note, a dragged box, and undoes', async ({ pa
 
 test('the brush applies its properties to a clicked note and a dragged box', async ({ page }) => {
     await page.evaluate(async () => {
-        const path = '/src/editor/tools/brush/index.ts'
-        const urls = new Map(
-            performance
-                .getEntriesByType('resource')
-                .map((entry) => [new URL(entry.name).pathname, entry.name]),
-        )
-        const { brushProperties } = (await import(
-            urls.get(path) ?? path
-        )) as typeof import('../../src/editor/tools/brush')
+        const { brushProperties } = await import('/src/editor/tools/brush/index.ts')
         brushProperties.value = { isCritical: true }
     })
     await command(page, 'brush')
@@ -191,14 +163,17 @@ test('the brush applies its properties to a clicked note and a dragged box', asy
     expect(await undoCount(page)).toBe(2)
 })
 
-for (const tool of ['eraser', 'brush'] as const)
-    test(`an empty ${tool} box takes its progress notice with it`, async ({ page }) => {
-        await command(page, tool)
-        await drag(page, [7, 3.5], [10, 4.5])
-        await expect(page.locator('.notification')).toHaveCount(0)
-        expect(await beats(page)).toEqual([3, 5, 7, 9])
-        expect(await undoCount(page)).toBe(0)
-    })
+test('empty eraser and brush boxes clear their progress notices', async ({ page }) => {
+    for (const tool of ['eraser', 'brush'] as const)
+        await test.step(tool, async () => {
+            await command(page, tool)
+            expect(await activeTool(page)).toBe(tool)
+            await drag(page, [7, 3.5], [10, 4.5])
+            await expect(page.locator('.notification')).toHaveCount(0)
+            expect(await beats(page)).toEqual([3, 5, 7, 9])
+            expect(await undoCount(page)).toBe(0)
+        })
+})
 
 test('generate slide notes fills a slide at the division; a lone note adds no undo step', async ({
     page,
@@ -315,43 +290,44 @@ test('a drop that changes nothing adds no undo step in any tool and keeps redo',
     expect(await beats(page)).toEqual([3, 5, 7, 10])
 })
 
-for (const [tool, beat] of [
-    ['bpm', 10],
-    ['timeScale', 10.5],
-    ['cameraEvent', 11.5],
-    ['stageMaskEvent', 12],
-    ['stagePivotEvent', 12.5],
-    ['stageStyleEvent', 13],
-    ['stageTransformEvent', 13.5],
-] as const) {
-    test(`a drop that changes nothing adds no undo step in the ${tool} tool`, async ({ page }) => {
-        await page.evaluate(() => {
-            const { fixtures, show } = window.editorTest
-            show({ ...fixtures.interaction, isDynamicStages: true }, 3)
+test('an unchanged drop in a timing or event tool adds no undo step', async ({ page }) => {
+    for (const [tool, beat] of [
+        ['bpm', 10],
+        ['timeScale', 10.5],
+        ['cameraEvent', 11.5],
+        ['stageMaskEvent', 12],
+        ['stagePivotEvent', 12.5],
+        ['stageStyleEvent', 13],
+        ['stageTransformEvent', 13.5],
+    ] as const)
+        await test.step(tool, async () => {
+            await page.evaluate((beat) => {
+                const { fixtures, show } = window.editorTest
+                show({ ...fixtures.interaction, isDynamicStages: true }, beat / 2)
+            }, beat)
+            await settle(page)
+            await run(page, tool)
+            await settle(page)
+            expect(await activeTool(page)).toBe(tool)
+            await click(page, 0, beat)
+            const dialog = page.locator('dialog[open], .editor-tool-modal')
+            if (await dialog.count()) await dialog.press('Escape')
+            await expect(dialog).toHaveCount(0)
+            const before = await undoCount(page)
+            await dragAndReturn(page, [0, beat], [2, beat + 0.25])
+            await expect(page.locator('.notification'), tool).toHaveCount(0)
+            // The drag's preview goes too, and the resting mouse hovers the object it is back on;
+            // read before undoCount, whose undos would clear it.
+            expect(
+                await page.evaluate(() => {
+                    const { hovered, creating } = window.editorTest.view.entities
+                    return [hovered.length, creating.length]
+                }),
+                tool,
+            ).toEqual([1, 0])
+            expect(await undoCount(page), tool).toBe(before)
         })
-        await page.evaluate((beat) => (window.editorTest.view.time = beat / 2), beat)
-        await settle(page)
-        await run(page, tool)
-        await settle(page)
-        await click(page, 0, beat)
-        const dialog = page.locator('dialog[open], .editor-tool-modal')
-        if (await dialog.count()) await dialog.press('Escape')
-        await expect(dialog).toHaveCount(0)
-        const before = await undoCount(page)
-        await dragAndReturn(page, [0, beat], [2, beat + 0.25])
-        await expect(page.locator('.notification'), tool).toHaveCount(0)
-        // The drag's preview goes too, and the resting mouse hovers the object it is back on;
-        // read before undoCount, whose undos would clear it.
-        expect(
-            await page.evaluate(() => {
-                const { hovered, creating } = window.editorTest.view.entities
-                return [hovered.length, creating.length]
-            }),
-            tool,
-        ).toEqual([1, 0])
-        expect(await undoCount(page), tool).toBe(before)
-    })
-}
+})
 
 test('a Select drag of an attached tick along its lane adds no undo step', async ({ page }) => {
     // The slide places the tick, so its lane cannot change.
@@ -585,7 +561,7 @@ test('play and stop move the cursor and return', async ({ page }) => {
     await page.evaluate(() => (window.editorTest.settings.playStartPosition = 'cursor'))
     const start = await cursor()
     await command(page, 'play')
-    await page.waitForTimeout(500)
+    await expect.poll(cursor).toBeGreaterThan(start + 0.05)
     await command(page, 'stop')
     await settle(page)
     expect(await cursor()).toBeCloseTo(start, 1)
@@ -687,15 +663,7 @@ for (const [device, viewport] of [
             expect(await beats(page)).toEqual([3, 5, 9, 10, 10.5, 11])
 
             await page.evaluate(async () => {
-                const path = '/src/editor/tools/brush/index.ts'
-                const urls = new Map(
-                    performance
-                        .getEntriesByType('resource')
-                        .map((entry) => [new URL(entry.name).pathname, entry.name]),
-                )
-                const { brushProperties } = (await import(
-                    urls.get(path) ?? path
-                )) as typeof import('../../src/editor/tools/brush')
+                const { brushProperties } = await import('/src/editor/tools/brush/index.ts')
                 brushProperties.value = { isCritical: true }
             })
             await run(page, 'brush')

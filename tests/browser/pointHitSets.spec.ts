@@ -1,15 +1,10 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { Chart } from '../../src/chart'
-import { installCanvasCounters, installEditorFixture, useTool } from './editorFixture'
+import { openEditor, useTool } from './editorFixture'
 
 // Objects acting together, and a selection in reach, count as before; one pick takes the nearest.
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 type Build = 'touching' | 'overlapping' | 'narrowWide' | 'triple'
 
@@ -182,13 +177,10 @@ test("a cycle keeps its order when a pixel of jitter crosses one object's reach"
 }) => {
     await show(page, 'triple')
     const sequence = await page.evaluate(async () => {
-        const { history, fixtures, appImport } = window.editorTest
-        const { createTransaction } = await appImport<typeof import('../../src/state/transaction')>(
-            '/src/state/transaction.ts',
-        )
-        const { addStageStyleEventJoint } = await appImport<
-            typeof import('../../src/state/mutations/events/stage/style')
-        >('/src/state/mutations/events/stage/style.ts')
+        const { history, fixtures } = window.editorTest
+        const { createTransaction } = await import('/src/state/transaction.ts')
+        const { addStageStyleEventJoint } =
+            await import('/src/state/mutations/events/stage/style.ts')
         // A style whose reach ends exactly between the two taps.
         const transaction = createTransaction(history.state.value)
         addStageStyleEventJoint(transaction, {
@@ -197,9 +189,7 @@ test("a cycle keeps its order when a pixel of jitter crosses one object's reach"
             editorLane: -0.45,
         })
         history.replaceState(transaction.commit([]))
-        const { select } = await appImport<typeof import('../../src/editor/tools/select')>(
-            '/src/editor/tools/select.ts',
-        )
+        const { select } = await import('/src/editor/tools/select.ts')
         const { view, settings, point } = window.editorTest
         const pixel = settings.width / view.w
         const middle = point(0, 4)

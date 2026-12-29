@@ -1,12 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture, useTool } from './editorFixture'
+import { openEditor, useTool } from './editorFixture'
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 const ghost = (page: Page) =>
     page.evaluate(() =>
@@ -109,9 +104,7 @@ test('the Elevation Editor ghost follows lane division changes under a still mou
     await page.locator('.elevation-editor').focus()
     await page.keyboard.press('a')
     const at = await page.evaluate(async () => {
-        const { elevationLayout } = await window.editorTest.appImport<
-            typeof import('../../src/editor/elevation/scene')
-        >('/src/editor/elevation/scene.ts')
+        const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
         const layout = elevationLayout.value
         const box = document.querySelector('canvas.elevation-canvas')!.getBoundingClientRect()
         return { x: box.x + layout.xAt(1.37), y: box.y + layout.yAt(2) }
@@ -141,9 +134,7 @@ test('the Elevation Editor ghost follows elevation snap changes under a still mo
     await page.locator('.elevation-editor').focus()
     await page.keyboard.press('a')
     const at = await page.evaluate(async () => {
-        const { elevationLayout } = await window.editorTest.appImport<
-            typeof import('../../src/editor/elevation/scene')
-        >('/src/editor/elevation/scene.ts')
+        const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
         const layout = elevationLayout.value
         const box = document.querySelector('canvas.elevation-canvas')!.getBoundingClientRect()
         return { x: box.x + layout.xAt(1), y: box.y + layout.yAt(2.3) }

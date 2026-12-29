@@ -1,27 +1,15 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor, pauseClock } from './editorFixture'
 
 // The confirm dialog shares the choice dialog's accidental-activation guard (docs/color-system.md,
 // 8.2): a press or a held key in its first 300 ms is not a choice. Focus opens on the confirm button, or on
 // Cancel when the confirm is destructive.
 
-const boot = async (page: Page) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-}
-
 /** Opens a destructive confirm and keeps its answer in `window.answers`. */
 const open = (page: Page, destructive = true) =>
     page.evaluate(async (destructive) => {
-        const { showModal } =
-            await window.editorTest.appImport<typeof import('../../src/modals/index')>(
-                '/src/modals/index.ts',
-            )
-        const { default: ConfirmModal } = await window.editorTest.appImport<
-            typeof import('../../src/modals/ConfirmModal.vue')
-        >('/src/modals/ConfirmModal.vue')
+        const { showModal } = await import('/src/modals/index.ts')
+        const { default: ConfirmModal } = await import('/src/modals/ConfirmModal.vue')
         const answers = (Reflect.get(window, 'answers') ?? []) as unknown[]
         Reflect.set(window, 'answers', answers)
         void showModal(ConfirmModal, {
@@ -41,7 +29,7 @@ const settle = (page: Page) => page.waitForTimeout(400)
 test('a destructive confirm lists the action first and focuses Cancel, which Enter chooses', async ({
     page,
 }) => {
-    await boot(page)
+    await openEditor(page)
     await open(page)
     const confirm = dialog(page).getByRole('button', { name: 'Delete', exact: true })
     const cancel = dialog(page).getByRole('button', { name: 'Cancel', exact: true })
@@ -63,7 +51,7 @@ test('a destructive confirm lists the action first and focuses Cancel, which Ent
 })
 
 test('a confirm that is not destructive focuses its confirm button', async ({ page }) => {
-    await boot(page)
+    await openEditor(page)
     await open(page, false)
     const confirm = dialog(page).getByRole('button', { name: 'Delete', exact: true })
     await expect(confirm).toBeFocused()
@@ -75,7 +63,7 @@ test('a confirm that is not destructive focuses its confirm button', async ({ pa
 })
 
 test('a held Enter and a doubled Enter do not confirm; a later Enter does', async ({ page }) => {
-    await boot(page)
+    await openEditor(page)
     // Enter goes down before the dialog opens, as the press that opened it would.
     await page.keyboard.down('Enter')
     await open(page, false)
@@ -98,8 +86,8 @@ test('a held Enter and a doubled Enter do not confirm; a later Enter does', asyn
 
 test('a second Enter within 300 ms does not confirm', async ({ page }) => {
     await page.clock.install()
-    await boot(page)
-    await page.clock.pauseAt(new Date(Date.now() + 60_000))
+    await openEditor(page)
+    await pauseClock(page)
     await open(page, false)
     await expect(dialog(page).getByRole('button', { name: 'Delete', exact: true })).toBeFocused()
     // The press that opened the dialog and a second one 80 ms later.
@@ -116,8 +104,8 @@ test('a second Enter within 300 ms does not confirm', async ({ page }) => {
 
 test('Cancel is guarded too, but Escape and × close at once', async ({ page }) => {
     await page.clock.install()
-    await boot(page)
-    await page.clock.pauseAt(new Date(Date.now() + 60_000))
+    await openEditor(page)
+    await pauseClock(page)
     await open(page)
     await expect(dialog(page)).toBeVisible()
     await dialog(page).getByRole('button', { name: 'Cancel', exact: true }).click()
@@ -135,7 +123,7 @@ test('Cancel is guarded too, but Escape and × close at once', async ({ page }) 
 })
 
 test('a deliberate click after the guard confirms', async ({ page }) => {
-    await boot(page)
+    await openEditor(page)
     await open(page, false)
     await settle(page)
     await dialog(page).getByRole('button', { name: 'Delete', exact: true }).click()

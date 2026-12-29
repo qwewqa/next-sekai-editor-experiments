@@ -1,23 +1,11 @@
 import { expect, test, type Page } from '@playwright/test'
 import { confirmWhenReady } from './confirmWhenReady'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor, settle } from './editorFixture'
 
 // A paste that would start before beat 0 moves later as a whole, ghost included.
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
 const point = (page: Page, lane: number, beat: number) =>
     page.evaluate(({ lane, beat }) => window.editorTest.point(lane, beat), { lane, beat })
 
@@ -122,10 +110,8 @@ test('dragging a paste below beat 0 keeps it whole, as its ghost shows', async (
 test('an elevation paste before beat 0 shifts the same way, ghost included', async ({ page }) => {
     await copySlideFromTail(page)
     const result = await page.evaluate(async () => {
-        const { history, appImport } = window.editorTest
-        const actions = await appImport<typeof import('../../src/editor/elevation/actions')>(
-            '/src/editor/elevation/actions.ts',
-        )
+        const { history } = window.editorTest
+        const actions = await import('/src/editor/elevation/actions.ts')
         history.replaceState({ ...history.state.value, selectedEntities: [] })
         const modifiers = { ctrl: false, shift: false }
         const preview = actions.previewElevationPaste(-1, 0, 1, modifiers)
@@ -142,18 +128,11 @@ test('an elevation paste before beat 0 shifts the same way, ghost included', asy
 
 test('a shifted paste keeps a same-beat time scale pair in order', async ({ page }) => {
     const order = await page.evaluate(async () => {
-        const { show, fixtures, history, appImport } = window.editorTest
-        const { pasteAtPosition } = await appImport<typeof import('../../src/editor/tools/paste')>(
-            '/src/editor/tools/paste/index.ts',
-        )
-        const { copy } = await appImport<typeof import('../../src/editor/commands/copy')>(
-            '/src/editor/commands/copy/index.ts',
-        )
-        const { serializeToLevelData } = await appImport<
-            typeof import('../../src/levelData/serialize')
-        >('/src/levelData/serialize.ts')
-        const clipboard =
-            await appImport<typeof import('../../src/clipboard')>('/src/clipboard/index.ts')
+        const { show, fixtures, history } = window.editorTest
+        const { pasteAtPosition } = await import('/src/editor/tools/paste/index.ts')
+        const { copy } = await import('/src/editor/commands/copy/index.ts')
+        const { serializeToLevelData } = await import('/src/levelData/serialize.ts')
+        const clipboard = await import('/src/clipboard/index.ts')
         Object.defineProperty(navigator.clipboard, 'writeText', {
             configurable: true,
             value: async () => undefined,

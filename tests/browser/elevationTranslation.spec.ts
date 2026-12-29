@@ -1,17 +1,12 @@
 import { expect, test } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { installEditorFixture, openEditor } from './editorFixture'
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 // Stage 1 is offset 6 lanes by pivot 2 and translation 4; stage 2 by pivot -4.
 const run = (page: import('@playwright/test').Page, dynamic: boolean) =>
     page.evaluate(async (dynamic) => {
-        const { fixtures, show, view, history, appImport } = window.editorTest
+        const { fixtures, show, view, history } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
         const pivot = fixtures.events.stagePivotEvents[0]!
         const stage1 = base.stageId
@@ -48,22 +43,12 @@ const run = (page: import('@playwright/test').Page, dynamic: boolean) =>
         )
         const [first] = [...history.state.value.store.slides.note.values()].flat()
         history.replaceState({ ...history.state.value, selectedEntities: [first!] })
-        const { copy } = await appImport<typeof import('../../src/editor/commands/copy')>(
-            '/src/editor/commands/copy/index.ts',
-        )
+        const { copy } = await import('/src/editor/commands/copy/index.ts')
         copy.execute()
-        const { openElevationEditor } = await appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
-        const scene = await appImport<typeof import('../../src/editor/elevation/scene')>(
-            '/src/editor/elevation/scene.ts',
-        )
-        const actions = await appImport<typeof import('../../src/editor/elevation/actions')>(
-            '/src/editor/elevation/actions.ts',
-        )
-        const { getComposedNoteOffset } = await appImport<
-            typeof import('../../src/editor/composedView')
-        >('/src/editor/composedView.ts')
+        const { openElevationEditor } = await import('/src/editor/elevation/state.ts')
+        const scene = await import('/src/editor/elevation/scene.ts')
+        const actions = await import('/src/editor/elevation/actions.ts')
+        const { getComposedNoteOffset } = await import('/src/editor/composedView.ts')
         openElevationEditor(4)
         // The editor stays open while the layout switches.
         const sample = (layout: 'basic' | 'composed') => {
@@ -134,7 +119,7 @@ for (const layout of ['basic', 'composed'] as const) {
         const drag = async (pane: 'main' | 'elevation') => {
             await page.evaluate(
                 async ({ layout }) => {
-                    const { fixtures, show, view, settings, history, appImport } = window.editorTest
+                    const { fixtures, show, view, settings, history } = window.editorTest
                     const base = fixtures.interaction.slides[0]![0]!
                     const pivot = fixtures.events.stagePivotEvents[0]!
                     show(
@@ -172,18 +157,14 @@ for (const layout of ['basic', 'composed'] as const) {
                             ...history.state.value.store.slides.note.values(),
                         ].flat(),
                     })
-                    const { openElevationEditor } = await appImport<
-                        typeof import('../../src/editor/elevation/state')
-                    >('/src/editor/elevation/state.ts')
+                    const { openElevationEditor } = await import('/src/editor/elevation/state.ts')
                     openElevationEditor(4)
                 },
                 { layout },
             )
             await expect(page.locator('.elevation-canvas')).toBeVisible()
             await page.evaluate(async () => {
-                const { scaleWidth } = await window.editorTest.appImport<
-                    typeof import('../../src/editor/commands/scaleSelection')
-                >('/src/editor/commands/scaleSelection/index.ts')
+                const { scaleWidth } = await import('/src/editor/commands/scaleSelection/index.ts')
                 void scaleWidth.execute()
             })
             await expect(page.locator('.scaling-panel')).toBeVisible()
@@ -203,16 +184,12 @@ for (const layout of ['basic', 'composed'] as const) {
                 .toBe(true)
             // Grab the right edge where it is shown; the stage's half-lane offset makes snapping differ.
             const points = await page.evaluate(async (pane) => {
-                const { appImport, point, history } = window.editorTest
+                const { point, history } = window.editorTest
                 const note = [...history.state.value.store.slides.note.values()].flat()[0]!
-                const { getComposedNoteOffset } = await appImport<
-                    typeof import('../../src/editor/composedView')
-                >('/src/editor/composedView.ts')
+                const { getComposedNoteOffset } = await import('/src/editor/composedView.ts')
                 const edge = note.left + note.size + getComposedNoteOffset(note) - 0.1
                 if (pane === 'main') return [point(edge, 4), point(edge + 1.7, 4)]
-                const scene = await appImport<typeof import('../../src/editor/elevation/scene')>(
-                    '/src/editor/elevation/scene.ts',
-                )
+                const scene = await import('/src/editor/elevation/scene.ts')
                 const layout = scene.elevationLayout.value
                 const box = document.querySelector('.elevation-canvas')!.getBoundingClientRect()
                 const y = box.y + layout.rows[0]!.y
@@ -226,9 +203,8 @@ for (const layout of ['basic', 'composed'] as const) {
             await page.mouse.move(points[1]!.x, points[1]!.y, { steps: 4 })
             await page.mouse.up()
             return page.evaluate(async () => {
-                const { appImport, history } = window.editorTest
-                const { getPreviewState } =
-                    await appImport<typeof import('../../src/preview/edit')>('/src/preview/edit.ts')
+                const { history } = window.editorTest
+                const { getPreviewState } = await import('/src/preview/edit.ts')
                 return [...getPreviewState(history.state.value).store.slides.note.values()]
                     .flat()
                     .map(({ left, size }) => ({ left, size }))
@@ -246,7 +222,7 @@ for (const layout of ['basic', 'composed'] as const) {
 
 test('Elevation Editor scrolling reaches notes in either layout', async ({ page }) => {
     const reach = await page.evaluate(async () => {
-        const { fixtures, show, view, settings, appImport } = window.editorTest
+        const { fixtures, show, view, settings } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
         show(
             {
@@ -273,14 +249,9 @@ test('Elevation Editor scrolling reaches notes in either layout', async ({ page 
         )
         settings.maxScrollX = 0
         settings.width = 20
-        const { openElevationEditor } = await appImport<
-            typeof import('../../src/editor/elevation/state')
-        >('/src/editor/elevation/state.ts')
-        const { scrollViewXBy } =
-            await appImport<typeof import('../../src/editor/view')>('/src/editor/view.ts')
-        const scene = await appImport<typeof import('../../src/editor/elevation/scene')>(
-            '/src/editor/elevation/scene.ts',
-        )
+        const { openElevationEditor } = await import('/src/editor/elevation/state.ts')
+        const { scrollViewXBy } = await import('/src/editor/view.ts')
+        const scene = await import('/src/editor/elevation/scene.ts')
         openElevationEditor(4)
         const visible = () => {
             const layout = scene.elevationLayout.value
@@ -306,7 +277,7 @@ test('Elevation Editor scrolling reaches notes in either layout', async ({ page 
 const seedLattice = (page: import('@playwright/test').Page, layout: 'basic' | 'composed') =>
     page.evaluate(
         async ({ layout }) => {
-            const { fixtures, show, view, settings, history, appImport } = window.editorTest
+            const { fixtures, show, view, settings, history } = window.editorTest
             const base = fixtures.interaction.slides[0]![0]!
             const pivot = fixtures.events.stagePivotEvents[0]!
             const stage1 = base.stageId
@@ -355,14 +326,10 @@ const seedLattice = (page: import('@playwright/test').Page, layout: 'basic' | 'c
             settings.elevationEditorSideBySide = 'allow'
             const [first] = [...history.state.value.store.slides.note.values()].flat()
             history.replaceState({ ...history.state.value, selectedEntities: [first!] })
-            const { copy } = await appImport<typeof import('../../src/editor/commands/copy')>(
-                '/src/editor/commands/copy/index.ts',
-            )
+            const { copy } = await import('/src/editor/commands/copy/index.ts')
             copy.execute()
             history.replaceState({ ...history.state.value, selectedEntities: [] })
-            const { openElevationEditor } = await appImport<
-                typeof import('../../src/editor/elevation/state')
-            >('/src/editor/elevation/state.ts')
+            const { openElevationEditor } = await import('/src/editor/elevation/state.ts')
             openElevationEditor(4)
         },
         { layout },
@@ -389,11 +356,9 @@ for (const layout of ['basic', 'composed'] as const) {
         const at = (pane: Pane, lane: number) =>
             page.evaluate(
                 async ({ pane, lane }) => {
-                    const { appImport, point } = window.editorTest
+                    const { point } = window.editorTest
                     if (pane === 'main') return point(lane, 4)
-                    const scene = await appImport<
-                        typeof import('../../src/editor/elevation/scene')
-                    >('/src/editor/elevation/scene.ts')
+                    const scene = await import('/src/editor/elevation/scene.ts')
                     const layout = scene.elevationLayout.value
                     const box = document.querySelector('.elevation-canvas')!.getBoundingClientRect()
                     return { x: box.x + layout.xAt(lane), y: box.y + layout.yAt(0) }
@@ -420,10 +385,8 @@ for (const layout of ['basic', 'composed'] as const) {
         // Displayed lanes of the stage 2 note.
         const stage2Note = () =>
             page.evaluate(async () => {
-                const { appImport, history } = window.editorTest
-                const { getComposedNoteOffset } = await appImport<
-                    typeof import('../../src/editor/composedView')
-                >('/src/editor/composedView.ts')
+                const { history } = window.editorTest
+                const { getComposedNoteOffset } = await import('/src/editor/composedView.ts')
                 const note = [...history.state.value.store.slides.note.values()]
                     .flat()
                     .find((note) => note.stageId === 2)!
@@ -433,10 +396,8 @@ for (const layout of ['basic', 'composed'] as const) {
         const setup = (tool: string, stageId?: number) =>
             page.evaluate(
                 async ({ tool, stageId }) => {
-                    const { appImport, view, history } = window.editorTest
-                    const { switchToolTo } = await appImport<
-                        typeof import('../../src/editor/tools')
-                    >('/src/editor/tools/index.ts')
+                    const { view, history } = window.editorTest
+                    const { switchToolTo } = await import('/src/editor/tools/index.ts')
                     switchToolTo(tool as Parameters<typeof switchToolTo>[0])
                     view.stageId = stageId as typeof view.stageId
                     history.replaceState({ ...history.state.value, selectedEntities: [] })

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { StorageStatus } from '../../src/local/worker/core'
 import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { wav } from './levelInfoFiles'
 import { pickWithClickInWebKit, skipWhereTheEditorCannotStart } from './webkitSupport'
 
 // Storing: every change is an entry, and the
@@ -30,17 +31,11 @@ const boot = async (page: Page, flags: object = {}) => {
 const addNotes = (page: Page, n: number, from = 0) =>
     page.evaluate(
         async ({ n, from }) => {
-            const { history, appImport, fixtures } = window.editorTest
+            const { history, fixtures } = window.editorTest
             void fixtures
-            const { createTransaction } = await appImport<
-                typeof import('../../src/state/transaction')
-            >('/src/state/transaction.ts')
-            const { addNote } = await appImport<
-                typeof import('../../src/state/mutations/slides/note')
-            >('/src/state/mutations/slides/note.ts')
-            const { createSlideId } = await appImport<
-                typeof import('../../src/state/entities/slides')
-            >('/src/state/entities/slides/index.ts')
+            const { createTransaction } = await import('/src/state/transaction.ts')
+            const { addNote } = await import('/src/state/mutations/slides/note.ts')
+            const { createSlideId } = await import('/src/state/entities/slides/index.ts')
             for (let i = 0; i < n; i++) {
                 const transaction = createTransaction(history.liveState.value)
                 addNote(transaction, createSlideId(), {
@@ -111,9 +106,7 @@ test('edits are stored: the session, its chain record and an entry per change', 
     expect(chain!.value.edited).toBe(true)
     expect(rows.entries.map(({ value }) => value.kind)).toEqual(['init', 'edit', 'edit', 'edit'])
     const descriptor = await page.evaluate(() =>
-        window.editorTest
-            .appImport<typeof import('../../src/history/session')>('/src/history/session.ts')
-            .then(({ session }) => session.value),
+        import('/src/history/session.ts').then(({ session }) => session.value),
     )
     expect(session!.value.id).toBe(descriptor.sessionId)
     expect(chain!.value.docId).toBe(descriptor.docId)
@@ -191,27 +184,6 @@ test('a worker killed mid-flush keeps the session lock on the page, and the rest
     expect(entries.map(({ value }) => value.kind)).toEqual(['init', 'edit', 'edit', 'edit'])
     expect(entries.map(({ value }) => value.seq)).toEqual([1, 2, 3, 4])
 })
-
-const wav = (seconds: number) => {
-    const sampleRate = 8000
-    const length = Math.round(seconds * sampleRate)
-    const data = Buffer.alloc(44 + length * 2)
-    data.write('RIFF', 0)
-    data.writeUInt32LE(data.length - 8, 4)
-    data.write('WAVEfmt ', 8)
-    data.writeUInt32LE(16, 16)
-    data.writeUInt16LE(1, 20)
-    data.writeUInt16LE(1, 22)
-    data.writeUInt32LE(sampleRate, 24)
-    data.writeUInt32LE(sampleRate * 2, 28)
-    data.writeUInt16LE(2, 32)
-    data.writeUInt16LE(16, 34)
-    data.write('data', 36)
-    data.writeUInt32LE(length * 2, 40)
-    for (let i = 0; i < length; i++)
-        data.writeInt16LE(Math.round(Math.sin(i / 5) * 12000), 44 + i * 2)
-    return data
-}
 
 test('a picked BGM is stored with its change, read back whole, and named in the state', async ({
     page,
@@ -296,10 +268,7 @@ test('a flush that fails is recorded in the diagnostics ring, once however often
     await addNotes(page, 1)
     const texts = () =>
         page.evaluate(async () => {
-            const { ringEntries } =
-                await window.editorTest.appImport<typeof import('../../src/diagnostics')>(
-                    '/src/diagnostics.ts',
-                )
+            const { ringEntries } = await import('/src/diagnostics.ts')
             return ringEntries().map(({ kind, text }) => `${kind}: ${text}`)
         })
     await expect.poll(texts).toContainEqual(expect.stringMatching(/^error: .*paused/i))

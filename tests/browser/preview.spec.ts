@@ -1,12 +1,17 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import {
+    expectNoPageErrors,
     installCanvasCounters,
     installEditorFixture,
+    pauseClock,
     seedLongRpcTimeout,
     touchInput,
 } from './editorFixture'
 
-import { resource } from './previewResourceFixture'
+import { expectPreviewHost, resource } from './previewResourceFixture'
+
+// Layout and controls run on the page whichever host draws the preview.
+const mainOnly = { tag: '@previewMain' }
 
 declare global {
     interface Window {
@@ -43,19 +48,16 @@ const settle = (page: Page) =>
         await window.nsePreviewTest?.settled()
     })
 
-test.beforeEach(async ({ page }, testInfo) => {
-    const transport = testInfo.titlePath.includes('preview transport')
-    // Touch never opens the settings on its own in the default dock.
-    const touch = testInfo.titlePath.some((title) => title.startsWith('on touch'))
-    // The storage test flag makes the end of the page's startup visible to the listener spec.
-    const counting = testInfo.title.startsWith('reopening the preview leaves no listeners')
-    if (counting)
+test.beforeEach(async ({ page, hasTouch }, testInfo) => {
+    const transport = testInfo.tags.includes('@previewTransport')
+    // The listener count needs a signal that startup has finished.
+    if (testInfo.tags.includes('@countListeners'))
         await page.addInitScript(() => {
             sessionStorage.setItem('nse.test.storage', '{}')
         })
     if (transport) {
         await page.addInitScript(seedLongRpcTimeout)
-        await page.clock.install({ time: new Date('2030-01-01T00:00:00Z') })
+        await page.clock.install()
     }
     await page.route('**/resource/skin.scp*', (route) => route.fulfill({ body: resource('skins') }))
     await page.route('**/resource/particle.scp*', (route) =>
@@ -178,7 +180,7 @@ test.beforeEach(async ({ page }, testInfo) => {
         window.editorTest.settings.showPreview = true
     }, transport)
     const preview = page.locator('.preview')
-    if (transport || touch)
+    if (hasTouch)
         await preview.getByRole('button', { name: 'Show Preview Settings', exact: true }).click()
     await expect(
         page.locator('.preview-controls').getByText('Note Speed', { exact: true }),
@@ -186,13 +188,16 @@ test.beforeEach(async ({ page }, testInfo) => {
     await expect(page.locator('.preview-controls input[type="number"]').first()).toHaveValue('10')
     await expect.poll(() => page.evaluate(() => window.previewTest.uploads)).toBe(2)
     await settle(page)
-    if (transport) await page.clock.pauseAt(new Date('2030-01-01T00:01:00Z'))
+    if (transport) await pauseClock(page)
 })
 
-test.afterEach(async ({ page }) => {
+test.afterEach(async ({ page }, testInfo) => {
+    await expectNoPageErrors(page)
     expect(await page.evaluate(() => window.previewTest.errors), 'uncaught browser errors').toEqual(
         [],
     )
+    if (testInfo.status === 'passed' && !testInfo.tags.includes('@previewMain'))
+        await expectPreviewHost(page)
 })
 
 test('circular endpoints keep their preview geometry through a small fade', async ({ page }) => {
@@ -263,112 +268,121 @@ test(
     },
 )
 
-test('unavailable WebGL reports a graphics error and reload can recover', async ({ page }) => {
-    // It patches the main thread's WebGL, which a worker's canvas never reaches.
-    test.skip(test.info().project.name === 'chromium-worker')
-    await page.evaluate(async () => {
-        window.editorTest.settings.showPreview = false
-        await window.editorTest.nextTick()
-        const original = HTMLCanvasElement.prototype.getContext
-        HTMLCanvasElement.prototype.getContext = function (
-            this: HTMLCanvasElement,
-            ...args: [string, ...unknown[]]
-        ) {
-            return args[0] === 'webgl2' &&
-                this.matches('.preview-viewport > canvas:not(.preview-selection)')
-                ? null
-                : Reflect.apply(original, this, args)
-        } as typeof original
-        window.previewTest.restore = () => {
-            HTMLCanvasElement.prototype.getContext = original
-        }
-        window.editorTest.settings.showPreview = true
-    })
-    const preview = page.locator('.preview')
-    await expect(preview.getByText('The preview could not be displayed.')).toBeVisible()
-    await expect(preview.getByText('The preview skin could not be loaded.')).toHaveCount(0)
-    await preview.getByText('Error Details').click()
-    await expect(
-        preview.getByText('WebGL2 is unavailable or disabled in this browser'),
-    ).toBeVisible()
-    await page.evaluate(() => window.previewTest.restore!())
-    // A graphics failure retries only the canvas; the decoded skin is reused.
-    const requests: string[] = []
-    page.on('request', (request) => {
-        if (/\/resource\/(skin|particle)\.scp/.test(request.url())) requests.push(request.url())
-    })
-    await preview.getByRole('button', { name: 'Reload', exact: true }).click()
-    await expect(
-        page.locator('.preview-controls').getByText('Note Speed', { exact: true }),
-    ).toBeVisible()
-    await expect.poll(() => page.evaluate(() => window.previewTest.uploads)).toBe(4)
-    expect(await page.evaluate(() => window.previewTest.bitmaps)).toBe(2)
-    expect(requests).toEqual([])
-})
-
-test('preview falls back when antialiasing prevents graphics initialization', async ({ page }) => {
-    // It patches the main thread's WebGL, which a worker's canvas never reaches.
-    test.skip(test.info().project.name === 'chromium-worker')
-    await page.evaluate(async () => {
-        window.editorTest.settings.showPreview = false
-        window.editorTest.settings.previewAntialias = true
-        await window.editorTest.nextTick()
-        const original = HTMLCanvasElement.prototype.getContext
-        window.previewTest.contextRequests = []
-        HTMLCanvasElement.prototype.getContext = function (
-            this: HTMLCanvasElement,
-            ...args: [string, ...unknown[]]
-        ) {
-            if (
-                args[0] === 'webgl2' &&
-                this.matches('.preview-viewport > canvas:not(.preview-selection)')
+test(
+    'unavailable WebGL reports a graphics error and reload can recover',
+    mainOnly,
+    async ({ page }) => {
+        // It patches the main thread's WebGL, which a worker's canvas never reaches.
+        await page.evaluate(async () => {
+            window.editorTest.settings.showPreview = false
+            await window.editorTest.nextTick()
+            const original = HTMLCanvasElement.prototype.getContext
+            HTMLCanvasElement.prototype.getContext = function (
+                this: HTMLCanvasElement,
+                ...args: [string, ...unknown[]]
             ) {
-                const antialias = !!(args[1] as WebGLContextAttributes)?.antialias
-                window.previewTest.contextRequests!.push(antialias)
-                if (antialias) return null
+                return args[0] === 'webgl2' &&
+                    this.matches('.preview-viewport > canvas:not(.preview-selection)')
+                    ? null
+                    : Reflect.apply(original, this, args)
+            } as typeof original
+            window.previewTest.restore = () => {
+                HTMLCanvasElement.prototype.getContext = original
             }
-            return Reflect.apply(original, this, args)
-        } as typeof original
-        window.editorTest.settings.showPreview = true
-    })
-    await expect(
-        page.locator('.preview-controls').getByText('Note Speed', { exact: true }),
-    ).toBeVisible()
-    expect(await page.evaluate(() => window.previewTest.contextRequests)).toEqual([true, false])
-    expect(await page.evaluate(() => window.editorTest.settings.previewAntialias)).toBe(true)
-})
+            window.editorTest.settings.showPreview = true
+        })
+        const preview = page.locator('.preview')
+        await expect(preview.getByText('The preview could not be displayed.')).toBeVisible()
+        await expect(preview.getByText('The preview skin could not be loaded.')).toHaveCount(0)
+        await preview.getByText('Error Details').click()
+        await expect(
+            preview.getByText('WebGL2 is unavailable or disabled in this browser'),
+        ).toBeVisible()
+        await page.evaluate(() => window.previewTest.restore!())
+        // A graphics failure retries only the canvas; the decoded skin is reused.
+        const requests: string[] = []
+        page.on('request', (request) => {
+            if (/\/resource\/(skin|particle)\.scp/.test(request.url())) requests.push(request.url())
+        })
+        await preview.getByRole('button', { name: 'Reload', exact: true }).click()
+        await expect(
+            page.locator('.preview-controls').getByText('Note Speed', { exact: true }),
+        ).toBeVisible()
+        await expect.poll(() => page.evaluate(() => window.previewTest.uploads)).toBe(4)
+        expect(await page.evaluate(() => window.previewTest.bitmaps)).toBe(2)
+        expect(requests).toEqual([])
+    },
+)
 
-test('texture upload failures stay recoverable without uncaught errors', async ({ page }) => {
-    // It patches the main thread's WebGL, which a worker's canvas never reaches.
-    test.skip(test.info().project.name === 'chromium-worker')
-    await page.evaluate(async () => {
-        window.editorTest.settings.showPreview = false
-        await window.editorTest.nextTick()
-        const original = WebGL2RenderingContext.prototype.texImage2D
-        WebGL2RenderingContext.prototype.texImage2D = function (...args: unknown[]) {
-            if (
-                this.canvas instanceof HTMLCanvasElement &&
-                this.canvas.matches('.preview-viewport > canvas:not(.preview-selection)') &&
-                args.some((arg) => arg instanceof ImageBitmap)
-            )
-                throw new Error('Texture upload failed')
-            return Reflect.apply(original, this, args)
-        }
-        window.previewTest.restore = () => {
-            WebGL2RenderingContext.prototype.texImage2D = original
-        }
-        window.editorTest.settings.showPreview = true
-    })
-    const preview = page.locator('.preview')
-    await expect(preview.getByText('The preview could not be displayed.')).toBeVisible()
-    await preview.getByText('Error Details').click()
-    await expect(preview.getByText('Texture upload failed', { exact: true })).toBeVisible()
-    await page.evaluate(() => window.previewTest.restore!())
-    await preview.getByRole('button', { name: 'Reload', exact: true }).click()
-    await expect(
-        page.locator('.preview-controls').getByText('Note Speed', { exact: true }),
-    ).toBeVisible()
-})
+test(
+    'preview falls back when antialiasing prevents graphics initialization',
+    mainOnly,
+    async ({ page }) => {
+        // It patches the main thread's WebGL, which a worker's canvas never reaches.
+        await page.evaluate(async () => {
+            window.editorTest.settings.showPreview = false
+            window.editorTest.settings.previewAntialias = true
+            await window.editorTest.nextTick()
+            const original = HTMLCanvasElement.prototype.getContext
+            window.previewTest.contextRequests = []
+            HTMLCanvasElement.prototype.getContext = function (
+                this: HTMLCanvasElement,
+                ...args: [string, ...unknown[]]
+            ) {
+                if (
+                    args[0] === 'webgl2' &&
+                    this.matches('.preview-viewport > canvas:not(.preview-selection)')
+                ) {
+                    const antialias = !!(args[1] as WebGLContextAttributes)?.antialias
+                    window.previewTest.contextRequests!.push(antialias)
+                    if (antialias) return null
+                }
+                return Reflect.apply(original, this, args)
+            } as typeof original
+            window.editorTest.settings.showPreview = true
+        })
+        await expect(
+            page.locator('.preview-controls').getByText('Note Speed', { exact: true }),
+        ).toBeVisible()
+        expect(await page.evaluate(() => window.previewTest.contextRequests)).toEqual([true, false])
+        expect(await page.evaluate(() => window.editorTest.settings.previewAntialias)).toBe(true)
+    },
+)
+
+test(
+    'texture upload failures stay recoverable without uncaught errors',
+    mainOnly,
+    async ({ page }) => {
+        // It patches the main thread's WebGL, which a worker's canvas never reaches.
+        await page.evaluate(async () => {
+            window.editorTest.settings.showPreview = false
+            await window.editorTest.nextTick()
+            const original = WebGL2RenderingContext.prototype.texImage2D
+            WebGL2RenderingContext.prototype.texImage2D = function (...args: unknown[]) {
+                if (
+                    this.canvas instanceof HTMLCanvasElement &&
+                    this.canvas.matches('.preview-viewport > canvas:not(.preview-selection)') &&
+                    args.some((arg) => arg instanceof ImageBitmap)
+                )
+                    throw new Error('Texture upload failed')
+                return Reflect.apply(original, this, args)
+            }
+            window.previewTest.restore = () => {
+                WebGL2RenderingContext.prototype.texImage2D = original
+            }
+            window.editorTest.settings.showPreview = true
+        })
+        const preview = page.locator('.preview')
+        await expect(preview.getByText('The preview could not be displayed.')).toBeVisible()
+        await preview.getByText('Error Details').click()
+        await expect(preview.getByText('Texture upload failed', { exact: true })).toBeVisible()
+        await page.evaluate(() => window.previewTest.restore!())
+        await preview.getByRole('button', { name: 'Reload', exact: true }).click()
+        await expect(
+            page.locator('.preview-controls').getByText('Note Speed', { exact: true }),
+        ).toBeVisible()
+    },
+)
 
 for (const failure of [
     { status: 503, body: 'Unavailable', detail: 'Resource download failed: HTTP 503' },
@@ -406,7 +420,7 @@ for (const failure of [
     })
 }
 
-test.describe('preview transport', () => {
+test.describe('preview transport', { tag: '@previewTransport' }, () => {
     test.use({ hasTouch: true })
 
     const cursor = (page: Page) => page.evaluate(() => window.editorTest.view.cursorTime)
@@ -463,12 +477,7 @@ test.describe('preview transport', () => {
     const auditions = (page: Page) => page.evaluate(() => window.previewTest.auditions)
     const clock = (page: Page) =>
         page.evaluate(async () => {
-            const url =
-                performance
-                    .getEntriesByType('resource')
-                    .find((entry) => new URL(entry.name).pathname === '/src/time.ts')?.name ??
-                '/src/time.ts'
-            const { time } = (await import(url)) as typeof import('../../src/time')
+            const { time } = await import('/src/time.ts')
             return { now: performance.now() / 1000, frame: time.value.now }
         })
     const pressPointer = async (page: Page, button: Locator) => {
@@ -532,47 +541,55 @@ test.describe('preview transport', () => {
             settings.previewShowEffects = false
         })
         await page.clock.runFor(32)
-        const paused = await page.evaluate(() => window.previewTest.vertices)
+        // Advancing the page clock does not wait for the worker to draw the new chart.
+        const vertices = () =>
+            page.evaluate(async () => {
+                await window.nsePreviewTest?.settled()
+                return window.previewTest.vertices
+            })
+        const paused = await vertices()
         expect(paused.length).toBeGreaterThan(0)
         await page.getByRole('button', { name: 'Play Preview', exact: true }).click()
         await expect(page.getByRole('button', { name: 'Pause Preview', exact: true })).toBeVisible()
         await page.clock.runFor(32)
         expect(await cursor(page)).toBe(3)
-        expect(await page.evaluate(() => window.previewTest.vertices)).toEqual(paused)
+        expect(await vertices()).toEqual(paused)
         await page.getByRole('button', { name: 'Pause Preview', exact: true }).click()
         await page.clock.runFor(32)
-        expect(await page.evaluate(() => window.previewTest.vertices)).toEqual(paused)
+        expect(await vertices()).toEqual(paused)
     })
 
-    test('touch taps and Space/Enter activate each step once without editor shortcuts', async ({
-        page,
-    }) => {
-        for (const milliseconds of [-100, -10, -1, 1, 10, 100]) {
-            await page.evaluate(() => (window.editorTest.view.cursorTime = 3.123456))
-            await page
-                .getByRole('button', {
-                    name: `${milliseconds < 0 ? 'Back' : 'Forward'} ${Math.abs(milliseconds)} ms`,
-                    exact: true,
-                })
-                .tap()
-            expect(await cursor(page)).toBe(3.123456 + milliseconds / 1000)
-        }
-        const step = page.getByRole('button', { name: 'Forward 10 ms', exact: true })
-        for (const key of ['Space', 'Enter']) {
-            const before = await cursor(page)
-            await step.focus()
-            await page.keyboard.down(key)
-            await expect(
-                page.getByRole('button', { name: 'Play Preview', exact: true }),
-            ).toBeVisible()
-            await page.keyboard.down(key) // native repeat must not add another tap
-            await page.keyboard.up(key)
-            expect(await cursor(page)).toBe(before + 0.01)
-            await expect(
-                page.getByRole('button', { name: 'Play Preview', exact: true }),
-            ).toBeVisible()
-        }
-    })
+    test(
+        'touch taps and Space/Enter activate each step once without editor shortcuts',
+        mainOnly,
+        async ({ page }) => {
+            for (const milliseconds of [-100, -10, -1, 1, 10, 100]) {
+                await page.evaluate(() => (window.editorTest.view.cursorTime = 3.123456))
+                await page
+                    .getByRole('button', {
+                        name: `${milliseconds < 0 ? 'Back' : 'Forward'} ${Math.abs(milliseconds)} ms`,
+                        exact: true,
+                    })
+                    .tap()
+                expect(await cursor(page)).toBe(3.123456 + milliseconds / 1000)
+            }
+            const step = page.getByRole('button', { name: 'Forward 10 ms', exact: true })
+            for (const key of ['Space', 'Enter']) {
+                const before = await cursor(page)
+                await step.focus()
+                await page.keyboard.down(key)
+                await expect(
+                    page.getByRole('button', { name: 'Play Preview', exact: true }),
+                ).toBeVisible()
+                await page.keyboard.down(key) // native repeat must not add another tap
+                await page.keyboard.up(key)
+                expect(await cursor(page)).toBe(before + 0.01)
+                await expect(
+                    page.getByRole('button', { name: 'Play Preview', exact: true }),
+                ).toBeVisible()
+            }
+        },
+    )
 
     /** The image's centre and width. */
     const image = async (page: Page) => {
@@ -582,32 +599,36 @@ test.describe('preview transport', () => {
     const controls = (page: Page) =>
         page.getByRole('group', { name: 'Preview Playback Controls', exact: true })
 
-    test('a drag across the image seeks a second per image width, both ways', async ({ page }) => {
-        await page.evaluate(() => (window.editorTest.view.cursorTime = 3))
-        const { x, y, width } = await image(page)
-        await page.mouse.move(x, y)
-        await page.mouse.down()
-        // Past the slop, seeking starts from here.
-        await page.mouse.move(x + 10, y)
-        expect(await cursor(page)).toBe(3)
-        await page.mouse.move(x + 10 + width / 2, y, { steps: 8 })
-        expect(await cursor(page)).toBeCloseTo(3.5, 3)
-        await page.mouse.move(x + 10 - width / 4, y, { steps: 8 })
-        expect(await cursor(page)).toBeCloseTo(2.75, 3)
-        // Back through the start a pixel at a time, it only moves forward.
-        const seen: number[] = []
-        for (let px = -20; px <= 20; px++) {
-            await page.mouse.move(x + 10 + px, y)
-            seen.push(await cursor(page))
-        }
-        for (let i = 1; i < seen.length; i++) expect(seen[i]!).toBeGreaterThan(seen[i - 1]!)
-        await page.mouse.up()
-        // The release doesn't also hide the controls.
-        await expect(controls(page)).toBeVisible()
-        expect(await page.evaluate(() => window.editorTest.view.lane)).toBe(0)
-    })
+    test(
+        'a drag across the image seeks a second per image width, both ways',
+        mainOnly,
+        async ({ page }) => {
+            await page.evaluate(() => (window.editorTest.view.cursorTime = 3))
+            const { x, y, width } = await image(page)
+            await page.mouse.move(x, y)
+            await page.mouse.down()
+            // Past the slop, seeking starts from here.
+            await page.mouse.move(x + 10, y)
+            expect(await cursor(page)).toBe(3)
+            await page.mouse.move(x + 10 + width / 2, y, { steps: 8 })
+            expect(await cursor(page)).toBeCloseTo(3.5, 3)
+            await page.mouse.move(x + 10 - width / 4, y, { steps: 8 })
+            expect(await cursor(page)).toBeCloseTo(2.75, 3)
+            // Back through the start a pixel at a time, it only moves forward.
+            const seen: number[] = []
+            for (let px = -20; px <= 20; px++) {
+                await page.mouse.move(x + 10 + px, y)
+                seen.push(await cursor(page))
+            }
+            for (let i = 1; i < seen.length; i++) expect(seen[i]!).toBeGreaterThan(seen[i - 1]!)
+            await page.mouse.up()
+            // The release doesn't also hide the controls.
+            await expect(controls(page)).toBeVisible()
+            expect(await page.evaluate(() => window.editorTest.view.lane)).toBe(0)
+        },
+    )
 
-    test('a tap, a short move or a vertical drag seeks nothing', async ({ page }) => {
+    test('a tap, a short move or a vertical drag seeks nothing', mainOnly, async ({ page }) => {
         await page.evaluate(() => (window.editorTest.view.cursorTime = 3))
         const { x, y } = await image(page)
         // Within the slop, still a click, which hides the controls as before.
@@ -626,20 +647,24 @@ test.describe('preview transport', () => {
         expect(await cursor(page)).toBe(3)
     })
 
-    test('a press released outside before it seeks leaves nothing armed', async ({ page }) => {
-        await page.evaluate(() => (window.editorTest.view.cursorTime = 3))
-        const root = (await page.locator('.preview-transport-root').boundingBox())!
-        const y = root.y + root.height / 3
-        await page.mouse.move(root.x + root.width - 3, y)
-        await page.mouse.down()
-        await page.mouse.move(root.x + root.width + 4, y)
-        await page.mouse.up()
-        // Back over the preview with no button held.
-        await page.mouse.move(root.x + root.width / 2, y, { steps: 8 })
-        expect(await cursor(page)).toBe(3)
-    })
+    test(
+        'a press released outside before it seeks leaves nothing armed',
+        mainOnly,
+        async ({ page }) => {
+            await page.evaluate(() => (window.editorTest.view.cursorTime = 3))
+            const root = (await page.locator('.preview-transport-root').boundingBox())!
+            const y = root.y + root.height / 3
+            await page.mouse.move(root.x + root.width - 3, y)
+            await page.mouse.down()
+            await page.mouse.move(root.x + root.width + 4, y)
+            await page.mouse.up()
+            // Back over the preview with no button held.
+            await page.mouse.move(root.x + root.width / 2, y, { steps: 8 })
+            expect(await cursor(page)).toBe(3)
+        },
+    )
 
-    test('the wheel during a seek drag leaves the drag seeking', async ({ page }) => {
+    test('the wheel during a seek drag leaves the drag seeking', mainOnly, async ({ page }) => {
         await page.evaluate(() => (window.editorTest.view.cursorTime = 3))
         const { x, y, width } = await image(page)
         await page.mouse.move(x, y)
@@ -653,47 +678,53 @@ test.describe('preview transport', () => {
         await page.mouse.up()
     })
 
-    test('after a seek drag, Enter on the toggle still hides the controls', async ({ page }) => {
-        const { x, y, width } = await image(page)
-        await page.mouse.move(x, y)
-        await page.mouse.down()
-        await page.mouse.move(x + 10 + width / 4, y, { steps: 4 })
-        await page.mouse.up()
-        await expect(controls(page)).toBeVisible()
-        await page.locator('.preview-transport-toggle').focus()
-        await page.keyboard.press('Enter')
-        await expect(controls(page)).toBeHidden()
-    })
+    test(
+        'after a seek drag, Enter on the toggle still hides the controls',
+        mainOnly,
+        async ({ page }) => {
+            const { x, y, width } = await image(page)
+            await page.mouse.move(x, y)
+            await page.mouse.down()
+            await page.mouse.move(x + 10 + width / 4, y, { steps: 4 })
+            await page.mouse.up()
+            await expect(controls(page)).toBeVisible()
+            await page.locator('.preview-transport-toggle').focus()
+            await page.keyboard.press('Enter')
+            await expect(controls(page)).toBeHidden()
+        },
+    )
 
-    test('a move with no button held ends a press, as after a release outside the window', async ({
-        page,
-    }) => {
-        await page.evaluate(() => (window.editorTest.view.cursorTime = 3))
-        const { x, y } = await image(page)
-        const toggle = page.locator('.preview-transport-toggle')
-        const pointerId = await pressPointer(page, toggle)
-        // The release went where the page couldn't see it.
-        await toggle.evaluate(
-            (element, { pointerId, x, y }) =>
-                element.dispatchEvent(
-                    new PointerEvent('pointermove', {
-                        pointerId,
-                        isPrimary: true,
-                        pointerType: 'mouse',
-                        buttons: 0,
-                        clientX: x + 40,
-                        clientY: y,
-                        bubbles: true,
-                    }),
-                ),
-            { pointerId, x, y },
-        )
-        await page.mouse.move(x + 80, y, { steps: 4 })
-        expect(await cursor(page)).toBe(3)
-        await page.mouse.up()
-    })
+    test(
+        'a move with no button held ends a press, as after a release outside the window',
+        mainOnly,
+        async ({ page }) => {
+            await page.evaluate(() => (window.editorTest.view.cursorTime = 3))
+            const { x, y } = await image(page)
+            const toggle = page.locator('.preview-transport-toggle')
+            const pointerId = await pressPointer(page, toggle)
+            // The release went where the page couldn't see it.
+            await toggle.evaluate(
+                (element, { pointerId, x, y }) =>
+                    element.dispatchEvent(
+                        new PointerEvent('pointermove', {
+                            pointerId,
+                            isPrimary: true,
+                            pointerType: 'mouse',
+                            buttons: 0,
+                            clientX: x + 40,
+                            clientY: y,
+                            bubbles: true,
+                        }),
+                    ),
+                { pointerId, x, y },
+            )
+            await page.mouse.move(x + 80, y, { steps: 4 })
+            expect(await cursor(page)).toBe(3)
+            await page.mouse.up()
+        },
+    )
 
-    test('a step key during a seek drag leaves the drag seeking', async ({ page }) => {
+    test('a step key during a seek drag leaves the drag seeking', mainOnly, async ({ page }) => {
         await page.evaluate(() => (window.editorTest.view.cursorTime = 3))
         const { x, y, width } = await image(page)
         await page.mouse.move(x, y)
@@ -707,43 +738,51 @@ test.describe('preview transport', () => {
         await page.mouse.up()
     })
 
-    test('after a seek drag, Space plays rather than pressing the hidden toggle', async ({
-        page,
-    }) => {
-        const { x, y, width } = await image(page)
-        await page.mouse.move(x, y)
-        await page.mouse.down()
-        await page.mouse.move(x + 10 + width / 4, y, { steps: 4 })
-        await page.mouse.up()
-        expect(
-            await page.evaluate(() => document.activeElement?.matches('.preview-transport-toggle')),
-        ).toBe(false)
-        await page.keyboard.press('Space')
-        await expect(page.getByRole('button', { name: 'Pause Preview', exact: true })).toBeVisible()
-        await expect(controls(page)).toBeVisible()
-    })
+    test(
+        'after a seek drag, Space plays rather than pressing the hidden toggle',
+        mainOnly,
+        async ({ page }) => {
+            const { x, y, width } = await image(page)
+            await page.mouse.move(x, y)
+            await page.mouse.down()
+            await page.mouse.move(x + 10 + width / 4, y, { steps: 4 })
+            await page.mouse.up()
+            expect(
+                await page.evaluate(() =>
+                    document.activeElement?.matches('.preview-transport-toggle'),
+                ),
+            ).toBe(false)
+            await page.keyboard.press('Space')
+            await expect(
+                page.getByRole('button', { name: 'Pause Preview', exact: true }),
+            ).toBeVisible()
+            await expect(controls(page)).toBeVisible()
+        },
+    )
 
-    test('a step held during a press that has not seeked takes over, and the press never seeks', async ({
-        page,
-    }) => {
-        await page.evaluate(() => (window.editorTest.view.cursorTime = 3))
-        const { x, y, width } = await image(page)
-        await page.mouse.move(x, y)
-        await page.mouse.down()
-        await page.getByRole('button', { name: 'Forward 10 ms', exact: true }).focus()
-        await page.keyboard.down('Space')
-        await page.mouse.move(x + width / 2, y, { steps: 4 })
-        await page.keyboard.up('Space')
-        await page.mouse.up()
-        expect(await cursor(page)).toBeCloseTo(3.01, 6)
-        // A later drag seeks as usual.
-        await page.mouse.move(x, y)
-        await page.mouse.down()
-        await page.mouse.move(x + 10, y)
-        await page.mouse.move(x + 10 + width / 2, y, { steps: 4 })
-        await page.mouse.up()
-        expect(await cursor(page)).toBeCloseTo(3.51, 3)
-    })
+    test(
+        'a step held during a press that has not seeked takes over, and the press never seeks',
+        mainOnly,
+        async ({ page }) => {
+            await page.evaluate(() => (window.editorTest.view.cursorTime = 3))
+            const { x, y, width } = await image(page)
+            await page.mouse.move(x, y)
+            await page.mouse.down()
+            await page.getByRole('button', { name: 'Forward 10 ms', exact: true }).focus()
+            await page.keyboard.down('Space')
+            await page.mouse.move(x + width / 2, y, { steps: 4 })
+            await page.keyboard.up('Space')
+            await page.mouse.up()
+            expect(await cursor(page)).toBeCloseTo(3.01, 6)
+            // A later drag seeks as usual.
+            await page.mouse.move(x, y)
+            await page.mouse.down()
+            await page.mouse.move(x + 10, y)
+            await page.mouse.move(x + 10 + width / 2, y, { steps: 4 })
+            await page.mouse.up()
+            expect(await cursor(page)).toBeCloseTo(3.51, 3)
+        },
+    )
 
     test('a touch drag seeks too', async ({ page }) => {
         const touch = await touchInput(page)
@@ -758,120 +797,130 @@ test.describe('preview transport', () => {
         await expect(controls(page)).toBeVisible()
     })
 
-    test('wheel seeks both ways with normalized units without leaking into editor or settings', async ({
-        page,
-    }) => {
-        await page.evaluate(() => {
-            window.editorTest.view.cursorTime = 3.123456
-            window.editorTest.view.time = 4
-        })
-        const before = await page.evaluate(() => ({
-            time: window.editorTest.view.time,
-            lane: window.editorTest.view.lane,
-            selection: window.editorTest.snapshot().selected,
-        }))
-        const preview = (await page.locator('.preview-transport-toggle').boundingBox())!
-        await page.mouse.move(preview.x + 20, preview.y + 100)
-        await page.mouse.wheel(0, 100)
-        await expect.poll(() => cursor(page)).toBe(3.123456 - 0.1)
-        const previewWheelDirection = Math.sign((await cursor(page)) - 3.123456)
-        expect(await wheel(page, { deltaY: -100 })).toEqual({ prevented: true, bubbled: false })
-        expect(await cursor(page)).toBeCloseTo(3.123456, 10)
-        expect(await wheel(page, { deltaY: 3, deltaMode: 1 })).toEqual({
-            prevented: true,
-            bubbled: false,
-        })
-        expect(await cursor(page)).toBeCloseTo(3.075456, 10)
-        const height = await page
-            .locator('.preview-transport-root')
-            .evaluate((el) => el.clientHeight)
-        await wheel(page, { deltaY: 1, deltaMode: 2 })
-        expect(await cursor(page)).toBeCloseTo(3.075456 - height / 1000, 10)
-        await wheel(page, { deltaY: -1, deltaMode: 2 })
-        await page.clock.runFor(150)
-        expect(
-            await page.evaluate(() => ({
+    test(
+        'wheel seeks both ways with normalized units without leaking into editor or settings',
+        mainOnly,
+        async ({ page }) => {
+            await page.evaluate(() => {
+                window.editorTest.view.cursorTime = 3.123456
+                window.editorTest.view.time = 4
+            })
+            const before = await page.evaluate(() => ({
                 time: window.editorTest.view.time,
                 lane: window.editorTest.view.lane,
                 selection: window.editorTest.snapshot().selected,
-            })),
-        ).toEqual(before)
-        const position = await cursor(page)
-        for (const init of [{ deltaY: 100, ctrlKey: true }, { deltaX: 100 }]) {
-            expect(await wheel(page, init)).toEqual({ prevented: false, bubbled: true })
-            expect(await cursor(page)).toBe(position)
-        }
-        const editor = (await page.locator('canvas.editor-chart').boundingBox())!
-        await page.mouse.move(editor.x + editor.width / 2, editor.y + editor.height / 2)
-        await page.mouse.wheel(0, 100)
-        await expect
-            .poll(() => page.evaluate(() => window.editorTest.view.time))
-            .not.toBe(before.time)
-        const editorTime = await page.evaluate(() => window.editorTest.view.time)
-        expect(Math.sign(editorTime - before.time)).toBe(previewWheelDirection)
-        expect(await cursor(page), 'editor scrolling retains the preview cursor').toBe(position)
-        await wheel(page, { deltaY: 10000 })
-        expect(await cursor(page)).toBe(0)
-        await page
-            .getByRole('button', { name: 'Hide Playback Controls', exact: true })
-            .click({ position: { x: 12, y: 12 } })
-        await page.getByRole('button', { name: 'Show Preview Settings', exact: true }).click()
-        expect(await wheel(page, { deltaY: 100 }, '.preview-controls-body')).toEqual({
-            prevented: false,
-            bubbled: true,
-        })
-        expect(await cursor(page)).toBe(0)
-    })
+            }))
+            const preview = (await page.locator('.preview-transport-toggle').boundingBox())!
+            await page.mouse.move(preview.x + 20, preview.y + 100)
+            await page.mouse.wheel(0, 100)
+            await expect.poll(() => cursor(page)).toBe(3.123456 - 0.1)
+            const previewWheelDirection = Math.sign((await cursor(page)) - 3.123456)
+            expect(await wheel(page, { deltaY: -100 })).toEqual({ prevented: true, bubbled: false })
+            expect(await cursor(page)).toBeCloseTo(3.123456, 10)
+            expect(await wheel(page, { deltaY: 3, deltaMode: 1 })).toEqual({
+                prevented: true,
+                bubbled: false,
+            })
+            expect(await cursor(page)).toBeCloseTo(3.075456, 10)
+            const height = await page
+                .locator('.preview-transport-root')
+                .evaluate((el) => el.clientHeight)
+            await wheel(page, { deltaY: 1, deltaMode: 2 })
+            expect(await cursor(page)).toBeCloseTo(3.075456 - height / 1000, 10)
+            await wheel(page, { deltaY: -1, deltaMode: 2 })
+            await page.clock.runFor(150)
+            expect(
+                await page.evaluate(() => ({
+                    time: window.editorTest.view.time,
+                    lane: window.editorTest.view.lane,
+                    selection: window.editorTest.snapshot().selected,
+                })),
+            ).toEqual(before)
+            const position = await cursor(page)
+            for (const init of [{ deltaY: 100, ctrlKey: true }, { deltaX: 100 }]) {
+                expect(await wheel(page, init)).toEqual({ prevented: false, bubbled: true })
+                expect(await cursor(page)).toBe(position)
+            }
+            const editor = (await page.locator('canvas.editor-chart').boundingBox())!
+            await page.mouse.move(editor.x + editor.width / 2, editor.y + editor.height / 2)
+            await page.mouse.wheel(0, 100)
+            await expect
+                .poll(() => page.evaluate(() => window.editorTest.view.time))
+                .not.toBe(before.time)
+            const editorTime = await page.evaluate(() => window.editorTest.view.time)
+            expect(Math.sign(editorTime - before.time)).toBe(previewWheelDirection)
+            expect(await cursor(page), 'editor scrolling retains the preview cursor').toBe(position)
+            await wheel(page, { deltaY: 10000 })
+            expect(await cursor(page)).toBe(0)
+            await page
+                .getByRole('button', { name: 'Hide Playback Controls', exact: true })
+                .click({ position: { x: 12, y: 12 } })
+            await page.getByRole('button', { name: 'Show Preview Settings', exact: true }).click()
+            expect(await wheel(page, { deltaY: 100 }, '.preview-controls-body')).toEqual({
+                prevented: false,
+                bubbled: true,
+            })
+            expect(await cursor(page)).toBe(0)
+        },
+    )
 
-    test('wheel pauses hidden-panel playback and plays no clip when the gesture settles', async ({
-        page,
-    }) => {
-        await installAudio(page)
-        const start = await cursor(page)
-        await page.getByRole('button', { name: 'Play Preview', exact: true }).click()
-        await waitForPlayback(page, start)
-        await page
-            .getByRole('button', { name: 'Hide Playback Controls', exact: true })
-            .click({ position: { x: 12, y: 12 } })
-        await page.clock.runFor(3500)
-        await expect(
-            page.getByRole('button', { name: 'Show Playback Controls', exact: true }),
-        ).toBeVisible()
-        const toggle = page.locator('.transport-play')
-        await expect(toggle).toHaveAttribute('aria-label', 'Pause Preview')
-        const before = await cursor(page)
-        for (let i = 0; i < 3; i++) {
+    test(
+        'wheel pauses hidden-panel playback and plays no clip when the gesture settles',
+        mainOnly,
+        async ({ page }) => {
+            await installAudio(page)
+            const start = await cursor(page)
+            await page.getByRole('button', { name: 'Play Preview', exact: true }).click()
+            await waitForPlayback(page, start)
+            await page
+                .getByRole('button', { name: 'Hide Playback Controls', exact: true })
+                .click({ position: { x: 12, y: 12 } })
+            await page.clock.runFor(3500)
+            await expect(
+                page.getByRole('button', { name: 'Show Playback Controls', exact: true }),
+            ).toBeVisible()
+            const toggle = page.locator('.transport-play')
+            await expect(toggle).toHaveAttribute('aria-label', 'Pause Preview')
+            const before = await cursor(page)
+            for (let i = 0; i < 3; i++) {
+                await wheel(page, { deltaY: 100 })
+                await page.clock.runFor(60)
+            }
+            const stopped = await cursor(page)
+            expect(stopped).toBeCloseTo(before - 0.3, 10)
+            await expect(toggle).toHaveAttribute('aria-label', 'Play Preview')
+            await page.clock.runFor(500)
+            expect(await cursor(page)).toBe(stopped)
+            expect(await auditions(page)).toEqual([])
+            await page.getByRole('button', { name: 'Show Playback Controls', exact: true }).click()
+            await expect(
+                page.getByRole('button', { name: 'Play Preview', exact: true }),
+            ).toBeVisible()
+        },
+    )
+
+    test(
+        'a chart click right after a wheel seek still plays its clip',
+        mainOnly,
+        async ({ page }) => {
+            await installAudio(page)
             await wheel(page, { deltaY: 100 })
-            await page.clock.runFor(60)
-        }
-        const stopped = await cursor(page)
-        expect(stopped).toBeCloseTo(before - 0.3, 10)
-        await expect(toggle).toHaveAttribute('aria-label', 'Play Preview')
-        await page.clock.runFor(500)
-        expect(await cursor(page)).toBe(stopped)
-        expect(await auditions(page)).toEqual([])
-        await page.getByRole('button', { name: 'Show Playback Controls', exact: true }).click()
-        await expect(page.getByRole('button', { name: 'Play Preview', exact: true })).toBeVisible()
-    })
+            const before = await cursor(page)
+            const note = await page.evaluate(() => window.editorTest.point(-3, 3))
+            await page.mouse.click(note.x, note.y)
+            expect(await auditions(page)).toEqual([1.5])
+            expect(await cursor(page)).toBe(before)
+            await wheel(page, { deltaY: 100 })
+            const empty = await page.evaluate(() => window.editorTest.point(0, 4))
+            await page.mouse.click(empty.x, empty.y)
+            expect(await cursor(page)).toBe(2)
+            await page.clock.runFor(500)
+            expect(await auditions(page)).toEqual([1.5, 2])
+            expect(await cursor(page)).toBe(2)
+        },
+    )
 
-    test('a chart click right after a wheel seek still plays its clip', async ({ page }) => {
-        await installAudio(page)
-        await wheel(page, { deltaY: 100 })
-        const before = await cursor(page)
-        const note = await page.evaluate(() => window.editorTest.point(-3, 3))
-        await page.mouse.click(note.x, note.y)
-        expect(await auditions(page)).toEqual([1.5])
-        expect(await cursor(page)).toBe(before)
-        await wheel(page, { deltaY: 100 })
-        const empty = await page.evaluate(() => window.editorTest.point(0, 4))
-        await page.mouse.click(empty.x, empty.y)
-        expect(await cursor(page)).toBe(2)
-        await page.clock.runFor(500)
-        expect(await auditions(page)).toEqual([1.5, 2])
-        expect(await cursor(page)).toBe(2)
-    })
-
-    test('the wheel does not seek while the app is inactive', async ({ page }) => {
+    test('the wheel does not seek while the app is inactive', mainOnly, async ({ page }) => {
         await wheel(page, { deltaY: 100 })
         const stopped = await cursor(page)
         await page.evaluate(() => {
@@ -887,40 +936,50 @@ test.describe('preview transport', () => {
         })
     })
 
-    test('all hold rates use elapsed time in both directions and stop on pointer release', async ({
-        page,
-    }) => {
-        for (const milliseconds of [-100, -10, -1, 1, 10, 100]) {
-            await page.evaluate(() => (window.editorTest.view.cursorTime = 20.123456))
-            const button = page.getByRole('button', {
-                name: `${milliseconds < 0 ? 'Back' : 'Forward'} ${Math.abs(milliseconds)} ms`,
-                exact: true,
-            })
-            const pointerId = await pressPointer(page, button)
-            const tapped = await cursor(page)
-            expect(tapped).toBe(20.123456 + milliseconds / 1000)
-            await page.clock.runFor(250)
-            const started = (await clock(page)).now
-            await page.clock.runFor(250)
-            const expected = tapped + (((await clock(page)).frame - started) * milliseconds) / 10
-            expect(await cursor(page)).toBeCloseTo(expected, 9)
-            // A delayed frame catches up by elapsed time without replaying taps.
-            await page.clock.fastForward(500)
-            const caughtUp = tapped + (((await clock(page)).frame - started) * milliseconds) / 10
-            expect(await cursor(page)).toBeCloseTo(caughtUp, 9)
-            expect(
-                await button.evaluate((element, id) => element.hasPointerCapture(id), pointerId),
-            ).toBe(true)
-            await page.mouse.move(1500, 20)
-            await page.mouse.up()
-            const released = await cursor(page)
-            await page.clock.runFor(500)
-            expect(await cursor(page)).toBe(released)
-            expect(
-                await button.evaluate((element, id) => element.hasPointerCapture(id), pointerId),
-            ).toBe(false)
-        }
-    })
+    test(
+        'all hold rates use elapsed time in both directions and stop on pointer release',
+        mainOnly,
+        async ({ page }) => {
+            for (const milliseconds of [-100, -10, -1, 1, 10, 100]) {
+                await page.evaluate(() => (window.editorTest.view.cursorTime = 20.123456))
+                const button = page.getByRole('button', {
+                    name: `${milliseconds < 0 ? 'Back' : 'Forward'} ${Math.abs(milliseconds)} ms`,
+                    exact: true,
+                })
+                const pointerId = await pressPointer(page, button)
+                const tapped = await cursor(page)
+                expect(tapped).toBe(20.123456 + milliseconds / 1000)
+                await page.clock.runFor(250)
+                const started = (await clock(page)).now
+                await page.clock.runFor(250)
+                const expected =
+                    tapped + (((await clock(page)).frame - started) * milliseconds) / 10
+                expect(await cursor(page)).toBeCloseTo(expected, 9)
+                // A delayed frame catches up by elapsed time without replaying taps.
+                await page.clock.fastForward(500)
+                const caughtUp =
+                    tapped + (((await clock(page)).frame - started) * milliseconds) / 10
+                expect(await cursor(page)).toBeCloseTo(caughtUp, 9)
+                expect(
+                    await button.evaluate(
+                        (element, id) => element.hasPointerCapture(id),
+                        pointerId,
+                    ),
+                ).toBe(true)
+                await page.mouse.move(1500, 20)
+                await page.mouse.up()
+                const released = await cursor(page)
+                await page.clock.runFor(500)
+                expect(await cursor(page)).toBe(released)
+                expect(
+                    await button.evaluate(
+                        (element, id) => element.hasPointerCapture(id),
+                        pointerId,
+                    ),
+                ).toBe(false)
+            }
+        },
+    )
 
     test('Follow eases taps but locks held and wheel seeking without trailing timeline motion', async ({
         page,
@@ -975,48 +1034,56 @@ test.describe('preview transport', () => {
         expect(await read()).toEqual(sought)
     })
 
-    test('a held keyboard step stops when Tab moves focus and cannot restart on keyup', async ({
-        page,
-    }) => {
-        await page.evaluate(() => (window.editorTest.view.cursorTime = 3))
-        const step = page.getByRole('button', { name: 'Back 1 ms', exact: true })
-        await step.focus()
-        await page.keyboard.down('Space')
-        await page.clock.runFor(750)
-        expect(await cursor(page)).toBeGreaterThan(2.94)
-        expect(await cursor(page)).toBeLessThan(2.96)
-        await page.keyboard.press('Tab')
-        await expect(step).not.toBeFocused()
-        const stopped = await cursor(page)
-        await page.clock.runFor(1000)
-        await page.keyboard.up('Space')
-        await page.clock.runFor(1000)
-        expect(await cursor(page)).toBe(stopped)
-        await expect(page.getByRole('button', { name: 'Play Preview', exact: true })).toBeVisible()
-    })
+    test(
+        'a held keyboard step stops when Tab moves focus and cannot restart on keyup',
+        mainOnly,
+        async ({ page }) => {
+            await page.evaluate(() => (window.editorTest.view.cursorTime = 3))
+            const step = page.getByRole('button', { name: 'Back 1 ms', exact: true })
+            await step.focus()
+            await page.keyboard.down('Space')
+            await page.clock.runFor(750)
+            expect(await cursor(page)).toBeGreaterThan(2.94)
+            expect(await cursor(page)).toBeLessThan(2.96)
+            await page.keyboard.press('Tab')
+            await expect(step).not.toBeFocused()
+            const stopped = await cursor(page)
+            await page.clock.runFor(1000)
+            await page.keyboard.up('Space')
+            await page.clock.runFor(1000)
+            expect(await cursor(page)).toBe(stopped)
+            await expect(
+                page.getByRole('button', { name: 'Play Preview', exact: true }),
+            ).toBeVisible()
+        },
+    )
 
-    test('a pointer step takes over a keyboard hold without losing the press', async ({ page }) => {
-        await page.evaluate(() => (window.editorTest.view.cursorTime = 3))
-        const keyboardStep = page.getByRole('button', { name: 'Forward 10 ms', exact: true })
-        await keyboardStep.focus()
-        await page.keyboard.down('Space')
-        expect(await cursor(page)).toBe(3.01)
+    test(
+        'a pointer step takes over a keyboard hold without losing the press',
+        mainOnly,
+        async ({ page }) => {
+            await page.evaluate(() => (window.editorTest.view.cursorTime = 3))
+            const keyboardStep = page.getByRole('button', { name: 'Forward 10 ms', exact: true })
+            await keyboardStep.focus()
+            await page.keyboard.down('Space')
+            expect(await cursor(page)).toBe(3.01)
 
-        const pointerStep = page.getByRole('button', { name: 'Forward 100 ms', exact: true })
-        await pressPointer(page, pointerStep)
-        expect(await cursor(page)).toBe(3.01 + 0.1)
-        // Releasing the old keyboard activation must not cancel the new pointer hold.
-        await page.keyboard.up('Space')
-        await page.clock.runFor(350)
-        expect(await cursor(page)).toBeGreaterThan(3.5)
-        await page.mouse.up()
-        const released = await cursor(page)
-        await page.clock.runFor(500)
-        expect(await cursor(page)).toBe(released)
-    })
+            const pointerStep = page.getByRole('button', { name: 'Forward 100 ms', exact: true })
+            await pressPointer(page, pointerStep)
+            expect(await cursor(page)).toBe(3.01 + 0.1)
+            // Releasing the old keyboard activation must not cancel the new pointer hold.
+            await page.keyboard.up('Space')
+            await page.clock.runFor(350)
+            expect(await cursor(page)).toBeGreaterThan(3.5)
+            await page.mouse.up()
+            const released = await cursor(page)
+            await page.clock.runFor(500)
+            expect(await cursor(page)).toBe(released)
+        },
+    )
 
     for (const reason of ['pointercancel', 'blur', 'dialog', 'unmount'] as const) {
-        test(`${reason} cancels a hold without resuming it later`, async ({ page }) => {
+        test(`${reason} cancels a hold without resuming it later`, mainOnly, async ({ page }) => {
             await page.evaluate(() => (window.editorTest.view.cursorTime = 3.123456))
             const button = page.getByRole('button', { name: 'Forward 10 ms', exact: true })
             const pointerId = await pressPointer(page, button)
@@ -1034,12 +1101,8 @@ test.describe('preview transport', () => {
                 })
             } else if (reason === 'dialog') {
                 await page.evaluate(async () => {
-                    const { appImport } = window.editorTest
-                    const { showModal } =
-                        await appImport<typeof import('../../src/modals')>('/src/modals/index.ts')
-                    const { default: ConfirmModal } = await appImport<{
-                        default: typeof import('../../src/modals/ConfirmModal.vue').default
-                    }>('/src/modals/ConfirmModal.vue')
+                    const { showModal } = await import('/src/modals/index.ts')
+                    const { default: ConfirmModal } = await import('/src/modals/ConfirmModal.vue')
                     void showModal(ConfirmModal, { title: () => 'Dialog', message: () => 'Body' })
                 })
                 await expect(
@@ -1114,218 +1177,249 @@ test.describe('preview transport', () => {
         ).toBeVisible()
     })
 
-    test('the time shows in the strip when it has room and in the corner otherwise', async ({
-        page,
-    }) => {
-        const corner = page.locator('.transport-corner-time')
-        const stripTime = page.locator('.transport-time')
-        const advances = async (clock: typeof corner) => {
-            const first = await clock.textContent()
-            await expect
-                .poll(async () => {
-                    await page.clock.runFor(32)
-                    return clock.textContent()
-                })
-                .not.toBe(first)
-        }
-        // Over the image, the strip may hide, so the time stays in the corner.
-        await expect(stripTime).toHaveCount(0)
-        await expect(corner).toBeVisible()
-        await expect(corner).toHaveText(/^\d{2}:\d{2}\.\d{3}$/)
-        await page.getByRole('button', { name: 'Play Preview', exact: true }).click()
-        await page
-            .getByRole('button', { name: 'Hide Playback Controls', exact: true })
-            .click({ position: { x: 12, y: 12 } })
-        await expect(page.locator('.preview-transport')).toBeHidden()
-        await advances(corner)
-
-        // With a strip of its own and room beside its steppers, the strip holds
-        // the time and nothing covers the image, also during playback.
-        await page.setViewportSize({ width: 600, height: 1000 })
-        await page.evaluate(() => (window.editorTest.settings.topDockHeight = 500))
-        await page.clock.runFor(32)
-        await expect(page.locator('.preview-transport-toggle')).toHaveCount(0)
-        await expect(stripTime).toBeVisible()
-        await expect(corner).toHaveCount(0)
-        await advances(stripTime)
-        const order = await page.evaluate(() =>
-            [...document.querySelector('.preview-transport')!.children].map((element) =>
-                element.classList.contains('transport-time')
-                    ? 'time'
-                    : element.classList.contains('transport-play')
-                      ? 'play'
-                      : 'steps',
-            ),
-        )
-        expect(order).toEqual(['play', 'time', 'steps'])
-
-        // Show Time controls both clocks.
-        await page.evaluate(() => (window.editorTest.settings.previewShowTime = false))
-        await page.clock.runFor(32)
-        await expect(stripTime).toHaveCount(0)
-        await expect(corner).toHaveCount(0)
-    })
-
-    test('a narrow strip switches to the compact stepper instead of wrapping', async ({ page }) => {
-        const panel = page.locator('.preview-transport')
-        const stepSize = page.getByRole('button', { name: /^Step Size: \d+ ms$/i })
-        for (const width of [240, 330, 540]) {
-            await page.setViewportSize({ width, height: 1000 })
-            await page.clock.runFor(32)
-            await expect.poll(() => panel.evaluate((element) => element.clientHeight)).toBe(44)
-        }
-        // At 540 px the six steppers fit on touch.
-        await expect(page.getByRole('button', { name: 'Back 100 ms', exact: true })).toBeVisible()
-        await expect(stepSize).toHaveCount(0)
-
-        await page.setViewportSize({ width: 240, height: 1000 })
-        await page.clock.runFor(32)
-        await expect(page.getByRole('button', { name: 'Back 100 ms', exact: true })).toHaveCount(0)
-        await expect(stepSize).toHaveAccessibleName(/10 ms/)
-        const before = await cursor(page)
-        await page.getByRole('button', { name: 'Forward 10 ms', exact: true }).tap()
-        expect(await cursor(page)).toBeCloseTo(before + 0.01, 10)
-        // The step size cycles 10 → 100 → 1 → 10 and is remembered.
-        for (const [size, next] of [
-            [100, 'Forward 100 ms'],
-            [1, 'Forward 1 ms'],
-            [10, 'Forward 10 ms'],
-        ] as const) {
-            await stepSize.tap()
-            expect(await page.evaluate(() => window.editorTest.settings.previewStepSize)).toBe(size)
-            await expect(page.getByRole('button', { name: next, exact: true })).toBeVisible()
-        }
-        await expect(page.locator('.preview-transport :focus')).toHaveCount(0)
-    })
-
-    test('space below the viewport shows persistent controls without a tap', async ({ page }) => {
-        await page
-            .getByRole('button', { name: 'Hide Playback Controls', exact: true })
-            .click({ position: { x: 12, y: 12 } })
-        await expect(page.locator('.preview-transport')).toBeHidden()
-        await page.setViewportSize({ width: 600, height: 1000 })
-        await page.evaluate(() => (window.editorTest.settings.topDockHeight = 500))
-        await page.clock.runFor(32)
-        const panel = page.getByRole('group', { name: 'Preview Playback Controls', exact: true })
-        await expect(panel).toBeVisible()
-        await expect(page.locator('.preview-transport-toggle')).toHaveCount(0)
-        await expect(
-            page.getByRole('button', { name: 'Show Preview Settings', exact: true }),
-        ).toBeVisible()
-        const geometry = await page.evaluate(() => {
-            const viewport = document.querySelector('.preview-viewport')!.getBoundingClientRect()
-            const bar = document.querySelector('.preview-transport')!.getBoundingClientRect()
-            const preview = document.querySelector('.preview')!.getBoundingClientRect()
-            return { gap: bar.top - viewport.bottom, bottom: preview.bottom - bar.bottom }
-        })
-        expect(geometry.gap).toBeCloseTo(4, 1)
-        expect(geometry.bottom).toBeGreaterThanOrEqual(3.9)
-        const play = page.getByRole('button', { name: 'Play Preview', exact: true })
-        await play.focus()
-        await play.press('Escape')
-        await expect(play).not.toBeFocused()
-        await expect(panel).toBeVisible()
-        const before = await cursor(page)
-        await wheel(page, { deltaY: 100 }, '.preview-transport-root')
-        expect(await cursor(page)).toBe(before - 0.1)
-        await play.click()
-        await waitForPlayback(page, before - 0.1)
-        await page.clock.fastForward(10000)
-        await expect(panel).toBeVisible()
-        await expect(page.getByRole('button', { name: 'Pause Preview', exact: true })).toBeVisible()
-
-        // Too short for the image and strip, Auto moves the strip over the image,
-        // which keeps its full size; the strip stays in view.
-        await page.evaluate(() => (window.editorTest.settings.topDockHeight = 230))
-        await page.clock.runFor(32)
-        await expect(page.locator('.preview-transport-toggle')).toHaveCount(1)
-        await expect(panel).toBeVisible()
-        const overlay = await page.evaluate(() => {
-            const image = document.querySelector('.preview-viewport')!.getBoundingClientRect()
-            const preview = document.querySelector('.preview')!.getBoundingClientRect()
-            return { width: image.width, height: image.height, panel: preview.height }
-        })
-        expect(overlay.height).toBeCloseTo(overlay.panel, 1)
-
-        // Below shrinks the image instead and keeps the full strip under it,
-        // centered across the panel: never squeezed beside the image.
-        await page.evaluate(() => (window.editorTest.settings.previewTransportPosition = 'below'))
-        await page.clock.runFor(32)
-        await expect(panel).toBeVisible()
-        await expect(page.locator('.preview-transport-toggle')).toHaveCount(0)
-        await expect(page.getByRole('button', { name: 'Back 100 ms', exact: true })).toBeVisible()
-        const below = await page.evaluate(() => {
-            const image = document.querySelector('.preview-viewport')!.getBoundingClientRect()
-            const strip = document.querySelector('.preview-transport')!.getBoundingClientRect()
-            const preview = document.querySelector('.preview')!.getBoundingClientRect()
-            return {
-                gap: strip.top - image.bottom,
-                center: strip.left + strip.width / 2 - (preview.left + preview.width / 2),
+    test(
+        'the time shows in the strip when it has room and in the corner otherwise',
+        mainOnly,
+        async ({ page }) => {
+            const corner = page.locator('.transport-corner-time')
+            const stripTime = page.locator('.transport-time')
+            const advances = async (clock: typeof corner) => {
+                const first = await clock.textContent()
+                await expect
+                    .poll(async () => {
+                        await page.clock.runFor(32)
+                        return clock.textContent()
+                    })
+                    .not.toBe(first)
             }
-        })
-        expect(below.gap).toBeCloseTo(4, 1)
-        expect(below.center).toBeCloseTo(0, 0)
-    })
+            // Over the image, the strip may hide, so the time stays in the corner.
+            await expect(stripTime).toHaveCount(0)
+            await expect(corner).toBeVisible()
+            await expect(corner).toHaveText(/^\d{2}:\d{2}\.\d{3}$/)
+            await page.getByRole('button', { name: 'Play Preview', exact: true }).click()
+            await page
+                .getByRole('button', { name: 'Hide Playback Controls', exact: true })
+                .click({ position: { x: 12, y: 12 } })
+            await expect(page.locator('.preview-transport')).toBeHidden()
+            await advances(corner)
+
+            // With a strip of its own and room beside its steppers, the strip holds
+            // the time and nothing covers the image, also during playback.
+            await page.setViewportSize({ width: 600, height: 1000 })
+            await page.evaluate(() => (window.editorTest.settings.topDockHeight = 500))
+            await page.clock.runFor(32)
+            await expect(page.locator('.preview-transport-toggle')).toHaveCount(0)
+            await expect(stripTime).toBeVisible()
+            await expect(corner).toHaveCount(0)
+            await advances(stripTime)
+            const order = await page.evaluate(() =>
+                [...document.querySelector('.preview-transport')!.children].map((element) =>
+                    element.classList.contains('transport-time')
+                        ? 'time'
+                        : element.classList.contains('transport-play')
+                          ? 'play'
+                          : 'steps',
+                ),
+            )
+            expect(order).toEqual(['play', 'time', 'steps'])
+
+            // Show Time controls both clocks.
+            await page.evaluate(() => (window.editorTest.settings.previewShowTime = false))
+            await page.clock.runFor(32)
+            await expect(stripTime).toHaveCount(0)
+            await expect(corner).toHaveCount(0)
+        },
+    )
+
+    test(
+        'a narrow strip switches to the compact stepper instead of wrapping',
+        mainOnly,
+        async ({ page }) => {
+            const panel = page.locator('.preview-transport')
+            const stepSize = page.getByRole('button', { name: /^Step Size: \d+ ms$/i })
+            for (const width of [240, 330, 540]) {
+                await page.setViewportSize({ width, height: 1000 })
+                await page.clock.runFor(32)
+                await expect.poll(() => panel.evaluate((element) => element.clientHeight)).toBe(44)
+            }
+            // At 540 px the six steppers fit on touch.
+            await expect(
+                page.getByRole('button', { name: 'Back 100 ms', exact: true }),
+            ).toBeVisible()
+            await expect(stepSize).toHaveCount(0)
+
+            await page.setViewportSize({ width: 240, height: 1000 })
+            await page.clock.runFor(32)
+            await expect(
+                page.getByRole('button', { name: 'Back 100 ms', exact: true }),
+            ).toHaveCount(0)
+            await expect(stepSize).toHaveAccessibleName(/10 ms/)
+            const before = await cursor(page)
+            await page.getByRole('button', { name: 'Forward 10 ms', exact: true }).tap()
+            expect(await cursor(page)).toBeCloseTo(before + 0.01, 10)
+            // The step size cycles 10 → 100 → 1 → 10 and is remembered.
+            for (const [size, next] of [
+                [100, 'Forward 100 ms'],
+                [1, 'Forward 1 ms'],
+                [10, 'Forward 10 ms'],
+            ] as const) {
+                await stepSize.tap()
+                expect(await page.evaluate(() => window.editorTest.settings.previewStepSize)).toBe(
+                    size,
+                )
+                await expect(page.getByRole('button', { name: next, exact: true })).toBeVisible()
+            }
+            await expect(page.locator('.preview-transport :focus')).toHaveCount(0)
+        },
+    )
+
+    test(
+        'space below the viewport shows persistent controls without a tap',
+        mainOnly,
+        async ({ page }) => {
+            await page
+                .getByRole('button', { name: 'Hide Playback Controls', exact: true })
+                .click({ position: { x: 12, y: 12 } })
+            await expect(page.locator('.preview-transport')).toBeHidden()
+            await page.setViewportSize({ width: 600, height: 1000 })
+            await page.evaluate(() => (window.editorTest.settings.topDockHeight = 500))
+            await page.clock.runFor(32)
+            const panel = page.getByRole('group', {
+                name: 'Preview Playback Controls',
+                exact: true,
+            })
+            await expect(panel).toBeVisible()
+            await expect(page.locator('.preview-transport-toggle')).toHaveCount(0)
+            await expect(
+                page.getByRole('button', { name: 'Show Preview Settings', exact: true }),
+            ).toBeVisible()
+            const geometry = await page.evaluate(() => {
+                const viewport = document
+                    .querySelector('.preview-viewport')!
+                    .getBoundingClientRect()
+                const bar = document.querySelector('.preview-transport')!.getBoundingClientRect()
+                const preview = document.querySelector('.preview')!.getBoundingClientRect()
+                return { gap: bar.top - viewport.bottom, bottom: preview.bottom - bar.bottom }
+            })
+            expect(geometry.gap).toBeCloseTo(4, 1)
+            expect(geometry.bottom).toBeGreaterThanOrEqual(3.9)
+            const play = page.getByRole('button', { name: 'Play Preview', exact: true })
+            await play.focus()
+            await play.press('Escape')
+            await expect(play).not.toBeFocused()
+            await expect(panel).toBeVisible()
+            const before = await cursor(page)
+            await wheel(page, { deltaY: 100 }, '.preview-transport-root')
+            expect(await cursor(page)).toBe(before - 0.1)
+            await play.click()
+            await waitForPlayback(page, before - 0.1)
+            await page.clock.fastForward(10000)
+            await expect(panel).toBeVisible()
+            await expect(
+                page.getByRole('button', { name: 'Pause Preview', exact: true }),
+            ).toBeVisible()
+
+            // Too short for the image and strip, Auto moves the strip over the image,
+            // which keeps its full size; the strip stays in view.
+            await page.evaluate(() => (window.editorTest.settings.topDockHeight = 230))
+            await page.clock.runFor(32)
+            await expect(page.locator('.preview-transport-toggle')).toHaveCount(1)
+            await expect(panel).toBeVisible()
+            const overlay = await page.evaluate(() => {
+                const image = document.querySelector('.preview-viewport')!.getBoundingClientRect()
+                const preview = document.querySelector('.preview')!.getBoundingClientRect()
+                return { width: image.width, height: image.height, panel: preview.height }
+            })
+            expect(overlay.height).toBeCloseTo(overlay.panel, 1)
+
+            // Below shrinks the image instead and keeps the full strip under it,
+            // centered across the panel: never squeezed beside the image.
+            await page.evaluate(
+                () => (window.editorTest.settings.previewTransportPosition = 'below'),
+            )
+            await page.clock.runFor(32)
+            await expect(panel).toBeVisible()
+            await expect(page.locator('.preview-transport-toggle')).toHaveCount(0)
+            await expect(
+                page.getByRole('button', { name: 'Back 100 ms', exact: true }),
+            ).toBeVisible()
+            const below = await page.evaluate(() => {
+                const image = document.querySelector('.preview-viewport')!.getBoundingClientRect()
+                const strip = document.querySelector('.preview-transport')!.getBoundingClientRect()
+                const preview = document.querySelector('.preview')!.getBoundingClientRect()
+                return {
+                    gap: strip.top - image.bottom,
+                    center: strip.left + strip.width / 2 - (preview.left + preview.width / 2),
+                }
+            })
+            expect(below.gap).toBeCloseTo(4, 1)
+            expect(below.center).toBeCloseTo(0, 0)
+        },
+    )
 })
 
-test('paused compact timestamp follows the image through letterboxing and resize', async ({
-    page,
-}) => {
-    await page.setViewportSize({ width: 1000, height: 700 })
-    await page.evaluate(() => {
-        const { settings } = window.editorTest
-        settings.previewPosition = 'left'
-        settings.leftDockWidth = 220
-        settings.previewControls = 'expanded'
-    })
-    await settle(page)
-    await expect(page.locator('.preview-transport-toggle')).toHaveCount(0)
+test(
+    'paused compact timestamp follows the image through letterboxing and resize',
+    mainOnly,
+    async ({ page }) => {
+        await page.setViewportSize({ width: 1000, height: 700 })
+        await page.evaluate(() => {
+            const { settings } = window.editorTest
+            settings.previewPosition = 'left'
+            settings.leftDockWidth = 220
+            settings.previewControls = 'expanded'
+        })
+        await settle(page)
+        await expect(page.locator('.preview-transport-toggle')).toHaveCount(0)
 
-    const geometry = () =>
-        page.evaluate(() => {
+        const geometry = () =>
+            page.evaluate(() => {
+                const container = document.querySelector('.preview')!.getBoundingClientRect()
+                const image = document.querySelector('.preview-viewport')!.getBoundingClientRect()
+                const time = document
+                    .querySelector('.transport-corner-time')!
+                    .getBoundingClientRect()
+                const front = document.elementFromPoint(
+                    time.x + time.width / 2,
+                    time.y + time.height / 2,
+                )
+                return {
+                    imageTop: image.top - container.top,
+                    imageLeft: image.left - container.left,
+                    x: time.left - image.left,
+                    y: time.top - image.top,
+                    covered: !!front?.closest('.preview-controls, .preview-settings-toggle'),
+                }
+            })
+        // A tall side panel keeps the image at its top, with the bar right below.
+        await expect(page.locator('.transport-corner-time')).toBeVisible()
+        const side = await geometry()
+        expect(side.imageTop).toBe(0)
+        expect(side.x).toBeCloseTo(4, 1)
+        // The 20 px chip is centered on the 36 px settings toggle beside it.
+        expect(side.y).toBeCloseTo(12, 1)
+        expect(side.covered).toBe(false)
+
+        // Below in a short top panel letterboxes the image horizontally; its
+        // full-width strip then has room for the time, so no chip covers the image.
+        await page.setViewportSize({ width: 390, height: 844 })
+        await page.evaluate(() => {
+            const { settings } = window.editorTest
+            settings.previewPosition = 'top'
+            settings.topDockHeight = 200
+            settings.previewTransportPosition = 'below'
+        })
+        await settle(page)
+        await expect(page.locator('.transport-corner-time')).toHaveCount(0)
+        await expect(page.locator('.transport-time')).toBeVisible()
+        const letterbox = await page.evaluate(() => {
             const container = document.querySelector('.preview')!.getBoundingClientRect()
             const image = document.querySelector('.preview-viewport')!.getBoundingClientRect()
-            const time = document.querySelector('.transport-corner-time')!.getBoundingClientRect()
-            const front = document.elementFromPoint(
-                time.x + time.width / 2,
-                time.y + time.height / 2,
-            )
-            return {
-                imageTop: image.top - container.top,
-                imageLeft: image.left - container.left,
-                x: time.left - image.left,
-                y: time.top - image.top,
-                covered: !!front?.closest('.preview-controls, .preview-settings-toggle'),
-            }
+            return image.left - container.left
         })
-    // A tall side panel keeps the image at its top, with the bar right below.
-    await expect(page.locator('.transport-corner-time')).toBeVisible()
-    const side = await geometry()
-    expect(side.imageTop).toBe(0)
-    expect(side.x).toBeCloseTo(4, 1)
-    // The 20 px chip is centered on the 36 px settings toggle beside it.
-    expect(side.y).toBeCloseTo(12, 1)
-    expect(side.covered).toBe(false)
-
-    // Below in a short top panel letterboxes the image horizontally; its
-    // full-width strip then has room for the time, so no chip covers the image.
-    await page.setViewportSize({ width: 390, height: 844 })
-    await page.evaluate(() => {
-        const { settings } = window.editorTest
-        settings.previewPosition = 'top'
-        settings.topDockHeight = 200
-        settings.previewTransportPosition = 'below'
-    })
-    await settle(page)
-    await expect(page.locator('.transport-corner-time')).toHaveCount(0)
-    await expect(page.locator('.transport-time')).toBeVisible()
-    const letterbox = await page.evaluate(() => {
-        const container = document.querySelector('.preview')!.getBoundingClientRect()
-        const image = document.querySelector('.preview-viewport')!.getBoundingClientRect()
-        return image.left - container.left
-    })
-    expect(letterbox).toBeGreaterThan(10)
-})
+        expect(letterbox).toBeGreaterThan(10)
+    },
+)
 
 const overlapArea = (
     a: { left: number; top: number; right: number; bottom: number },
@@ -1367,92 +1461,98 @@ const readPreviewChrome = (page: Page) =>
         }
     })
 
-test('expanded preview settings leave docked playback buttons and the clock reachable', async ({
-    page,
-}) => {
-    await page.getByRole('radio', { name: '21:9', exact: true }).check()
-    await page.setViewportSize({ width: 700, height: 200 })
-    await page.evaluate(() => {
-        const { settings } = window.editorTest
-        settings.previewPosition = 'left'
-        settings.leftDockWidth = 250
-        settings.previewControls = 'expanded'
-    })
-    await settle(page)
-    await expect(page.locator('.preview-transport-toggle')).toHaveCount(0)
-    await expect(page.locator('.preview-controls')).toBeVisible()
-    const geometry = await readPreviewChrome(page)
-    // The short panel opens its settings beside the dock, within the screen.
-    expect(geometry.settings.left).toBeGreaterThanOrEqual(geometry.preview.right)
-    expect(geometry.settings.right).toBeLessThanOrEqual(geometry.viewport.width)
-    expect(geometry.settings.bottom).toBeLessThanOrEqual(geometry.viewport.height)
-    expect(overlapArea(geometry.settings, geometry.bar!)).toBe(0)
-    expect(overlapArea(geometry.settings, geometry.clock!)).toBe(0)
-    expect(geometry.headerReachable).toBe(true)
-    expect(geometry.scrolls).toBe(true)
-    expect(geometry.transportReachable.length).toBeGreaterThanOrEqual(4)
-    expect(geometry.transportReachable.every(Boolean)).toBe(true)
-
-    // The settings body scrolls instead of making its lower controls unreachable.
-    const antialias = page.getByRole('switch', { name: 'Antialiasing', exact: true })
-    await antialias.check()
-    await expect(antialias).toBeChecked()
-    await expect(page.locator('.preview-transport')).toBeVisible()
-})
-
-for (const side of ['left', 'right'] as const) {
-    test(`a short ${side} preview opens settings beside the dock without hiding its controls`, async ({
-        page,
-    }) => {
-        await page.setViewportSize({ width: 568, height: 320 })
-        await page.evaluate((side) => {
+test(
+    'expanded preview settings leave docked playback buttons and the clock reachable',
+    mainOnly,
+    async ({ page }) => {
+        await page.getByRole('radio', { name: '21:9', exact: true }).check()
+        await page.setViewportSize({ width: 700, height: 200 })
+        await page.evaluate(() => {
             const { settings } = window.editorTest
-            settings.previewPosition = side
-            settings.leftDockWidth = 220
-            settings.rightDockWidth = 220
-            settings.previewControls = 'collapsed'
-        }, side)
+            settings.previewPosition = 'left'
+            settings.leftDockWidth = 250
+            settings.previewControls = 'expanded'
+        })
         await settle(page)
-        // The toggle mirrors the clock in the image's top-right corner.
-        const toggle = page.getByRole('button', { name: 'Show Preview Settings', exact: true })
-        const before = await readPreviewChrome(page)
-        const toggleBox = (await toggle.boundingBox())!
-        expect(toggleBox.width).toBe(36)
-        expect(toggleBox.x + toggleBox.width).toBeCloseTo(before.image.right - 4, 1)
-        expect(toggleBox.y).toBeCloseTo(before.image.top + 4, 1)
-        // The clock chip shares the toggle's center line in the opposite corner.
-        expect((before.clock!.top + before.clock!.bottom) / 2).toBeCloseTo(
-            toggleBox.y + toggleBox.height / 2,
-            1,
-        )
-        await toggle.click()
-        await expect(toggle).toBeHidden()
-        await expect
-            .poll(async () => {
-                const { settings, preview } = await readPreviewChrome(page)
-                return side === 'left'
-                    ? settings.left - preview.right
-                    : preview.left - settings.right
-            })
-            .toBeCloseTo(4, 1)
+        await expect(page.locator('.preview-transport-toggle')).toHaveCount(0)
+        await expect(page.locator('.preview-controls')).toBeVisible()
         const geometry = await readPreviewChrome(page)
-        expect(geometry.settings.left).toBeGreaterThanOrEqual(4)
-        expect(geometry.settings.right).toBeLessThanOrEqual(geometry.viewport.width - 4)
-        expect(geometry.settings.bottom).toBeLessThanOrEqual(geometry.viewport.height - 4)
-        expect(overlapArea(geometry.settings, geometry.preview)).toBe(0)
+        // The short panel opens its settings beside the dock, within the screen.
+        expect(geometry.settings.left).toBeGreaterThanOrEqual(geometry.preview.right)
+        expect(geometry.settings.right).toBeLessThanOrEqual(geometry.viewport.width)
+        expect(geometry.settings.bottom).toBeLessThanOrEqual(geometry.viewport.height)
+        expect(overlapArea(geometry.settings, geometry.bar!)).toBe(0)
+        expect(overlapArea(geometry.settings, geometry.clock!)).toBe(0)
         expect(geometry.headerReachable).toBe(true)
+        expect(geometry.scrolls).toBe(true)
         expect(geometry.transportReachable.length).toBeGreaterThanOrEqual(4)
         expect(geometry.transportReachable.every(Boolean)).toBe(true)
+
+        // The settings body scrolls instead of making its lower controls unreachable.
         const antialias = page.getByRole('switch', { name: 'Antialiasing', exact: true })
         await antialias.check()
         await expect(antialias).toBeChecked()
-        // A pointer change returns focus, so editor shortcuts keep working.
-        await expect(page.locator('.preview-controls :focus')).toHaveCount(0)
+        await expect(page.locator('.preview-transport')).toBeVisible()
+    },
+)
 
-        await page.getByRole('button', { name: 'Minimize Preview Settings', exact: true }).click()
-        await expect(toggle).toBeVisible()
-        await expect(page.locator('.preview-controls')).toBeHidden()
-    })
+for (const side of ['left', 'right'] as const) {
+    test(
+        `a short ${side} preview opens settings beside the dock without hiding its controls`,
+        mainOnly,
+        async ({ page }) => {
+            await page.setViewportSize({ width: 568, height: 320 })
+            await page.evaluate((side) => {
+                const { settings } = window.editorTest
+                settings.previewPosition = side
+                settings.leftDockWidth = 220
+                settings.rightDockWidth = 220
+                settings.previewControls = 'collapsed'
+            }, side)
+            await settle(page)
+            // The toggle mirrors the clock in the image's top-right corner.
+            const toggle = page.getByRole('button', { name: 'Show Preview Settings', exact: true })
+            const before = await readPreviewChrome(page)
+            const toggleBox = (await toggle.boundingBox())!
+            expect(toggleBox.width).toBe(36)
+            expect(toggleBox.x + toggleBox.width).toBeCloseTo(before.image.right - 4, 1)
+            expect(toggleBox.y).toBeCloseTo(before.image.top + 4, 1)
+            // The clock chip shares the toggle's center line in the opposite corner.
+            expect((before.clock!.top + before.clock!.bottom) / 2).toBeCloseTo(
+                toggleBox.y + toggleBox.height / 2,
+                1,
+            )
+            await toggle.click()
+            await expect(toggle).toBeHidden()
+            await expect
+                .poll(async () => {
+                    const { settings, preview } = await readPreviewChrome(page)
+                    return side === 'left'
+                        ? settings.left - preview.right
+                        : preview.left - settings.right
+                })
+                .toBeCloseTo(4, 1)
+            const geometry = await readPreviewChrome(page)
+            expect(geometry.settings.left).toBeGreaterThanOrEqual(4)
+            expect(geometry.settings.right).toBeLessThanOrEqual(geometry.viewport.width - 4)
+            expect(geometry.settings.bottom).toBeLessThanOrEqual(geometry.viewport.height - 4)
+            expect(overlapArea(geometry.settings, geometry.preview)).toBe(0)
+            expect(geometry.headerReachable).toBe(true)
+            expect(geometry.transportReachable.length).toBeGreaterThanOrEqual(4)
+            expect(geometry.transportReachable.every(Boolean)).toBe(true)
+            const antialias = page.getByRole('switch', { name: 'Antialiasing', exact: true })
+            await antialias.check()
+            await expect(antialias).toBeChecked()
+            // A pointer change returns focus, so editor shortcuts keep working.
+            await expect(page.locator('.preview-controls :focus')).toHaveCount(0)
+
+            await page
+                .getByRole('button', { name: 'Minimize Preview Settings', exact: true })
+                .click()
+            await expect(toggle).toBeVisible()
+            await expect(page.locator('.preview-controls')).toBeHidden()
+        },
+    )
 }
 
 test('preview restores lost contexts and reuses decoded atlases for every new context', async ({
@@ -1891,23 +1991,25 @@ test.describe('preview aspect ratios', () => {
         expect(await page.evaluate(() => window.previewTest.uploads)).toBe(uploads + 2)
     })
 
-    test('arrow navigation retains radio focus without invoking editor shortcuts', async ({
-        page,
-    }) => {
-        const group = page.getByRole('radiogroup', { name: 'Aspect ratio' })
-        const initialTime = await page.evaluate(() => window.editorTest.view.cursorTime)
-        await group.getByRole('radio', { name: '16:9', exact: true }).focus()
-        for (const label of ['21:9', '4:3', '16:9']) {
-            await page.keyboard.press('ArrowRight')
-            const selected = group.getByRole('radio', { name: label, exact: true })
-            await expect(selected).toBeChecked()
-            await expect(selected).toBeFocused()
-        }
-        await page.keyboard.press('ArrowLeft')
-        await expect(group.getByRole('radio', { name: '4:3', exact: true })).toBeChecked()
-        await expect(group.getByRole('radio', { name: '4:3', exact: true })).toBeFocused()
-        expect(await page.evaluate(() => window.editorTest.view.cursorTime)).toBe(initialTime)
-    })
+    test(
+        'arrow navigation retains radio focus without invoking editor shortcuts',
+        mainOnly,
+        async ({ page }) => {
+            const group = page.getByRole('radiogroup', { name: 'Aspect ratio' })
+            const initialTime = await page.evaluate(() => window.editorTest.view.cursorTime)
+            await group.getByRole('radio', { name: '16:9', exact: true }).focus()
+            for (const label of ['21:9', '4:3', '16:9']) {
+                await page.keyboard.press('ArrowRight')
+                const selected = group.getByRole('radio', { name: label, exact: true })
+                await expect(selected).toBeChecked()
+                await expect(selected).toBeFocused()
+            }
+            await page.keyboard.press('ArrowLeft')
+            await expect(group.getByRole('radio', { name: '4:3', exact: true })).toBeChecked()
+            await expect(group.getByRole('radio', { name: '4:3', exact: true })).toBeFocused()
+            expect(await page.evaluate(() => window.editorTest.view.cursorTime)).toBe(initialTime)
+        },
+    )
 
     test('quality changes backing resolution without changing the logical aspect or field geometry', async ({
         page,
@@ -1931,48 +2033,47 @@ test.describe('preview aspect ratios', () => {
         expect(await page.evaluate(() => window.previewTest.vertices)).toEqual(vertices)
     })
 
-    test('slider and checkbox keys change only preview controls without scrolling or starting playback', async ({
-        page,
-    }) => {
-        const readEditor = () =>
-            page.evaluate(async () => {
-                const playerURL = performance
-                    .getEntriesByType('resource')
-                    .find((entry) => new URL(entry.name).pathname === '/src/player.ts')!.name
-                const { isPlaying } = (await import(playerURL)) as typeof import('../../src/player')
-                const { lane, time, cursorTime } = window.editorTest.view
-                return { lane, time, cursorTime, isPlaying: isPlaying.value }
-            })
-        const before = await readEditor()
-        expect(before.isPlaying).toBe(false)
-        const controls = page.locator('.preview-controls')
-        const speed = controls.locator('input[type="range"]').first()
-        await speed.focus()
-        await speed.press('ArrowRight')
-        await expect(speed).toHaveValue('10.05')
-        const quality = controls.locator('input[type="range"]').nth(1)
-        await quality.focus()
-        await quality.press('ArrowUp')
-        await expect(quality).toHaveValue('1.25')
-        for (const [name, on] of [
-            ['Show Effects', true],
-            ['Antialiasing', false],
-        ] as const) {
-            const checkbox = controls.getByLabel(name, { exact: true })
-            await checkbox.focus()
-            await checkbox.press('Space')
-            await expect(checkbox).toBeChecked({ checked: !on })
-            await expect(checkbox).toBeFocused()
-            // Send the next key to actual focus rather than re-focusing through
-            // Locator.press: blurring a checkbox used to start editor playback.
-            await page.keyboard.press('Space')
-            await expect(checkbox).toBeChecked({ checked: on })
-            await expect(checkbox).toBeFocused()
-            await expect(controls).toBeVisible()
-        }
-        await settle(page)
-        expect(await readEditor()).toEqual(before)
-    })
+    test(
+        'slider and checkbox keys change only preview controls without scrolling or starting playback',
+        mainOnly,
+        async ({ page }) => {
+            const readEditor = () =>
+                page.evaluate(async () => {
+                    const { isPlaying } = await import('/src/player.ts')
+                    const { lane, time, cursorTime } = window.editorTest.view
+                    return { lane, time, cursorTime, isPlaying: isPlaying.value }
+                })
+            const before = await readEditor()
+            expect(before.isPlaying).toBe(false)
+            const controls = page.locator('.preview-controls')
+            const speed = controls.locator('input[type="range"]').first()
+            await speed.focus()
+            await speed.press('ArrowRight')
+            await expect(speed).toHaveValue('10.05')
+            const quality = controls.locator('input[type="range"]').nth(1)
+            await quality.focus()
+            await quality.press('ArrowUp')
+            await expect(quality).toHaveValue('1.25')
+            for (const [name, on] of [
+                ['Show Effects', true],
+                ['Antialiasing', false],
+            ] as const) {
+                const checkbox = controls.getByLabel(name, { exact: true })
+                await checkbox.focus()
+                await checkbox.press('Space')
+                await expect(checkbox).toBeChecked({ checked: !on })
+                await expect(checkbox).toBeFocused()
+                // Send the next key to actual focus rather than re-focusing through
+                // Locator.press: blurring a checkbox used to start editor playback.
+                await page.keyboard.press('Space')
+                await expect(checkbox).toBeChecked({ checked: on })
+                await expect(checkbox).toBeFocused()
+                await expect(controls).toBeVisible()
+            }
+            await settle(page)
+            expect(await readEditor()).toEqual(before)
+        },
+    )
 
     test('inactive aspect changes render only the latest preset when focus returns', async ({
         page,
@@ -2003,220 +2104,240 @@ test.describe('preview aspect ratios', () => {
         expect(await page.evaluate(() => window.previewTest.uploads)).toBe(before.uploads)
     })
 
-    test('long settings labels use available screen height and still scroll in a short window', async ({
-        page,
-    }) => {
-        // Wider text stands in for longer translations and platform font metrics.
-        await page.addStyleTag({
-            content: '.preview-controls { font-family: monospace; font-size: 16px; }',
-        })
-        await page.evaluate(() => {
-            window.editorTest.settings.previewPosition = 'top'
-            window.editorTest.settings.topDockHeight = 140
-            window.editorTest.settings.previewControls = 'expanded'
-        })
-        await page.setViewportSize({ width: 1069, height: 988 })
-        await settle(page)
-        const controls = page.locator('.preview-controls')
-        const body = controls.locator('.preview-controls-body')
-        const antialias = controls.getByLabel('Antialiasing', { exact: true })
-        const aspect = controls.getByRole('radiogroup', { name: 'Aspect Ratio', exact: true })
-        // Aspect Ratio stays one row, and the form extends below the short panel
-        // instead of scrolling while the screen has room.
-        const first = (await aspect
-            .getByRole('radio', { name: '16:9', exact: true })
-            .boundingBox())!
-        const last = (await aspect.getByRole('radio', { name: '4:3', exact: true }).boundingBox())!
-        expect(last.y).toBe(first.y)
-        expect(
-            await controls.evaluate(
-                (panel) =>
-                    panel.getBoundingClientRect().bottom >
-                    document.querySelector('.preview')!.getBoundingClientRect().bottom,
-            ),
-        ).toBe(true)
-        await expect(antialias).toBeInViewport()
-        await expect
-            .poll(() => body.evaluate((element) => element.scrollHeight - element.clientHeight))
-            .toBe(0)
-        await antialias.check()
-        await expect(antialias).toBeChecked()
-
-        await page.getByRole('button', { name: 'Minimize Preview Settings', exact: true }).click()
-        await page.getByRole('button', { name: 'Show Preview Settings', exact: true }).click()
-        await settle(page)
-        await expect(antialias).toBeInViewport()
-        await expect
-            .poll(() => body.evaluate((element) => element.scrollHeight - element.clientHeight))
-            .toBe(0)
-
-        // Even when the window itself is short, the header remains reachable
-        // and only the settings body scrolls.
-        await page.setViewportSize({ width: 1069, height: 128 })
-        await settle(page)
-        await expect
-            .poll(() => body.evaluate((element) => element.scrollHeight > element.clientHeight))
-            .toBe(true)
-        expect(
-            await controls.evaluate((panel) => panel.getBoundingClientRect().bottom),
-        ).toBeLessThanOrEqual(124)
-        await expect(
-            page.getByRole('button', { name: 'Minimize Preview Settings', exact: true }),
-        ).toBeInViewport()
-        await antialias.scrollIntoViewIfNeeded()
-        await expect(antialias).toBeInViewport()
-        await antialias.uncheck()
-        await expect(antialias).not.toBeChecked()
-        const speed = controls.getByRole('spinbutton', { name: 'Note Speed', exact: true })
-        await speed.scrollIntoViewIfNeeded()
-        await expect(speed).toBeInViewport()
-    })
-
-    test('settings fit wide panels, open beside narrow ones, and stay within small screens', async ({
-        page,
-    }) => {
-        const controls = page.locator('.preview-controls')
-        const fits = () =>
-            controls.evaluate((panel) => {
-                const bounds = panel.getBoundingClientRect()
-                return (
-                    bounds.left >= 0 &&
-                    bounds.right <= innerWidth &&
-                    bounds.bottom <= innerHeight &&
-                    panel.scrollWidth <= panel.clientWidth &&
-                    [...panel.querySelectorAll('input, select, span')].every((element) => {
-                        const rect = element.getBoundingClientRect()
-                        return (
-                            rect.width === 0 ||
-                            (rect.left >= bounds.left - 0.5 && rect.right <= bounds.right + 0.5)
-                        )
-                    })
-                )
+    test(
+        'long settings labels use available screen height and still scroll in a short window',
+        mainOnly,
+        async ({ page }) => {
+            // Wider text stands in for longer translations and platform font metrics.
+            await page.addStyleTag({
+                content: '.preview-controls { font-family: monospace; font-size: 16px; }',
             })
-        const placement = () =>
-            page.evaluate(() => {
-                const preview = document.querySelector('.preview')!.getBoundingClientRect()
-                const panel = document.querySelector('.preview-controls')!.getBoundingClientRect()
-                return panel.left >= preview.left && panel.right <= preview.right
-                    ? 'inside'
-                    : panel.left >= preview.right
-                      ? 'beside'
-                      : 'overlapping'
+            await page.evaluate(() => {
+                window.editorTest.settings.previewPosition = 'top'
+                window.editorTest.settings.topDockHeight = 140
+                window.editorTest.settings.previewControls = 'expanded'
             })
-
-        // A 320 px left panel holds the whole form below its playback bar.
-        await page.evaluate(() => (window.editorTest.settings.leftDockWidth = 320))
-        await settle(page)
-        await expect.poll(placement).toBe('inside')
-        expect(await fits()).toBe(true)
-
-        // The default 260 px panel at this size is too narrow for the form.
-        await page.setViewportSize({ width: 1069, height: 733 })
-        await page.evaluate(() => (window.editorTest.settings.leftDockWidth = 0))
-        await settle(page)
-        await expect.poll(placement).toBe('beside')
-        expect(await fits()).toBe(true)
-
-        // A phone keeps the form within its width, stacking labels when narrow.
-        await page.evaluate(() => {
-            window.editorTest.settings.previewPosition = 'top'
-            window.editorTest.settings.previewControls = 'expanded'
-            window.editorTest.settings.previewAntialias = true
-        })
-        for (const width of [390, 250]) {
-            await page.setViewportSize({ width, height: 700 })
+            await page.setViewportSize({ width: 1069, height: 988 })
             await settle(page)
-            await expect.poll(fits).toBe(true)
+            const controls = page.locator('.preview-controls')
+            const body = controls.locator('.preview-controls-body')
             const antialias = controls.getByLabel('Antialiasing', { exact: true })
+            const aspect = controls.getByRole('radiogroup', { name: 'Aspect Ratio', exact: true })
+            // Aspect Ratio stays one row, and the form extends below the short panel
+            // instead of scrolling while the screen has room.
+            const first = (await aspect
+                .getByRole('radio', { name: '16:9', exact: true })
+                .boundingBox())!
+            const last = (await aspect
+                .getByRole('radio', { name: '4:3', exact: true })
+                .boundingBox())!
+            expect(last.y).toBe(first.y)
+            expect(
+                await controls.evaluate(
+                    (panel) =>
+                        panel.getBoundingClientRect().bottom >
+                        document.querySelector('.preview')!.getBoundingClientRect().bottom,
+                ),
+            ).toBe(true)
+            await expect(antialias).toBeInViewport()
+            await expect
+                .poll(() => body.evaluate((element) => element.scrollHeight - element.clientHeight))
+                .toBe(0)
+            await antialias.check()
+            await expect(antialias).toBeChecked()
+
+            await page
+                .getByRole('button', { name: 'Minimize Preview Settings', exact: true })
+                .click()
+            await page.getByRole('button', { name: 'Show Preview Settings', exact: true }).click()
+            await settle(page)
+            await expect(antialias).toBeInViewport()
+            await expect
+                .poll(() => body.evaluate((element) => element.scrollHeight - element.clientHeight))
+                .toBe(0)
+
+            // Even when the window itself is short, the header remains reachable
+            // and only the settings body scrolls.
+            await page.setViewportSize({ width: 1069, height: 128 })
+            await settle(page)
+            await expect
+                .poll(() => body.evaluate((element) => element.scrollHeight > element.clientHeight))
+                .toBe(true)
+            expect(
+                await controls.evaluate((panel) => panel.getBoundingClientRect().bottom),
+            ).toBeLessThanOrEqual(124)
+            await expect(
+                page.getByRole('button', { name: 'Minimize Preview Settings', exact: true }),
+            ).toBeInViewport()
             await antialias.scrollIntoViewIfNeeded()
+            await expect(antialias).toBeInViewport()
             await antialias.uncheck()
             await expect(antialias).not.toBeChecked()
-            await antialias.check()
-        }
-        const label = (await controls.getByText('Antialiasing', { exact: true }).boundingBox())!
-        const field = (await controls.getByText('Enabled').last().boundingBox())!
-        expect(field.y).toBeGreaterThanOrEqual(label.y + label.height)
-    })
-})
+            const speed = controls.getByRole('spinbutton', { name: 'Note Speed', exact: true })
+            await speed.scrollIntoViewIfNeeded()
+            await expect(speed).toBeInViewport()
+        },
+    )
 
-test('preview number fields keep typing through re-renders and normalize on change', async ({
-    page,
-}) => {
-    const preview = page.locator('.preview-controls')
-    for (const [label, typed] of [
-        ['Note Speed', '9.2'],
-        ['Render Scale', '1.5'],
-    ] as const) {
-        const field = preview.getByRole('spinbutton', { name: label, exact: true })
-        await field.fill(typed)
-        // Another setting changing re-renders the form.
-        const toggle = () =>
-            page.evaluate(async () => {
-                const { settings, nextTick } = window.editorTest
-                settings.previewShowHitboxes = !settings.previewShowHitboxes
-                await nextTick()
+    test(
+        'settings fit wide panels, open beside narrow ones, and stay within small screens',
+        mainOnly,
+        async ({ page }) => {
+            const controls = page.locator('.preview-controls')
+            const fits = () =>
+                controls.evaluate((panel) => {
+                    const bounds = panel.getBoundingClientRect()
+                    return (
+                        bounds.left >= 0 &&
+                        bounds.right <= innerWidth &&
+                        bounds.bottom <= innerHeight &&
+                        panel.scrollWidth <= panel.clientWidth &&
+                        [...panel.querySelectorAll('input, select, span')].every((element) => {
+                            const rect = element.getBoundingClientRect()
+                            return (
+                                rect.width === 0 ||
+                                (rect.left >= bounds.left - 0.5 && rect.right <= bounds.right + 0.5)
+                            )
+                        })
+                    )
+                })
+            const placement = () =>
+                page.evaluate(() => {
+                    const preview = document.querySelector('.preview')!.getBoundingClientRect()
+                    const panel = document
+                        .querySelector('.preview-controls')!
+                        .getBoundingClientRect()
+                    return panel.left >= preview.left && panel.right <= preview.right
+                        ? 'inside'
+                        : panel.left >= preview.right
+                          ? 'beside'
+                          : 'overlapping'
+                })
+
+            // A 320 px left panel holds the whole form below its playback bar.
+            await page.evaluate(() => (window.editorTest.settings.leftDockWidth = 320))
+            await settle(page)
+            await expect.poll(placement).toBe('inside')
+            expect(await fits()).toBe(true)
+
+            // The default 260 px panel at this size is too narrow for the form.
+            await page.setViewportSize({ width: 1069, height: 733 })
+            await page.evaluate(() => (window.editorTest.settings.leftDockWidth = 0))
+            await settle(page)
+            await expect.poll(placement).toBe('beside')
+            expect(await fits()).toBe(true)
+
+            // A phone keeps the form within its width, stacking labels when narrow.
+            await page.evaluate(() => {
+                window.editorTest.settings.previewPosition = 'top'
+                window.editorTest.settings.previewControls = 'expanded'
+                window.editorTest.settings.previewAntialias = true
             })
-        await toggle()
-        await expect(field).toHaveValue(typed)
-        await field.press('Enter')
-        await expect(field).toHaveValue(typed)
-        await toggle()
-    }
-    const speed = preview.getByRole('spinbutton', { name: 'Note Speed', exact: true })
-    await speed.fill('99')
-    await speed.press('Enter')
-    await expect(speed).toHaveValue('12')
-    await speed.fill('')
-    await speed.press('Enter')
-    await expect(speed).toHaveValue('12')
+            for (const width of [390, 250]) {
+                await page.setViewportSize({ width, height: 700 })
+                await settle(page)
+                await expect.poll(fits).toBe(true)
+                const antialias = controls.getByLabel('Antialiasing', { exact: true })
+                await antialias.scrollIntoViewIfNeeded()
+                await antialias.uncheck()
+                await expect(antialias).not.toBeChecked()
+                await antialias.check()
+            }
+            const label = (await controls.getByText('Antialiasing', { exact: true }).boundingBox())!
+            const field = (await controls.getByText('Enabled').last().boundingBox())!
+            expect(field.y).toBeGreaterThanOrEqual(label.y + label.height)
+        },
+    )
 })
 
-test('a preview setting value that would truncate goes below its label', async ({ page }) => {
-    const rows = page.locator('.preview-controls .preview-setting')
-    const stacked = () =>
-        rows.evaluateAll((elements) =>
-            elements
-                .filter((element) => element.classList.contains('preview-setting-stacked'))
-                .map((element) => element.querySelector('.preview-setting-label')?.textContent),
+test(
+    'preview number fields keep typing through re-renders and normalize on change',
+    mainOnly,
+    async ({ page }) => {
+        const preview = page.locator('.preview-controls')
+        for (const [label, typed] of [
+            ['Note Speed', '9.2'],
+            ['Render Scale', '1.5'],
+        ] as const) {
+            const field = preview.getByRole('spinbutton', { name: label, exact: true })
+            await field.fill(typed)
+            // Another setting changing re-renders the form.
+            const toggle = () =>
+                page.evaluate(async () => {
+                    const { settings, nextTick } = window.editorTest
+                    settings.previewShowHitboxes = !settings.previewShowHitboxes
+                    await nextTick()
+                })
+            await toggle()
+            await expect(field).toHaveValue(typed)
+            await field.press('Enter')
+            await expect(field).toHaveValue(typed)
+            await toggle()
+        }
+        const speed = preview.getByRole('spinbutton', { name: 'Note Speed', exact: true })
+        await speed.fill('99')
+        await speed.press('Enter')
+        await expect(speed).toHaveValue('12')
+        await speed.fill('')
+        await speed.press('Enter')
+        await expect(speed).toHaveValue('12')
+    },
+)
+
+test(
+    'a preview setting value that would truncate goes below its label',
+    mainOnly,
+    async ({ page }) => {
+        const rows = page.locator('.preview-controls .preview-setting')
+        const stacked = () =>
+            rows.evaluateAll((elements) =>
+                elements
+                    .filter((element) => element.classList.contains('preview-setting-stacked'))
+                    .map((element) => element.querySelector('.preview-setting-label')?.textContent),
+            )
+        // Values that fit stay beside their labels.
+        await settle(page)
+        expect(await stacked()).toEqual([])
+
+        await page.setViewportSize({ width: 1280, height: 1000 })
+        // At the default width, the longer Korean value still fits in some system fonts.
+        const dock = (width: number) =>
+            page.evaluate((width) => (window.editorTest.settings.leftDockWidth = width), width)
+        const narrow = 265
+        await dock(narrow)
+        await page.evaluate(() => (window.editorTest.settings.locale = 'ko'))
+        const row = rows.filter({ hasText: '판정 범위 표시' })
+        await expect(row).toHaveClass(/preview-setting-stacked/)
+        const value = row.locator('.preview-toggle')
+        await expect(value).toHaveText('비활성화됨')
+        expect(await value.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+            true,
         )
-    // Values that fit stay beside their labels.
-    await settle(page)
-    expect(await stacked()).toEqual([])
+        // Measured at its longer state, a click doesn't move the row.
+        const box = await row.boundingBox()
+        await row.getByRole('switch').click()
+        await expect(value).toHaveText('활성화됨')
+        await settle(page)
+        await expect(row).toHaveClass(/preview-setting-stacked/)
+        expect(await row.boundingBox()).toEqual(box)
 
-    await page.setViewportSize({ width: 1280, height: 1000 })
-    await page.evaluate(() => (window.editorTest.settings.locale = 'ko'))
-    const row = rows.filter({ hasText: '판정 범위 표시' })
-    await expect(row).toHaveClass(/preview-setting-stacked/)
-    const value = row.locator('.preview-toggle')
-    await expect(value).toHaveText('비활성화됨')
-    expect(await value.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
-    // Measured at its longer state, a click doesn't move the row.
-    const box = await row.boundingBox()
-    await row.getByRole('switch').click()
-    await expect(value).toHaveText('활성화됨')
-    await settle(page)
-    await expect(row).toHaveClass(/preview-setting-stacked/)
-    expect(await row.boundingBox()).toEqual(box)
+        // A wider dock unstacks it and a narrower one stacks it again.
+        await dock(600)
+        await expect(row).not.toHaveClass(/preview-setting-stacked/)
+        await dock(narrow)
+        await expect(row).toHaveClass(/preview-setting-stacked/)
+        // Labels are measured again too: Japanese ones take room only while narrow.
+        const body = page.locator('.preview-controls .preview-controls-roomy')
+        await page.evaluate(() => (window.editorTest.settings.locale = 'ja'))
+        await expect(body).toHaveCount(1)
+        await dock(600)
+        await expect(body).toHaveCount(0)
+        await dock(narrow)
+        await expect(body).toHaveCount(1)
+    },
+)
 
-    // A wider dock unstacks it and a narrower one stacks it again.
-    const dock = (width: number) =>
-        page.evaluate((width) => (window.editorTest.settings.leftDockWidth = width), width)
-    const width = await page.evaluate(() => window.editorTest.settings.leftDockWidth)
-    await dock(600)
-    await expect(row).not.toHaveClass(/preview-setting-stacked/)
-    await dock(width)
-    await expect(row).toHaveClass(/preview-setting-stacked/)
-    // Labels are measured again too: Japanese ones take room only while narrow.
-    const body = page.locator('.preview-controls .preview-controls-roomy')
-    await page.evaluate(() => (window.editorTest.settings.locale = 'ja'))
-    await expect(body).toHaveCount(1)
-    await dock(600)
-    await expect(body).toHaveCount(0)
-    await dock(width)
-    await expect(body).toHaveCount(1)
-})
-
-test('a preview settings refit measures each label once', async ({ page }) => {
+test('a preview settings refit measures each label once', mainOnly, async ({ page }) => {
     await settle(page)
     const labels = await page.locator('.preview-controls .preview-setting-label').count()
     await page.evaluate(() => {
@@ -2234,36 +2355,40 @@ test('a preview settings refit measures each label once', async ({ page }) => {
     expect(await page.evaluate(() => window.labelMeasures)).toBe(labels * 2)
 })
 
-test('a preview settings refit reads the field labels, then the Assets label, each group before it sets any, so layout runs once a pass', async ({
-    page,
-}) => {
-    await settle(page)
-    const labels = await page.locator('.preview-controls .preview-setting-label').count()
-    // How many labels are set to their longest word or whole line at each label read.
-    await page.evaluate(() => {
-        const measure = Element.prototype.getBoundingClientRect
-        window.labelsSetAtReads = []
-        Element.prototype.getBoundingClientRect = function () {
-            if (this.classList.contains('preview-setting-label'))
-                window.labelsSetAtReads.push(
-                    [...document.querySelectorAll<HTMLElement>('.preview-setting-label')].filter(
-                        (label) => ['min-content', 'max-content'].includes(label.style.width),
-                    ).length,
-                )
-            return measure.call(this)
-        }
-    })
-    await page.evaluate(() => (window.editorTest.settings.locale = 'zhs'))
-    await settle(page)
-    // The fields' labels in one pass, then the Assets label in its own, after the fields' columns
-    // are set.
-    expect(await page.evaluate(() => window.labelsSetAtReads)).toEqual([
-        ...Array<number>(labels - 1).fill(0),
-        ...Array<number>(labels - 1).fill(labels - 1),
-        0,
-        1,
-    ])
-})
+test(
+    'a preview settings refit reads the field labels, then the Assets label, each group before it sets any, so layout runs once a pass',
+    mainOnly,
+    async ({ page }) => {
+        await settle(page)
+        const labels = await page.locator('.preview-controls .preview-setting-label').count()
+        // How many labels are set to their longest word or whole line at each label read.
+        await page.evaluate(() => {
+            const measure = Element.prototype.getBoundingClientRect
+            window.labelsSetAtReads = []
+            Element.prototype.getBoundingClientRect = function () {
+                if (this.classList.contains('preview-setting-label'))
+                    window.labelsSetAtReads.push(
+                        [
+                            ...document.querySelectorAll<HTMLElement>('.preview-setting-label'),
+                        ].filter((label) =>
+                            ['min-content', 'max-content'].includes(label.style.width),
+                        ).length,
+                    )
+                return measure.call(this)
+            }
+        })
+        await page.evaluate(() => (window.editorTest.settings.locale = 'zhs'))
+        await settle(page)
+        // The fields' labels in one pass, then the Assets label in its own, after the fields' columns
+        // are set.
+        expect(await page.evaluate(() => window.labelsSetAtReads)).toEqual([
+            ...Array<number>(labels - 1).fill(0),
+            ...Array<number>(labels - 1).fill(labels - 1),
+            0,
+            1,
+        ])
+    },
+)
 
 test('Show Combo draws the combo in the frame while it is on', async ({ page }) => {
     const drawn = async () => {
@@ -2282,158 +2407,169 @@ test('Show Combo draws the combo in the frame while it is on', async ({ page }) 
     expect(await drawn()).toBe(false)
 })
 
-test('preview options share persisted settings with the main options menu', async ({ page }) => {
-    const preview = page.locator('.preview-controls')
-    for (const label of ['Note Speed', 'Render Scale']) {
-        await expect(preview.getByText(label, { exact: true })).toBeVisible()
-        await expect(preview.getByRole('slider', { name: label, exact: true })).toHaveAttribute(
-            'title',
-            label,
-        )
-        await expect(preview.getByRole('spinbutton', { name: label, exact: true })).toHaveAttribute(
-            'title',
-            label,
-        )
-    }
-    await expect(
-        preview.getByRole('radiogroup', { name: 'Aspect Ratio', exact: true }),
-    ).toBeVisible()
-    await expect(preview.getByRole('combobox', { name: 'Position', exact: true })).toHaveValue(
-        'auto',
-    )
-    // Both entry points list the shared options in the same order. The form ends with Position and
-    // Assets; Settings starts with Assets and adds Parallel Rendering, a setting for a device whose
-    // preview looks wrong.
-    const order = [
-        'Note Speed',
-        'Highlight Selection',
-        'Show Hitboxes',
-        'Show Effects',
-        'Show Time',
-        'Show Combo',
-        'Test Aspect Ratio',
-        'Aspect Ratio',
-        'Render Scale',
-        'Antialiasing',
-        'Playback Controls',
-    ]
-    expect(
-        (await preview.locator('.preview-setting-label').allTextContents()).map((text) =>
-            text.trim(),
-        ),
-    ).toEqual([...order, 'Position', 'Assets'])
-    const speed = preview.getByRole('spinbutton', { name: 'Note Speed', exact: true })
-    const scale = preview.getByRole('spinbutton', { name: 'Render Scale', exact: true })
-    await speed.fill('9.25')
-    await speed.press('Enter')
-    await scale.fill('1.5')
-    await scale.press('Enter')
-    await preview.getByRole('radio', { name: '4:3', exact: true }).check()
-    await preview.getByLabel('Show Effects', { exact: true }).uncheck()
-    await preview.getByLabel('Antialiasing', { exact: true }).check()
-    await preview
-        .getByRole('combobox', { name: 'Playback Controls', exact: true })
-        .selectOption('overlay')
-    await page.keyboard.press(',')
-    const dialog = page.getByRole('dialog')
-    await expect(dialog.getByLabel('Note Speed', { exact: true })).toHaveValue('9.25')
-    await expect(dialog.getByLabel('Render Scale', { exact: true })).toHaveValue('1.5')
-    await expect(dialog.getByRole('combobox', { name: 'Aspect Ratio', exact: true })).toHaveValue(
-        String(4 / 3),
-    )
-    const section = dialog
-        .locator('section')
-        .filter({ has: page.getByRole('heading', { name: 'Preview', exact: true }) })
-    expect(
-        (await section.locator('.form-field-text').allTextContents()).map((text) => text.trim()),
-    ).toEqual([
-        'Assets',
-        ...order.slice(0, -1),
-        'Parallel Rendering',
-        'Playback Controls',
-        'Preview Settings Panel',
-    ])
-    const transport = dialog.getByRole('combobox', { name: 'Playback Controls', exact: true })
-    await expect(transport).toHaveValue('overlay')
-    await transport.selectOption('below')
-    // Placement lives with the other panels and shares the preview's own field.
-    await expect(dialog.getByRole('combobox', { name: 'Preview', exact: true })).toHaveValue('auto')
-    await dialog.getByRole('combobox', { name: 'Preview', exact: true }).selectOption('right')
-    await expect(dialog.getByRole('switch', { name: 'Show Effects', exact: true })).toHaveValue(
-        'Disabled',
-    )
-    await expect(dialog.getByRole('switch', { name: 'Antialiasing', exact: true })).toHaveValue(
-        'Enabled',
-    )
-    await dialog.getByLabel('Note Speed', { exact: true }).fill('8.5')
-    await dialog.getByLabel('Note Speed', { exact: true }).press('Tab')
-    await dialog.getByLabel('Render Scale', { exact: true }).fill('0.75')
-    await dialog.getByLabel('Render Scale', { exact: true }).press('Tab')
-    await dialog
-        .getByRole('combobox', { name: 'Aspect Ratio', exact: true })
-        .selectOption({ label: '21:9' })
-    await dialog.getByRole('switch', { name: 'Show Effects', exact: true }).click()
-    await dialog.getByRole('switch', { name: 'Antialiasing', exact: true }).click()
-    await dialog
-        .getByRole('combobox', { name: 'Preview Settings Panel', exact: true })
-        .selectOption('expanded')
-    await page.keyboard.press('Escape')
-    await expect(page.locator('[data-workspace-dock="right"] .preview')).toBeVisible()
-    await expect(preview.getByRole('combobox', { name: 'Position', exact: true })).toHaveValue(
-        'right',
-    )
-    await expect(speed).toHaveValue('8.5')
-    await expect(scale).toHaveValue('0.75')
-    await expect(preview.getByRole('radio', { name: '21:9', exact: true })).toBeChecked()
-    await expect(preview.getByLabel('Show Effects', { exact: true })).toBeChecked()
-    await expect(preview.getByLabel('Antialiasing', { exact: true })).not.toBeChecked()
-    await expect(
-        preview.getByRole('combobox', { name: 'Playback Controls', exact: true }),
-    ).toHaveValue('below')
-    await page.reload()
-    await page.evaluate(installEditorFixture)
-    await page.evaluate(() => {
-        window.editorTest.settings.showPreview = true
-    })
-    await expect(speed).toHaveValue('8.5')
-    await expect(scale).toHaveValue('0.75')
-    await expect(preview.getByRole('radio', { name: '21:9', exact: true })).toBeChecked()
-    await expect(preview.getByLabel('Show Effects', { exact: true })).toBeChecked()
-    await expect(preview.getByLabel('Antialiasing', { exact: true })).not.toBeChecked()
-    await expect(
-        preview.getByRole('combobox', { name: 'Playback Controls', exact: true }),
-    ).toHaveValue('below')
-})
-
-test('invalid persisted preview options normalize to valid settings', async ({ page }) => {
-    await page.evaluate(() => {
-        const values = {
-            previewNoteSpeed: 99,
-            previewRenderScale: -1,
-            previewAspectRatio: 0,
-            previewShowEffects: 'bad',
-            previewAntialias: null,
-            previewTransportPosition: 'beside',
+test(
+    'preview options share persisted settings with the main options menu',
+    mainOnly,
+    async ({ page }) => {
+        const preview = page.locator('.preview-controls')
+        for (const label of ['Note Speed', 'Render Scale']) {
+            await expect(preview.getByText(label, { exact: true })).toBeVisible()
+            await expect(preview.getByRole('slider', { name: label, exact: true })).toHaveAttribute(
+                'title',
+                label,
+            )
+            await expect(
+                preview.getByRole('spinbutton', { name: label, exact: true }),
+            ).toHaveAttribute('title', label)
         }
-        for (const [key, value] of Object.entries(values))
-            localStorage.setItem(`sonolus-next-sekai-editor.${key}`, JSON.stringify(value))
-    })
-    await page.reload()
-    await page.evaluate(installEditorFixture)
-    expect(
+        await expect(
+            preview.getByRole('radiogroup', { name: 'Aspect Ratio', exact: true }),
+        ).toBeVisible()
+        await expect(preview.getByRole('combobox', { name: 'Position', exact: true })).toHaveValue(
+            'auto',
+        )
+        // Both entry points list the shared options in the same order. The form ends with Position and
+        // Assets; Settings starts with Assets and adds Parallel Rendering, a setting for a device whose
+        // preview looks wrong.
+        const order = [
+            'Note Speed',
+            'Highlight Selection',
+            'Show Hitboxes',
+            'Show Effects',
+            'Show Time',
+            'Show Combo',
+            'Test Aspect Ratio',
+            'Aspect Ratio',
+            'Render Scale',
+            'Antialiasing',
+            'Playback Controls',
+        ]
+        expect(
+            (await preview.locator('.preview-setting-label').allTextContents()).map((text) =>
+                text.trim(),
+            ),
+        ).toEqual([...order, 'Position', 'Assets'])
+        const speed = preview.getByRole('spinbutton', { name: 'Note Speed', exact: true })
+        const scale = preview.getByRole('spinbutton', { name: 'Render Scale', exact: true })
+        await speed.fill('9.25')
+        await speed.press('Enter')
+        await scale.fill('1.5')
+        await scale.press('Enter')
+        await preview.getByRole('radio', { name: '4:3', exact: true }).check()
+        await preview.getByLabel('Show Effects', { exact: true }).uncheck()
+        await preview.getByLabel('Antialiasing', { exact: true }).check()
+        await preview
+            .getByRole('combobox', { name: 'Playback Controls', exact: true })
+            .selectOption('overlay')
+        await page.keyboard.press(',')
+        const dialog = page.getByRole('dialog')
+        await expect(dialog.getByLabel('Note Speed', { exact: true })).toHaveValue('9.25')
+        await expect(dialog.getByLabel('Render Scale', { exact: true })).toHaveValue('1.5')
+        await expect(
+            dialog.getByRole('combobox', { name: 'Aspect Ratio', exact: true }),
+        ).toHaveValue(String(4 / 3))
+        const section = dialog
+            .locator('section')
+            .filter({ has: page.getByRole('heading', { name: 'Preview', exact: true }) })
+        expect(
+            (await section.locator('.form-field-text').allTextContents()).map((text) =>
+                text.trim(),
+            ),
+        ).toEqual([
+            'Assets',
+            ...order.slice(0, -1),
+            'Parallel Rendering',
+            'Playback Controls',
+            'Preview Settings Panel',
+        ])
+        const transport = dialog.getByRole('combobox', { name: 'Playback Controls', exact: true })
+        await expect(transport).toHaveValue('overlay')
+        await transport.selectOption('below')
+        // Placement lives with the other panels and shares the preview's own field.
+        await expect(dialog.getByRole('combobox', { name: 'Preview', exact: true })).toHaveValue(
+            'auto',
+        )
+        await dialog.getByRole('combobox', { name: 'Preview', exact: true }).selectOption('right')
+        await expect(dialog.getByRole('switch', { name: 'Show Effects', exact: true })).toHaveValue(
+            'Disabled',
+        )
+        await expect(dialog.getByRole('switch', { name: 'Antialiasing', exact: true })).toHaveValue(
+            'Enabled',
+        )
+        await dialog.getByLabel('Note Speed', { exact: true }).fill('8.5')
+        await dialog.getByLabel('Note Speed', { exact: true }).press('Tab')
+        await dialog.getByLabel('Render Scale', { exact: true }).fill('0.75')
+        await dialog.getByLabel('Render Scale', { exact: true }).press('Tab')
+        await dialog
+            .getByRole('combobox', { name: 'Aspect Ratio', exact: true })
+            .selectOption({ label: '21:9' })
+        await dialog.getByRole('switch', { name: 'Show Effects', exact: true }).click()
+        await dialog.getByRole('switch', { name: 'Antialiasing', exact: true }).click()
+        await dialog
+            .getByRole('combobox', { name: 'Preview Settings Panel', exact: true })
+            .selectOption('expanded')
+        await page.keyboard.press('Escape')
+        await expect(page.locator('[data-workspace-dock="right"] .preview')).toBeVisible()
+        await expect(preview.getByRole('combobox', { name: 'Position', exact: true })).toHaveValue(
+            'right',
+        )
+        await expect(speed).toHaveValue('8.5')
+        await expect(scale).toHaveValue('0.75')
+        await expect(preview.getByRole('radio', { name: '21:9', exact: true })).toBeChecked()
+        await expect(preview.getByLabel('Show Effects', { exact: true })).toBeChecked()
+        await expect(preview.getByLabel('Antialiasing', { exact: true })).not.toBeChecked()
+        await expect(
+            preview.getByRole('combobox', { name: 'Playback Controls', exact: true }),
+        ).toHaveValue('below')
+        await page.reload()
+        await page.evaluate(installEditorFixture)
         await page.evaluate(() => {
-            const s = window.editorTest.settings
-            return [
-                s.previewNoteSpeed,
-                s.previewRenderScale,
-                s.previewAspectRatio,
-                s.previewShowEffects,
-                s.previewAntialias,
-                s.previewTransportPosition,
-            ]
-        }),
-    ).toEqual([12, 0.25, 16 / 9, true, false, 'auto'])
-})
+            window.editorTest.settings.showPreview = true
+        })
+        await expect(speed).toHaveValue('8.5')
+        await expect(scale).toHaveValue('0.75')
+        await expect(preview.getByRole('radio', { name: '21:9', exact: true })).toBeChecked()
+        await expect(preview.getByLabel('Show Effects', { exact: true })).toBeChecked()
+        await expect(preview.getByLabel('Antialiasing', { exact: true })).not.toBeChecked()
+        await expect(
+            preview.getByRole('combobox', { name: 'Playback Controls', exact: true }),
+        ).toHaveValue('below')
+    },
+)
+
+test(
+    'invalid persisted preview options normalize to valid settings',
+    mainOnly,
+    async ({ page }) => {
+        await page.evaluate(() => {
+            const values = {
+                previewNoteSpeed: 99,
+                previewRenderScale: -1,
+                previewAspectRatio: 0,
+                previewShowEffects: 'bad',
+                previewAntialias: null,
+                previewTransportPosition: 'beside',
+            }
+            for (const [key, value] of Object.entries(values))
+                localStorage.setItem(`sonolus-next-sekai-editor.${key}`, JSON.stringify(value))
+        })
+        await page.reload()
+        await page.evaluate(installEditorFixture)
+        expect(
+            await page.evaluate(() => {
+                const s = window.editorTest.settings
+                return [
+                    s.previewNoteSpeed,
+                    s.previewRenderScale,
+                    s.previewAspectRatio,
+                    s.previewShowEffects,
+                    s.previewAntialias,
+                    s.previewTransportPosition,
+                ]
+            }),
+        ).toEqual([12, 0.25, 16 / 9, true, false, 'auto'])
+    },
+)
 
 test.describe('preview panel lifecycle', () => {
     const skinRequests = (page: Page) => {
@@ -2529,100 +2665,111 @@ test.describe('preview panel lifecycle', () => {
         await expect(page.locator('.preview-controls')).toBeHidden()
     })
 
-    test('pointer use of settings and playback controls returns editor shortcuts', async ({
-        page,
-    }) => {
-        const controls = page.locator('.preview-controls')
-        const focusInDock = () =>
-            page.evaluate(() => !!document.activeElement?.closest('[data-workspace-dock]'))
-        await controls.getByRole('radio', { name: '21:9', exact: true }).click()
-        expect(await focusInDock()).toBe(false)
-        await controls.getByLabel('Show Effects', { exact: true }).click()
-        expect(await focusInDock()).toBe(false)
-        const slider = controls.getByRole('slider', { name: 'Render Scale', exact: true })
-        const box = (await slider.boundingBox())!
-        await page.mouse.click(box.x + box.width * 0.9, box.y + box.height / 2)
-        await expect(slider).not.toHaveValue('1')
-        expect(await focusInDock()).toBe(false)
-        await page.getByRole('button', { name: 'Minimize Preview Settings', exact: true }).click()
-        expect(await focusInDock()).toBe(false)
-        await page.getByRole('button', { name: 'Show Preview Settings', exact: true }).click()
-        expect(await focusInDock()).toBe(false)
-        await page.getByRole('button', { name: 'Play Preview', exact: true }).click()
-        expect(await focusInDock()).toBe(false)
-        await page.getByRole('button', { name: 'Pause Preview', exact: true }).click()
-        expect(await focusInDock()).toBe(false)
-    })
+    test(
+        'pointer use of settings and playback controls returns editor shortcuts',
+        mainOnly,
+        async ({ page }) => {
+            const controls = page.locator('.preview-controls')
+            const focusInDock = () =>
+                page.evaluate(() => !!document.activeElement?.closest('[data-workspace-dock]'))
+            await controls.getByRole('radio', { name: '21:9', exact: true }).click()
+            expect(await focusInDock()).toBe(false)
+            await controls.getByLabel('Show Effects', { exact: true }).click()
+            expect(await focusInDock()).toBe(false)
+            const slider = controls.getByRole('slider', { name: 'Render Scale', exact: true })
+            const box = (await slider.boundingBox())!
+            await page.mouse.click(box.x + box.width * 0.9, box.y + box.height / 2)
+            await expect(slider).not.toHaveValue('1')
+            expect(await focusInDock()).toBe(false)
+            await page
+                .getByRole('button', { name: 'Minimize Preview Settings', exact: true })
+                .click()
+            expect(await focusInDock()).toBe(false)
+            await page.getByRole('button', { name: 'Show Preview Settings', exact: true }).click()
+            expect(await focusInDock()).toBe(false)
+            await page.getByRole('button', { name: 'Play Preview', exact: true }).click()
+            expect(await focusInDock()).toBe(false)
+            await page.getByRole('button', { name: 'Pause Preview', exact: true }).click()
+            expect(await focusInDock()).toBe(false)
+        },
+    )
 
     // A fine pointer's strip always fits below even the shortest top dock; a
     // touch strip is taller and shows over the image there.
     test.describe('on touch', () => {
         test.use({ hasTouch: true })
 
-        test('settings stay reachable while a bar shown earlier covers a shorter image', async ({
-            page,
-        }) => {
-            await page.setViewportSize({ width: 400, height: 1180 })
+        test(
+            'settings stay reachable while a bar shown earlier covers a shorter image',
+            mainOnly,
+            async ({ page }) => {
+                await page.setViewportSize({ width: 400, height: 1180 })
+                await page.evaluate(() => {
+                    const { settings } = window.editorTest
+                    settings.previewPosition = 'top'
+                    settings.topDockHeight = 420
+                    settings.previewControls = 'collapsed'
+                })
+                await settle(page)
+                await expect(page.locator('.preview-transport-toggle')).toHaveCount(0)
+                await page.evaluate(() => (window.editorTest.settings.topDockHeight = 160))
+                await settle(page)
+                // The bar stays up over the image, and the settings toggle stays clear of it.
+                await expect(
+                    page.getByRole('button', { name: 'Hide Playback Controls', exact: true }),
+                ).toHaveCount(1)
+                const toggle = page.getByRole('button', {
+                    name: 'Show Preview Settings',
+                    exact: true,
+                })
+                await expect(toggle).toBeVisible()
+                await toggle.click()
+                await expect(page.locator('.preview-controls')).toBeVisible()
+                const geometry = await readPreviewChrome(page)
+                expect(geometry.headerReachable).toBe(true)
+                expect(geometry.transportReachable.length).toBeGreaterThanOrEqual(4)
+                expect(geometry.transportReachable.every(Boolean)).toBe(true)
+                expect(overlapArea(geometry.settings, geometry.bar!)).toBe(0)
+                const antialias = page.getByRole('switch', { name: 'Antialiasing', exact: true })
+                await antialias.check()
+                await expect(antialias).toBeChecked()
+            },
+        )
+    })
+
+    test(
+        'a top preview beside Groups opens settings under the dock in full view',
+        mainOnly,
+        async ({ page }) => {
+            await page.setViewportSize({ width: 1280, height: 720 })
             await page.evaluate(() => {
                 const { settings } = window.editorTest
                 settings.previewPosition = 'top'
-                settings.topDockHeight = 420
-                settings.previewControls = 'collapsed'
+                settings.groupsPosition = 'top'
+                settings.showGroups = true
+                settings.previewControls = 'expanded'
             })
             await settle(page)
-            await expect(page.locator('.preview-transport-toggle')).toHaveCount(0)
-            await page.evaluate(() => (window.editorTest.settings.topDockHeight = 160))
-            await settle(page)
-            // The bar stays up over the image, and the settings toggle stays clear of it.
+            await expect(page.locator('[data-workspace-dock="top"] .preview')).toBeVisible()
             await expect(
-                page.getByRole('button', { name: 'Hide Playback Controls', exact: true }),
-            ).toHaveCount(1)
-            const toggle = page.getByRole('button', { name: 'Show Preview Settings', exact: true })
-            await expect(toggle).toBeVisible()
-            await toggle.click()
-            await expect(page.locator('.preview-controls')).toBeVisible()
+                page
+                    .locator('[data-workspace-dock="top"] #workspace-panel-groups')
+                    .getByRole('button', { name: 'All Groups', exact: true }),
+            ).toBeVisible()
             const geometry = await readPreviewChrome(page)
+            expect(geometry.settings.top).toBeGreaterThanOrEqual(geometry.preview.bottom)
+            expect(geometry.settings.left).toBeGreaterThanOrEqual(0)
+            expect(geometry.settings.right).toBeLessThanOrEqual(geometry.viewport.width)
+            expect(geometry.settings.bottom).toBeLessThanOrEqual(geometry.viewport.height)
+            expect(overlapArea(geometry.settings, geometry.preview)).toBe(0)
             expect(geometry.headerReachable).toBe(true)
-            expect(geometry.transportReachable.length).toBeGreaterThanOrEqual(4)
             expect(geometry.transportReachable.every(Boolean)).toBe(true)
-            expect(overlapArea(geometry.settings, geometry.bar!)).toBe(0)
             const antialias = page.getByRole('switch', { name: 'Antialiasing', exact: true })
+            await antialias.scrollIntoViewIfNeeded()
             await antialias.check()
             await expect(antialias).toBeChecked()
-        })
-    })
-
-    test('a top preview beside Groups opens settings under the dock in full view', async ({
-        page,
-    }) => {
-        await page.setViewportSize({ width: 1280, height: 720 })
-        await page.evaluate(() => {
-            const { settings } = window.editorTest
-            settings.previewPosition = 'top'
-            settings.groupsPosition = 'top'
-            settings.showGroups = true
-            settings.previewControls = 'expanded'
-        })
-        await settle(page)
-        await expect(page.locator('[data-workspace-dock="top"] .preview')).toBeVisible()
-        await expect(
-            page
-                .locator('[data-workspace-dock="top"] #workspace-panel-groups')
-                .getByRole('button', { name: 'All Groups', exact: true }),
-        ).toBeVisible()
-        const geometry = await readPreviewChrome(page)
-        expect(geometry.settings.top).toBeGreaterThanOrEqual(geometry.preview.bottom)
-        expect(geometry.settings.left).toBeGreaterThanOrEqual(0)
-        expect(geometry.settings.right).toBeLessThanOrEqual(geometry.viewport.width)
-        expect(geometry.settings.bottom).toBeLessThanOrEqual(geometry.viewport.height)
-        expect(overlapArea(geometry.settings, geometry.preview)).toBe(0)
-        expect(geometry.headerReachable).toBe(true)
-        expect(geometry.transportReachable.every(Boolean)).toBe(true)
-        const antialias = page.getByRole('switch', { name: 'Antialiasing', exact: true })
-        await antialias.scrollIntoViewIfNeeded()
-        await antialias.check()
-        await expect(antialias).toBeChecked()
-    })
+        },
+    )
 
     test('rotating between docks remounts the preview cleanly without decoding again', async ({
         page,
@@ -2690,54 +2837,59 @@ test.describe('preview panel lifecycle', () => {
         { width: 1024, height: 768 },
         { width: 1280, height: 500 },
     ]) {
-        test(`settings never cover elevation editor controls at ${width}x${height}`, async ({
-            page,
-        }) => {
-            await page.setViewportSize({ width, height })
-            await page.evaluate(() => {
-                const { settings } = window.editorTest
-                settings.showGroups = true
-                settings.previewControls = 'expanded'
-            })
-            for (const split of ['disallow', 'allow'] as const) {
-                await page.evaluate((split) => {
-                    window.editorTest.settings.elevationEditorSideBySide = split
-                }, split)
-                if (!(await page.locator('.elevation-editor').count()))
-                    await page.keyboard.press('t')
-                await expect(page.locator('.elevation-editor')).toBeVisible()
-                await settle(page)
-                await expect(page.locator('.preview-controls')).toBeVisible()
-                for (const control of [
-                    page.getByRole('spinbutton', { name: 'Beat', exact: true }),
-                    page.getByRole('combobox', { name: 'Elevation Snapping', exact: true }),
-                    page.getByRole('button', { name: 'Close Elevation Editor', exact: true }),
-                ]) {
+        test(
+            `settings never cover elevation editor controls at ${width}x${height}`,
+            mainOnly,
+            async ({ page }) => {
+                await page.setViewportSize({ width, height })
+                await page.evaluate(() => {
+                    const { settings } = window.editorTest
+                    settings.showGroups = true
+                    settings.previewControls = 'expanded'
+                })
+                for (const split of ['disallow', 'allow'] as const) {
+                    await page.evaluate((split) => {
+                        window.editorTest.settings.elevationEditorSideBySide = split
+                    }, split)
+                    if (!(await page.locator('.elevation-editor').count()))
+                        await page.keyboard.press('t')
+                    await expect(page.locator('.elevation-editor')).toBeVisible()
+                    await settle(page)
+                    await expect(page.locator('.preview-controls')).toBeVisible()
+                    for (const control of [
+                        page.getByRole('spinbutton', { name: 'Beat', exact: true }),
+                        page.getByRole('combobox', { name: 'Elevation Snapping', exact: true }),
+                        page.getByRole('button', { name: 'Close Elevation Editor', exact: true }),
+                    ]) {
+                        expect(
+                            await control.evaluate((element) => {
+                                const r = element.getBoundingClientRect()
+                                return element.contains(
+                                    document.elementFromPoint(
+                                        r.x + r.width / 2,
+                                        r.y + r.height / 2,
+                                    ),
+                                )
+                            }),
+                        ).toBe(true)
+                    }
+                    const geometry = await readPreviewChrome(page)
+                    const header = (await page.locator('.elevation-header').boundingBox())!
                     expect(
-                        await control.evaluate((element) => {
-                            const r = element.getBoundingClientRect()
-                            return element.contains(
-                                document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2),
-                            )
+                        overlapArea(geometry.settings, {
+                            left: header.x,
+                            top: header.y,
+                            right: header.x + header.width,
+                            bottom: header.y + header.height,
                         }),
-                    ).toBe(true)
+                    ).toBe(0)
+                    expect(geometry.headerReachable).toBe(true)
                 }
-                const geometry = await readPreviewChrome(page)
-                const header = (await page.locator('.elevation-header').boundingBox())!
-                expect(
-                    overlapArea(geometry.settings, {
-                        left: header.x,
-                        top: header.y,
-                        right: header.x + header.width,
-                        bottom: header.y + header.height,
-                    }),
-                ).toBe(0)
-                expect(geometry.headerReachable).toBe(true)
-            }
-        })
+            },
+        )
     }
 
-    test('the settings form follows its toggle in the tab order', async ({ page }) => {
+    test('the settings form follows its toggle in the tab order', mainOnly, async ({ page }) => {
         const toggle = page.locator('.preview-settings-toggle')
         await toggle.focus()
         await expect(toggle).toHaveAttribute('aria-expanded', 'true')
@@ -2768,279 +2920,311 @@ test.describe('preview panel lifecycle', () => {
         await expect(toggle).toBeFocused()
     })
 
-    test('a pointer click on an aspect segment returns shortcuts to the editor', async ({
-        page,
-    }) => {
-        await expect(page.locator('.preview-controls')).toBeVisible()
-        const radios = page.locator('.preview-controls [role="radiogroup"] input')
-        await expect(radios.first()).toBeVisible()
-        const inForm = () =>
-            page.evaluate(() => !!document.activeElement?.closest('.preview-controls'))
-        // The checked segment, which changes nothing, and then another.
-        const checked = await radios.evaluateAll((inputs) =>
-            inputs.findIndex((input) => (input as HTMLInputElement).checked),
-        )
-        await radios.nth(checked).click()
-        expect(await inForm()).toBe(false)
-        await radios.nth(checked === 0 ? 1 : 0).click()
-        expect(await inForm()).toBe(false)
-        // A keyboard choice keeps focus for the next arrow key.
-        await radios.nth(0).focus()
-        await page.keyboard.press('ArrowRight')
-        await expect(radios.nth(1)).toBeFocused()
-    })
-
-    test('a form outside the panel avoids the toolbar and closes on an outside press', async ({
-        page,
-    }) => {
-        // Inside a roomy panel the form stays open while the editor is used.
-        const editor = (await page.locator('canvas.editor-chart').boundingBox())!
-        await page.mouse.click(editor.x + editor.width - 40, editor.y + 40)
-        await expect(page.locator('.preview-controls')).toBeVisible()
-
-        await page.setViewportSize({ width: 390, height: 844 })
-        await page.evaluate(() => {
-            window.editorTest.settings.previewPosition = 'top'
-            window.editorTest.settings.previewControls = 'expanded'
-        })
-        await settle(page)
-        const controls = page.locator('.preview-controls')
-        await expect(controls).toBeVisible()
-        const geometry = await readPreviewChrome(page)
-        expect(geometry.settings.top).toBeGreaterThanOrEqual(geometry.preview.bottom)
-        const toolbar = await page.evaluate(() => {
-            const rects = [...document.querySelectorAll('[data-editor-toolbar] > *')].map(
-                (element) => element.getBoundingClientRect(),
+    test(
+        'a pointer click on an aspect segment returns shortcuts to the editor',
+        mainOnly,
+        async ({ page }) => {
+            await expect(page.locator('.preview-controls')).toBeVisible()
+            const radios = page.locator('.preview-controls [role="radiogroup"] input')
+            await expect(radios.first()).toBeVisible()
+            const inForm = () =>
+                page.evaluate(() => !!document.activeElement?.closest('.preview-controls'))
+            // The checked segment, which changes nothing, and then another.
+            const checked = await radios.evaluateAll((inputs) =>
+                inputs.findIndex((input) => (input as HTMLInputElement).checked),
             )
-            return {
-                left: Math.min(...rects.map((rect) => rect.left)),
-                top: Math.min(...rects.map((rect) => rect.top)),
-                right: Math.max(...rects.map((rect) => rect.right)),
-                bottom: Math.max(...rects.map((rect) => rect.bottom)),
-            }
-        })
-        expect(overlapArea(geometry.settings, toolbar)).toBe(0)
+            await radios.nth(checked).click()
+            expect(await inForm()).toBe(false)
+            await radios.nth(checked === 0 ? 1 : 0).click()
+            expect(await inForm()).toBe(false)
+            // A keyboard choice keeps focus for the next arrow key.
+            await radios.nth(0).focus()
+            await page.keyboard.press('ArrowRight')
+            await expect(radios.nth(1)).toBeFocused()
+        },
+    )
 
-        // Presses inside the form keep it open; one outside dismisses it.
-        await controls.getByRole('radio', { name: '4:3', exact: true }).click()
-        await expect(controls).toBeVisible()
-        await page.mouse.click(4, geometry.settings.bottom + 8)
-        await expect(controls).toBeHidden()
-        await expect(
-            page.getByRole('button', { name: 'Show Preview Settings', exact: true }),
-        ).toBeVisible()
-    })
+    test(
+        'a form outside the panel avoids the toolbar and closes on an outside press',
+        mainOnly,
+        async ({ page }) => {
+            // Inside a roomy panel the form stays open while the editor is used.
+            const editor = (await page.locator('canvas.editor-chart').boundingBox())!
+            await page.mouse.click(editor.x + editor.width - 40, editor.y + 40)
+            await expect(page.locator('.preview-controls')).toBeVisible()
 
-    test('Below keeps the full strip and time under a short top preview', async ({ page }) => {
-        await page.setViewportSize({ width: 1366, height: 600 })
-        await page.evaluate(() => {
-            const { settings } = window.editorTest
-            settings.previewPosition = 'top'
-            settings.topDockHeight = 150
-            settings.previewTransportPosition = 'below'
-        })
-        await settle(page)
-        await expect(page.locator('.preview-transport-toggle')).toHaveCount(0)
-        await expect(page.locator('.preview-transport')).toBeVisible()
-        await expect(page.locator('.transport-time')).toBeVisible()
-        await expect(page.locator('.transport-corner-time')).toHaveCount(0)
-        await expect(page.getByRole('button', { name: 'Back 100 ms', exact: true })).toBeVisible()
-        const geometry = await page.evaluate(() => {
-            const image = document.querySelector('.preview-viewport')!.getBoundingClientRect()
-            const strip = document.querySelector('.preview-transport')!.getBoundingClientRect()
-            const preview = document.querySelector('.preview')!.getBoundingClientRect()
-            return {
-                gap: strip.top - image.bottom,
-                center: strip.left + strip.width / 2 - (preview.left + preview.width / 2),
-                imageCenter: image.left + image.width / 2 - (preview.left + preview.width / 2),
-            }
-        })
-        expect(geometry.gap).toBeCloseTo(4, 1)
-        expect(geometry.center).toBeCloseTo(0, 0)
-        expect(geometry.imageCenter).toBeCloseTo(0, 0)
-    })
+            await page.setViewportSize({ width: 390, height: 844 })
+            await page.evaluate(() => {
+                window.editorTest.settings.previewPosition = 'top'
+                window.editorTest.settings.previewControls = 'expanded'
+            })
+            await settle(page)
+            const controls = page.locator('.preview-controls')
+            await expect(controls).toBeVisible()
+            const geometry = await readPreviewChrome(page)
+            expect(geometry.settings.top).toBeGreaterThanOrEqual(geometry.preview.bottom)
+            const toolbar = await page.evaluate(() => {
+                const rects = [...document.querySelectorAll('[data-editor-toolbar] > *')].map(
+                    (element) => element.getBoundingClientRect(),
+                )
+                return {
+                    left: Math.min(...rects.map((rect) => rect.left)),
+                    top: Math.min(...rects.map((rect) => rect.top)),
+                    right: Math.max(...rects.map((rect) => rect.right)),
+                    bottom: Math.max(...rects.map((rect) => rect.bottom)),
+                }
+            })
+            expect(overlapArea(geometry.settings, toolbar)).toBe(0)
 
-    test('Auto moves the strip over the image the moment both no longer fit', async ({ page }) => {
-        await page.setViewportSize({ width: 390, height: 844 })
-        await page.evaluate(() => {
-            const { settings } = window.editorTest
-            settings.previewPosition = 'top'
-            settings.previewControls = 'collapsed'
-            settings.topDockHeight = 300
-        })
-        await settle(page)
-        const read = () =>
-            page.evaluate(() => {
-                const preview = document.querySelector('.preview')!.getBoundingClientRect()
+            // Presses inside the form keep it open; one outside dismisses it.
+            await controls.getByRole('radio', { name: '4:3', exact: true }).click()
+            await expect(controls).toBeVisible()
+            await page.mouse.click(4, geometry.settings.bottom + 8)
+            await expect(controls).toBeHidden()
+            await expect(
+                page.getByRole('button', { name: 'Show Preview Settings', exact: true }),
+            ).toBeVisible()
+        },
+    )
+
+    test(
+        'Below keeps the full strip and time under a short top preview',
+        mainOnly,
+        async ({ page }) => {
+            await page.setViewportSize({ width: 1366, height: 600 })
+            await page.evaluate(() => {
+                const { settings } = window.editorTest
+                settings.previewPosition = 'top'
+                settings.topDockHeight = 150
+                settings.previewTransportPosition = 'below'
+            })
+            await settle(page)
+            await expect(page.locator('.preview-transport-toggle')).toHaveCount(0)
+            await expect(page.locator('.preview-transport')).toBeVisible()
+            await expect(page.locator('.transport-time')).toBeVisible()
+            await expect(page.locator('.transport-corner-time')).toHaveCount(0)
+            await expect(
+                page.getByRole('button', { name: 'Back 100 ms', exact: true }),
+            ).toBeVisible()
+            const geometry = await page.evaluate(() => {
                 const image = document.querySelector('.preview-viewport')!.getBoundingClientRect()
                 const strip = document.querySelector('.preview-transport')!.getBoundingClientRect()
+                const preview = document.querySelector('.preview')!.getBoundingClientRect()
                 return {
-                    overlay: !!document.querySelector('.preview-transport-toggle'),
-                    image: {
-                        top: image.top - preview.top,
-                        width: image.width,
-                        height: image.height,
-                    },
-                    stripTop: strip.top - preview.top,
-                    stripBottom: strip.bottom - preview.top,
+                    gap: strip.top - image.bottom,
+                    center: strip.left + strip.width / 2 - (preview.left + preview.width / 2),
+                    imageCenter: image.left + image.width / 2 - (preview.left + preview.width / 2),
                 }
             })
-        const strip = page.getByRole('group', { name: 'Preview Playback Controls', exact: true })
-        const roomy = await read()
-        expect(roomy.overlay).toBe(false)
-        // A 390 px image is 219.375 px tall; with the 52 px strip below it needs
-        // 271.375 px, less a half-pixel allowance for rounded dock sizes.
-        const fitted = { width: 390, height: 219.375 }
-        for (const [height, overlay] of [
-            [272, false],
-            [270, true],
-            [240, true],
-            [272, false],
-        ] as const) {
+            expect(geometry.gap).toBeCloseTo(4, 1)
+            expect(geometry.center).toBeCloseTo(0, 0)
+            expect(geometry.imageCenter).toBeCloseTo(0, 0)
+        },
+    )
+
+    test(
+        'Auto moves the strip over the image the moment both no longer fit',
+        mainOnly,
+        async ({ page }) => {
+            await page.setViewportSize({ width: 390, height: 844 })
+            await page.evaluate(() => {
+                const { settings } = window.editorTest
+                settings.previewPosition = 'top'
+                settings.previewControls = 'collapsed'
+                settings.topDockHeight = 300
+            })
+            await settle(page)
+            const read = () =>
+                page.evaluate(() => {
+                    const preview = document.querySelector('.preview')!.getBoundingClientRect()
+                    const image = document
+                        .querySelector('.preview-viewport')!
+                        .getBoundingClientRect()
+                    const strip = document
+                        .querySelector('.preview-transport')!
+                        .getBoundingClientRect()
+                    return {
+                        overlay: !!document.querySelector('.preview-transport-toggle'),
+                        image: {
+                            top: image.top - preview.top,
+                            width: image.width,
+                            height: image.height,
+                        },
+                        stripTop: strip.top - preview.top,
+                        stripBottom: strip.bottom - preview.top,
+                    }
+                })
+            const strip = page.getByRole('group', {
+                name: 'Preview Playback Controls',
+                exact: true,
+            })
+            const roomy = await read()
+            expect(roomy.overlay).toBe(false)
+            // A 390 px image is 219.375 px tall; with the 52 px strip below it needs
+            // 271.375 px, less a half-pixel allowance for rounded dock sizes.
+            const fitted = { width: 390, height: 219.375 }
+            for (const [height, overlay] of [
+                [272, false],
+                [270, true],
+                [240, true],
+                [272, false],
+            ] as const) {
+                await page.evaluate(
+                    (height) => (window.editorTest.settings.topDockHeight = height),
+                    height,
+                )
+                await settle(page)
+                const layout = await read()
+                expect(layout.overlay).toBe(overlay)
+                // The image never shrinks or moves; only the strip changes place.
+                expect(layout.image).toEqual({ top: layout.image.top, ...fitted })
+                expect(layout.image.top).toBeLessThan(0.5)
+                await expect(strip).toBeVisible()
+                expect(layout.stripBottom).toBeLessThanOrEqual(height)
+                if (!overlay)
+                    expect(layout.stripTop - layout.image.top).toBeCloseTo(fitted.height + 4, 1)
+            }
+
+            // Overlay keeps a visible strip in view, inside the image even in a tall panel.
+            await page.evaluate(() => {
+                window.editorTest.settings.topDockHeight = 400
+                window.editorTest.settings.previewTransportPosition = 'overlay'
+            })
+            await settle(page)
+            const overlay = await read()
+            expect(overlay.overlay).toBe(true)
+            await expect(strip).toBeVisible()
+            expect(overlay.image.width).toBe(390)
+            expect(overlay.stripBottom).toBeCloseTo(overlay.image.top + overlay.image.height - 4, 1)
+            // Below brings back the strip below the image at its full size.
             await page.evaluate(
-                (height) => (window.editorTest.settings.topDockHeight = height),
-                height,
+                () => (window.editorTest.settings.previewTransportPosition = 'below'),
             )
             await settle(page)
-            const layout = await read()
-            expect(layout.overlay).toBe(overlay)
-            // The image never shrinks or moves; only the strip changes place.
-            expect(layout.image).toEqual({ top: layout.image.top, ...fitted })
-            expect(layout.image.top).toBeLessThan(0.5)
-            await expect(strip).toBeVisible()
-            expect(layout.stripBottom).toBeLessThanOrEqual(height)
-            if (!overlay)
-                expect(layout.stripTop - layout.image.top).toBeCloseTo(fitted.height + 4, 1)
-        }
+            expect((await read()).overlay).toBe(false)
+        },
+    )
 
-        // Overlay keeps a visible strip in view, inside the image even in a tall panel.
-        await page.evaluate(() => {
-            window.editorTest.settings.topDockHeight = 400
-            window.editorTest.settings.previewTransportPosition = 'overlay'
-        })
-        await settle(page)
-        const overlay = await read()
-        expect(overlay.overlay).toBe(true)
-        await expect(strip).toBeVisible()
-        expect(overlay.image.width).toBe(390)
-        expect(overlay.stripBottom).toBeCloseTo(overlay.image.top + overlay.image.height - 4, 1)
-        // Below brings back the strip below the image at its full size.
-        await page.evaluate(() => (window.editorTest.settings.previewTransportPosition = 'below'))
-        await settle(page)
-        expect((await read()).overlay).toBe(false)
-    })
+    test(
+        'an automatically opened form closes instead of jumping out over the editor',
+        mainOnly,
+        async ({ page }) => {
+            await page.setViewportSize({ width: 1920, height: 1080 })
+            await settle(page)
+            const controls = page.locator('.preview-controls')
+            await expect(controls).toBeVisible()
+            expect(await page.evaluate(() => window.editorTest.settings.previewControls)).toBe(
+                'auto',
+            )
+            // Opening Groups below shrinks the panel so the form no longer fits inside.
+            await page.evaluate(async () => {
+                const { showPanel } = await import('/src/editor/workspace/index.ts')
+                showPanel('groups')
+            })
+            await expect(
+                page
+                    .locator('[data-workspace-dock="left"] #workspace-panel-groups')
+                    .getByRole('button', { name: 'All Groups', exact: true }),
+            ).toBeVisible()
+            await expect(controls).toBeHidden()
+            expect(await page.evaluate(() => window.editorTest.settings.previewControls)).toBe(
+                'auto',
+            )
 
-    test('an automatically opened form closes instead of jumping out over the editor', async ({
-        page,
-    }) => {
-        await page.setViewportSize({ width: 1920, height: 1080 })
-        await settle(page)
-        const controls = page.locator('.preview-controls')
-        await expect(controls).toBeVisible()
-        expect(await page.evaluate(() => window.editorTest.settings.previewControls)).toBe('auto')
-        // Opening Groups below shrinks the panel so the form no longer fits inside.
-        await page.evaluate(async () => {
-            const { showPanel } = await window.editorTest.appImport<
-                typeof import('../../src/editor/workspace')
-            >('/src/editor/workspace/index.ts')
-            showPanel('groups')
-        })
-        await expect(
-            page
-                .locator('[data-workspace-dock="left"] #workspace-panel-groups')
-                .getByRole('button', { name: 'All Groups', exact: true }),
-        ).toBeVisible()
-        await expect(controls).toBeHidden()
-        expect(await page.evaluate(() => window.editorTest.settings.previewControls)).toBe('auto')
+            // Opened deliberately, it goes beside the dock at its full width.
+            await page.getByRole('button', { name: 'Show Preview Settings', exact: true }).click()
+            await expect(controls).toBeVisible()
+            const geometry = await readPreviewChrome(page)
+            expect(geometry.settings.left).toBeGreaterThanOrEqual(geometry.preview.right)
+            expect(geometry.settings.right - geometry.settings.left).toBe(352)
+            const label = (await controls
+                .getByText('Highlight Selection', { exact: true })
+                .boundingBox())!
+            expect(label.height).toBeLessThan(24)
+        },
+    )
 
-        // Opened deliberately, it goes beside the dock at its full width.
-        await page.getByRole('button', { name: 'Show Preview Settings', exact: true }).click()
-        await expect(controls).toBeVisible()
-        const geometry = await readPreviewChrome(page)
-        expect(geometry.settings.left).toBeGreaterThanOrEqual(geometry.preview.right)
-        expect(geometry.settings.right - geometry.settings.left).toBe(352)
-        const label = (await controls
-            .getByText('Highlight Selection', { exact: true })
-            .boundingBox())!
-        expect(label.height).toBeLessThan(24)
-    })
-
-    test('a form taller than its room below the bar opens and scrolls there, following focus', async ({
-        page,
-    }) => {
-        const controls = page.locator('.preview-controls')
-        const body = controls.locator('.preview-controls-body')
-        await expect(controls).toBeVisible()
-        // The form's full height, and how much shorter its room is than the window.
-        const { height, margin } = await controls.evaluate((element) => {
-            const body = element.querySelector('.preview-controls-body')!
-            return {
-                height:
-                    element.firstElementChild!.getBoundingClientRect().height + body.scrollHeight,
-                margin: innerHeight - parseFloat(getComputedStyle(element).maxHeight),
-            }
-        })
-        // A window with room for four fifths of the form, then a new preview there.
-        await page.setViewportSize({ width: 1600, height: Math.round(height * 0.8 + margin) })
-        await page.evaluate(() => (window.editorTest.settings.showPreview = false))
-        await expect(page.locator('.preview')).toHaveCount(0)
-        await page.evaluate(() => (window.editorTest.settings.showPreview = true))
-        await expect(controls).toBeVisible()
-        await settle(page)
-        const geometry = await readPreviewChrome(page)
-        expect(geometry.settings.top).toBeGreaterThanOrEqual(geometry.bar!.bottom)
-        expect(geometry.settings.left).toBeGreaterThanOrEqual(geometry.preview.left)
-        expect(geometry.settings.right).toBeLessThanOrEqual(geometry.preview.right)
-        expect(geometry.settings.bottom).toBeLessThanOrEqual(geometry.preview.bottom)
-        expect(geometry.scrolls).toBe(true)
-        expect(await body.evaluate((element) => element.scrollTop)).toBe(0)
-
-        // Each control that takes focus by Tab scrolls fully into the body's view, down to
-        // Position in the last row.
-        await page.locator('.preview-settings-toggle').focus()
-        await page.keyboard.press('Tab')
-        for (let step = 0; step < 20; step++) {
-            await page.keyboard.press('Tab')
-            const focused = await page.evaluate(() => {
-                const active = document.activeElement!
-                const rect = active.getBoundingClientRect()
-                const view = document
-                    .querySelector('.preview-controls-body')!
-                    .getBoundingClientRect()
+    test(
+        'a form taller than its room below the bar opens and scrolls there, following focus',
+        mainOnly,
+        async ({ page }) => {
+            const controls = page.locator('.preview-controls')
+            const body = controls.locator('.preview-controls-body')
+            await expect(controls).toBeVisible()
+            // The form's full height, and how much shorter its room is than the window.
+            const { height, margin } = await controls.evaluate((element) => {
+                const body = element.querySelector('.preview-controls-body')!
                 return {
-                    shown: rect.top >= view.top - 0.5 && rect.bottom <= view.bottom + 0.5,
-                    last:
-                        active ===
-                        [...document.querySelectorAll('.preview-controls select')].at(-1),
+                    height:
+                        element.firstElementChild!.getBoundingClientRect().height +
+                        body.scrollHeight,
+                    margin: innerHeight - parseFloat(getComputedStyle(element).maxHeight),
                 }
             })
-            expect(focused.shown).toBe(true)
-            if (focused.last) break
-        }
-        const placement = controls.getByRole('combobox', { name: 'Position', exact: true })
-        await expect(placement).toBeFocused()
-        expect(await body.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
-    })
+            // A window with room for four fifths of the form, then a new preview there.
+            await page.setViewportSize({ width: 1600, height: Math.round(height * 0.8 + margin) })
+            await page.evaluate(() => (window.editorTest.settings.showPreview = false))
+            await expect(page.locator('.preview')).toHaveCount(0)
+            await page.evaluate(() => (window.editorTest.settings.showPreview = true))
+            await expect(controls).toBeVisible()
+            await settle(page)
+            const geometry = await readPreviewChrome(page)
+            expect(geometry.settings.top).toBeGreaterThanOrEqual(geometry.bar!.bottom)
+            expect(geometry.settings.left).toBeGreaterThanOrEqual(geometry.preview.left)
+            expect(geometry.settings.right).toBeLessThanOrEqual(geometry.preview.right)
+            expect(geometry.settings.bottom).toBeLessThanOrEqual(geometry.preview.bottom)
+            expect(geometry.scrolls).toBe(true)
+            expect(await body.evaluate((element) => element.scrollTop)).toBe(0)
 
-    test('a short top dock scrolls its form under the dock rather than over the image', async ({
-        page,
-    }) => {
-        await page.setViewportSize({ width: 1280, height: 500 })
-        await page.evaluate(() => {
-            const { settings } = window.editorTest
-            settings.previewPosition = 'top'
-            settings.previewControls = 'expanded'
-        })
-        await settle(page)
-        const geometry = await readPreviewChrome(page)
-        expect(geometry.settings.top).toBeGreaterThanOrEqual(geometry.preview.bottom)
-        expect(geometry.settings.bottom).toBeLessThanOrEqual(500)
-        expect(geometry.headerReachable).toBe(true)
-        const antialias = page.getByRole('switch', { name: 'Antialiasing', exact: true })
-        await antialias.scrollIntoViewIfNeeded()
-        await antialias.check()
-        await expect(antialias).toBeChecked()
-    })
+            // Each control that takes focus by Tab scrolls fully into the body's view, down to
+            // Position in the last row.
+            await page.locator('.preview-settings-toggle').focus()
+            await page.keyboard.press('Tab')
+            for (let step = 0; step < 20; step++) {
+                await page.keyboard.press('Tab')
+                const focused = await page.evaluate(() => {
+                    const active = document.activeElement!
+                    const rect = active.getBoundingClientRect()
+                    const view = document
+                        .querySelector('.preview-controls-body')!
+                        .getBoundingClientRect()
+                    return {
+                        shown: rect.top >= view.top - 0.5 && rect.bottom <= view.bottom + 0.5,
+                        last:
+                            active ===
+                            [...document.querySelectorAll('.preview-controls select')].at(-1),
+                    }
+                })
+                expect(focused.shown).toBe(true)
+                if (focused.last) break
+            }
+            const placement = controls.getByRole('combobox', { name: 'Position', exact: true })
+            await expect(placement).toBeFocused()
+            expect(await body.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
+        },
+    )
+
+    test(
+        'a short top dock scrolls its form under the dock rather than over the image',
+        mainOnly,
+        async ({ page }) => {
+            await page.setViewportSize({ width: 1280, height: 500 })
+            await page.evaluate(() => {
+                const { settings } = window.editorTest
+                settings.previewPosition = 'top'
+                settings.previewControls = 'expanded'
+            })
+            await settle(page)
+            const geometry = await readPreviewChrome(page)
+            expect(geometry.settings.top).toBeGreaterThanOrEqual(geometry.preview.bottom)
+            expect(geometry.settings.bottom).toBeLessThanOrEqual(500)
+            expect(geometry.headerReachable).toBe(true)
+            const antialias = page.getByRole('switch', { name: 'Antialiasing', exact: true })
+            await antialias.scrollIntoViewIfNeeded()
+            await antialias.check()
+            await expect(antialias).toBeChecked()
+        },
+    )
 
     test('a reopened preview appears in place without a jumping toggle or empty first frame', async ({
         page,
@@ -3079,42 +3263,44 @@ test.describe('preview panel lifecycle', () => {
     ]) {
         test.describe(`on touch at ${width}x${height}`, () => {
             test.use({ hasTouch: true })
-            test(`showing the strip on demand never moves the image at ${width}x${height}`, async ({
-                page,
-            }) => {
-                await page.setViewportSize({ width, height })
-                await page.evaluate((topDockHeight) => {
-                    const { settings } = window.editorTest
-                    settings.previewPosition = 'top'
-                    settings.topDockHeight = topDockHeight
-                    settings.previewControls = 'collapsed'
-                }, topDockHeight)
-                await settle(page)
-                const toggle = page.locator('.preview-transport-toggle')
-                await expect(toggle).toHaveCount(1)
-                const image = () =>
-                    page.evaluate(() => {
-                        const { x, y, width, height } = document
-                            .querySelector('.preview-viewport')!
-                            .getBoundingClientRect()
-                        return { x, y, width, height }
-                    })
-                const strip = page.locator('.preview-transport')
-                if (await strip.isVisible()) {
+            test(
+                `showing the strip on demand never moves the image at ${width}x${height}`,
+                mainOnly,
+                async ({ page }) => {
+                    await page.setViewportSize({ width, height })
+                    await page.evaluate((topDockHeight) => {
+                        const { settings } = window.editorTest
+                        settings.previewPosition = 'top'
+                        settings.topDockHeight = topDockHeight
+                        settings.previewControls = 'collapsed'
+                    }, topDockHeight)
+                    await settle(page)
+                    const toggle = page.locator('.preview-transport-toggle')
+                    await expect(toggle).toHaveCount(1)
+                    const image = () =>
+                        page.evaluate(() => {
+                            const { x, y, width, height } = document
+                                .querySelector('.preview-viewport')!
+                                .getBoundingClientRect()
+                            return { x, y, width, height }
+                        })
+                    const strip = page.locator('.preview-transport')
+                    if (await strip.isVisible()) {
+                        await toggle.click({ position: { x: 12, y: 40 } })
+                        await expect(strip).toBeHidden()
+                    }
+                    await settle(page)
+                    const hidden = await image()
+                    await toggle.click({ position: { x: 12, y: 40 } })
+                    await expect(strip).toBeVisible()
+                    await settle(page)
+                    expect(await image()).toEqual(hidden)
                     await toggle.click({ position: { x: 12, y: 40 } })
                     await expect(strip).toBeHidden()
-                }
-                await settle(page)
-                const hidden = await image()
-                await toggle.click({ position: { x: 12, y: 40 } })
-                await expect(strip).toBeVisible()
-                await settle(page)
-                expect(await image()).toEqual(hidden)
-                await toggle.click({ position: { x: 12, y: 40 } })
-                await expect(strip).toBeHidden()
-                await settle(page)
-                expect(await image()).toEqual(hidden)
-            })
+                    await settle(page)
+                    expect(await image()).toEqual(hidden)
+                },
+            )
         })
     }
 
@@ -3146,175 +3332,188 @@ test.describe('preview panel lifecycle', () => {
         ).toEqual(before)
     })
 
-    test('reopening the preview leaves no listeners, observers or contexts behind', async ({
-        page,
-    }) => {
-        // Wait for startup to register its page listeners before counting.
-        await expect
-            .poll(() => page.evaluate(() => window.nseStartupTest !== undefined), {
-                timeout: 20_000,
-            })
-            .toBe(true)
-        await page.evaluate(() => {
-            const listeners = new Map<string, number>()
-            const nameOf = (target: EventTarget) =>
-                target === window
-                    ? 'window'
-                    : target === document
-                      ? 'document'
-                      : target === window.visualViewport
-                        ? 'visual'
-                        : `media ${(target as MediaQueryList).media}`
-            // The browser keeps one listener for each target, type, callback and capture flag.
-            const registered = new Map<EventTarget, Map<unknown, Set<string>>>()
-            const track = (
-                target: EventTarget,
-                added: boolean,
-                type: string,
-                listener: EventListenerOrEventListenerObject | null,
-                options?: boolean | EventListenerOptions,
-            ) => {
-                if (!listener) return
-                const capture = typeof options === 'boolean' ? options : !!options?.capture
-                const callbacks = registered.get(target) ?? new Map<unknown, Set<string>>()
-                registered.set(target, callbacks)
-                const flags = callbacks.get(listener) ?? new Set<string>()
-                callbacks.set(listener, flags)
-                const id = `${type} ${capture}`
-                if (flags.has(id) === added) return
-                if (added) flags.add(id)
-                else flags.delete(id)
-                const key = `${nameOf(target)}:${type}`
-                listeners.set(key, (listeners.get(key) ?? 0) + (added ? 1 : -1))
-            }
-            const owners = [window, document, window.visualViewport!, MediaQueryList.prototype]
-            for (const owner of owners as EventTarget[]) {
-                const add = owner.addEventListener
-                const remove = owner.removeEventListener
-                owner.addEventListener = function (this: EventTarget, type, listener, options) {
-                    track(this, true, type, listener, options)
-                    Reflect.apply(add, this, [type, listener, options])
+    test(
+        'reopening the preview leaves no listeners, observers or contexts behind',
+        { tag: '@countListeners' },
+        async ({ page }) => {
+            // Wait for startup to register its page listeners before counting.
+            await expect
+                .poll(() => page.evaluate(() => window.nseStartupTest !== undefined), {
+                    timeout: 20_000,
+                })
+                .toBe(true)
+            await page.evaluate(() => {
+                const listeners = new Map<string, number>()
+                const nameOf = (target: EventTarget) =>
+                    target === window
+                        ? 'window'
+                        : target === document
+                          ? 'document'
+                          : target === window.visualViewport
+                            ? 'visual'
+                            : `media ${(target as MediaQueryList).media}`
+                // The browser keeps one listener for each target, type, callback and capture flag.
+                const registered = new Map<EventTarget, Map<unknown, Set<string>>>()
+                const track = (
+                    target: EventTarget,
+                    added: boolean,
+                    type: string,
+                    listener: EventListenerOrEventListenerObject | null,
+                    options?: boolean | EventListenerOptions,
+                ) => {
+                    if (!listener) return
+                    const capture = typeof options === 'boolean' ? options : !!options?.capture
+                    const callbacks = registered.get(target) ?? new Map<unknown, Set<string>>()
+                    registered.set(target, callbacks)
+                    const flags = callbacks.get(listener) ?? new Set<string>()
+                    callbacks.set(listener, flags)
+                    const id = `${type} ${capture}`
+                    if (flags.has(id) === added) return
+                    if (added) flags.add(id)
+                    else flags.delete(id)
+                    const key = `${nameOf(target)}:${type}`
+                    listeners.set(key, (listeners.get(key) ?? 0) + (added ? 1 : -1))
                 }
-                owner.removeEventListener = function (this: EventTarget, type, listener, options) {
-                    track(this, false, type, listener, options)
-                    Reflect.apply(remove, this, [type, listener, options])
+                const owners = [window, document, window.visualViewport!, MediaQueryList.prototype]
+                for (const owner of owners as EventTarget[]) {
+                    const add = owner.addEventListener
+                    const remove = owner.removeEventListener
+                    owner.addEventListener = function (this: EventTarget, type, listener, options) {
+                        track(this, true, type, listener, options)
+                        Reflect.apply(add, this, [type, listener, options])
+                    }
+                    owner.removeEventListener = function (
+                        this: EventTarget,
+                        type,
+                        listener,
+                        options,
+                    ) {
+                        track(this, false, type, listener, options)
+                        Reflect.apply(remove, this, [type, listener, options])
+                    }
                 }
-            }
-            const observed = new Map<ResizeObserver, Set<Element>>()
-            const observe = ResizeObserver.prototype.observe
-            ResizeObserver.prototype.observe = function (target, options) {
-                observed.set(this, (observed.get(this) ?? new Set()).add(target))
-                observe.call(this, target, options)
-            }
-            const disconnect = ResizeObserver.prototype.disconnect
-            ResizeObserver.prototype.disconnect = function () {
-                observed.delete(this)
-                disconnect.call(this)
-            }
-            ;(window as unknown as { leakState: () => unknown }).leakState = () => ({
-                listeners: Object.fromEntries([...listeners].filter(([, count]) => count)),
-                observers: observed.size,
-                canvases: document.querySelectorAll('.preview canvas').length,
-                settings: document.querySelectorAll('.preview-controls').length,
+                const observed = new Map<ResizeObserver, Set<Element>>()
+                const observe = ResizeObserver.prototype.observe
+                ResizeObserver.prototype.observe = function (target, options) {
+                    observed.set(this, (observed.get(this) ?? new Set()).add(target))
+                    observe.call(this, target, options)
+                }
+                const disconnect = ResizeObserver.prototype.disconnect
+                ResizeObserver.prototype.disconnect = function () {
+                    observed.delete(this)
+                    disconnect.call(this)
+                }
+                ;(window as unknown as { leakState: () => unknown }).leakState = () => ({
+                    listeners: Object.fromEntries([...listeners].filter(([, count]) => count)),
+                    observers: observed.size,
+                    canvases: document.querySelectorAll('.preview canvas').length,
+                    settings: document.querySelectorAll('.preview-controls').length,
+                })
             })
-        })
-        const cycle = async () => {
-            await page.evaluate(() => (window.editorTest.settings.showPreview = false))
-            await expect(page.locator('.preview')).toHaveCount(0)
-            await page.evaluate(() => (window.editorTest.settings.showPreview = true))
-            await expect(
-                page.locator('.preview-controls').getByText('Note Speed', { exact: true }),
-            ).toBeVisible()
-            await settle(page)
-        }
-        const state = () =>
-            page.evaluate(() => (window as unknown as { leakState: () => unknown }).leakState())
-        await cycle()
-        const first = await state()
-        for (let i = 0; i < 8; i++) await cycle()
-        expect(await state()).toEqual(first)
-        // Every open uploads two atlases to a new context. Only the shown preview should hold one.
-        await expect
-            .poll(() =>
-                page.evaluate(
-                    () => window.previewTest.uploads / 2 - (window.previewTest.releases ?? 0),
-                ),
-            )
-            .toBe(1)
-        // The preview still renders after many contexts were created and released.
-        const frames = await page.evaluate(() => window.previewTest.frames)
-        await page.evaluate(() => (window.editorTest.view.cursorTime += 0.25))
-        await expect
-            .poll(() => page.evaluate(() => window.previewTest.frames))
-            .toBeGreaterThan(frames)
-        expect(await page.evaluate(() => window.previewTest.bitmaps)).toBe(2)
-    })
+            const cycle = async () => {
+                await page.evaluate(() => (window.editorTest.settings.showPreview = false))
+                await expect(page.locator('.preview')).toHaveCount(0)
+                await page.evaluate(() => (window.editorTest.settings.showPreview = true))
+                await expect(
+                    page.locator('.preview-controls').getByText('Note Speed', { exact: true }),
+                ).toBeVisible()
+                await settle(page)
+            }
+            const state = () =>
+                page.evaluate(() => (window as unknown as { leakState: () => unknown }).leakState())
+            await cycle()
+            const first = await state()
+            for (let i = 0; i < 8; i++) await cycle()
+            expect(await state()).toEqual(first)
+            // Every open uploads two atlases to a new context. Only the shown preview should hold one.
+            await expect
+                .poll(() =>
+                    page.evaluate(
+                        () => window.previewTest.uploads / 2 - (window.previewTest.releases ?? 0),
+                    ),
+                )
+                .toBe(1)
+            // The preview still renders after many contexts were created and released.
+            const frames = await page.evaluate(() => window.previewTest.frames)
+            await page.evaluate(() => (window.editorTest.view.cursorTime += 0.25))
+            await expect
+                .poll(() => page.evaluate(() => window.previewTest.frames))
+                .toBeGreaterThan(frames)
+            expect(await page.evaluate(() => window.previewTest.bitmaps)).toBe(2)
+        },
+    )
 })
 
-test('Ctrl+Z in a preview number field showing its value undoes the last edit', async ({
-    page,
-}) => {
-    await page.evaluate(async () => {
-        const { history, fixtures, store, appImport } = window.editorTest
-        history.resetState(false, structuredClone(fixtures.notes), 0, { sourceName: 'undo.json' })
-        const { editSelectedEditableEntities } = await appImport<
-            typeof import('../../src/editor/sidebars/default')
-        >('/src/editor/sidebars/default/index.ts')
-        history.replaceState({
-            ...history.state.value,
-            selectedEntities: [...store.getAllEntities()].filter((e) => e.type === 'note'),
+test(
+    'Ctrl+Z in a preview number field showing its value undoes the last edit',
+    mainOnly,
+    async ({ page }) => {
+        await page.evaluate(async () => {
+            const { history, fixtures, store } = window.editorTest
+            history.resetState(false, structuredClone(fixtures.notes), 0, {
+                sourceName: 'undo.json',
+            })
+            const { editSelectedEditableEntities } =
+                await import('/src/editor/sidebars/default/index.ts')
+            history.replaceState({
+                ...history.state.value,
+                selectedEntities: [...store.getAllEntities()].filter((e) => e.type === 'note'),
+            })
+            editSelectedEditableEntities({ isCritical: true })
         })
-        editSelectedEditableEntities({ isCritical: true })
-    })
-    const canUndo = () => page.evaluate(() => window.editorTest.history.canUndo.value)
-    expect(await canUndo()).toBe(true)
-    const speed = page
-        .locator('.preview-controls')
-        .getByRole('spinbutton', { name: 'Note Speed', exact: true })
-    const shown = await speed.inputValue()
-    await speed.focus()
-    // Typing keeps its native undo.
-    await page.keyboard.press('End')
-    await page.keyboard.type('1')
-    await page.keyboard.press('ControlOrMeta+z')
-    await expect(speed).toHaveValue(shown)
-    expect(await canUndo()).toBe(true)
-    await page.keyboard.press('ControlOrMeta+z')
-    await expect.poll(canUndo).toBe(false)
-    await expect(speed).toHaveValue(shown)
-    await expect(speed).toBeFocused()
-})
-
-test('Ctrl+Z and Ctrl+Y on preview sliders, switches and selects reach the editor', async ({
-    page,
-}) => {
-    await page.evaluate(async () => {
-        const { history, fixtures, store, appImport } = window.editorTest
-        history.resetState(false, structuredClone(fixtures.notes), 0, { sourceName: 'undo.json' })
-        const { editSelectedEditableEntities } = await appImport<
-            typeof import('../../src/editor/sidebars/default')
-        >('/src/editor/sidebars/default/index.ts')
-        history.replaceState({
-            ...history.state.value,
-            selectedEntities: [...store.getAllEntities()].filter((e) => e.type === 'note'),
-        })
-        editSelectedEditableEntities({ isCritical: true })
-    })
-    const canUndo = () => page.evaluate(() => window.editorTest.history.canUndo.value)
-    const panel = page.locator('.preview-controls')
-    for (const control of [
-        panel.locator('input[type="range"]').first(),
-        panel.getByRole('switch').first(),
-        panel.locator('select').first(),
-    ]) {
-        await control.focus()
+        const canUndo = () => page.evaluate(() => window.editorTest.history.canUndo.value)
+        expect(await canUndo()).toBe(true)
+        const speed = page
+            .locator('.preview-controls')
+            .getByRole('spinbutton', { name: 'Note Speed', exact: true })
+        const shown = await speed.inputValue()
+        await speed.focus()
+        // Typing keeps its native undo.
+        await page.keyboard.press('End')
+        await page.keyboard.type('1')
+        await page.keyboard.press('ControlOrMeta+z')
+        await expect(speed).toHaveValue(shown)
+        expect(await canUndo()).toBe(true)
         await page.keyboard.press('ControlOrMeta+z')
         await expect.poll(canUndo).toBe(false)
-        await page.keyboard.press('ControlOrMeta+y')
-        await expect.poll(canUndo).toBe(true)
-        await expect(control).toBeFocused()
-    }
-})
+        await expect(speed).toHaveValue(shown)
+        await expect(speed).toBeFocused()
+    },
+)
+
+test(
+    'Ctrl+Z and Ctrl+Y on preview sliders, switches and selects reach the editor',
+    mainOnly,
+    async ({ page }) => {
+        await page.evaluate(async () => {
+            const { history, fixtures, store } = window.editorTest
+            history.resetState(false, structuredClone(fixtures.notes), 0, {
+                sourceName: 'undo.json',
+            })
+            const { editSelectedEditableEntities } =
+                await import('/src/editor/sidebars/default/index.ts')
+            history.replaceState({
+                ...history.state.value,
+                selectedEntities: [...store.getAllEntities()].filter((e) => e.type === 'note'),
+            })
+            editSelectedEditableEntities({ isCritical: true })
+        })
+        const canUndo = () => page.evaluate(() => window.editorTest.history.canUndo.value)
+        const panel = page.locator('.preview-controls')
+        for (const control of [
+            panel.locator('input[type="range"]').first(),
+            panel.getByRole('switch').first(),
+            panel.locator('select').first(),
+        ]) {
+            await control.focus()
+            await page.keyboard.press('ControlOrMeta+z')
+            await expect.poll(canUndo).toBe(false)
+            await page.keyboard.press('ControlOrMeta+y')
+            await expect.poll(canUndo).toBe(true)
+            await expect(control).toBeFocused()
+        }
+    },
+)
 
 test.describe('background during panel resizing', () => {
     test.use({ deviceScaleFactor: 4 })
@@ -3323,9 +3522,7 @@ test.describe('background during panel resizing', () => {
         await expect
             .poll(() =>
                 page.evaluate(async () => {
-                    const { assetSession } = await window.editorTest.appImport<
-                        typeof import('../../src/preview/assets')
-                    >('/src/preview/assets/index.ts')
+                    const { assetSession } = await import('/src/preview/assets/index.ts')
                     return assetSession.slots.background.value.state
                 }),
             )
@@ -3336,9 +3533,7 @@ test.describe('background during panel resizing', () => {
                 previewRenderScale: 1,
                 previewAntialias: false,
             })
-            const { assetSession } = await window.editorTest.appImport<
-                typeof import('../../src/preview/assets')
-            >('/src/preview/assets/index.ts')
+            const { assetSession } = await import('/src/preview/assets/index.ts')
             const slot = assetSession.slots.background
             slot.value = { state: 'ready', value: { ...slot.value.value!, blur: 6 } }
         })
@@ -3362,9 +3557,7 @@ test.describe('background during panel resizing', () => {
         expect(before.allocations).toBeGreaterThan(0)
         expect(before.blurs).toBeGreaterThan(0)
         await page.evaluate(async () => {
-            const { dockSizeDrafts } = await window.editorTest.appImport<
-                typeof import('../../src/editor/workspace')
-            >('/src/editor/workspace/index.ts')
+            const { dockSizeDrafts } = await import('/src/editor/workspace/index.ts')
             dockSizeDrafts.value = { top: window.editorTest.settings.topDockHeight }
         })
         for (const nextHeight of [539.75, 539.5, 539.25]) {
@@ -3379,9 +3572,7 @@ test.describe('background during panel resizing', () => {
             expect(current.blurs).toBe(before.blurs)
         }
         await page.evaluate(async () => {
-            const { dockSizeDrafts } = await window.editorTest.appImport<
-                typeof import('../../src/editor/workspace')
-            >('/src/editor/workspace/index.ts')
+            const { dockSizeDrafts } = await import('/src/editor/workspace/index.ts')
             dockSizeDrafts.value = {}
         })
         await settle(page)
@@ -3394,17 +3585,13 @@ test("transparent backgrounds use the current theme's backdrop", async ({ page }
     await expect
         .poll(() =>
             page.evaluate(async () => {
-                const { assetSession } = await window.editorTest.appImport<
-                    typeof import('../../src/preview/assets')
-                >('/src/preview/assets/index.ts')
+                const { assetSession } = await import('/src/preview/assets/index.ts')
                 return assetSession.slots.background.value.state
             }),
         )
         .toBe('ready')
     await page.evaluate(async () => {
-        const { assetSession } = await window.editorTest.appImport<
-            typeof import('../../src/preview/assets')
-        >('/src/preview/assets/index.ts')
+        const { assetSession } = await import('/src/preview/assets/index.ts')
         const slot = assetSession.slots.background
         const previous = slot.value.value!
         const image = new OffscreenCanvas(1, 1)

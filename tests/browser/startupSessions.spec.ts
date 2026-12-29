@@ -19,7 +19,6 @@ type Row = Record<string, unknown>
 /** Seeds every page of the context: the storage test hooks, and the panels out of the way. */
 const seed = (context: BrowserContext, extra: Record<string, string> = {}) =>
     context.addInitScript((extra) => {
-        performance.setResourceTimingBufferSize(5000)
         localStorage.setItem('nse.test.storage', '{}')
         localStorage.setItem('sonolus-next-sekai-editor.showPreview', 'false')
         localStorage.setItem('sonolus-next-sekai-editor.showSidebar', 'false')
@@ -55,24 +54,20 @@ const tabRecord = (page: Page) =>
 
 const edit = (page: Page, initialLife: number) =>
     page.evaluate(async (initialLife) => {
-        const { pushState, state } =
-            (await import('/src/history/index.ts')) as typeof import('../../src/history')
-        const { initialLife: operation } =
-            (await import('/tests/helpers/historySteps.ts')) as typeof import('../helpers/historySteps')
+        const { pushState, state } = await import('/src/history/index.ts')
+        const { initialLife: operation } = await import('/tests/helpers/historySteps.ts')
         pushState(operation(state.value.initialLife, initialLife), { ...state.value, initialLife })
     }, initialLife)
 
 const lifeOf = (page: Page) =>
     page.evaluate(async () => {
-        const { state } =
-            (await import('/src/history/index.ts')) as typeof import('../../src/history')
+        const { state } = await import('/src/history/index.ts')
         return state.value.initialLife
     })
 
 const sessionOf = (page: Page) =>
     page.evaluate(async () => {
-        const { session } =
-            (await import('/src/history/session.ts')) as typeof import('../../src/history/session')
+        const { session } = await import('/src/history/session.ts')
         return session.value
     })
 
@@ -116,8 +111,7 @@ const rows = <S extends string>(page: Page, stores: S[]) =>
 
 const loadEvents = (page: Page) =>
     page.evaluate(async () => {
-        const { loadEvents } =
-            (await import('/src/local/startup/events.ts')) as typeof import('../../src/local/startup/events')
+        const { loadEvents } = await import('/src/local/startup/events.ts')
         return loadEvents.value.map((event) => event.kind)
     })
 
@@ -183,8 +177,7 @@ test('a same-tab reload keeps its session and its stack: no new session row', as
     ])
     // Exactly the undo it had, the slot loading lazily.
     await page.evaluate(async () => {
-        const { undoState } =
-            (await import('/src/history/index.ts')) as typeof import('../../src/history')
+        const { undoState } = await import('/src/history/index.ts')
         undoState()
     })
     await expect.poll(() => lifeOf(page)).toBe(990)
@@ -310,8 +303,7 @@ test('a new visit while that session is open in another tab starts blank, and Re
     const original = await flushSession(page)
     expect(
         await next.evaluate(async (sessionId) => {
-            const { restoreAsCopy } =
-                (await import('/src/local/startup/api.ts')) as typeof import('../../src/local/startup/api')
+            const { restoreAsCopy } = await import('/src/local/startup/api.ts')
             return restoreAsCopy(sessionId)
         }, original.id),
     ).toEqual({ opened: true, forked: true })
@@ -390,8 +382,7 @@ test('an unedited New reloads as blank', async ({ page }) => {
     await edit(page, 990)
     await settled(page)
     await page.evaluate(async () => {
-        const { resetState } =
-            (await import('/src/history/index.ts')) as typeof import('../../src/history')
+        const { resetState } = await import('/src/history/index.ts')
         resetState(false)
     })
     page.on('dialog', (dialog) => void dialog.accept())
@@ -428,8 +419,7 @@ test('Reopen continues the session left by New', async ({ page }) => {
     await settled(page)
     const original = await flushSession(page)
     await page.evaluate(async () => {
-        const { resetState } =
-            (await import('/src/history/index.ts')) as typeof import('../../src/history')
+        const { resetState } = await import('/src/history/index.ts')
         resetState(false)
     })
     expect(await lifeOf(page)).toBe(1000)
@@ -437,8 +427,7 @@ test('Reopen continues the session left by New', async ({ page }) => {
         const until = async (ok: () => boolean) => {
             for (let i = 0; i < 100 && !ok(); i++) await new Promise((r) => setTimeout(r, 50))
         }
-        const api =
-            (await import('/src/local/startup/api.ts')) as typeof import('../../src/local/startup/api')
+        const api = await import('/src/local/startup/api.ts')
         await until(() => api.previousSession.value !== undefined)
         return api.reopen()
     })
@@ -566,10 +555,8 @@ test.describe('storage unavailable', () => {
         expect((await sessionOf(page)).sessionId).toBe(sessionId)
         expect(await lifeOf(page)).toBe(990)
         await page.evaluate(async () => {
-            const { pushState, state } =
-                (await import('/src/history/index.ts')) as typeof import('../../src/history')
-            const { futureInitialLife } =
-                (await import('/tests/helpers/historySteps.ts')) as typeof import('../helpers/historySteps')
+            const { pushState, state } = await import('/src/history/index.ts')
+            const { futureInitialLife } = await import('/tests/helpers/historySteps.ts')
             pushState(
                 futureInitialLife(state.value.initialLife, state.value.initialLife, 'Title'),
                 {
@@ -608,8 +595,7 @@ test.describe('storage unavailable', () => {
         expect(await lifeOf(later)).toBe(1000)
         expect(await loadEvents(later)).toEqual(['unsavedInLocalData'])
         const items = await later.evaluate(async () => {
-            const { recoveryItems } =
-                (await import('/src/local/startup/api.ts')) as typeof import('../../src/local/startup/api')
+            const { recoveryItems } = await import('/src/local/startup/api.ts')
             return (await recoveryItems()).items.map((item) => item.kind)
         })
         expect(items).toEqual(['journal'])
@@ -695,8 +681,7 @@ const nextLoadFlags = (page: Page, flags: Record<string, unknown>) =>
 
 const phase = (page: Page) =>
     page.evaluate(async () => {
-        const { startupGate } =
-            (await import('/src/startup/gate.ts')) as typeof import('../../src/startup/gate')
+        const { startupGate } = await import('/src/startup/gate.ts')
         return startupGate.phase
     })
 
@@ -983,8 +968,7 @@ const seedRecovered = async (page: Page) => {
             text: '{"damaged":',
             appVersion: '0.6.0',
         })) as boolean
-        const { openSettings } =
-            (await import('/src/editor/settings/openSettings.ts')) as typeof import('../../src/editor/settings/openSettings')
+        const { openSettings } = await import('/src/editor/settings/openSettings.ts')
         void openSettings('localData')
         return kept
     })
@@ -1108,8 +1092,7 @@ test('a slow head read after startup keeps the page record until the session sho
     await settled(page)
     const first = await flushSession(page)
     await page.evaluate(async () => {
-        const { resetState } =
-            (await import('/src/history/index.ts')) as typeof import('../../src/history')
+        const { resetState } = await import('/src/history/index.ts')
         resetState(false)
     })
     await edit(page, 980)
@@ -1130,8 +1113,7 @@ test('a slow head read after startup keeps the page record until the session sho
         }
     })
     const restoring = page.evaluate(async (sessionId) => {
-        const { restoreSession } =
-            (await import('/src/local/startup/api.ts')) as typeof import('../../src/local/startup/api')
+        const { restoreSession } = await import('/src/local/startup/api.ts')
         return restoreSession(sessionId)
     }, first.id)
     await expect.poll(() => page.evaluate(() => window.headReadHeld)).toBe(true)

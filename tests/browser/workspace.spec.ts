@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { oneRowToolbarWidth } from '../../src/editor/toolbar/layout'
-import { installCanvasCounters, installEditorFixture, touchInput } from './editorFixture'
+import { installEditorFixture, openEditor, touchInput } from './editorFixture'
 import { resource } from './previewResourceFixture'
 import { confirmReset } from './resetConfirm'
 
@@ -38,10 +38,7 @@ test.beforeEach(async ({ page }) => {
     await page.route('**/resource/particle.scp*', (route) =>
         route.fulfill({ body: resource('particles') }),
     )
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
 })
 
 test('panel names hide visible panels and show hidden ones', async ({ page }) => {
@@ -441,9 +438,7 @@ test('opening a dock does not pop a toolbar group under a resting pointer', asyn
     // Rest the pointer on the toolbar row, where buttons will move under it.
     await page.mouse.move(box.x + box.width / 2 - 200, box.y + box.height - 104)
     await page.evaluate(async () => {
-        const { showPanel } = await window.editorTest.appImport<
-            typeof import('../../src/editor/workspace')
-        >('/src/editor/workspace/index.ts')
+        const { showPanel } = await import('/src/editor/workspace/index.ts')
         showPanel('groups')
     })
     await expect(tab(page, 'left', 'Groups')).toHaveAttribute('aria-selected', 'true')

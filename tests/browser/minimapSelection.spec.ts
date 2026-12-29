@@ -29,7 +29,7 @@ const open = async (page: Page, chart: Chart = 'notes') => {
 /** Records each paint counter's increments with the frame's time, and the selection canvas's hiding. */
 const install = (page: Page) =>
     page.evaluate(async () => {
-        const { appImport, history, historySteps } = window.editorTest
+        const { history, historySteps } = window.editorTest
         const [
             { minimapStats },
             { createMapping, capScale },
@@ -38,22 +38,12 @@ const install = (page: Page) =>
             slideNotes,
             bpm,
         ] = await Promise.all([
-            appImport<typeof import('../../src/editor/minimap/pipeline')>(
-                '/src/editor/minimap/pipeline.ts',
-            ),
-            appImport<typeof import('../../src/editor/minimap/mapping')>(
-                '/src/editor/minimap/mapping.ts',
-            ),
-            appImport<typeof import('../../src/state/integrals/bpms')>(
-                '/src/state/integrals/bpms.ts',
-            ),
-            appImport<typeof import('../../src/state/transaction')>('/src/state/transaction.ts'),
-            appImport<typeof import('../../src/state/mutations/slides/note')>(
-                '/src/state/mutations/slides/note.ts',
-            ),
-            appImport<typeof import('../../src/state/mutations/bpm')>(
-                '/src/state/mutations/bpm.ts',
-            ),
+            import('/src/editor/minimap/pipeline.ts'),
+            import('/src/editor/minimap/mapping.ts'),
+            import('/src/state/integrals/bpms.ts'),
+            import('/src/state/transaction.ts'),
+            import('/src/state/mutations/slides/note.ts'),
+            import('/src/state/mutations/bpm.ts'),
         ])
         const log: { key: string; t: number }[] = []
         const now = () => Number(document.timeline.currentTime)
@@ -224,37 +214,63 @@ const selectionVisible = (page: Page) =>
         .locator(selectionCanvas)
         .evaluate((canvas: HTMLCanvasElement) => canvas.style.visibility !== 'hidden')
 
-/** Reads the strip's canvases and the mapping their pixels are drawn on. */
+/** Read both canvases in one frame. Only the rail and counts cross to the test. */
 const readStrip = (page: Page) =>
-    page.evaluate(() => {
+    page.evaluate((gutter) => {
         const { minimapStats, createMapping, capScale, beatToTime, history } = window.mmSelection
         const strip = document.querySelector<HTMLElement>('[data-minimap]')!
         const content = strip.querySelector<HTMLCanvasElement>('canvas')!
         const selection = strip.querySelector<HTMLCanvasElement>('[data-minimap-layer="selection"]')
+        if (!selection) throw new Error('Missing minimap selection canvas')
         const width = strip.clientWidth
         const height = strip.clientHeight
         const scale = capScale(window.devicePixelRatio, height)
         const mapping = createMapping({ width, height, scale }, minimapStats.end)
         const { bpms, selectedEntities } = history.state.value
-        const read = (canvas: HTMLCanvasElement) =>
-            Array.from(
-                canvas
-                    .getContext('2d', { willReadFrequently: true })!
-                    .getImageData(0, 0, canvas.width, canvas.height).data,
-            )
-        // Rows of the rail's marked objects, as a plain list.
         const marked = selectedEntities.filter(
             (entity) => entity.type !== 'connector' && !entity.type.endsWith('EventConnection'),
         )
-        return {
-            width,
-            scale,
-            backing: { width: content.width, height: content.height },
-            rows: marked.map((entity) => mapping.timeToY(beatToTime(bpms, entity.beat))),
-            content: read(content),
-            selection: selection ? read(selection) : undefined,
+        const rows = marked.map((entity) => mapping.timeToY(beatToTime(bpms, entity.beat)))
+
+        const read = (canvas: HTMLCanvasElement) =>
+            canvas
+                .getContext('2d', { willReadFrequently: true })!
+                .getImageData(0, 0, canvas.width, canvas.height).data
+        const backingWidth = content.width
+        const notes = read(content)
+        const marks = read(selection)
+        const isCyan = (i: number) =>
+            (marks[i + 3] ?? 0) >= 128 && (marks[i] ?? 0) < 160 && (marks[i + 1] ?? 0) > 180
+        const isWhite = (i: number) =>
+            (marks[i + 3] ?? 0) >= 100 &&
+            (marks[i] ?? 0) >= 250 &&
+            (marks[i + 1] ?? 0) >= 250 &&
+            (marks[i + 2] ?? 0) >= 250
+
+        // The rail's middle column, 2.5 px in, must match the strip's right edge.
+        const column = Math.floor((width - 2.5) * scale)
+        const rail: boolean[] = []
+        let ragged = 0
+        for (let row = 0; row < content.height; row++) {
+            const start = row * backingWidth
+            const cyan = isCyan((start + column) * 4)
+            rail.push(cyan)
+            if (cyan !== isCyan((start + backingWidth - 1) * 4)) ragged++
         }
-    })
+
+        // Every white pixel of the lift should sit on a drawn note.
+        const railStart = Math.floor((width - gutter) * scale)
+        let white = 0
+        let offNotes = 0
+        for (let i = 0; i < marks.length; i += 4) {
+            if ((i / 4) % backingWidth >= railStart || !isWhite(i)) continue
+            white++
+            const drawn = (notes[i + 3] ?? 0) > 0
+            const plainWhite = notes[i] === 255 && notes[i + 1] === 255 && notes[i + 2] === 255
+            if (!drawn || plainWhite) offNotes++
+        }
+        return { rows, scale, rail, ragged, white, offNotes }
+    }, GUTTER_MARK_WIDTH)
 
 /** The rail's expected device rows: a plain sort and merge, then the rects' union by row. */
 const expectedRail = (rows: number[], scale: number, backingHeight: number) => {
@@ -279,65 +295,23 @@ const expectedRail = (rows: number[], scale: number, backingHeight: number) => {
     return coverage
 }
 
-const isCyan = (data: number[], i: number) =>
-    (data[i + 3] ?? 0) >= 128 && (data[i] ?? 0) < 160 && (data[i + 1] ?? 0) > 180
-
-const isWhite = (data: number[], i: number) =>
-    (data[i + 3] ?? 0) >= 100 &&
-    (data[i] ?? 0) >= 250 &&
-    (data[i + 1] ?? 0) >= 250 &&
-    (data[i + 2] ?? 0) >= 250
-
-/** Compares the rail column with the oracle; boundary rows may go either way. */
+/** Compare the rail with the oracle. Boundary rows may go either way. */
 const expectRail = async (page: Page, label: string) => {
-    const strip = await readStrip(page)
-    expect(strip.selection, label).toBeDefined()
-    const data = strip.selection!
-    const { width: backingWidth, height: backingHeight } = strip.backing
-    const coverage = expectedRail(strip.rows, strip.scale, backingHeight)
-    // The rail's middle column, 2.5 px in from the right edge.
-    const column = Math.floor((strip.width - 2.5) * strip.scale)
-    let wrong = 0
-    let on = 0
-    for (let row = 0; row < backingHeight; row++) {
-        const cyan = isCyan(data, (row * backingWidth + column) * 4)
+    const { rows, scale, rail, ragged, white, offNotes } = await readStrip(page)
+    const coverage = expectedRail(rows, scale, rail.length)
+    const wrong: number[] = []
+    for (const [row, cyan] of rail.entries()) {
         const expected = coverage[row] ?? 0
-        if (cyan) on++
-        if (expected > 0.8 && !cyan) wrong++
-        if (expected < 0.2 && cyan) wrong++
+        if (cyan ? expected < 0.2 : expected > 0.8) wrong.push(row)
     }
-    expect(wrong, label).toBe(0)
-    expect(on, label).toBeGreaterThan(0)
-    // The rail is flush with the strip's right edge, as the ticks are with its left.
-    const outer = backingWidth - 1
-    let ragged = 0
-    for (let row = 0; row < backingHeight; row++)
-        if (
-            isCyan(data, (row * backingWidth + outer) * 4) !==
-            isCyan(data, (row * backingWidth + column) * 4)
-        )
-            ragged++
+    expect(wrong, label).toEqual([])
+    expect(rail.some(Boolean), label).toBe(true)
     expect(ragged, label).toBe(0)
-    return strip
+    return { white, offNotes }
 }
 
-/** Every white pixel of the lift sits on a drawn note of the content canvas. */
-const expectLiftOnNotes = (strip: Awaited<ReturnType<typeof readStrip>>, label: string) => {
-    const data = strip.selection!
-    const railStart = Math.floor((strip.width - GUTTER_MARK_WIDTH) * strip.scale)
-    let white = 0
-    let offNotes = 0
-    for (let i = 0; i < data.length; i += 4) {
-        if ((i / 4) % strip.backing.width >= railStart || !isWhite(data, i)) continue
-        white++
-        const content = strip.content
-        const drawn = (content[i + 3] ?? 0) > 0
-        const plainWhite =
-            (content[i] ?? 0) === 255 &&
-            (content[i + 1] ?? 0) === 255 &&
-            (content[i + 2] ?? 0) === 255
-        if (!drawn || plainWhite) offNotes++
-    }
+const expectRailAndLift = async (page: Page, label: string) => {
+    const { white, offNotes } = await expectRail(page, label)
     expect(offNotes, label).toBe(0)
     return white
 }
@@ -520,7 +494,7 @@ test.describe('the gate', () => {
         expect(entries.some((entry) => entry.key === 'fullJobs')).toBe(true)
         expectOnContentFrames(entries, 'visibility')
         expect(entries.filter((entry) => entry.key === 'selectionPaints')).toHaveLength(1)
-        expectLiftOnNotes(await expectRail(page, 'group 2 hidden'), 'group 2 hidden')
+        await expectRailAndLift(page, 'group 2 hidden')
     })
 
     test('Basic to Composed on a dynamic-stage chart paints the marks at the swap', async ({
@@ -539,7 +513,7 @@ test.describe('the gate', () => {
         expect(entries.some((entry) => entry.key === 'fullJobs')).toBe(true)
         expectOnContentFrames(entries, 'layout')
         expect(entries.filter((entry) => entry.key === 'selectionPaints')).toHaveLength(1)
-        expect(expectLiftOnNotes(await expectRail(page, 'composed'), 'composed')).toBeGreaterThan(0)
+        expect(await expectRailAndLift(page, 'composed')).toBeGreaterThan(0)
     })
 
     test('a resize from 160 to 24 px stretches the marks with the content, then paints once at the swap', async ({
@@ -650,8 +624,7 @@ test.describe('what is marked', () => {
         // Every note type, fakes and anchors included.
         await selectAll(page)
         await settled(page)
-        const strip = await expectRail(page, 'all notes')
-        expect(expectLiftOnNotes(strip, 'all notes')).toBeGreaterThan(50)
+        expect(await expectRailAndLift(page, 'all notes')).toBeGreaterThan(50)
         // One note: one rail run and its own lift.
         await page.evaluate(() => {
             const { select, notes } = window.mmSelection
@@ -662,8 +635,7 @@ test.describe('what is marked', () => {
             )
         })
         await settled(page)
-        const one = await expectRail(page, 'one note')
-        expect(expectLiftOnNotes(one, 'one note')).toBeGreaterThan(0)
+        expect(await expectRailAndLift(page, 'one note')).toBeGreaterThan(0)
     })
 
     for (const kind of ['bpm', 'anchor', 'event joint'] as const) {
@@ -681,8 +653,7 @@ test.describe('what is marked', () => {
                 select([entity!])
             }, kind)
             await settled(page)
-            const strip = await expectRail(page, kind)
-            expect(expectLiftOnNotes(strip, kind)).toBe(0)
+            expect(await expectRailAndLift(page, kind)).toBe(0)
         })
     }
 })

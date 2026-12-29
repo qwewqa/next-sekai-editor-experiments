@@ -1,22 +1,10 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor, settle } from './editorFixture'
 
 // A Select move that would start before beat 0 stops there as a whole, ghost included.
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
 const point = (page: Page, lane: number, beat: number) =>
     page.evaluate(({ lane, beat }) => window.editorTest.point(lane, beat), { lane, beat })
 
@@ -101,13 +89,9 @@ const dragTail = async (page: Page) => {
 
 const result = (page: Page) =>
     page.evaluate(async () => {
-        const { history, appImport } = window.editorTest
-        const { serializeToLevelData } = await appImport<
-            typeof import('../../src/levelData/serialize')
-        >('/src/levelData/serialize.ts')
-        const { parseLevelDataChart } = await appImport<
-            typeof import('../../src/chart/parse/levelData/index')
-        >('/src/chart/parse/levelData/index.ts')
+        const { history } = window.editorTest
+        const { serializeToLevelData } = await import('/src/levelData/serialize.ts')
+        const { parseLevelDataChart } = await import('/src/chart/parse/levelData/index.ts')
         const state = history.state.value
         const notes = [...state.store.slides.note.values()].flat()
         const level = serializeToLevelData(

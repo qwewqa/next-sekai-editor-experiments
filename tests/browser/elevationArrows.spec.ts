@@ -1,20 +1,13 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 // The rows in slide order, in the canvas's CSS pixels, and pixels beside the last piece's arrow.
 const sample = (page: Page) =>
     page.evaluate(async () => {
-        const { appImport, nextTick } = window.editorTest
-        const { elevationLayout } = await appImport<
-            typeof import('../../src/editor/elevation/scene')
-        >('/src/editor/elevation/scene.ts')
+        const { nextTick } = window.editorTest
+        const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
         await nextTick()
         await new Promise<void>((resolve) =>
             requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
@@ -94,10 +87,7 @@ for (const direction of [-1, 1]) {
         expect(selected.headEnd).toEqual(none.headEnd)
 
         await page.evaluate(async () => {
-            const { settings } =
-                await window.editorTest.appImport<typeof import('../../src/settings')>(
-                    '/src/settings.ts',
-                )
+            const { settings } = await import('/src/settings.ts')
             settings.elevationConnectorArrows = false
         })
         const off = await sample(page)

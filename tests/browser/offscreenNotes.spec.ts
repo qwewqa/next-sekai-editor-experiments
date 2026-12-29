@@ -1,11 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture, touchInput, useTool } from './editorFixture'
+import { openEditor, touchInput, useTool } from './editorFixture'
 
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(() => {
         const { fixtures, show, settings, history } = window.editorTest
         settings.showOtherGroups = false
@@ -75,13 +72,9 @@ test('main editor badges follow edits, undo, peeks, lane zoom, pans and long scr
     await counts(1, 12)
     // The note in the lanes moves past the right edge.
     await page.evaluate(async () => {
-        const { history, store, appImport, historySteps } = window.editorTest
-        const { createTransaction } = await appImport<typeof import('../../src/state/transaction')>(
-            '/src/state/transaction.ts',
-        )
-        const { replaceNote } = await appImport<
-            typeof import('../../src/state/mutations/slides/note')
-        >('/src/state/mutations/slides/note.ts')
+        const { history, store, historySteps } = window.editorTest
+        const { createTransaction } = await import('/src/state/transaction.ts')
+        const { replaceNote } = await import('/src/state/mutations/slides/note.ts')
         const note = [...store.getAllEntities()].find(
             (entity) => entity.type === 'note' && entity.left === 0,
         )
@@ -381,9 +374,7 @@ const showAboveAndBelow = async (page: Page) => {
     await expect(page.locator('.elevation-canvas')).toBeVisible()
     // Closer than the fit, which takes them all in.
     await page.evaluate(async () => {
-        const { elevationViewport } = await window.editorTest.appImport<
-            typeof import('../../src/editor/elevation/viewport')
-        >('/src/editor/elevation/viewport.ts')
+        const { elevationViewport } = await import('/src/editor/elevation/viewport.ts')
         Object.assign(elevationViewport, { center: 2, scale: 60 })
     })
 }
@@ -391,13 +382,8 @@ const showAboveAndBelow = async (page: Page) => {
 // The page x of a lane in the elevation editor.
 const elevationLaneX = (page: Page, lane: number) =>
     page.evaluate(async (lane) => {
-        const { appImport } = window.editorTest
-        const { elevationBounds } = await appImport<
-            typeof import('../../src/editor/elevation/viewport')
-        >('/src/editor/elevation/viewport.ts')
-        const { elevationLayout } = await appImport<
-            typeof import('../../src/editor/elevation/scene')
-        >('/src/editor/elevation/scene.ts')
+        const { elevationBounds } = await import('/src/editor/elevation/viewport.ts')
+        const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
         return elevationBounds.x + elevationLayout.value.xAt(lane)
     }, lane)
 
@@ -502,9 +488,7 @@ test('Shift extends a top badge selection to the whole slides', async ({ page })
     await page.keyboard.press('t')
     await expect(page.locator('.elevation-canvas')).toBeVisible()
     await page.evaluate(async () => {
-        const { elevationViewport } = await window.editorTest.appImport<
-            typeof import('../../src/editor/elevation/viewport')
-        >('/src/editor/elevation/viewport.ts')
+        const { elevationViewport } = await import('/src/editor/elevation/viewport.ts')
         Object.assign(elevationViewport, { center: 2, scale: 60 })
     })
     const top = page.locator('.elevation-editor [data-side="top"]')
@@ -531,9 +515,8 @@ test('a note under a top badge cell, off its pill, takes the press', async ({ pa
     // The note at elevation 2, in the same cell just below the pill.
     const noteY = pill.y + pill.height / 2 + 16
     await page.evaluate(async (noteY) => {
-        const { elevationViewport, elevationBounds } = await window.editorTest.appImport<
-            typeof import('../../src/editor/elevation/viewport')
-        >('/src/editor/elevation/viewport.ts')
+        const { elevationViewport, elevationBounds } =
+            await import('/src/editor/elevation/viewport.ts')
         elevationViewport.center =
             2 - (elevationBounds.h / 2 - (noteY - elevationBounds.y)) / elevationViewport.scale
     }, noteY)
@@ -642,13 +625,9 @@ test('top and bottom badges follow beat changes, scrolling and zooming', async (
     await expect.poll(() => badgeCount(page, 'top')).toBe(2)
     // Notes under the header count as above: these are 10 and 20px past where they would count.
     const under = await page.evaluate(async () => {
-        const { appImport } = window.editorTest
-        const { elevationViewport, elevationBounds } = await appImport<
-            typeof import('../../src/editor/elevation/viewport')
-        >('/src/editor/elevation/viewport.ts')
-        const { elevationLayout } = await appImport<
-            typeof import('../../src/editor/elevation/scene')
-        >('/src/editor/elevation/scene.ts')
+        const { elevationViewport, elevationBounds } =
+            await import('/src/editor/elevation/viewport.ts')
+        const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
         const header = document.querySelector('.elevation-header')!.getBoundingClientRect()
         const above = header.height - elevationLayout.value.laneScale * 0.3
         const scale = 10
@@ -663,9 +642,7 @@ test('top and bottom badges follow beat changes, scrolling and zooming', async (
     expect(under.notes[1]).toBeLessThan(under.header)
     await expect.poll(() => badgeCount(page, 'top')).toBe(2)
     await page.evaluate(async () => {
-        const { elevationViewport } = await window.editorTest.appImport<
-            typeof import('../../src/editor/elevation/viewport')
-        >('/src/editor/elevation/viewport.ts')
+        const { elevationViewport } = await import('/src/editor/elevation/viewport.ts')
         Object.assign(elevationViewport, { center: 2, scale: 60 })
     })
     // Scrolling up to the notes above leaves the others below.
@@ -757,9 +734,7 @@ test('badges keep clear of the range labels and the elevation axis', async ({ pa
             .flat()
             .filter((note) => note.beat === 12 && note.left === 0)
         history.replaceState({ ...history.state.value, selectedEntities: [target!] })
-        const { WebGLDrawContext } = await window.editorTest.appImport<
-            typeof import('../../src/rendering/context')
-        >('/src/rendering/context.ts')
+        const { WebGLDrawContext } = await import('/src/rendering/context.ts')
         const fillText = WebGLDrawContext.prototype.fillText
         const axis: number[] = []
         Object.assign(window, { axisLabelXs: axis })
@@ -891,13 +866,9 @@ test('elevation editor badges move with their notes as the elevation view pans',
     const badge = page.locator('.elevation-editor [data-side="left"]')
     await expect(badge).toHaveAttribute('data-count', '1')
     const offsets = await page.evaluate(async () => {
-        const { appImport, nextTick } = window.editorTest
-        const { elevationViewport } = await appImport<
-            typeof import('../../src/editor/elevation/viewport')
-        >('/src/editor/elevation/viewport.ts')
-        const { elevationLayout } = await appImport<
-            typeof import('../../src/editor/elevation/scene')
-        >('/src/editor/elevation/scene.ts')
+        const { nextTick } = window.editorTest
+        const { elevationViewport } = await import('/src/editor/elevation/viewport.ts')
+        const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
         const canvas = document.querySelector('.elevation-canvas')!
         const offsets: number[] = []
         const start = elevationViewport.center
@@ -944,19 +915,44 @@ const expectOnlyWithScroll = (
     expect(hops).toBe(1)
 }
 
+// Keep the displayed positions the same in both layouts. In Composed, notes drawn at
+// lane -40 start at lane 0: ignoring the stage pivot would leave them on the chart.
+const showSideNotes = (
+    page: Page,
+    pane: 'basic' | 'composed' | 'elevation',
+    notes: { beat: number; left: number; elevation: number }[],
+    time: number,
+    pps: number,
+) =>
+    page.evaluate(
+        ({ pane, notes, time, pps }) => {
+            const { fixtures, show, view, settings } = window.editorTest
+            const base = fixtures.interaction.slides[0]![0]!
+            const pivotLane = pane === 'composed' ? -40 : 0
+            show(
+                {
+                    ...fixtures.interaction,
+                    isDynamicStages: pane === 'composed',
+                    stagePivotEvents: pivotLane
+                        ? [{ ...fixtures.events.stagePivotEvents[0]!, beat: 0, pivotLane }]
+                        : [],
+                    slides: notes.map((note) => [
+                        { ...base, ...note, left: note.left - pivotLane, size: 2 },
+                    ]),
+                },
+                time,
+            )
+            if (pane !== 'elevation') view.layout = pane
+            settings.pps = pps
+        },
+        { pane, notes, time, pps },
+    )
+
 for (const layout of ['basic', 'composed'] as const) {
     test(`a lone badge moves only with the scroll across the edges in the ${layout} layout`, async ({
         page,
     }) => {
-        await page.evaluate((layout) => {
-            const { fixtures, show, view } = window.editorTest
-            const base = fixtures.interaction.slides[0]![0]!
-            show({
-                ...fixtures.interaction,
-                slides: [[{ ...base, beat: 3, left: -40, size: 2, elevation: 2 }]],
-            })
-            view.layout = layout
-        }, layout)
+        await showSideNotes(page, layout, [{ beat: 3, left: -40, elevation: 2 }], 5, 120)
         const height = await page.evaluate(() => window.editorTest.view.h)
         for (const [from, to] of [
             [200, -70],
@@ -1021,13 +1017,9 @@ test('elevation editor badges of elevation 0 notes keep their slot as the view p
         '1',
     )
     const offsets = await page.evaluate(async () => {
-        const { appImport, nextTick } = window.editorTest
-        const { elevationViewport } = await appImport<
-            typeof import('../../src/editor/elevation/viewport')
-        >('/src/editor/elevation/viewport.ts')
-        const { elevationLayout } = await appImport<
-            typeof import('../../src/editor/elevation/scene')
-        >('/src/editor/elevation/scene.ts')
+        const { nextTick } = window.editorTest
+        const { elevationViewport } = await import('/src/editor/elevation/viewport.ts')
+        const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
         const canvas = document.querySelector('.elevation-canvas')!
         const offsets: number[] = []
         const start = elevationViewport.center
@@ -1083,13 +1075,9 @@ test('elevation editor badges of elevation 0 notes move only with the scroll', a
     ] as const) {
         const rows = await page.evaluate(
             async ({ from, to }) => {
-                const { appImport, nextTick } = window.editorTest
-                const { elevationViewport } = await appImport<
-                    typeof import('../../src/editor/elevation/viewport')
-                >('/src/editor/elevation/viewport.ts')
-                const { elevationLayout } = await appImport<
-                    typeof import('../../src/editor/elevation/scene')
-                >('/src/editor/elevation/scene.ts')
+                const { nextTick } = window.editorTest
+                const { elevationViewport } = await import('/src/editor/elevation/viewport.ts')
+                const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
                 const canvas = document.querySelector('.elevation-canvas')!
                 const rows: { note: number; badge: number | null; offset: number }[] = []
                 // Fractional steps of the centre, which used to flip elevation 0 between slots.
@@ -1137,13 +1125,9 @@ type NoteBadgeFrame = {
 // Every frame: each badge's pane y, its notes, and whether hit tests there find it.
 const recordNoteBadges = (page: Page, root: string) =>
     page.evaluate(async (root) => {
-        const { appImport, view, settings } = window.editorTest
-        const { hitOffscreenIndicator } = await appImport<
-            typeof import('../../src/editor/offscreenIndicators')
-        >('/src/editor/offscreenIndicators.ts')
-        const { elevationLayout } = await appImport<
-            typeof import('../../src/editor/elevation/scene')
-        >('/src/editor/elevation/scene.ts')
+        const { view, settings } = window.editorTest
+        const { hitOffscreenIndicator } = await import('/src/editor/offscreenIndicators.ts')
+        const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
         const ids = new Map<object, number>()
         const frames: NoteBadgeFrame[] = []
         let recording = true
@@ -1191,43 +1175,30 @@ for (const pane of ['basic', 'composed', 'elevation'] as const) {
     }) => {
         // Real wheel scrolls over many frames; slow under a loaded run.
         test.slow()
-        await page.evaluate((pane) => {
-            const { fixtures, show, view, settings, history } = window.editorTest
+        // The chart scrolls through time. Elevation shows just the selected beat.
+        const notes = Array.from({ length: 160 }, (_, i) => ({
+            beat: pane === 'elevation' ? 6 : 2 + i * 0.05,
+            left: i % 2 ? -40 : 40,
+            elevation: i * 0.15 - 12,
+        }))
+        notes.push({ beat: 6, left: 0, elevation: 0 })
+        await showSideNotes(page, pane, notes, 3, 400)
+        await page.evaluate(() => {
+            const { settings, history } = window.editorTest
             settings.mouseSmoothScrolling = true
-            const base = fixtures.interaction.slides[0]![0]!
-            show(
-                {
-                    ...fixtures.interaction,
-                    slides: [
-                        // 10 px apart in time and 0.15 apart in elevation, off both sides.
-                        ...Array.from({ length: 160 }, (_, i) => [
-                            {
-                                ...base,
-                                beat: 2 + i * 0.05,
-                                left: i % 2 ? -40 : 40,
-                                size: 2,
-                                elevation: i * 0.15 - 12,
-                            },
-                        ]),
-                        [{ ...base, beat: 6, left: 0, size: 2, elevation: 0 }],
-                    ],
-                },
-                3,
-            )
-            settings.pps = 400
-            if (pane !== 'elevation') view.layout = pane
             const current = history.state.value
             history.replaceState({
                 ...current,
                 selectedEntities: [...current.store.slides.note.values()].at(-1)!,
             })
-        }, pane)
+        })
         if (pane === 'elevation') await page.keyboard.press('t')
         const root =
             pane === 'elevation'
                 ? '.elevation-canvas ~ .offscreen-notes'
                 : '.editor-chart ~ .offscreen-notes'
-        await expect(page.locator(`${root} .offscreen-note-indicator`).first()).toBeVisible()
+        for (const side of ['left', 'right'])
+            await expect(page.locator(`${root} [data-side="${side}"]`).first()).toBeVisible()
         const box = (await page.locator(root).boundingBox())!
         await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
         for (const direction of [1, -1]) {
@@ -1291,13 +1262,9 @@ type ZoomFrame = { height: number; notes: Record<number, { y: number; badge: num
 // Every frame: the notes on the left badges, found by hit testing each badge.
 const recordZoom = (page: Page, pane: 'chart' | 'elevation') =>
     page.evaluate(async (pane) => {
-        const { appImport, view, settings } = window.editorTest
-        const { hitOffscreenIndicator } = await appImport<
-            typeof import('../../src/editor/offscreenIndicators')
-        >('/src/editor/offscreenIndicators.ts')
-        const { elevationLayout } = await appImport<
-            typeof import('../../src/editor/elevation/scene')
-        >('/src/editor/elevation/scene.ts')
+        const { view, settings } = window.editorTest
+        const { hitOffscreenIndicator } = await import('/src/editor/offscreenIndicators.ts')
+        const { elevationLayout } = await import('/src/editor/elevation/scene.ts')
         const root =
             pane === 'chart'
                 ? '.editor-chart ~ .offscreen-notes'
@@ -1342,7 +1309,8 @@ const recordZoom = (page: Page, pane: 'chart' | 'elevation') =>
 
 // Notes clear of the edges not in their badge's slot, or whose badge moves against them or while
 // they hold still. A badge moves only when its note crosses into the next slot.
-const zoomProblems = async (page: Page) => {
+const expectBadgesToFollowZoom = async (page: Page) => {
+    await page.waitForTimeout(300)
     const frames = await page.evaluate(() =>
         (window as unknown as { stopZoom: () => ZoomFrame[] }).stopZoom(),
     )
@@ -1368,7 +1336,18 @@ const zoomProblems = async (page: Page) => {
         }
         if (moved) moving++
     }
-    return { moving, hops, problems }
+    expect(moving).toBeGreaterThan(5)
+    expect(hops).toBeGreaterThan(0)
+    expect(problems).toEqual([])
+}
+
+const zoomWithWheel = async (page: Page) => {
+    await page.keyboard.down('Control')
+    for (let i = 0; i < 12; i++) {
+        await page.mouse.wheel(0, i < 6 ? -40 : 40)
+        await page.waitForTimeout(60)
+    }
+    await page.keyboard.up('Control')
 }
 
 test.describe('zooming', () => {
@@ -1404,11 +1383,7 @@ test.describe('zooming', () => {
                 await new Promise((resolve) => requestAnimationFrame(resolve))
             }
         })
-        await page.waitForTimeout(300)
-        const { moving, hops, problems } = await zoomProblems(page)
-        expect(moving).toBeGreaterThan(5)
-        expect(hops).toBeGreaterThan(0)
-        expect(problems).toEqual([])
+        await expectBadgesToFollowZoom(page)
     })
 
     // Notes left of the lanes at many beats around the view, apart by more than a slot.
@@ -1419,36 +1394,20 @@ test.describe('zooming', () => {
             test(`${layout}: badges move only with their notes under a ${input} zoom`, async ({
                 page,
             }) => {
-                await page.evaluate(
-                    ({ layout, beats }) => {
-                        const { fixtures, show, view, settings } = window.editorTest
-                        const base = fixtures.interaction.slides[0]![0]!
-                        show({
-                            ...fixtures.interaction,
-                            slides: beats.map((beat) => [
-                                { ...base, beat, left: -40, size: 2, elevation: 2 },
-                            ]),
-                        })
-                        view.layout = layout
-                        settings.pps = 300
-                        view.lane = 0
-                        // Time 0 well above the pane, so zooming moves it far.
-                        view.time = 6
-                    },
-                    { layout, beats },
+                // Time 0 well above the pane, so zooming moves it far.
+                await showSideNotes(
+                    page,
+                    layout,
+                    beats.map((beat) => ({ beat, left: -40, elevation: 2 })),
+                    6,
+                    300,
                 )
                 const chart = (await page.locator('canvas.editor-chart').boundingBox())!
                 const [x, y] = [chart.x + chart.width / 2, chart.y + chart.height / 2]
                 await page.mouse.move(x, y)
                 await recordZoom(page, 'chart')
-                if (input === 'ctrl-wheel') {
-                    await page.keyboard.down('Control')
-                    for (let i = 0; i < 12; i++) {
-                        await page.mouse.wheel(0, i < 6 ? -40 : 40)
-                        await page.waitForTimeout(60)
-                    }
-                    await page.keyboard.up('Control')
-                } else {
+                if (input === 'ctrl-wheel') await zoomWithWheel(page)
+                else {
                     const touch = await touchInput(page)
                     await touch('touchStart', [
                         [x, y - 60],
@@ -1464,11 +1423,7 @@ test.describe('zooming', () => {
                     }
                     await touch('touchEnd', [])
                 }
-                await page.waitForTimeout(300)
-                const { moving, hops, problems } = await zoomProblems(page)
-                expect(moving).toBeGreaterThan(5)
-                expect(hops).toBeGreaterThan(0)
-                expect(problems).toEqual([])
+                await expectBadgesToFollowZoom(page)
             })
 
     // From the 1:1 start, where the notes are closer than a slot, and from a view where they're farther.
@@ -1507,9 +1462,7 @@ test.describe('zooming', () => {
             ).toBeVisible()
             if (view)
                 await page.evaluate(async (view) => {
-                    const { elevationViewport } = await window.editorTest.appImport<
-                        typeof import('../../src/editor/elevation/viewport')
-                    >('/src/editor/elevation/viewport.ts')
+                    const { elevationViewport } = await import('/src/editor/elevation/viewport.ts')
                     elevationViewport.scale = view.scale
                     await new Promise((resolve) => requestAnimationFrame(resolve))
                     // Panned after the zoom, so the slot lattice is off the middle.
@@ -1518,29 +1471,17 @@ test.describe('zooming', () => {
             const box = (await canvas.boundingBox())!
             await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
             await recordZoom(page, 'elevation')
-            if (input === 'ctrl-wheel') {
-                await page.keyboard.down('Control')
-                for (let i = 0; i < 12; i++) {
-                    await page.mouse.wheel(0, i < 6 ? -40 : 40)
-                    await page.waitForTimeout(60)
-                }
-                await page.keyboard.up('Control')
-            } else
+            if (input === 'ctrl-wheel') await zoomWithWheel(page)
+            else
                 await page.evaluate(async () => {
-                    const { elevationViewport } = await window.editorTest.appImport<
-                        typeof import('../../src/editor/elevation/viewport')
-                    >('/src/editor/elevation/viewport.ts')
+                    const { elevationViewport } = await import('/src/editor/elevation/viewport.ts')
                     const scale = elevationViewport.scale
                     for (let frame = 0; frame < 40; frame++) {
                         elevationViewport.scale = scale * (1 + 0.005 * frame)
                         await new Promise((resolve) => requestAnimationFrame(resolve))
                     }
                 })
-            await page.waitForTimeout(300)
-            const { moving, hops, problems } = await zoomProblems(page)
-            expect(moving).toBeGreaterThan(5)
-            expect(hops).toBeGreaterThan(0)
-            expect(problems).toEqual([])
+            await expectBadgesToFollowZoom(page)
         })
 })
 
@@ -1621,10 +1562,7 @@ test.describe('held badges', () => {
     const play = (page: Page) =>
         page.evaluate(async () => {
             const { view } = window.editorTest
-            const player =
-                await window.editorTest.appImport<typeof import('../../src/editor/player')>(
-                    '/src/editor/player.ts',
-                )
+            const player = await import('/src/editor/player.ts')
             player.startOrStopPlayer()
             let moved = 0
             let last = view.time
@@ -1761,10 +1699,8 @@ test('every point down both sides hits the nearest badge, with no gaps between n
     ).toBeVisible()
     for (const shift of [0, 0.37, 5.81, 13.2, 21.9]) {
         const problems = await page.evaluate(async (shift) => {
-            const { appImport, view, settings, nextTick } = window.editorTest
-            const { hitOffscreenIndicator } = await appImport<
-                typeof import('../../src/editor/offscreenIndicators')
-            >('/src/editor/offscreenIndicators.ts')
+            const { view, settings, nextTick } = window.editorTest
+            const { hitOffscreenIndicator } = await import('/src/editor/offscreenIndicators.ts')
             view.time = 5 + shift / settings.pps
             await nextTick()
             await new Promise((resolve) => requestAnimationFrame(resolve))
@@ -1839,10 +1775,8 @@ test('every point down both sides hits the nearest badge, with no gaps between n
 // Every frame the pointer hovers a badge: whether exactly that badge, as drawn, has the ring.
 const recordHoverRing = (page: Page, root: string) =>
     page.evaluate(async (root) => {
-        const { appImport, view } = window.editorTest
-        const { hitOffscreenIndicator } = await appImport<
-            typeof import('../../src/editor/offscreenIndicators')
-        >('/src/editor/offscreenIndicators.ts')
+        const { view } = window.editorTest
+        const { hitOffscreenIndicator } = await import('/src/editor/offscreenIndicators.ts')
         const result = { hovered: 0, problems: [] as string[] }
         let recording = true
         const record = () => {
@@ -1899,10 +1833,8 @@ const expectHoverRing = async (page: Page) => {
 // Every 10 frames, selects or deselects the notes of the badges held at the edges, leaving the rest as they are.
 const toggleHeldSelection = (page: Page, root: string) =>
     page.evaluate(async (root) => {
-        const { appImport, history } = window.editorTest
-        const { hitOffscreenIndicator } = await appImport<
-            typeof import('../../src/editor/offscreenIndicators')
-        >('/src/editor/offscreenIndicators.ts')
+        const { history } = window.editorTest
+        const { hitOffscreenIndicator } = await import('/src/editor/offscreenIndicators.ts')
         for (let frame = 0; frame < 100; frame++) {
             if (frame % 10 === 5) {
                 const [top, , bottom] = document
@@ -1970,10 +1902,7 @@ test.describe('the hover ring', () => {
     test('stays on the hovered badge in playback', async ({ page }) => {
         await hoverRiding(page, '.editor-chart ~ .offscreen-notes', 3)
         await page.evaluate(async () => {
-            const player =
-                await window.editorTest.appImport<typeof import('../../src/editor/player')>(
-                    '/src/editor/player.ts',
-                )
+            const player = await import('/src/editor/player.ts')
             const { view } = window.editorTest
             player.startOrStopPlayer()
             // Until 20 frames have moved the view, however slow the machine.
@@ -2023,17 +1952,13 @@ test.describe('the hover ring', () => {
             page.locator('.elevation-editor .offscreen-note-indicator').first(),
         ).toBeVisible()
         await page.evaluate(async () => {
-            const { elevationViewport } = await window.editorTest.appImport<
-                typeof import('../../src/editor/elevation/viewport')
-            >('/src/editor/elevation/viewport.ts')
+            const { elevationViewport } = await import('/src/editor/elevation/viewport.ts')
             elevationViewport.scale = 40
             elevationViewport.center = 30.13
         })
         await hoverRiding(page, '.elevation-editor', 5)
         await page.evaluate(async () => {
-            const { elevationViewport } = await window.editorTest.appImport<
-                typeof import('../../src/editor/elevation/viewport')
-            >('/src/editor/elevation/viewport.ts')
+            const { elevationViewport } = await import('/src/editor/elevation/viewport.ts')
             for (let frame = 0; frame < 120; frame++) {
                 elevationViewport.center += 1 / elevationViewport.scale
                 await new Promise((resolve) => requestAnimationFrame(resolve))

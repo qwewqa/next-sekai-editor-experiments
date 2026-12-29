@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { confirmWhenReady } from './confirmWhenReady'
-import { installCanvasCounters, installEditorFixture, isMac } from './editorFixture'
+import { installEditorFixture, isMac, openEditor, pauseClock } from './editorFixture'
+import { locales, messagesFor, setLocale } from './localeFixture'
 import { resource } from './previewResourceFixture'
 import { confirmReset } from './resetConfirm'
 
@@ -9,10 +10,7 @@ test.beforeEach(async ({ page }) => {
     await page.route('**/resource/particle.scp*', (route) =>
         route.fulfill({ body: resource('particles') }),
     )
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.keyboard.press(',')
     await expect(page.getByRole('dialog')).toBeVisible()
     // The deferred first-field focus has run, so it can't take a later focus.
@@ -129,11 +127,11 @@ test('shortcut capture takes keys when a click does not focus the button', async
     expect(focusMayMove).toBe(false)
 })
 
-const shortcutField = (page: Page, name: string) =>
+const shortcutField = (page: Page, name: string, heading = 'Keyboard Shortcuts') =>
     page
         .getByRole('dialog')
         .locator('section')
-        .filter({ has: page.getByRole('heading', { name: 'Keyboard Shortcuts' }) })
+        .filter({ has: page.getByRole('heading', { name: heading }) })
         .locator('.form-field')
         .filter({ has: page.locator('.form-field-text').getByText(name, { exact: true }) })
 const shortcutButton = (page: Page, name: string) =>
@@ -392,76 +390,51 @@ for (const locale of ['fr', 'tr', 'en']) {
     })
 }
 
-for (const locale of ['en', 'fr', 'ja', 'ko', 'tr', 'zhs', 'zht'])
-    for (const width of [1600, 390])
-        test(`${locale} the keyboard capture prompt shows in full at ${width}px`, async ({
-            page,
-        }) => {
-            await page.setViewportSize({ width, height: 812 })
-            await page.evaluate(
-                (locale) => (window.editorTest.settings.locale = locale as never),
-                locale,
-            )
-            const prompt = await page.evaluate(
-                async () =>
-                    (
-                        await window.editorTest.appImport<typeof import('../../src/i18n')>(
-                            '/src/i18n/index.ts',
-                        )
-                    ).i18n.value.modals.form.key.pressCancel,
-            )
-            const field = page
-                .getByRole('dialog')
-                .locator('.form-field')
-                .filter({ has: page.locator('[data-icon-column]') })
-                .first()
-            const save = field.getByRole('button')
-            await save.scrollIntoViewIfNeeded()
-            await save.focus()
-            await page.keyboard.press('Enter')
-            await expect(save).toHaveText(prompt)
-            await expect
-                .poll(() =>
-                    save.evaluate(
-                        (button) =>
-                            button.scrollWidth <= button.clientWidth &&
-                            button.scrollHeight <= button.clientHeight,
-                    ),
+for (const [width, input] of [
+    [1600, 'keyboard'],
+    [390, 'keyboard'],
+    [375, 'click'],
+] as const) {
+    test(`the ${input} capture prompt fits at ${width}px in every locale`, async ({ page }) => {
+        await page.setViewportSize({ width, height: 812 })
+        for (const locale of locales)
+            await test.step(locale, async () => {
+                await setLocale(page, locale)
+                const { commands, settings, modals } = messagesFor(locale)
+                const field = shortcutField(
+                    page,
+                    commands.open.title,
+                    settings.keyboardShortcuts.title,
                 )
-                .toBe(true)
-            if (process.env.SHOTS)
-                await field.screenshot({ path: `${process.env.SHOTS}/f4-${locale}-${width}.png` })
-            // Escape ends it, and the binding shows again.
-            await page.keyboard.press('Escape')
-            await expect(save).toHaveText('O')
-        })
+                const open = field.getByRole('button')
+                await open.scrollIntoViewIfNeeded()
+                if (input === 'keyboard') await open.press('Enter')
+                else await open.click()
+                const key = modals.form.key
+                await expect(open).toHaveText(input === 'keyboard' ? key.pressCancel : key.press)
+                await expect
+                    .poll(() =>
+                        open.evaluate(
+                            (button) =>
+                                button.scrollWidth <= button.clientWidth &&
+                                button.scrollHeight <= button.clientHeight,
+                        ),
+                    )
+                    .toBe(true)
+                if (process.env.SHOTS)
+                    await field.screenshot({
+                        path: `${process.env.SHOTS}/f4-${locale}-${width}.png`,
+                    })
 
-for (const locale of ['en', 'fr', 'ja', 'tr']) {
-    test(`${locale} the capture prompt shows in full on a phone`, async ({ page }) => {
-        await page.setViewportSize({ width: 375, height: 812 })
-        await page.evaluate(
-            (locale) => (window.editorTest.settings.locale = locale as never),
-            locale,
-        )
-        const save = page
-            .getByRole('dialog')
-            .locator('.form-field')
-            .filter({ has: page.locator('[data-icon-column]') })
-            .first()
-            .getByRole('button')
-        await save.scrollIntoViewIfNeeded()
-        await save.click()
-        await expect
-            .poll(() =>
-                save.evaluate(
-                    (button) =>
-                        button.scrollWidth <= button.clientWidth &&
-                        button.scrollHeight <= button.clientHeight,
-                ),
-            )
-            .toBe(true)
-        // It returns beside its name once capture ends.
-        await page.keyboard.press('Escape')
+                // Escape cancels keyboard capture. A click lets the user bind Escape.
+                await page.keyboard.press('Escape')
+                if (input === 'click') {
+                    await expect(open).toHaveText(key.names.escape)
+                    await open.click()
+                    await page.keyboard.press('o')
+                }
+                await expect(open).toHaveText('O')
+            })
     })
 }
 
@@ -682,9 +655,7 @@ test('Name Contrast is off by default, persists and outlines whole names in thei
                 )
                     (drawn[text] ??= []).push({ color, halo })
             }
-            const { WebGLDrawContext } = await window.editorTest.appImport<
-                typeof import('../../src/rendering/context')
-            >('/src/rendering/context.ts')
+            const { WebGLDrawContext } = await import('/src/rendering/context.ts')
             const { drawNameSprite, drawEditorLabel } = WebGLDrawContext.prototype
             WebGLDrawContext.prototype.drawEditorLabel = function (text, x, y, color, ...args) {
                 record(this.canvas, text, color, false)
@@ -768,22 +739,21 @@ test('Name Contrast is off by default, persists and outlines whole names in thei
     })
 })
 
+const fillStorage = () => {
+    for (const size of [256 * 1024, 1024, 1]) {
+        const chunk = 'x'.repeat(size)
+        try {
+            for (let i = 0; ; i++) localStorage.setItem(`fill-${size}-${i}`, chunk)
+        } catch (error) {
+            if (!(error instanceof DOMException && error.name === 'QuotaExceededError')) throw error
+        }
+    }
+}
+
 test('with storage full, a changed setting still applies without an error', async ({ page }) => {
     await page.keyboard.press('Escape')
     await expect(page.getByRole('dialog')).toHaveCount(0)
-    await page.evaluate(() => {
-        const fill = (size: number) => {
-            const chunk = 'x'.repeat(size)
-            try {
-                for (let i = 0; ; i++) localStorage.setItem(`fill-${size}-${i}`, chunk)
-            } catch {
-                // Full.
-            }
-        }
-        fill(256 * 1024)
-        fill(1024)
-        fill(1)
-    })
+    await page.evaluate(fillStorage)
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))
     const width = await page.evaluate(() => window.editorTest.settings.width)
@@ -798,18 +768,9 @@ test('with storage full, a former dock size still loads and is kept for later', 
     await page.evaluate(() => {
         localStorage.setItem('sonolus-next-sekai-editor.previewWidth', '432')
         localStorage.removeItem('sonolus-next-sekai-editor.leftDockWidth')
-        const fill = (size: number) => {
-            const chunk = 'x'.repeat(size)
-            try {
-                for (let i = 0; ; i++) localStorage.setItem(`fill-${size}-${i}`, chunk)
-            } catch {
-                // Full.
-            }
-        }
-        fill(256 * 1024)
-        fill(1024)
-        fill(1)
     })
+    // The old page can still free space. Fill the new one just before settings load.
+    await page.addInitScript(fillStorage)
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))
     await page.reload()
@@ -833,10 +794,7 @@ test('reduced motion stops sliding and turning, and view scrolls jump', async ({
     await expect(page.locator('canvas.editor-chart')).toBeVisible()
     // Smooth scrolling defaults off.
     const smooth = await page.evaluate(async () => {
-        const url = performance
-            .getEntriesByType('resource')
-            .find((entry) => new URL(entry.name).pathname === '/src/settings.ts')!.name
-        const { settings } = (await import(url)) as typeof import('../../src/settings')
+        const { settings } = await import('/src/settings.ts')
         return settings.mouseSmoothScrolling
     })
     expect(smooth).toBe(false)
@@ -971,7 +929,7 @@ for (const reset of [
     test(`${reset.name} asks first, with Cancel as the safe default`, async ({ page }) => {
         // Time is held, so the first moments of the dialog last as long as the checks need.
         await page.clock.install()
-        await page.clock.pauseAt(new Date(Date.now() + 60_000))
+        await pauseClock(page)
         await page.evaluate(() => {
             const { settings } = window.editorTest
             settings.previewNoteSpeed = 9.25
@@ -1043,8 +1001,7 @@ test('in safe mode Local Data only reads: no Delete Sessions…, no Discard…, 
         .poll(() => page.evaluate(() => window.nseStorageTest?.status()?.mode))
         .toBe('readOnly')
     await page.evaluate(async () => {
-        const { openSettings } =
-            (await import('/src/editor/settings/openSettings.ts')) as typeof import('../../src/editor/settings/openSettings')
+        const { openSettings } = await import('/src/editor/settings/openSettings.ts')
         void openSettings('localData')
     })
     const section = page.locator('#settings-localData')

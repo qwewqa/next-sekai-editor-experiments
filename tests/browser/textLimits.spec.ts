@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { installEditorFixture } from './editorFixture'
+import { installEditorFixture, lineEndKey } from './editorFixture'
 
 // Text fields cap typing and pasting at a generous length, and a longer stored name stays whole
 // and can be shortened.
@@ -55,16 +55,14 @@ test('text fields take text up to their limit and keep a longer stored name whol
 
     // Group Properties: the stored 800-character name can be shortened while still over 512.
     await page.evaluate(async () => {
-        const { openGroupProperties } = await window.editorTest.appImport<
-            typeof import('../../src/editor/workspace/manager/groups')
-        >('/src/editor/workspace/manager/groups.ts')
+        const { openGroupProperties } = await import('/src/editor/workspace/manager/groups.ts')
         void openGroupProperties(2 as never)
     })
     const properties = page.getByRole('dialog', { name: 'Group Properties' })
     const name = properties.getByRole('textbox', { name: 'Name', exact: true })
     await expect(name).toHaveValue(long)
     expect(await maxLength(name)).toBe(800)
-    await name.press('End')
+    await name.press(lineEndKey)
     for (let i = 0; i < 100; i++) await name.press('Backspace')
     await name.press('Tab')
     await expect.poll(() => groupNames(page)).toEqual(['Default', 'x'.repeat(700)])
@@ -89,7 +87,7 @@ test('text fields take text up to their limit and keep a longer stored name whol
     await page.keyboard.press('F2')
     await expect(rename).toHaveValue('x'.repeat(700))
     expect(await maxLength(rename)).toBe(700)
-    await page.keyboard.press('End')
+    await page.keyboard.press(lineEndKey)
     for (let i = 0; i < 10; i++) await page.keyboard.press('Backspace')
     await page.keyboard.press('Enter')
     await expect.poll(() => groupNames(page)).toEqual(['Default', 'x'.repeat(690)])

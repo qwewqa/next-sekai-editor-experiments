@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { addBrushProperty, installCanvasCounters, installEditorFixture } from './editorFixture'
+import { addBrushProperty, openEditor } from './editorFixture'
 
 const panel = (page: Page) => page.locator('#workspace-panel-properties')
 
@@ -65,10 +65,7 @@ const select = (page: Page, filter: string) =>
     }, filter)
 
 test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(() => {
         const { settings } = window.editorTest
         settings.showSidebar = true
@@ -106,9 +103,8 @@ test('the properties dialog on a phone shows no blank field and explains mixed o
         await select(page, selection)
         await page.evaluate(async () => {
             // The context menu's Edit Properties action.
-            const { focusSelectionProperties } = await window.editorTest.appImport<
-                typeof import('../../src/editor/editSelectionProperties')
-            >('/src/editor/editSelectionProperties.ts')
+            const { focusSelectionProperties } =
+                await import('/src/editor/editSelectionProperties.ts')
             await focusSelectionProperties(true)
         })
         await expect(dialog.locator('.form-field').first()).toBeVisible()
@@ -243,10 +239,8 @@ test('a form dialog stays open on an invalid number and changes nothing', async 
     const dialog = page.getByRole('dialog')
     const read = () =>
         page.evaluate(async () => {
-            const { history, settings, view, appImport } = window.editorTest
-            const { notification } = await appImport<
-                typeof import('../../src/editor/notification')
-            >('/src/editor/notification.ts')
+            const { history, settings, view } = window.editorTest
+            const { notification } = await import('/src/editor/notification.ts')
             const { initialLife, bgm } = history.state.value
             return {
                 division: view.division,

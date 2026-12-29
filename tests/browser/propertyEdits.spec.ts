@@ -1,13 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { NoteObject } from '../../src/chart/note'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 /** Shows slides of notes plus one stage transform joint at beat 20. */
 const showSlides = (page: Page, slides: Partial<NoteObject>[][]) =>
@@ -59,9 +54,7 @@ const selectAll = (page: Page) =>
 
 const quickEdit = (page: Page, properties: Record<string, unknown>) =>
     page.evaluate(async (properties) => {
-        const { quickEdit } = await window.editorTest.appImport<
-            typeof import('../../src/editor/utils/quickEdit')
-        >('/src/editor/utils/quickEdit.ts')
+        const { quickEdit } = await import('/src/editor/utils/quickEdit.ts')
         quickEdit({ copyProperties: true, ...properties })
     }, properties)
 
@@ -98,9 +91,8 @@ test.describe('quick edit', () => {
 
 const edit = (page: Page, object: Record<string, unknown>) =>
     page.evaluate(async (object) => {
-        const { editSelectedEditableEntities } = await window.editorTest.appImport<
-            typeof import('../../src/editor/sidebars/default')
-        >('/src/editor/sidebars/default/index.ts')
+        const { editSelectedEditableEntities } =
+            await import('/src/editor/sidebars/default/index.ts')
         editSelectedEditableEntities(object)
     }, object)
 
@@ -110,12 +102,9 @@ const undoLabel = (page: Page) =>
         const before = history.state.value
         const step = history.undoState()
         if (step !== undefined) history.redoState()
-        const { describeStep } = await window.editorTest.appImport<
-            typeof import('../../src/history/operationPresentation/format')
-        >('/src/history/operationPresentation/format.ts')
-        const { getHistoryOperationContext } = await window.editorTest.appImport<
-            typeof import('../../src/history/createHistoryOperation')
-        >('/src/history/createHistoryOperation.ts')
+        const { describeStep } = await import('/src/history/operationPresentation/format.ts')
+        const { getHistoryOperationContext } =
+            await import('/src/history/createHistoryOperation.ts')
         return {
             name: step && describeStep(step, getHistoryOperationContext()),
             same: history.state.value === before,
@@ -208,10 +197,8 @@ test.describe('edit labels', () => {
         ])
         const brush = (properties: Record<string, unknown>) =>
             page.evaluate(async (properties) => {
-                const { store, appImport } = window.editorTest
-                const brush = await appImport<typeof import('../../src/editor/tools/brush')>(
-                    '/src/editor/tools/brush/index.ts',
-                )
+                const { store } = window.editorTest
+                const brush = await import('/src/editor/tools/brush/index.ts')
                 brush.brushProperties.value = properties
                 brush.applyBrushToEntities(
                     [...store.getAllEntities()].filter((e) => e.type === 'note'),
@@ -239,21 +226,17 @@ test.describe('edit labels', () => {
         const run = (properties: Record<string, unknown> | 'flip', ticksOnly: boolean) =>
             page.evaluate(
                 async ({ properties, ticksOnly }) => {
-                    const { history, store, appImport } = window.editorTest
+                    const { history, store } = window.editorTest
                     const notes = [...store.getAllEntities()].filter(
                         (e) => e.type === 'note' && (!ticksOnly || e.isAttached),
                     )
                     if (properties === 'flip') {
                         history.replaceState({ ...history.state.value, selectedEntities: notes })
-                        const { commands } = await appImport<
-                            typeof import('../../src/editor/commands')
-                        >('/src/editor/commands/index.ts')
+                        const { commands } = await import('/src/editor/commands/index.ts')
                         void commands.flip.execute()
                         return
                     }
-                    const brush = await appImport<typeof import('../../src/editor/tools/brush')>(
-                        '/src/editor/tools/brush/index.ts',
-                    )
+                    const brush = await import('/src/editor/tools/brush/index.ts')
                     brush.brushProperties.value = properties
                     brush.applyBrushToEntities(notes)
                 },
@@ -364,10 +347,8 @@ test.describe('kept writes', () => {
     test('the brush pre-sets hidden values', async ({ page }) => {
         await showSlides(page, [[{ beat: 0 }, { beat: 1, isAttached: true }, { beat: 2 }]])
         await page.evaluate(async () => {
-            const { store, appImport } = window.editorTest
-            const brush = await appImport<typeof import('../../src/editor/tools/brush')>(
-                '/src/editor/tools/brush/index.ts',
-            )
+            const { store } = window.editorTest
+            const brush = await import('/src/editor/tools/brush/index.ts')
             brush.brushProperties.value = { connectorType: 'guide' }
             brush.applyBrushToEntities(
                 [...store.getAllEntities()].filter((e) => e.type === 'note' && e.beat === 1),
@@ -415,16 +396,14 @@ test('a flip that changes nothing adds no history entry', async ({ page }) => {
     const flip = (type: string, command: 'flip' | 'flipVertical' = 'flip', count = Infinity) =>
         page.evaluate(
             async ({ type, command, count }) => {
-                const { history, store, appImport } = window.editorTest
+                const { history, store } = window.editorTest
                 history.replaceState({
                     ...history.state.value,
                     selectedEntities: [...store.getAllEntities()]
                         .filter((e) => e.type === type)
                         .slice(0, count),
                 })
-                const { commands } = await appImport<typeof import('../../src/editor/commands')>(
-                    '/src/editor/commands/index.ts',
-                )
+                const { commands } = await import('/src/editor/commands/index.ts')
                 void commands[command].execute()
             },
             { type, command, count },
@@ -453,7 +432,7 @@ for (const tick of [false, true])
         const errors: string[] = []
         page.on('pageerror', (error) => errors.push(error.message))
         const result = await page.evaluate(async (tick) => {
-            const { fixtures, show, history, appImport } = window.editorTest
+            const { fixtures, show, history } = window.editorTest
             const base = fixtures.interaction.slides[0]![0]!
             const note = (beat: number, left: number, isAttached = false) => ({
                 ...base,
@@ -474,12 +453,9 @@ for (const tick of [false, true])
             const bpm = [...state.store.grid.bpm.get(0)!].find((entity) => entity.beat === 0)!
             const last = [...state.store.slides.note.values()].flat().at(-1)!
             history.replaceState({ ...state, selectedEntities: [bpm, last] })
-            const { planEdit } = await appImport<
-                typeof import('../../src/state/operations/properties/plan')
-            >('/src/state/operations/properties/plan.ts')
-            const { editSelectedEditableEntities } = await appImport<
-                typeof import('../../src/editor/sidebars/default')
-            >('/src/editor/sidebars/default/index.ts')
+            const { planEdit } = await import('/src/state/operations/properties/plan.ts')
+            const { editSelectedEditableEntities } =
+                await import('/src/editor/sidebars/default/index.ts')
             // The live preview and committed edit run the same plan.
             const preview = planEdit(history.state.value, [bpm, last], { beat: 4 }).state
             editSelectedEditableEntities({ beat: 4 })
@@ -494,7 +470,7 @@ test('a Beat edit that reaches one BPM change replaces at its destination and ke
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { fixtures, show, history, appImport } = window.editorTest
+        const { fixtures, show, history } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
         show(
             {
@@ -511,9 +487,8 @@ test('a Beat edit that reaches one BPM change replaces at its destination and ke
         const bpm = [...state.store.grid.bpm.get(12)!].find((entity) => entity.beat === 12)!
         const notes = [...state.store.slides.note.values()].flat()
         history.replaceState({ ...state, selectedEntities: [...notes, bpm] })
-        const { editSelectedEditableEntities } = await appImport<
-            typeof import('../../src/editor/sidebars/default')
-        >('/src/editor/sidebars/default/index.ts')
+        const { editSelectedEditableEntities } =
+            await import('/src/editor/sidebars/default/index.ts')
         // As the BPM dialog's Beat with the notes selected.
         editSelectedEditableEntities({ beat: 0 }, (entity) => entity.type === 'bpm')
         const after = history.state.value
@@ -539,7 +514,7 @@ test('a Beat edit that reaches one BPM change replaces at its destination and ke
 
 test('an edit looks up the changed objects in linear time', async ({ page }) => {
     const result = await page.evaluate(async () => {
-        const { fixtures, show, history, appImport } = window.editorTest
+        const { fixtures, show, history } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
         const count = 2000
         show(
@@ -551,9 +526,7 @@ test('an edit looks up the changed objects in linear time', async ({ page }) => 
             },
             1,
         )
-        const { planEdit } = await appImport<
-            typeof import('../../src/state/operations/properties/plan')
-        >('/src/state/operations/properties/plan.ts')
+        const { planEdit } = await import('/src/state/operations/properties/plan.ts')
         const state = history.state.value
         const selected = [...state.store.slides.note.values()].flat()
         // Counts the elements every Array#includes scans.
@@ -602,9 +575,8 @@ test('a beat past the range Scale Selection keeps to is refused like an out-of-r
     expect(await tailBeats()).toEqual([2, 4])
     // Edits made without the field are refused too.
     await page.evaluate(async () => {
-        const { editSelectedEditableEntities } = await window.editorTest.appImport<
-            typeof import('../../src/editor/sidebars/default')
-        >('/src/editor/sidebars/default/index.ts')
+        const { editSelectedEditableEntities } =
+            await import('/src/editor/sidebars/default/index.ts')
         editSelectedEditableEntities({ beat: 1500001 })
     })
     expect(await tailBeats()).toEqual([2, 4])

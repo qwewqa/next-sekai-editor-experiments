@@ -272,8 +272,7 @@ test.describe('phone panel', () => {
         expect((await settingsOf(page)).section).toBe('tool')
 
         await page.evaluate(async () => {
-            const { switchToolTo } =
-                (await import('/src/editor/tools/index.ts')) as typeof import('../../src/editor/tools')
+            const { switchToolTo } = await import('/src/editor/tools/index.ts')
             switchToolTo('note')
         })
         await expect(panel(page).getByText('Default Note Properties')).toBeVisible()
@@ -646,10 +645,8 @@ test('a View value too long beside its label goes below it, as in Settings', asy
             .filter({ has: page.locator('.form-field-text').getByText(label, { exact: true }) })
     const switchTool = (name: string) =>
         page.evaluate(async (name) => {
-            const { appImport, nextTick } = window.editorTest
-            const tools = await appImport<typeof import('../../src/editor/tools')>(
-                '/src/editor/tools/index.ts',
-            )
+            const { nextTick } = window.editorTest
+            const tools = await import('/src/editor/tools/index.ts')
             tools.switchToolTo(name as never)
             await nextTick()
         }, name)
@@ -674,10 +671,8 @@ test('a View value too long beside its label goes below it, as in Settings', asy
 test('a Tool value too long beside its label goes below it, as in View', async ({ page }) => {
     await open(page, { locale: 'ko', rightDockWidth: 260 })
     await page.evaluate(async () => {
-        const { appImport, nextTick } = window.editorTest
-        const tools = await appImport<typeof import('../../src/editor/tools')>(
-            '/src/editor/tools/index.ts',
-        )
+        const { nextTick } = window.editorTest
+        const tools = await import('/src/editor/tools/index.ts')
         tools.switchToolTo('slide')
         await nextTick()
     })

@@ -1,12 +1,7 @@
 import { expect, test } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 for (const cut of [false, true]) {
     for (const legacy of [false, true]) {
@@ -15,42 +10,19 @@ for (const cut of [false, true]) {
         }) => {
             const result = await page.evaluate(
                 async ({ cut, legacy }) => {
-                    const {
-                        appImport,
-                        fixtures,
-                        show,
-                        history,
-                        store,
-                        view,
-                        point,
-                        settings,
-                        nextTick,
-                    } = window.editorTest
-                    const { copy } = await appImport<
-                        typeof import('../../src/editor/commands/copy')
-                    >('/src/editor/commands/copy/index.ts')
-                    const { cut: cutCommand } = await appImport<
-                        typeof import('../../src/editor/commands/cut')
-                    >('/src/editor/commands/cut/index.ts')
+                    const { fixtures, show, history, store, view, point, settings, nextTick } =
+                        window.editorTest
+                    const { copy } = await import('/src/editor/commands/copy/index.ts')
+                    const { cut: cutCommand } = await import('/src/editor/commands/cut/index.ts')
                     const { clipboardEntry, setClipboardData } =
-                        await appImport<typeof import('../../src/clipboard')>(
-                            '/src/clipboard/index.ts',
-                        )
-                    const { pasteAtContextPosition } = await appImport<
-                        typeof import('../../src/editor/contextMenuPaste')
-                    >('/src/editor/contextMenuPaste.ts')
-                    const { serializeToLevelData } = await appImport<
-                        typeof import('../../src/levelData/serialize')
-                    >('/src/levelData/serialize.ts')
-                    const { parseLevelDataChart } = await appImport<
-                        typeof import('../../src/chart/parse/levelData')
-                    >('/src/chart/parse/levelData/index.ts')
-                    const { createState } =
-                        await appImport<typeof import('../../src/state')>('/src/state/index.ts')
-                    const { createComposedLayout } =
-                        await appImport<typeof import('../../src/editor/composed')>(
-                            '/src/editor/composed.ts',
-                        )
+                        await import('/src/clipboard/index.ts')
+                    const { pasteAtContextPosition } =
+                        await import('/src/editor/contextMenuPaste.ts')
+                    const { serializeToLevelData } = await import('/src/levelData/serialize.ts')
+                    const { parseLevelDataChart } =
+                        await import('/src/chart/parse/levelData/index.ts')
+                    const { createState } = await import('/src/state/index.ts')
+                    const { createComposedLayout } = await import('/src/editor/composed.ts')
                     const base = fixtures.interaction.slides[0]![0]!
                     const secondStage = 2 as typeof base.stageId
                     const pivot = fixtures.events.stagePivotEvents[0]!
@@ -213,18 +185,12 @@ test('clipboard mappings refresh after loading a different chart and editing its
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const { appImport, fixtures, show, history, view, point, settings, nextTick } =
-            window.editorTest
-        const { copy, getClipboardAnchor } = await appImport<
-            typeof import('../../src/editor/commands/copy')
-        >('/src/editor/commands/copy/index.ts')
-        const { clipboardEntry, setClipboardData } =
-            await appImport<typeof import('../../src/clipboard')>('/src/clipboard/index.ts')
-        const { getPasteNoteEntities, pasteAtPosition } = await appImport<
-            typeof import('../../src/editor/tools/paste')
-        >('/src/editor/tools/paste/index.ts')
-        const { createComposedLayout } =
-            await appImport<typeof import('../../src/editor/composed')>('/src/editor/composed.ts')
+        const { fixtures, show, history, view, point, settings, nextTick } = window.editorTest
+        const { copy, getClipboardAnchor } = await import('/src/editor/commands/copy/index.ts')
+        const { clipboardEntry, setClipboardData } = await import('/src/clipboard/index.ts')
+        const { getPasteNoteEntities, pasteAtPosition } =
+            await import('/src/editor/tools/paste/index.ts')
+        const { createComposedLayout } = await import('/src/editor/composed.ts')
         const base = fixtures.interaction.slides[0]![0]!
         const pivot = fixtures.events.stagePivotEvents[0]!
         const groupA = 1 as typeof base.groupId
