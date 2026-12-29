@@ -21,6 +21,7 @@ const STORING_ERRORS: ReadonlySet<string> = new Set([
     'StorageRefusedError',
     'MaintTimeoutError',
     'WorkerFailedError',
+    'WorkerRestartedError',
 ])
 
 /**

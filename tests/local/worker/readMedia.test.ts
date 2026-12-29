@@ -41,10 +41,12 @@ const stored = async (seed: number) => {
     return { world, page, captured, context }
 }
 
-test("a stored item's bytes come back whole, to the byte", async () => {
+test('a verified read clears a pending write for the same media', async () => {
     const { captured, context, page } = await stored(1)
+    page.core.mediaFailed(captured.meta.hash)
     const bytes = await page.tab.run(() => readMediaBytes(context, captured.meta.hash))
     assert.deepEqual(new Uint8Array(bytes ?? new ArrayBuffer(0)), new Uint8Array(captured.source))
+    assert.deepEqual(page.core.status, { mode: 'stored' })
 })
 
 test('an item the store lacks, or a malformed hash, is not held rather than an error', async () => {

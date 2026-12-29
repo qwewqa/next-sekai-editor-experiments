@@ -1,5 +1,10 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture, seedLongRpcTimeout } from './editorFixture'
+import {
+    installCanvasCounters,
+    installEditorFixture,
+    seedLongRpcTimeout,
+    useKeyboardPlatform,
+} from './editorFixture'
 import { REPOSITORY } from './sourceRepository'
 
 // Notice cards, quick feedback, the live region and Alt+N.
@@ -16,9 +21,7 @@ const boot = async (page: Page, before?: () => void) => {
 const notifyWithAction = (page: Page, message: string, announcement?: string) =>
     page.evaluate(
         async ({ message, announcement }) => {
-            const { notify } = await window.editorTest.appImport<
-                typeof import('../../src/editor/notification')
-            >('/src/editor/notification.ts')
+            const { notify } = await import('/src/editor/notification.ts')
             Reflect.set(window, 'noticeRuns', 0)
             notify(() => message, {
                 action: {
@@ -150,7 +153,10 @@ test('Alt+N focuses the action, which does not time out while focused, and Escap
     await expect(pill(page)).toHaveCount(0)
 })
 
-test('Alt+N opens History when assigned to it, with a notice visible', async ({ page }) => {
+test('Alt+N on Linux opens History when assigned to it, with a notice visible', async ({
+    page,
+}) => {
+    await useKeyboardPlatform(page, 'Linux')
     await boot(page)
     await page.evaluate(() => {
         const { settings } = window.editorTest
@@ -222,6 +228,7 @@ test('Alt+N is ignored during IME composition', async ({ page }) => {
 })
 
 test('Option+N on macOS (a dead key, matched by code) focuses the action', async ({ page }) => {
+    await useKeyboardPlatform(page, 'MacIntel')
     await boot(page)
     await notifyWithAction(page, 'Nothing to undo')
     await expect(pill(page)).toBeVisible()
@@ -341,9 +348,7 @@ test.describe('load order', () => {
 
 const clearNow = (page: Page) =>
     page.evaluate(async () => {
-        const { clearNotification } = await window.editorTest.appImport<
-            typeof import('../../src/editor/notification')
-        >('/src/editor/notification.ts')
+        const { clearNotification } = await import('/src/editor/notification.ts')
         clearNotification()
     })
 
@@ -454,10 +459,7 @@ test('Alt+N is ignored in a select and while a blocking dialog is open', async (
     ).toHaveCount(0)
 
     await page.evaluate(async () => {
-        const { showChoice } =
-            await window.editorTest.appImport<typeof import('../../src/modals/choice')>(
-                '/src/modals/choice.ts',
-            )
+        const { showChoice } = await import('/src/modals/choice.ts')
         void showChoice({
             title: () => 'Blocking',
             choices: [{ value: 'go', label: () => 'Go', default: true }],
@@ -496,10 +498,7 @@ test('the start-up text is put into the live region after it is mounted', async 
 test('a notice raised while a dialog is open is announced by the dialog', async ({ page }) => {
     await boot(page)
     await page.evaluate(async () => {
-        const { showChoice } =
-            await window.editorTest.appImport<typeof import('../../src/modals/choice')>(
-                '/src/modals/choice.ts',
-            )
+        const { showChoice } = await import('/src/modals/choice.ts')
         void showChoice({
             title: () => 'Blocking',
             choices: [{ value: 'go', label: () => 'Go', default: true }],
@@ -511,9 +510,7 @@ test('a notice raised while a dialog is open is announced by the dialog', async 
     await expect(page.getByRole('status')).toHaveCount(1)
     await expect(dialog.getByRole('status')).toHaveText('')
     await page.evaluate(async () => {
-        const { notify } = await window.editorTest.appImport<
-            typeof import('../../src/editor/notification')
-        >('/src/editor/notification.ts')
+        const { notify } = await import('/src/editor/notification.ts')
         notify(() => 'Saved behind the dialog')
     })
     await expect(dialog.getByRole('status')).toHaveText('Saved behind the dialog')
@@ -558,13 +555,8 @@ const delayOf = async (page: Page, text: string) => {
 
 const openBlocking = (page: Page, notice?: string) =>
     page.evaluate(async (notice) => {
-        const { showChoice } =
-            await window.editorTest.appImport<typeof import('../../src/modals/choice')>(
-                '/src/modals/choice.ts',
-            )
-        const { notify } = await window.editorTest.appImport<
-            typeof import('../../src/editor/notification')
-        >('/src/editor/notification.ts')
+        const { showChoice } = await import('/src/modals/choice.ts')
+        const { notify } = await import('/src/editor/notification.ts')
         // The notice comes first in the same tick, with no region on the page yet to hold it.
         if (notice) notify(() => notice)
         void showChoice({
@@ -597,9 +589,7 @@ test('a notice raised right after a page region is put back is not written as it
         await expect(page.getByRole('dialog')).toHaveCount(0, { timeout: 500 })
     }).toPass()
     await page.evaluate(async () => {
-        const { notify } = await window.editorTest.appImport<
-            typeof import('../../src/editor/notification')
-        >('/src/editor/notification.ts')
+        const { notify } = await import('/src/editor/notification.ts')
         notify(() => 'Raised after closing')
     })
     await expect(page.getByRole('status')).toHaveText('Raised after closing')
@@ -628,17 +618,14 @@ test('a dialog opened before the start-up line is put in announces it', async ({
 
 // Notice cards: dismissing, timing, the two slots and the dialog layer.
 
-type Notification = typeof import('../../src/editor/notification')
-const notificationPath = '/src/editor/notification.ts'
-
 /** Shows a card with no action. */
 const notifyCard = (page: Page, message: string) =>
     page.evaluate(
-        async ({ message, notificationPath }) => {
-            const { notify } = await window.editorTest.appImport<Notification>(notificationPath)
+        async ({ message }) => {
+            const { notify } = await import('/src/editor/notification.ts')
             notify(() => message, { card: true })
         },
-        { message, notificationPath },
+        { message },
     )
 
 const closeButton = (page: Page) => page.locator('[data-notice-card] [data-notice-close]')
@@ -845,10 +832,7 @@ test.describe('timing', () => {
         await expect(pill(page)).toHaveCount(1)
         // The fake clock holds the dialog's brief ignore of presses, so it is closed directly.
         await page.evaluate(async () => {
-            const { closeModal, modals } =
-                await window.editorTest.appImport<typeof import('../../src/modals')>(
-                    '/src/modals/index.ts',
-                )
+            const { closeModal, modals } = await import('/src/modals/index.ts')
             for (const modal of [...modals]) closeModal(modal)
         })
         await expect(page.getByRole('dialog')).toHaveCount(0)
@@ -877,7 +861,7 @@ test.describe('the two slots', () => {
         const toast = (await quick(page).boundingBox())!
         expect(toast.y + toast.height).toBeLessThanOrEqual(after.y)
         // The toast fades by itself and the card stays.
-        await expect(quick(page)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+        await expect(quick(page)).toHaveCSS('opacity', '0')
         await expect(pill(page)).toBeVisible()
     })
 
@@ -934,8 +918,8 @@ test.describe('when a card goes by itself', () => {
     test('a card the edit raised stays, before or after the step', async ({ page }) => {
         await boot(page)
         await prepare(page)
-        await page.evaluate(async (path) => {
-            const { notify } = await window.editorTest.appImport<Notification>(path)
+        await page.evaluate(async () => {
+            const { notify } = await import('/src/editor/notification.ts')
             const { history } = window.editorTest
             const raise = (message: string) =>
                 notify(() => message, { action: { label: () => 'Undo', run: () => undefined } })
@@ -954,10 +938,10 @@ test.describe('when a card goes by itself', () => {
             raise('Older')
             push()
             raise('Raised after the step')
-        }, notificationPath)
+        })
         await expect(pill(page)).toContainText('Raised after the step')
-        await page.evaluate(async (path) => {
-            const { notify } = await window.editorTest.appImport<Notification>(path)
+        await page.evaluate(async () => {
+            const { notify } = await import('/src/editor/notification.ts')
             const { history } = window.editorTest
             notify(() => 'Raised before the step', {
                 action: { label: () => 'Undo', run: () => undefined },
@@ -973,7 +957,7 @@ test.describe('when a card goes by itself', () => {
                     selectedEntities: [],
                 },
             )
-        }, notificationPath)
+        })
         await expect(pill(page)).toContainText('Raised before the step')
         // The next step, in a task of its own, dismisses it.
         await page.evaluate(() => {
@@ -1006,10 +990,7 @@ test.describe('when a card goes by itself', () => {
         await notifyWithAction(page, 'Nothing to undo')
         await expect(pill(page)).toBeVisible()
         await page.evaluate(async () => {
-            const { notifyLeft } =
-                await window.editorTest.appImport<typeof import('../../src/editor/switch')>(
-                    '/src/editor/switch.ts',
-                )
+            const { notifyLeft } = await import('/src/editor/switch.ts')
             notifyLeft(() => 'New level')
         })
         await expect(pill(page)).toHaveCount(0)
@@ -1022,9 +1003,7 @@ test.describe('when a card goes by itself', () => {
         await boot(page)
         const leave = (id: string | undefined) =>
             page.evaluate(async (id) => {
-                const { previousSession } = await window.editorTest.appImport<
-                    typeof import('../../src/local/startup/events')
-                >('/src/local/startup/events.ts')
+                const { previousSession } = await import('/src/local/startup/events.ts')
                 previousSession.value = id
                     ? { sessionId: id, name: { name: { kind: 'name', text: id }, at: Date.now() } }
                     : undefined
@@ -1035,10 +1014,7 @@ test.describe('when a card goes by itself', () => {
             }, id)
         await leave('A')
         await page.evaluate(async () => {
-            const { notifyLeft } =
-                await window.editorTest.appImport<typeof import('../../src/editor/switch')>(
-                    '/src/editor/switch.ts',
-                )
+            const { notifyLeft } = await import('/src/editor/switch.ts')
             notifyLeft(() => 'Restored “A”')
         })
         await expect(pill(page)).toContainText('Reopen')
@@ -1058,10 +1034,7 @@ test.describe('when a card goes by itself', () => {
         await prepare(page)
         await notifyWithAction(page, 'Nothing to undo')
         await page.evaluate(async () => {
-            const { emitHistoryAction } =
-                await window.editorTest.appImport<typeof import('../../src/history/actions')>(
-                    '/src/history/actions.ts',
-                )
+            const { emitHistoryAction } = await import('/src/history/actions.ts')
             const { history } = window.editorTest
             emitHistoryAction({
                 kind: 'save',
@@ -1145,27 +1118,31 @@ test.describe('over a blocking dialog', () => {
     test('a card raised before a dialog opens waits under it, and a quick toast raised in it shows in it', async ({
         page,
     }) => {
+        await page.emulateMedia({ forcedColors: 'active' })
         await boot(page)
         await notifyWithAction(page, 'Before the dialog')
         await openBlocking(page)
         const dialog = page.getByRole('dialog')
         await expect(dialog).toBeVisible()
         await expect(dialog.locator('[data-notice-card]')).toHaveCount(0)
-        await page.evaluate(async (path) => {
-            const { notify } = await window.editorTest.appImport<Notification>(path)
+        await page.evaluate(async () => {
+            const { notify } = await import('/src/editor/notification.ts')
             notify(() => 'Copied')
-        }, notificationPath)
-        await expect(dialog.locator('.notification')).toHaveText('Copied')
+        })
+        const quick = dialog.locator('.notification')
+        await expect(quick).toHaveText('Copied')
+        await expect(quick).toHaveAttribute('aria-hidden', 'true')
+        await expect(dialog.getByRole('status')).toHaveText('Copied')
         await expect(page.locator('.notification')).toHaveCount(1)
+        // The text must not stay over the dialog controls after the pill fades.
+        await quick.evaluate((el) => el.getAnimations().forEach((fade) => fade.finish()))
+        await expect(quick).toHaveCSS('opacity', '0')
     })
 })
 
 // A quick notice drawn again in another place carries on its fade. Each read is made in the task
 // that draws it, before the fade could have moved on by itself.
 test.describe('a quick notice drawn again', () => {
-    const elevationPath = '/src/editor/elevation/state.ts'
-    type Elevation = typeof import('../../src/editor/elevation/state')
-
     test('moving from a closing dialog to the pane, it is as faded as it was and fades on', async ({
         page,
     }) => {
@@ -1175,12 +1152,9 @@ test.describe('a quick notice drawn again', () => {
         // The fixed time keeps the move within the second after the notice, and the fade is held
         // where it is set.
         await page.clock.setFixedTime(new Date())
-        const result = await page.evaluate(async (path) => {
-            const { notify } = await window.editorTest.appImport<Notification>(path)
-            const { closeModal, modals } =
-                await window.editorTest.appImport<typeof import('../../src/modals')>(
-                    '/src/modals/index.ts',
-                )
+        const result = await page.evaluate(async () => {
+            const { notify } = await import('/src/editor/notification.ts')
+            const { closeModal, modals } = await import('/src/modals/index.ts')
             notify(() => 'Copied')
             await window.editorTest.nextTick()
             const before = document.querySelector('dialog .notification')
@@ -1188,7 +1162,7 @@ test.describe('a quick notice drawn again', () => {
             if (!before || !held) throw new Error('Not in the dialog')
             held.pause()
             held.currentTime = 400
-            const fill = getComputedStyle(before).backgroundColor
+            const opacity = getComputedStyle(before).opacity
             closeModal(modals.at(-1)!)
             await window.editorTest.nextTick()
             const shown = document.querySelector('.notification')
@@ -1196,18 +1170,18 @@ test.describe('a quick notice drawn again', () => {
             const [fade] = shown.getAnimations()
             if (!fade) throw new Error('No fade')
             const moved = {
-                fill: getComputedStyle(shown).backgroundColor,
+                opacity: getComputedStyle(shown).opacity,
                 time: Number(fade.currentTime),
                 state: fade.playState,
             }
             await fade.finished
-            return { fill, moved, end: getComputedStyle(shown).backgroundColor }
-        }, notificationPath)
-        expect(result.fill).not.toBe('rgb(119, 239, 220)')
-        expect(result.moved.fill).toBe(result.fill)
+            return { opacity, moved, end: getComputedStyle(shown).opacity }
+        })
+        expect(result.opacity).toMatch(/^0\.\d+$/)
+        expect(result.moved.opacity).toBe(result.opacity)
         expect(result.moved.time).toBeCloseTo(400, 0)
         expect(result.moved.state).toBe('running')
-        expect(result.end).toBe('rgba(0, 0, 0, 0)')
+        expect(result.end).toBe('0')
     })
 
     test('while the app is inactive its fade stays where it was, and goes on when it is back', async ({
@@ -1217,83 +1191,79 @@ test.describe('a quick notice drawn again', () => {
         await page.evaluate(() => {
             window.editorTest.settings.elevationEditorSideBySide = 'disallow'
         })
-        const result = await page.evaluate(
-            async ({ notificationPath, elevationPath }) => {
-                const { notify } = await window.editorTest.appImport<Notification>(notificationPath)
-                const { isElevationEditorOpen } =
-                    await window.editorTest.appImport<Elevation>(elevationPath)
-                const shown = (inElevation: boolean) => {
-                    const notices = [...document.querySelectorAll('.notification')]
-                    if (notices.length !== 1) throw new Error(`${notices.length} notices`)
-                    const [notice] = notices
-                    if (!!notice!.closest('.elevation-editor') !== inElevation)
-                        throw new Error('Not in the expected pane')
-                    const [fade] = notice!.getAnimations()
-                    if (!fade) throw new Error('No fade')
-                    return { notice: notice!, fade }
-                }
-                const read = (inElevation: boolean) => {
-                    const { notice, fade } = shown(inElevation)
-                    return {
-                        fill: getComputedStyle(notice).backgroundColor,
-                        time: Math.round(Number(fade.currentTime)),
-                        state: fade.playState,
-                    }
-                }
-                const toggle = async (open: boolean) => {
-                    isElevationEditorOpen.value = open
-                    await window.editorTest.nextTick()
-                }
-                const setActive = async (active: boolean) => {
-                    window.dispatchEvent(new Event(active ? 'focus' : 'blur'))
-                    await window.editorTest.nextTick()
-                }
-
-                // Raised while the app is inactive, the notice waits at the start of its fade.
-                await setActive(false)
-                notify(() => 'Copied')
-                await window.editorTest.nextTick()
-                const raised = read(false)
-                await toggle(true)
-                const raisedMoved = read(true)
-
-                // Back, it fades; inactive again partway, it holds there wherever it is drawn.
-                await setActive(true)
-                const resumed = read(true).state
-                shown(true).fade.currentTime = 400
-                await setActive(false)
-                const paused = read(true)
-                await toggle(false)
-                const pausedMoved = read(false)
-
-                // Back again, it ends faint, and stays faint when drawn again.
-                await setActive(true)
-                await shown(false).fade.finished
-                const ended = read(false)
-                await toggle(true)
+        const result = await page.evaluate(async () => {
+            const { notify } = await import('/src/editor/notification.ts')
+            const { isElevationEditorOpen } = await import('/src/editor/elevation/state.ts')
+            const shown = (inElevation: boolean) => {
+                const notices = [...document.querySelectorAll('.notification')]
+                if (notices.length !== 1) throw new Error(`${notices.length} notices`)
+                const [notice] = notices
+                if (!!notice!.closest('.elevation-editor') !== inElevation)
+                    throw new Error('Not in the expected pane')
+                const [fade] = notice!.getAnimations()
+                if (!fade) throw new Error('No fade')
+                return { notice: notice!, fade }
+            }
+            const read = (inElevation: boolean) => {
+                const { notice, fade } = shown(inElevation)
                 return {
-                    raised,
-                    raisedMoved,
-                    resumed,
-                    paused,
-                    pausedMoved,
-                    ended,
-                    endedMoved: read(true),
+                    opacity: getComputedStyle(notice).opacity,
+                    time: Math.round(Number(fade.currentTime)),
+                    state: fade.playState,
                 }
-            },
-            { notificationPath, elevationPath },
-        )
-        expect(result.raised).toEqual({ fill: 'rgb(119, 239, 220)', time: 0, state: 'paused' })
+            }
+            const toggle = async (open: boolean) => {
+                isElevationEditorOpen.value = open
+                await window.editorTest.nextTick()
+            }
+            const setActive = async (active: boolean) => {
+                window.dispatchEvent(new Event(active ? 'focus' : 'blur'))
+                await window.editorTest.nextTick()
+            }
+
+            // Raised while the app is inactive, the notice waits at the start of its fade.
+            await setActive(false)
+            notify(() => 'Copied')
+            await window.editorTest.nextTick()
+            const raised = read(false)
+            await toggle(true)
+            const raisedMoved = read(true)
+
+            // Back, it fades; inactive again partway, it holds there wherever it is drawn.
+            await setActive(true)
+            const resumed = read(true).state
+            shown(true).fade.currentTime = 400
+            await setActive(false)
+            const paused = read(true)
+            await toggle(false)
+            const pausedMoved = read(false)
+
+            // Back again, the fade finishes and stays finished when drawn again.
+            await setActive(true)
+            await shown(false).fade.finished
+            const ended = read(false)
+            await toggle(true)
+            return {
+                raised,
+                raisedMoved,
+                resumed,
+                paused,
+                pausedMoved,
+                ended,
+                endedMoved: read(true),
+            }
+        })
+        expect(result.raised).toEqual({ opacity: '1', time: 0, state: 'paused' })
         expect(result.raisedMoved).toEqual(result.raised)
         expect(result.resumed).toBe('running')
         expect(result.paused).toEqual({
-            fill: expect.stringMatching(/^rgba\(119, 239, 220, 0\.\d+\)$/),
+            opacity: expect.stringMatching(/^0\.\d+$/),
             time: 400,
             state: 'paused',
         })
         expect(result.pausedMoved).toEqual(result.paused)
-        expect(result.ended.fill).toBe('rgba(0, 0, 0, 0)')
-        expect(result.endedMoved.fill).toBe('rgba(0, 0, 0, 0)')
+        expect(result.ended.opacity).toBe('0')
+        expect(result.endedMoved.opacity).toBe('0')
     })
 
     for (const device of ['desktop', 'phone'] as const)
@@ -1301,7 +1271,7 @@ test.describe('a quick notice drawn again', () => {
             if (device === 'phone')
                 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
 
-            test('the faint text left behind stays faint as the elevation editor opens and closes', async ({
+            test('finished feedback stays invisible as the elevation editor opens and closes', async ({
                 page,
             }) => {
                 await boot(page)
@@ -1314,16 +1284,15 @@ test.describe('a quick notice drawn again', () => {
                     .evaluate((shown) =>
                         Promise.all(shown.getAnimations().map((animation) => animation.finished)),
                     )
-                const fills = await page.evaluate(async (path) => {
-                    const { isElevationEditorOpen } =
-                        await window.editorTest.appImport<Elevation>(path)
+                const opacities = await page.evaluate(async () => {
+                    const { isElevationEditorOpen } = await import('/src/editor/elevation/state.ts')
                     const read = (inElevation: boolean) => {
                         const shown = [...document.querySelectorAll('.notification')]
                         if (shown.length !== 1) throw new Error(`${shown.length} notices`)
                         const [notice] = shown
                         if (!!notice!.closest('.elevation-editor') !== inElevation)
                             throw new Error('Not in the expected pane')
-                        return getComputedStyle(notice!).backgroundColor
+                        return getComputedStyle(notice!).opacity
                     }
                     isElevationEditorOpen.value = true
                     await window.editorTest.nextTick()
@@ -1331,8 +1300,8 @@ test.describe('a quick notice drawn again', () => {
                     isElevationEditorOpen.value = false
                     await window.editorTest.nextTick()
                     return [opened, read(false)]
-                }, elevationPath)
-                expect(fills).toEqual(['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)'])
+                })
+                expect(opacities).toEqual(['0', '0'])
             })
         })
 })
@@ -1354,9 +1323,7 @@ test('Escape on a later card does not return focus to the target of an Alt+N who
     await expect(button).toBeFocused()
     // The card goes while it holds focus (its action closes it): the browser may fire no focusout.
     await page.evaluate(async () => {
-        const { dismissNoticeCard } = await window.editorTest.appImport<
-            typeof import('../../src/editor/notification')
-        >('/src/editor/notification.ts')
+        const { dismissNoticeCard } = await import('/src/editor/notification.ts')
         dismissNoticeCard()
     })
     await expect(pill(page)).toHaveCount(0)

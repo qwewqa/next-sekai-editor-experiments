@@ -42,16 +42,12 @@ export const start = async (
 /** An edit: a BPM change at a new beat, through the history as a tool's edit is. */
 export const edit = (page: Page, beat: number) =>
     page.evaluate(async (beat) => {
-        const { pushState, state } =
-            (await import('/src/history/index.ts')) as typeof import('../../src/history')
-        const { createTransaction } =
-            (await import('/src/state/transaction.ts')) as typeof import('../../src/state/transaction')
-        const { addBpm } =
-            (await import('/src/state/mutations/bpm.ts')) as typeof import('../../src/state/mutations/bpm')
+        const { pushState, state } = await import('/src/history/index.ts')
+        const { createTransaction } = await import('/src/state/transaction.ts')
+        const { addBpm } = await import('/src/state/mutations/bpm.ts')
         const transaction = createTransaction(state.value)
         addBpm(transaction, { beat, bpm: 100 + beat })
-        const { nativeOperation } =
-            (await import('/tests/helpers/historySteps.ts')) as typeof import('../helpers/historySteps')
+        const { nativeOperation } = await import('/tests/helpers/historySteps.ts')
         pushState(
             nativeOperation(
                 { id: 'nse.object.add', data: { subject: 'bpm', created: 1 } },
@@ -109,8 +105,7 @@ export const removeFile = (page: Page, name: string) =>
 export const projectOf = (page: Page, name: string) =>
     page.evaluate(async (name) => {
         const root = await navigator.storage.getDirectory()
-        const { ZipReader } =
-            (await import('/src/zip/reader.ts')) as typeof import('../../src/zip/reader')
+        const { ZipReader } = await import('/src/zip/reader.ts')
         const until = performance.now() + 5000
         for (;;) {
             let retry: unknown
@@ -174,24 +169,61 @@ export const releaseImport = (page: Page) =>
     page.evaluate(() => (window as unknown as { releaseImport: () => void }).releaseImport())
 
 /**
- * From the next load on, the resume after startup (an idle callback with a 2 s timeout) waits
- * for `resumeImport`, or with `never` does not run.
+ * Reload during an open. Return a function to let startup past this session's import lock.
+ * Hold the import at the file read (Undo) or first batch (Save). For an orphan, startup
+ * finds the lock busy once, so only a later Save can resume it.
  */
-export const deferResume = (page: Page, { never = false } = {}) =>
-    page.addInitScript((never) => {
-        const idle = window.requestIdleCallback.bind(window)
-        window.requestIdleCallback = (callback, options) => {
-            if (callback.name !== 'run' || options?.timeout !== 2000) return idle(callback, options)
-            if (!never)
-                (window as unknown as { resumeImport: () => void }).resumeImport = () =>
-                    callback({ didTimeout: true, timeRemaining: () => 0 })
-            return 0
-        }
-    }, never)
+export const reloadPendingImport = async (page: Page, at: 'resume' | 'batch' | 'orphan') => {
+    const { sessionId, file } = await sessionOf(page)
+    const { chainId } = await chainOf(page)
+    const { handles } = await rows(page, ['handles'])
+    const entry = handles!.find((row) => row.value.chainId === chainId)!
+    const { testHandle } = entry.value.handle as { testHandle: string }
+    type Gate = { continueImport: () => void }
+    await page.addInitScript(
+        ({ testHandle, name, sessionId, orphan }) => {
+            // The override stores the token. The new page needs its own readable handle.
+            const opfs = async () => (await navigator.storage.getDirectory()).getFileHandle(name)
+            const handle = {
+                kind: 'file',
+                name,
+                getFile: async () => (await opfs()).getFile(),
+                queryPermission: () => Promise.resolve('granted'),
+                isSameEntry: (other: { name?: string }) => Promise.resolve(other.name === name),
+            }
+            window.nseTestHandles = new Map([
+                [testHandle, handle as unknown as FileSystemFileHandle],
+            ])
 
-/** Runs the startup resume that `deferResume` kept. */
-export const resumeImport = (page: Page) =>
-    page.evaluate(() => (window as unknown as { resumeImport: () => void }).resumeImport())
+            type Args = [string, LockOptions, LockGrantedCallback<unknown>]
+            const locks = navigator.locks
+            locks.request = new Proxy(locks.request, {
+                apply(request, target: unknown, args: Args) {
+                    const run = () => Reflect.apply(request, target, args)
+                    if (args[0] !== 'nse-import:' + sessionId || !args[1].ifAvailable) return run()
+                    locks.request = request
+                    const gate = window as unknown as Gate
+                    return new Promise<void>((release) => (gate.continueImport = release)).then(
+                        () => (orphan ? args[2](null) : run()),
+                    )
+                },
+            })
+        },
+        { testHandle, name: file!.name, sessionId, orphan: at === 'orphan' },
+    )
+    await page.reload()
+    await waitForStartup(page)
+    await holdImport(page, at === 'resume' ? 'resume' : 0)
+    await page.waitForFunction(() => 'continueImport' in window, undefined, { timeout: 10_000 })
+    const { sessions } = await rows(page, ['sessions'])
+    expect((await sessionOf(page)).sessionId).toBe(sessionId)
+    expect(sessions!.find(({ value }) => value.id === sessionId)?.value.importPending).toBe(true)
+    expect(await importing(page)).toBe(false)
+    return async () => {
+        await page.evaluate(() => (window as unknown as Gate).continueImport())
+        await expect.poll(() => importing(page)).toBe(at !== 'orphan')
+    }
+}
 
 /** Whether this tab runs the open session's import. */
 export const importing = (page: Page) =>
@@ -212,8 +244,7 @@ export const rows = (page: Page, stores: string[]) =>
 
 export const sessionOf = (page: Page) =>
     page.evaluate(async () => {
-        const { session } =
-            (await import('/src/history/session.ts')) as typeof import('../../src/history/session')
+        const { session } = await import('/src/history/session.ts')
         return session.value
     })
 
@@ -288,8 +319,7 @@ export const chainById = async (page: Page, chainId: unknown) => {
 
 export const undo = (page: Page) =>
     page.evaluate(async () => {
-        const { undoState } =
-            (await import('/src/history/index.ts')) as typeof import('../../src/history')
+        const { undoState } = await import('/src/history/index.ts')
         undoState()
     })
 

@@ -11,18 +11,18 @@ import { CI_SEEDS, createWorld, type World } from '../../../src/local/testing/wo
 import type { StorageStatus } from '../../../src/local/worker/core'
 import { flushHandlers } from '../../../src/local/worker/flushHandlers'
 import type { State } from '../../../src/state'
-import { replaceNote } from '../../../src/state/mutations/slides/note'
-import { createTransaction } from '../../../src/state/transaction'
-import { editStep, nativeOperation, originOperation } from '../../helpers/historySteps'
+import { originOperation } from '../../helpers/historySteps'
 import { leaseOf } from '../../helpers/leases'
 import '../../helpers/lockChecks'
 import { useDay } from '../../helpers/useDay'
 import { goldenChart, stateOf } from '../records/charts'
+import { widen } from '../timeline/helpers'
 import {
     openPage,
     openSplitPage,
     storeRows,
     testId,
+    widenedNoteEntry,
     workerCore,
     type Page,
     type SplitPage,
@@ -31,25 +31,6 @@ import {
 // The page and its storage worker as separate actors: a worker killed alone, a restart
 // in memory mode, Try Again's move racing a flush, and a reopen that finds a newer database. The
 // timers run on the world's clock, so each seed replays them in order.
-
-/** The state with its n-th note one quarter wider. */
-const widenedNoteStep = editStep(
-    nativeOperation(
-        { id: 'nse.object.edit', data: { subject: 'note', changed: { note: 1 } } },
-        'Changed note',
-    ),
-)
-
-const widenedNoteEntry = { kind: 'edit' as const, step: widenedNoteStep }
-
-const widen = (state: State, n = 0) => {
-    const notes = [...state.store.slides.note.values()].flat()
-
-    const target = notes[n % notes.length]!
-    const transaction = createTransaction(state)
-    replaceNote(transaction, target, { ...target, size: target.size + 0.25 })
-    return transaction.commit([])
-}
 
 const begin = (page: SplitPage, state: State, origin: 'new' | 'import' = 'import') =>
     page.flusher.begin({
@@ -318,7 +299,7 @@ for (const [name, flags] of [
         const base = stateOf(goldenChart())
         const edited = widen(base)
         const again = widen(edited, 3)
-        const pages = new Map<World, SplitPage>()
+        const pages = new WeakMap<World, SplitPage>()
         const result = await crashSweep({
             seeds: [undefined, ...CI_SEEDS.slice(0, 2)],
             scenario: async ({ world, victim }) => {

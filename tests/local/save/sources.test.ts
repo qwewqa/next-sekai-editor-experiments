@@ -6,6 +6,7 @@ import { PlanError } from '../../../src/local/nxsp/plan'
 import { setSaveHooksForTests } from '../../../src/local/save/build'
 import { buildSave, setBuiltHookForTests } from '../../../src/local/save/execute'
 import { headInput } from '../../../src/local/save/pending'
+import { readTimeline } from '../../../src/local/worker/timelineHandlers'
 import { nxspDiskState } from '../../../src/platform/fingerprint'
 import { noteAdd } from '../../helpers/historySteps'
 import { unzip, zipItems } from '../nxsp/craft'
@@ -269,4 +270,8 @@ test('damage is marked in storage before the plan is final, even when the plan t
         (row) => row.kind === 'edit' && row.seq === fixture.session.rows[1]!.seq,
     )
     assert.equal(edit1?.kept, false)
+    const page = await fixture.store.read(['entries', 'sessions', 'chains', 'nodes'], (tx) =>
+        readTimeline(tx, { sessionId: fixture.session.id, limit: 10 }),
+    )
+    assert.equal(page.entries.find((row) => row.seq === edit1?.seq)?.damaged, true)
 })

@@ -3,7 +3,12 @@
 ## Unreleased
 
 - Starting a new chart or switching sessions stops playback. BGM and offset changes now take effect during playback. Hit and hold sounds also update when notes or timing change from edits, Undo, Redo or viewing earlier steps in History.
-- Fixed rare missed hit sounds.
+- Save and Save As now show a note that later saves and Download Again include all available items by default.
+- (Web) A confirmation appears when switching sessions, or closing a tab where supported, if storing unsaved BGM, cover or preview audio does not finish in time or fails.
+- Replace now overwrites a changed file only after the version on disk and its history are stored in Recent Sessions, with any BGM, cover and preview audio verified in storage.
+- Check File and History no longer deletes stored BGM, cover or preview audio that cannot be read. Choosing the matching file again can replace and verify an unreadable stored copy.
+- After you undo a step from the original session in a copy, saving and reopening the copy now keeps Undo and Redo from that version onward. Saved project files omit descriptions of earlier steps outside the file’s history.
+- Fixed Undo failing during history import, missing older Timeline entries in grouped rows, rare missed hit sounds and faint text after brief notices.
 
 ## 0.7.0 (2026-12-25)
 

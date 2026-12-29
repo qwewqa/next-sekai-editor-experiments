@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
 import {
     endPick,
     markPick,
@@ -101,17 +102,13 @@ test('a store that throws is ignored: marking, ending and taking never throw', a
     assert.equal(await takeUnfinishedPick('chain-a'), undefined)
 })
 
-test('a start does not wait long for a store that does not answer', async () => {
-    setMarkerStoreForTests({
-        prepare: () => undefined,
-        put: () => undefined,
-        remove: () => undefined,
-        get: () => new Promise(() => undefined),
-        sweep: () => undefined,
-    })
-    const began = performance.now()
-    assert.equal(await takeUnfinishedPick('chain-a'), undefined)
-    assert.ok(performance.now() - began < 3000)
+test('a start waits under three seconds for a store that does not answer', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const store = memoryStore()
+    store.get = () => new Promise(() => undefined)
+    const read = takeUnfinishedPick('chain-a')
+    t.mock.timers.tick(2999)
+    assert.equal(await Promise.race([read, setImmediate('still waiting')]), undefined)
 })
 
 test('a marker that is not one is removed and ignored', async () => {

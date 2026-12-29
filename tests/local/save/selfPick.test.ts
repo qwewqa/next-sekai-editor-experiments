@@ -12,7 +12,7 @@ import { isStoredMediaWhole } from '../../../src/local/save/media'
 import { readReplaceDecision } from '../../../src/local/save/predicate'
 import { repairFromSource } from '../../../src/local/save/repair'
 import { nxspDiskState } from '../../../src/platform/fingerprint'
-import { BGM, COVER, PREVIEW } from '../nxsp/helpers'
+import { BGM, COVER, PREVIEW, unreadableCopy } from '../nxsp/helpers'
 import { Fixture, heldRows, inspectNxsp, save, saveOptions, sourceOf, stateAt } from './fixture'
 
 // A save picker returning the chain's own file writes it from storage: a step storage cannot give
@@ -325,7 +325,7 @@ test('a root is stored again only once everything it reaches is whole in storage
     assert.deepEqual([...(await stillBad(fixture.store, [root, chunk]))], [])
 })
 
-test('a known-bad stored BGM the own file holds is put right by the append', async () => {
+const prepareMediaAppend = async () => {
     const fixture = await Fixture.create()
     await fixture.storeMedia([BGM, COVER, PREVIEW])
     await fixture.start(0)
@@ -336,6 +336,25 @@ test('a known-bad stored BGM the own file holds is put right by the append', asy
     assert.ok(file)
     await fixture.edit(2)
     await fixture.flush()
+    const source = await sourceOf(file)
+    const append = () =>
+        save(fixture, { kind: 'append', source: 'target' }, { files: [source], disk: diskOf })
+    return { fixture, append }
+}
+
+test('append restores an unreadable cover without marking damage', async (t) => {
+    const { fixture, append } = await prepareMediaAppend()
+    await fixture.storeMedia([unreadableCopy(t, COVER)])
+    const { built } = await append()
+    assert.ok(!('refused' in built))
+    assert.deepEqual(built.damaged, [])
+    const next = await save(fixture, { kind: 'copy' }, { binds: false })
+    assert.ok(!('refused' in next.built))
+    assert.ok(!next.built.without.includes('cover'))
+})
+
+test('append restores a damaged BGM from the bound file', async () => {
+    const { fixture, append } = await prepareMediaAppend()
     const key = hashKey(fromHex16(BGM.ref.hash))
     const row = (await fixture.store.read(['media'], (tx) => tx.get('media', key))) as {
         blob: Blob
@@ -349,11 +368,7 @@ test('a known-bad stored BGM the own file holds is put right by the append', asy
     const download = await save(fixture, { kind: 'copy' }, { binds: false })
     assert.ok(!('refused' in download.built) && download.built.damaged.includes(BGM.ref.hash))
     assert.equal(await isStoredMediaWhole(fixture.store, BGM.ref.hash), false)
-    const appended = await save(
-        fixture,
-        { kind: 'append', source: 'target' },
-        { files: [await sourceOf(file)], disk: diskOf },
-    )
+    const appended = await append()
     assert.ok(!('refused' in appended.built))
     // Stored again from the file's entry, which hashes to its `sha256`: whole.
     assert.equal(await isStoredMediaWhole(fixture.store, BGM.ref.hash), true)

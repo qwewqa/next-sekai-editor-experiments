@@ -3,9 +3,10 @@ import type { MediaKind } from '../nxsp/read'
 import { loadBodies, type SaveStore } from '../save/bodies'
 import type { EntryRow } from '../save/cut'
 import { markDamaged } from '../save/mark'
+import { isStoredMediaWhole, readStoredMedia } from '../save/media'
 import { ModelError, type ModelRefusal } from '../save/model'
 import { repairFromSource } from '../save/repair'
-import { STORED_BATCH_ROOTS, storedMediaState, type StoredCheck } from './stored'
+import { STORED_BATCH_ROOTS, type StoredCheck } from './stored'
 
 // Check File and History's finish, in order: repair from the file what it holds
 // (each item verified against its key), check the damaged states again, mark the rows whose roots
@@ -64,9 +65,10 @@ export const removeBadMedia = async (
         if (attempt) await removal.sleep(MEDIA_RETRY_MS)
         try {
             const held = await removal.exclusive(async (remove) => {
-                const state = await storedMediaState(store, hash)
-                if (state === 'whole') return 'repaired' as const
-                if (state === 'bad') await remove(hash)
+                const stored = await readStoredMedia(store, hash)
+                if (stored.kind === 'unreadable') throw stored.error
+                if (stored.kind === 'whole') return 'repaired' as const
+                if (stored.kind === 'bad') await remove(hash)
                 return 'removed' as const
             })
             if (held.ran) return held.value
@@ -96,23 +98,23 @@ export const finishCheck = async (
     const badMedia = [...check.media.values()].filter((each) => each !== undefined)
 
     // 1. Repair from the file, even when it is damaged elsewhere: every item is verified.
-    if (!readOnly && file && (check.bad.size || badMedia.length)) {
+    const mediaHashes = [...badMedia.map((each) => each.hash), ...check.unreadable.keys()]
+    if (!readOnly && file && (check.bad.size || mediaHashes.length)) {
         try {
             const source = await inspectNxsp(file, {
                 token: 'check',
                 role: 'target',
                 fingerprint: '',
             })
-            await repairFromSource(
-                store,
-                source,
-                file,
-                new Set([...check.bad, ...badMedia.map((each) => each.hash)]),
-            )
+            await repairFromSource(store, source, file, { bad: check.bad, media: mediaHashes })
         } catch (error) {
-            console.error('Putting damage in storage right from the file failed', error)
+            console.error('Could not restore stored data from the project file', error)
         }
     }
+
+    // Report a failed read unless the stored bytes now pass verification.
+    for (const [hash, error] of check.unreadable)
+        if (!(await isStoredMediaWhole(store, hash))) throw error
 
     // 2. Check the states that were not whole again.
     const before = [...check.incomplete]

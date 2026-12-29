@@ -106,7 +106,7 @@ export const latestNotice = shallowRef<Notice>(first)
 export const cardInDialog = ref(false)
 export const quickInDialog = ref(false)
 let quickAt = 0
-/** A quick notice fades in 1 s, to the faint text v0.5.22 leaves behind until the next notice. */
+/** Match the fade in QuickNotice. */
 const QUICK_FADE_MS = 1000
 
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -220,9 +220,8 @@ onHistoryAction(({ kind }) => {
 })
 
 /**
- * Whether the start-up notice is still the one shown, so a load notice may join it: its card, or
- * the quick toast of a clean load within 15 s of the gate lifting, while nothing was edited, undone,
- * redone or restored. Never the faint text left after it.
+ * A load notice can join the open start-up card. For 15 s after a clean load it can
+ * also replace the toast, even after it fades. An edit, Undo, Redo or Restore ends that window.
  */
 export const startupNoticeCurrent = () =>
     noticeCard.value?.startup === true ||
@@ -241,8 +240,7 @@ export const holdStartupWindow = (held: boolean) => {
 // The start-up notice, not yet replaced by another: what the gate's lifting shows again.
 const startupKept = () => notification.value.startup === true || noticeCard.value?.startup === true
 
-// Shows the start-up notice again: with the gate lifted, or with a load notice found. With load
-// notices or the update line it is the start-up card; else quick feedback, as in v0.5.22.
+// Use a card for load notices and updates, a toast for the name and version alone.
 const refreshPill = () => {
     const next = noticeOf(pillLines())
     latestNotice.value = next
@@ -325,8 +323,7 @@ export const notify = (
         })
         cardInDialog.value = isBlockingModalOpen.value
         noticeCard.value = notice
-        // A card replaces the start-up toast and the faint text a finished toast leaves, as any
-        // notice did in v0.5.22.
+        // Let recent feedback finish fading above the card.
         if (notification.value.startup || Date.now() - quickAt > QUICK_FADE_MS)
             dismissNotification()
         track()

@@ -1,26 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { nxspDiskState } from '../../../src/platform/fingerprint'
-import type { State } from '../../../src/state'
-import { replaceNote } from '../../../src/state/mutations/slides/note'
-import { createTransaction } from '../../../src/state/transaction'
 import { coconutPath, hasCoconut, sampleState } from '../records/samples'
-import { Fixture, save, sourceOf } from './fixture'
+import { Fixture, save, sourceOf, widenForStep } from './fixture'
 
 // The long-chain Save budget rows, measured on the writer in Node (checks, not
 // gates; `NSE_BUDGETS=1`): a Save that downloads (no base file) and a write-back appending to a
 // bound file, for coconut with 1,800 steps and for a 20-hour chain of about 20,000 steps. The
 // 20-hour chain's steps are small synthetic bodies over coconut, so its chunks are lighter than a
 // real one's. Timings print; nothing fails on them.
-
-const widen = (state: State, n: number) => {
-    const notes = [...state.store.slides.note.values()].flat()
-    const target = notes[(n * 7919) % notes.length]
-    assert.ok(target)
-    const transaction = createTransaction(state)
-    replaceNote(transaction, target, { ...target, size: target.size + 0.25 })
-    return transaction.commit([])
-}
 
 const diskOf = (file: File) => nxspDiskState(file, file.lastModified).then((disk) => ({ ...disk }))
 
@@ -56,7 +44,7 @@ test('a Save of coconut with 1,800 steps, measured', { skip }, async () => {
     const fixture = await Fixture.create()
     await fixture.start(state)
     for (let k = 1; k < 1800; k++) {
-        state = widen(state, k)
+        state = widenForStep(state, k)
         await fixture.editState(state, `Edit ${k}`)
     }
     await measure('coconut, 1,800 steps', fixture)

@@ -31,8 +31,8 @@ import { withSwitchRequest, type SwitchRequest } from './switchRequest'
 // switch runs.
 
 /**
- * How long a switch waits for the first write of a visit before it asks. A longer wait could
- * outlast the click that Open's file picker needs.
+ * How long to wait for a new session or media file to reach storage before showing a prompt.
+ * A longer wait could outlast the click that Open's file picker needs.
  */
 export const FIRST_WRITE_WAIT_MS = 1000
 
@@ -46,8 +46,6 @@ const wouldLoseWork = async () => {
     // Before storing starts, or in safe mode, nothing is stored: `isDirty` decides.
     const edited = session ? session.edited && isDirty.value : isDirty.value
     if (!edited) return false
-    // The first write of a visit is due about a second after the first edit, and the switch
-    // flushes strictly anyway: only a write that does not happen in time asks.
     if (session) {
         let timer: ReturnType<typeof setTimeout> | undefined
         await Promise.race([
@@ -107,14 +105,14 @@ const confirmUnsaved = async () => {
 }
 
 /**
- * Asks before a switch that would lose work: "Your changes are not being stored in this browser.
- * Leaving will discard them." [Cancel] [Leave Anyway] [Save]. True to go on; Cancel and Save stay.
+ * A slow write may still finish after the prompt opens. Leave Anyway continues
+ * the switch. Cancel and Save keep the current session open.
  * `unsaved` (New): otherwise asks too when the chart has edits no file holds, never twice.
  */
 export const confirmSwitch = async ({ unsaved = false } = {}) => {
     if (!(await wouldLoseWork())) return !unsaved || (await confirmUnsaved())
     const choice = await showChoice<'leave' | 'save'>({
-        title: () => i18n.value.prompt.title,
+        title: () => i18n.value.prompt.leaveTitle,
         message: () => i18n.value.prompt.notStored,
         choices: [
             { value: 'leave', label: () => i18n.value.prompt.leaveAnyway, danger: true },

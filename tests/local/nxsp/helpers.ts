@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import type { TestContext } from 'node:test'
 import { captureEntryDescription, type EntryDescription } from '../../../src/history/operations'
 import { serializeEditorMetadata } from '../../../src/levelData/editorMetadata'
 import { serializeToLevelData } from '../../../src/levelData/serialize'
@@ -33,6 +34,19 @@ export const mediaItem = (filename: string, type: string, text = `${filename} by
     const sha256 = sha256Hex(bytes)
     const ref: MediaRef = { hash: sha256.slice(0, 32), filename, size: bytes.length, type }
     return { bytes, sha256, ref }
+}
+
+// The MIME type survives structured cloning. Only the tagged copy fails
+// to read. A replacement under the same key reads normally.
+export const unreadableCopy = (t: TestContext, item: ReturnType<typeof mediaItem>) => {
+    const type = 'application/x-unreadable'
+    const read = Blob.prototype.arrayBuffer
+    t.mock.method(Blob.prototype, 'arrayBuffer', function (this: Blob) {
+        if (this.type === type)
+            return Promise.reject(new DOMException('Media read failed', 'NotReadableError'))
+        return read.call(this)
+    })
+    return { ...item, ref: { ...item.ref, type } }
 }
 
 export const COVER = mediaItem('cover.png', 'image/png')

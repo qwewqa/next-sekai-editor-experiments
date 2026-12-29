@@ -12,6 +12,7 @@ import { editStep, futureFixtureOperation, originOperation } from '../../helpers
 import { openPage, openSplitPage, rows, testId, workerCore, type Page } from '../flush/harness'
 import { goldenChart, stateOf } from '../records/charts'
 import { storedEntries, storedStack, widen } from '../timeline/helpers'
+import { beginStack } from '../timeline/stackChecks'
 import { beginIn, continueIn, handlersOf, readOpen, resumeIn } from './harness'
 
 // Session chains on the test core: a continuation's first write
@@ -235,24 +236,17 @@ test("a seeded chain record's unknown field: a continuation keeps it, and a fork
     assert.deepEqual(checkStored(world.memory), [])
 })
 
-test("a continuation of a 20,000-step stack copies only its window's 5 block rows", async () => {
+test("a continuation copies only the five blocks of its parent's stored window", async () => {
     const world = createWorld({ seed: 5 })
     const first = await openPage(world, world.tab('a'))
-    const a = stateOf(goldenChart())
-    const b = widen(a)
-    const session = beginIn(first, a)
-    for (let i = 1; i < 20_000; i++)
-        first.flusher.append(
-            { kind: 'edit', step: editStep(futureFixtureOperation(`Edit ${i}`)) },
-            i % 2 ? b : a,
-            true,
-        )
+    // Slots 1,080 through 2,079 span blocks 4–8, with a partial block at each end.
+    const { session, a, b } = beginStack(first, 2080)
     await first.flusher.flush()
     assert.deepEqual(first.errors, [])
 
     const page = await openPage(world, world.tab('b'))
     const read = await readOpen(page, session.id)
-    assert.equal(read.stack.window.length, 1000)
+    assert.deepEqual(read.stack.window, { base: 1080, length: 1000, index: 2079 })
     assert.equal(read.stack.blocks.length, 5)
     continueIn(page, read)
     page.flusher.append(

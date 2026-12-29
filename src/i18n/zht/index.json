@@ -2738,6 +2738,7 @@
     "include": "包含",
     "historySize": "{0} 步 · {1}",
     "historyNote": "擁有該檔案的人可以查看其中的歷史記錄。",
+    "laterSaves": "後續儲存與「再次下載」預設包含所有可用項目。",
     "bgmNotLoaded": "BGM 未載入",
     "keptOptions": "已在 {0} 中",
     "noHistoryHere": "包含歷史記錄需要安全連線。",
@@ -2893,7 +2894,8 @@
     "newMessage": "「{0}」有尚未儲存到專案檔案的變更。您可以從「最近工作階段」重新開啟此工作階段。",
     "newMessageUntitled": "{0} 的工作階段有尚未儲存到專案檔案的變更。您可以從「最近工作階段」重新開啟此工作階段。",
     "newChart": "建立新譜面",
-    "notStored": "變更未存放在此瀏覽器中。離開後這些變更將遺失。",
+    "leaveTitle": "離開前要儲存嗎？",
+    "notStored": "現在離開可能會遺失最近的變更，或需要重新選擇檔案。",
     "save": "儲存",
     "leaveAnyway": "仍然離開"
   },

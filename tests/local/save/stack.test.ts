@@ -5,8 +5,7 @@ import { nxspDiskState } from '../../../src/platform/fingerprint'
 import { checkStack, Fixture, heldRows, save, sourceOf, stateAt } from './fixture'
 
 // The written undo stack: numbered by replay of the file's own chronology,
-// renumbered when sessions before it were removed, the head alone when replay can't follow, and
-// at most `STACK_CAP` slots.
+// or cut to the states in the file when replay fails. At most `STACK_CAP` slots.
 
 const diskOf = (file: File) => nxspDiskState(file, file.lastModified).then((disk) => ({ ...disk }))
 
@@ -30,23 +29,54 @@ test('a chain whose first session was deleted is renumbered from its own first e
     assert.equal(await checkStack(file), 'replay')
 })
 
-test("a chain replay can't follow writes the head alone, and says so in the log", async (t) => {
-    const warn = t.mock.method(console, 'warn', () => undefined)
+test('a copy keeps Undo and Redo for its own edits after undoing an earlier step', async () => {
     const fixture = await Fixture.create()
-    await fixture.start(0)
+    await fixture.start(40)
     await fixture.edit(1)
     await fixture.edit(2)
     await fixture.flush()
     await fixture.start()
-    // Undo onto a slot the deleted session made.
     fixture.undo()
     await fixture.flush()
     await fixture.deleteSession(0)
-    const { built, file } = await save(fixture, { kind: 'copy' }, { event: 'downloaded' })
-    ok(built)
+    const undone = await save(fixture, { kind: 'copy' }, { binds: false })
+    assert.ok(undone.file)
+    const first = (await heldRows(undone.file)).history.undoStack
+    assert.equal(first.base, first.index)
+    assert.deepEqual(first.slots[0]?.step, { kind: 'init', operation: null })
+    assert.deepEqual(
+        first.slots.map((slot) => slot.snapshot),
+        [stateAt(1).hex, stateAt(2).hex],
+    )
+    await fixture.edit(3)
+    await fixture.edit(4)
+    await fixture.flush()
+    const { file } = await save(fixture, { kind: 'copy' }, { disk: diskOf })
     assert.ok(file)
-    assert.equal(await checkStack(file), 'head')
-    assert.equal(warn.mock.callCount(), 1)
+    const { history } = await heldRows(file)
+    assert.equal(history.roots.has(stateAt(40).hex), false)
+    // The copy holds state 1 after Undo. Its original step can contain an earlier name.
+    assert.ok(history.roots.has(stateAt(1).hex))
+    assert.deepEqual(history.undoStack.slots[0]?.step, { kind: 'init', operation: null })
+    assert.deepEqual(
+        history.undoStack.slots.map((slot) => slot.snapshot),
+        [stateAt(1).hex, stateAt(3).hex, stateAt(4).hex],
+    )
+    await fixture.edit(5)
+    fixture.undo()
+    await fixture.flush()
+    const next = await save(
+        fixture,
+        { kind: 'append', source: 'target' },
+        { files: [await sourceOf(file)] },
+    )
+    assert.ok(next.file)
+    const { undoStack } = (await heldRows(next.file)).history
+    assert.equal(undoStack.index - undoStack.base, 2)
+    assert.deepEqual(
+        undoStack.slots.map((slot) => slot.snapshot),
+        [stateAt(1).hex, stateAt(3).hex, stateAt(4).hex, stateAt(5).hex],
+    )
 })
 
 test('write-backs after deleted sessions keep a stack replay defines', async () => {

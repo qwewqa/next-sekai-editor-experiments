@@ -5,7 +5,7 @@ import {
     installTestPlatform,
     waitForStartup,
 } from './editorFixture'
-import { row as historyRow, insideAnHour } from './historyJourney'
+import { row as historyRow, holdWorker, insideAnHour, sampleClock } from './historyJourney'
 import { flushed, notice, pressSave, queuePicks, submitSave } from './saveFlows'
 
 // The History tab and dialog, the Timeline and the peek bar.
@@ -20,7 +20,6 @@ const shoot = async (page: Page, name: string) => {
 
 const load = async (page: Page) => {
     await page.addInitScript((prefix) => {
-        performance.setResourceTimingBufferSize(5000)
         localStorage.setItem(`${prefix}showPreview`, 'false')
         localStorage.setItem(`${prefix}showSidebar`, 'false')
         // The storage test hooks (`nseFlushTest`), in every tab of the context.
@@ -149,10 +148,7 @@ const openTab = async (page: Page, side: 'left' | 'right' | 'top' = 'right') => 
 /** Gives the Timeline older entries, as a long chain would: today, yesterday and a week ago. */
 const seedOlder = (page: Page, fixed?: number) =>
     page.evaluate(async (fixed) => {
-        const start =
-            await window.editorTest.appImport<typeof import('../../src/local/start')>(
-                '/src/local/start.ts',
-            )
+        const start = await import('/src/local/start.ts')
         const worker = start.storageWorker as unknown as {
             call: (name: string, ...args: unknown[]) => Promise<unknown>
         }
@@ -422,9 +418,7 @@ test.describe('the dialog', () => {
         await expect(face).toBeVisible()
         // The command list entry opens it too.
         await page.evaluate(async () => {
-            const { commands } = await window.editorTest.appImport<
-                typeof import('../../src/editor/commands')
-            >('/src/editor/commands/index.ts')
+            const { commands } = await import('/src/editor/commands/index.ts')
             void commands.history.execute()
         })
         await expect(sheet(page)).toBeVisible()
@@ -484,14 +478,7 @@ test.describe('the dialog', () => {
 
     test('the tool stays and Space plays while it is open', async ({ page }) => {
         const toolName = () =>
-            page.evaluate(
-                async () =>
-                    (
-                        await window.editorTest.appImport<typeof import('../../src/editor/tools')>(
-                            '/src/editor/tools/index.ts',
-                        )
-                    ).toolName.value,
-            )
+            page.evaluate(async () => (await import('/src/editor/tools/index.ts')).toolName.value)
         const before = await toolName()
         await page.keyboard.press('Shift+H')
         await expect(sheet(page)).toBeVisible()
@@ -506,14 +493,9 @@ test.describe('the dialog', () => {
         await page.keyboard.press('Shift+H')
         await expect(sheet(page)).toBeVisible()
         await page.evaluate(async () => {
-            const { appImport } = window.editorTest
             const [{ showToolModal }, modal] = await Promise.all([
-                appImport<typeof import('../../src/editor/toolModals')>(
-                    '/src/editor/toolModals.ts',
-                ),
-                appImport<
-                    typeof import('../../src/editor/commands/brush/BrushPropertiesModal.vue')
-                >('/src/editor/commands/brush/BrushPropertiesModal.vue'),
+                import('/src/editor/toolModals.ts'),
+                import('/src/editor/commands/brush/BrushPropertiesModal.vue'),
             ])
             void showToolModal(modal.default, {})
         })
@@ -553,9 +535,7 @@ test.describe('the dialog', () => {
         await shoot(page, 'dialog-phone')
         // A notice sits above the sheet.
         await page.evaluate(async () => {
-            const { notify } = await window.editorTest.appImport<
-                typeof import('../../src/editor/notification')
-            >('/src/editor/notification.ts')
+            const { notify } = await import('/src/editor/notification.ts')
             notify(() => 'A notice for the sheet')
         })
         const notice = page.locator('.notification', { hasText: 'A notice for the sheet' })
@@ -565,9 +545,7 @@ test.describe('the dialog', () => {
         expect(at.y + at.height).toBeLessThanOrEqual(box.y)
         // So does a card, with the quick notice in the room above it.
         await page.evaluate(async () => {
-            const { notify } = await window.editorTest.appImport<
-                typeof import('../../src/editor/notification')
-            >('/src/editor/notification.ts')
+            const { notify } = await import('/src/editor/notification.ts')
             notify(() => 'A card for the sheet', { card: true })
         })
         const card = page.locator('[data-notice-card]')
@@ -602,9 +580,7 @@ test.describe('the dialog', () => {
         expect(band?.height).toBeLessThan(60)
         // A card sits to the left of the side sheet, never over it.
         await page.evaluate(async () => {
-            const { notify } = await window.editorTest.appImport<
-                typeof import('../../src/editor/notification')
-            >('/src/editor/notification.ts')
+            const { notify } = await import('/src/editor/notification.ts')
             notify(() => 'A card for the sheet', { card: true })
         })
         const card = await page.locator('[data-notice-card]').boundingBox()
@@ -988,22 +964,7 @@ test.describe('the Timeline', () => {
     test('the list is windowed, with ARIA positions, and a header pins while it scrolls', async ({
         page,
     }) => {
-        await page.evaluate(() => {
-            const { history } = window.editorTest
-            // Future extensions intentionally keep these geometry fixtures ungrouped.
-            for (let i = 0; i < 400; i++)
-                history.pushState(
-                    window.editorTest.historySteps.futureInitialLife(
-                        history.state.value.initialLife,
-                        history.state.value.initialLife + 1,
-                        `Step ${i}`,
-                    ),
-                    {
-                        ...history.state.value,
-                        initialLife: history.state.value.initialLife + 1,
-                    },
-                )
-        })
+        await pushLives(page, 400)
         await openTab(page)
         await expect(list(page).getByRole('row').first()).toBeVisible()
         expect(await list(page).getByRole('row').count()).toBeLessThan(60)
@@ -1022,19 +983,8 @@ test.describe('the Timeline', () => {
     }) => {
         // Today at 12:00:30 whatever the wall clock says, so the day headers never move.
         const fixed = await first.evaluate(() => new Date().setHours(12, 0, 30, 0))
-        // A new context whose page clock and storage worker Date start at that time (as the
-        // long-history sample does), before anything loads.
-        const offset = fixed - Date.now()
         const context = await browser.newContext()
-        await context.route(/storage\.worker\.ts\?worker_file/, async (route) => {
-            const response = await route.fetch()
-            const shim =
-                `{const R=Date;const off=${offset};` +
-                'class D extends R{constructor(...a){if(a.length)super(...a);else super(R.now()+off)}' +
-                'static now(){return R.now()+off}};self.Date=D}\n'
-            await route.fulfill({ response, body: shim + (await response.text()) })
-        })
-        await context.clock.install({ time: fixed })
+        await sampleClock(context, fixed)
         const page = await context.newPage()
         await load(page)
         await edit(page, 1, 'Fresh')
@@ -1077,72 +1027,33 @@ test.describe('states', () => {
         await shoot(page, 'states-empty')
     })
 
-    test('the first page loading shows placeholder rows under Now', async ({ page }) => {
-        await page.evaluate(async () => {
-            const start =
-                await window.editorTest.appImport<typeof import('../../src/local/start')>(
-                    '/src/local/start.ts',
-                )
-            const worker = start.storageWorker as unknown as {
-                call: (name: string, ...args: unknown[]) => Promise<unknown>
-            }
-            const call = worker.call.bind(worker)
-            // The first read waits for the test; later calls go through once it is released.
-            const gate = new Promise<void>((resolve) => {
-                ;(window as unknown as { releaseTimeline: () => void }).releaseTimeline = resolve
-            })
-            worker.call = async (name, ...args) => {
-                if (name === 'readTimeline') await gate
-                return call(name, ...args)
-            }
-        })
-        await openTab(page)
-        await expect(page.locator('[data-history-loading]')).toBeVisible()
-        await shoot(page, 'states-loading')
-        await page.evaluate(() =>
-            (window as unknown as { releaseTimeline: () => void }).releaseTimeline(),
-        )
-        await expect(page.locator('[data-history-loading]')).toHaveCount(0)
-    })
-
-    test('a timeline that cannot be read says so, and Try Again reads it', async ({ page }) => {
+    test('the Timeline shows placeholders, explains a failed read and lets you try again', async ({
+        page,
+    }) => {
         await edit(page, 1)
         await stored(page)
-        await page.evaluate(async () => {
-            const start =
-                await window.editorTest.appImport<typeof import('../../src/local/start')>(
-                    '/src/local/start.ts',
-                )
-            const worker = start.storageWorker as unknown as {
-                call: (name: string, ...args: unknown[]) => Promise<unknown>
-            }
-            const call = worker.call.bind(worker)
-            const win = window as unknown as { failTimeline?: boolean }
-            win.failTimeline = true
-            worker.call = async (name, ...args) => {
-                if (name === 'readTimeline' && win.failTimeline) throw new Error('unreadable')
-                return call(name, ...args)
-            }
-        })
-        // Open with nothing loaded yet: the entry the tab holds in memory is gone from view.
-        await page.evaluate(async () => {
-            const { history } = window.editorTest
-            history.resetState(false)
-        })
-        await openTab(page)
+        const read = await holdWorker(page, 'readTimeline')
+        try {
+            await openTab(page)
+            await read.reached()
+            await expect(page.locator('[data-history-loading]')).toBeVisible()
+            await shoot(page, 'states-loading')
+        } finally {
+            await read.release(true)
+        }
+        await expect(page.locator('[data-history-loading]')).toHaveCount(0)
         await expect(page.locator('[data-history-failed]')).toContainText(
             'The Timeline could not be loaded.',
         )
         // A read that failed is not the page's code: reloading is not the advice.
         await expect(page.locator('[data-history-failed]')).not.toContainText('Reload')
+        await expect(row(page, 'Life')).toHaveCount(0)
         await shoot(page, 'states-failed')
-        await page.evaluate(() => {
-            ;(window as unknown as { failTimeline?: boolean }).failTimeline = false
-        })
         await page
             .locator('[data-history-failed]')
             .getByRole('button', { name: 'Try Again' })
             .click()
+        await expect(row(page, 'Life')).toBeVisible()
         await expect(page.locator('[data-history-failed]')).toHaveCount(0)
     })
 })
@@ -1229,14 +1140,7 @@ test.describe('peek', () => {
 test.describe('keys with focus in the list', () => {
     test('H opens the dialog, Space plays and c copies', async ({ page }) => {
         const isPlaying = () =>
-            page.evaluate(
-                async () =>
-                    (
-                        await window.editorTest.appImport<typeof import('../../src/player')>(
-                            '/src/player.ts',
-                        )
-                    ).isPlaying.value,
-            )
+            page.evaluate(async () => (await import('/src/player.ts')).isPlaying.value)
         await openTab(page)
         await list(page).focus()
         await page.keyboard.press('c')
@@ -1246,9 +1150,7 @@ test.describe('keys with focus in the list', () => {
         await expect.poll(isPlaying).toBe(true)
         await page.keyboard.press('Space')
         await page.evaluate(async () => {
-            const { commands } = await window.editorTest.appImport<
-                typeof import('../../src/editor/commands')
-            >('/src/editor/commands/index.ts')
+            const { commands } = await import('/src/editor/commands/index.ts')
             void commands.stop.execute()
         })
         await list(page).focus()
@@ -1315,11 +1217,7 @@ test.describe('after a reload', () => {
         await waitForStartup(page)
         // The reloaded stack as storage restored it: the fixture would replace it.
         const undos = await page.evaluate(async () => {
-            const url = performance
-                .getEntriesByType('resource')
-                .map((entry) => entry.name)
-                .find((name) => new URL(name).pathname === '/src/history/index.ts')
-            const history = (await import(url ?? '')) as typeof import('../../src/history')
+            const history = await import('/src/history/index.ts')
             // Undo as far as it goes: moves onto slots not loaded settle one after another.
             let count = 0
             for (; history.canUndo.value; count++) history.undoState()
@@ -1514,7 +1412,6 @@ const launch = async (
     })
     const page = await context.newPage()
     await page.addInitScript((prefix) => {
-        performance.setResourceTimingBufferSize(5000)
         localStorage.setItem(`${prefix}showPreview`, 'false')
         localStorage.setItem(`${prefix}showSidebar`, 'false')
         localStorage.setItem('nse.test.storage', '{}')

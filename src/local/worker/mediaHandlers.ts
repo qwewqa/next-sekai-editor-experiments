@@ -1,6 +1,5 @@
-import { hashKey } from '../db'
-import { equalBytes, fromHex16, isHash16Hex, sha256, toHex } from '../hash'
-import { isObject } from '../nxsp/json'
+import { isHash16Hex } from '../hash'
+import { readStoredMedia } from '../save/media'
 import type { WorkerContext } from './handlers'
 import { transfer } from './rpc'
 
@@ -15,14 +14,10 @@ export const mediaHandlers = (context: WorkerContext) => ({
      */
     readMedia: async (hash: string): Promise<ArrayBuffer | undefined> => {
         if (!isHash16Hex(hash)) return
-        const row: unknown = await context.core.read(['media'], (tx) =>
-            tx.get('media', hashKey(fromHex16(hash))),
-        )
-        if (!isObject(row) || !(row.blob instanceof Blob)) return
-        const bytes = await row.blob.arrayBuffer()
-        const digest = await sha256(new Uint8Array(bytes))
-        if (toHex(digest.subarray(0, 16)) !== hash) return
-        if (row.sha256 instanceof Uint8Array && !equalBytes(row.sha256, digest)) return
-        return transfer(bytes, [bytes])
+        const media = await readStoredMedia(context.core, hash)
+        if (media.kind === 'unreadable') throw media.error
+        if (media.kind !== 'whole') return
+        context.core.mediaStored(hash)
+        return transfer(media.bytes, [media.bytes])
     },
 })

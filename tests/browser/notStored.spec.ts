@@ -36,8 +36,7 @@ const visit = async (page: Page) => {
         .poll(
             () =>
                 page.evaluate(async () => {
-                    const { startupGate } =
-                        (await import('/src/startup/gate.ts')) as typeof import('../../src/startup/gate')
+                    const { startupGate } = await import('/src/startup/gate.ts')
                     return startupGate.phase
                 }),
             { timeout: 20_000 },
@@ -50,18 +49,15 @@ const visit = async (page: Page) => {
 
 const edit = (page: Page, initialLife: number) =>
     page.evaluate(async (initialLife) => {
-        const { pushState, state } =
-            (await import('/src/history/index.ts')) as typeof import('../../src/history')
-        const { initialLife: operation } =
-            (await import('/tests/helpers/historySteps.ts')) as typeof import('../helpers/historySteps')
+        const { pushState, state } = await import('/src/history/index.ts')
+        const { initialLife: operation } = await import('/tests/helpers/historySteps.ts')
         pushState(operation(state.value.initialLife, initialLife), { ...state.value, initialLife })
     }, initialLife)
 
 /** Sets the status the page follows, as the worker's status event does. */
 const setStatus = (page: Page, status: object | undefined) =>
     page.evaluate(async (status) => {
-        const { storageStatus } =
-            (await import('/src/local/startup/events.ts')) as typeof import('../../src/local/startup/events')
+        const { storageStatus } = await import('/src/local/startup/events.ts')
         storageStatus.value = status as typeof storageStatus.value
     }, status)
 
@@ -236,8 +232,7 @@ test("Local Data's Reload asks first about work that is stored nowhere", async (
     await setStatus(page, { mode: 'stored', reason: 'upgrading' })
     await expect(chip(page)).toHaveAttribute('data-file-chip', 'notStored', { timeout: 8000 })
     await page.evaluate(async () => {
-        const { openSettings } =
-            (await import('/src/editor/settings/openSettings.ts')) as typeof import('../../src/editor/settings/openSettings')
+        const { openSettings } = await import('/src/editor/settings/openSettings.ts')
         void openSettings('localData')
     })
     const action = page.locator('[data-not-stored-action]')
@@ -261,16 +256,14 @@ test.describe('the iOS bar', () => {
         await visit(page)
         // Pointer positions are in the page; time 20 s is well above the clamp at 0.
         await page.evaluate(async () => {
-            const { view } =
-                (await import('/src/editor/view.ts')) as typeof import('../../src/editor/view')
+            const { view } = await import('/src/editor/view.ts')
             view.time = 20
         })
         const hovered = async () => {
             await page.mouse.move(100, 200)
             await page.mouse.move(120, 220)
             return page.evaluate(async () => {
-                const { view } =
-                    (await import('/src/editor/view.ts')) as typeof import('../../src/editor/view')
+                const { view } = await import('/src/editor/view.ts')
                 return { hover: view.hoverTime, time: view.time, y: view.y, h: view.h }
             })
         }
@@ -293,8 +286,7 @@ test.describe('the iOS bar', () => {
 
         // Undoing the only change leaves nothing to lose: the bar goes and the chart stays put.
         await page.evaluate(async () => {
-            const { undoState } =
-                (await import('/src/history/index.ts')) as typeof import('../../src/history')
+            const { undoState } = await import('/src/history/index.ts')
             undoState()
         })
         await expect(bar(page)).toHaveCount(0)

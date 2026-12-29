@@ -114,6 +114,19 @@ test('three Undo presses and one Redo press over a loading slot settle to a net 
     assert.equal(slotLoading.value, false)
 })
 
+test('Undo retries a missing slot if an idle read was still in progress', async () => {
+    const reads = loads()
+    restore(10, 9)
+    await tick()
+    assert.equal(reads.waiting.length, 1)
+    undoState()
+    const outcome = stack.pendingMoveOutcome()
+    await reads.fail()
+    await reads.finish()
+    assert.equal((await outcome)?.kind, 'landed')
+    assert.equal(liveState.value.initialLife, 108)
+})
+
 test('a loader rejection clears the pending moves, changes nothing, and a later press retries', async () => {
     await quietly(async () => {
         const reads = loads()

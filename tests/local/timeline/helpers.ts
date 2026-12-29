@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import { DB_NAME } from '../../../src/local/db'
 import type { World } from '../../../src/local/testing/world'
 import {
@@ -18,7 +19,8 @@ import { createTransaction } from '../../../src/state/transaction'
 /** The state with its n-th note a quarter lane wider. */
 export const widen = (state: State, n = 0) => {
     const notes = [...state.store.slides.note.values()].flat()
-    const target = notes[n % notes.length]!
+    const target = notes[n % notes.length]
+    assert.ok(target)
     const transaction = createTransaction(state)
     replaceNote(transaction, target, { ...target, size: target.size + 0.25 })
     return transaction.commit([])

@@ -11,8 +11,6 @@ import { crashSweep } from '../../../src/local/testing/sweep'
 import { CI_SEEDS, createWorld } from '../../../src/local/testing/world'
 import { StoragePausedError } from '../../../src/local/worker/core'
 import type { State } from '../../../src/state'
-import { replaceNote } from '../../../src/state/mutations/slides/note'
-import { createTransaction, type Transaction } from '../../../src/state/transaction'
 import {
     editStep,
     futureFixtureOperation,
@@ -24,35 +22,19 @@ import { leaseOf } from '../../helpers/leases'
 import '../../helpers/lockChecks'
 import { goldenChart, recordsText, stateOf } from '../records/charts'
 import { sampleState } from '../records/samples'
-import { openPage, rows, storedRecords, testId, workerCore, type Page } from './harness'
+import { widen } from '../timeline/helpers'
+import {
+    openPage,
+    rows,
+    storedRecords,
+    testId,
+    widenedNoteEntry,
+    workerCore,
+    type Page,
+} from './harness'
 
 // The flush on the test core: sessions and chains from their first applicable
 // write, the epoch's closure check, the head check, field-level writes, and crashes at every await.
-
-const edit = (state: State, change: (transaction: Transaction) => void) => {
-    const transaction = createTransaction(state)
-    change(transaction)
-    return transaction.commit([])
-}
-
-/** The state with its n-th note one quarter wider. */
-const widenedNoteStep = editStep(
-    nativeOperation(
-        { id: 'nse.object.edit', data: { subject: 'note', changed: { note: 1 } } },
-        'Changed note',
-    ),
-)
-
-const widenedNoteEntry = { kind: 'edit' as const, step: widenedNoteStep }
-
-const widen = (state: State, n = 0) => {
-    const notes = [...state.store.slides.note.values()].flat()
-
-    const target = notes[n % notes.length]!
-    return edit(state, (t) => {
-        replaceNote(t, target, { ...target, size: target.size + 0.25 })
-    })
-}
 
 const begin = (page: Page, state: State, origin: 'new' | 'import' = 'new') =>
     page.flusher.begin({
@@ -134,7 +116,7 @@ test('a blank start is stored from its first edit, with its chain record', async
             {
                 seq: 2,
                 kind: 'edit',
-                step: widenedNoteStep,
+                step: widenedNoteEntry.step,
                 kept: true,
                 dirty: true,
                 day: 1,
@@ -481,12 +463,7 @@ test('a worker restart resets the memo and sends every pending entry again', asy
 for (const kind of ['undo', 'redo', 'restore', 'recovered'] as const)
     test(`a chain whose first editing entry is ${kind} is marked edited`, async () => {
         const world = createWorld({ seed: 15 })
-        const crossed = editStep(
-            nativeOperation(
-                { id: 'nse.object.edit', data: { subject: 'note', changed: { note: 1 } } },
-                'Changed note',
-            ),
-        )
+        const crossed = widenedNoteEntry.step
         const description =
             kind === 'recovered'
                 ? {

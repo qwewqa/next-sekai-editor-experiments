@@ -2738,6 +2738,7 @@
     "include": "Inclure",
     "historySize": "{0} étape · {1}|{0} étapes · {1}",
     "historyNote": "Toute personne disposant du fichier peut consulter son historique.",
+    "laterSaves": "Les enregistrements suivants et Télécharger à nouveau incluent par défaut tous les éléments disponibles.",
     "bgmNotLoaded": "Musique non chargée",
     "keptOptions": "Déjà dans {0}",
     "noHistoryHere": "L’historique nécessite une connexion sécurisée.",
@@ -2893,7 +2894,8 @@
     "newMessage": "« {0} » contient des modifications non enregistrées dans un fichier de projet. Vous pouvez rouvrir cette session depuis les sessions récentes.",
     "newMessageUntitled": "La session du {0} contient des modifications non enregistrées dans un fichier de projet. Vous pouvez la rouvrir depuis les sessions récentes.",
     "newChart": "Nouvelle partition",
-    "notStored": "Vos modifications ne sont pas stockées dans ce navigateur. Elles seront perdues si vous quittez.",
+    "leaveTitle": "Enregistrer avant de quitter ?",
+    "notStored": "Si vous quittez maintenant, vous risquez de perdre vos dernières modifications ou de devoir sélectionner à nouveau des fichiers.",
     "save": "Enregistrer",
     "leaveAnyway": "Quitter quand même"
   },

@@ -9,7 +9,7 @@ import { isChunkRowIntact, storedDay, type ChunkRow } from './records/rows'
 // which only `verifyChunk` makes, so no caller can skip the check; inside the transaction it
 // does only synchronous work and its own requests.
 
-const isIntactRow = (key: Uint8Array, row: unknown): row is ChunkRow => {
+export const isIntactChunkRow = (key: Uint8Array, row: unknown): row is ChunkRow => {
     const value = row as Partial<ChunkRow> | undefined
     return (
         value?.bytes instanceof Uint8Array &&
@@ -38,7 +38,7 @@ export const putChunk = async (
         await tx.put('chunks', row, key)
         return row
     }
-    if (isIntactRow(chunk.hash, old)) return
+    if (isIntactChunkRow(chunk.hash, old)) return
     const oldDay = (old as { day?: unknown } | undefined)?.day
     await tx.put('chunks', chunkRowOf(chunk, storedDay(oldDay, day)), key)
 }

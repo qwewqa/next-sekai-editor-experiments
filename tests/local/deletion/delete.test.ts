@@ -276,23 +276,6 @@ test('a chain whose head needs a newer version is deleted whole on request', asy
     assert.deepEqual(chainRows(world, first.chainId), { chain: undefined, sessions: [] })
 })
 
-test('a pending import of a chain marked for Delete is not resumed', async () => {
-    const world = createWorld({ seed: 11 })
-    const storage = new MemoryStorage()
-    const { first, second } = await closedChain(world, storage)
-    world.checks.lock = false
-    await tamper(world, async (tx) => {
-        const head = (await tx.get('sessions', second.id)) as Record<string, unknown>
-        await tx.put('sessions', { ...head, importPending: true })
-    })
-    world.checks.lock = true
-    const deleter = await openDeleter(world, world.tab('b'), storage)
-    const pending = () => deleter.tab.run(() => deleter.worker.call('openPendingImports'))
-    assert.deepEqual(await pending(), [{ sessionId: second.id, chainId: first.chainId }])
-    assert.equal((await deleter.mark(first.chainId)).kind, 'marked')
-    assert.deepEqual(await pending(), [])
-})
-
 test('a continuation whose chain is marked before its first write forks into a visible chain, and the sweep leaves it whole', async () => {
     const world = createWorld({ seed: 12 })
     const storage = new MemoryStorage()

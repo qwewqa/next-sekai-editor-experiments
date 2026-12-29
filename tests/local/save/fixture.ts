@@ -7,6 +7,7 @@ import {
     captureEntryDescription,
     captureName,
     entryOperation,
+    equalJson,
     type EntryDescription,
     type JsonValue,
     type RecoveryContext,
@@ -55,12 +56,16 @@ import { useDay } from '../../helpers/useDay'
 import { workerCore } from '../flush/harness'
 import { BGM, BGM_2, chartWith, COVER, COVER_2, PREVIEW, sha256Hex } from '../nxsp/helpers'
 import { stateOf } from '../records/charts'
+import { widen } from '../timeline/helpers'
 
 // Chains written straight into a test profile, as flushes and opens store them, and the Saves
 // over them: what the history model's tests and the property test share.
 
 /** This install's `deviceId` and label; each file records the device its lineage derives. */
 export const DEVICE = { deviceId: 'c3f00000-0000-4000-8000-000000000000', label: 'Web (Chrome)' }
+
+/** Spreads edits across the chart so a long history touches many chunks. */
+export const widenForStep = (state: State, step: number) => widen(state, step * 7919)
 
 const states = new Map<number, { state: State; hex: string }>()
 
@@ -700,12 +705,8 @@ export const checkFiles = async (files: readonly Blob[]) => {
     }
 }
 
-/**
- * "Replay defines the stack" for a written file: its undo stack is a window of replay of
- * its own chronology, numbered from its first entry; when replay can't follow the chronology (a
- * session removed from its middle), the stack is the head alone.
- */
-export const checkStack = async (blob: Blob) => {
+/** The file's stack is a window of replay or, if replay fails, of the saved session. */
+export const checkStack = async (blob: Blob, session?: FixtureSession) => {
     const { history } = await heldRows(blob)
     const { undoStack } = history
     const entries = history.entries.map((entry, seq) => ({
@@ -731,19 +732,24 @@ export const checkStack = async (blob: Blob) => {
     } catch (error) {
         if (!(error instanceof ReplayError)) throw error
     }
-    if (!replayed) {
-        assert.equal(undoStack.slots.length, 1, 'a stack replay cannot follow is the head alone')
-        assert.equal(undoStack.base, 0)
-        assert.equal(undoStack.index, 0)
-        assert.equal(undoStack.slots[0]?.snapshot, history.entries.at(-1)?.snapshot)
-        return 'head'
-    }
-    const { slots, index } = replayed
-    assert.equal(undoStack.index, index, "the stack's index is replay's")
+    assert.equal(history.head, history.entries.at(-1)?.snapshot)
+    const expected = replayed ?? session
+    assert.ok(expected)
+    assert.equal(undoStack.index, expected.index)
     for (const [i, slot] of undoStack.slots.entries()) {
-        const expected: ReplaySlot | undefined = slots[undoStack.base + i]
-        assert.ok(expected, `slot ${undoStack.base + i} is outside replay's stack`)
-        assert.equal(slot.snapshot, toHex(expected.snapshot))
+        const number = undoStack.base + i
+        const original: ReplaySlot | undefined = expected.slots[number]
+        assert.ok(original, `slot ${number} is outside the stack`)
+        assert.equal(slot.snapshot, toHex(original.snapshot))
+        if (!replayed && i === 0 && equalJson(slot.step, { kind: 'init', operation: null }))
+            assert.ok(
+                history.entries.some(
+                    (row) =>
+                        row.snapshot === slot.snapshot ||
+                        row.stack?.push.some((pushed) => pushed.snapshot === slot.snapshot),
+                ),
+            )
+        else assert.ok(equalJson(slot.step, original.step))
     }
-    return 'replay'
+    return replayed ? 'replay' : 'session'
 }

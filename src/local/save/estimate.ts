@@ -126,7 +126,7 @@ export const estimateSaveSize = async (
     if (!cut) return
     const saved = cut.sessionId
     const lastSeq = cut.sessions.find((session) => session.id === saved)?.lastSeq ?? 0
-    const importing = cut.sessions.some((session) => session.importPending)
+    const importing = cut.importing
     const known = importing ? undefined : cachedEstimate(chainId, saved, lastSeq, bgmHash)
     if (known) return known
 

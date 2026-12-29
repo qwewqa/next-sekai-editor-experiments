@@ -14,6 +14,7 @@ export const defineMatrix = (pathIds: string[]) => {
         for (const { path, plan, fault } of cells())
             if (pathIds.includes(path.id)) results.push(await runCell(path, plan, fault))
         assert.ok(results.length > 0)
+        assert.deepEqual(new Set(results.map((cell) => cell.path)), new Set(pathIds))
         const unexpected = results.flatMap((cell) =>
             cell.violations
                 .filter((v) => !v.invariant.startsWith('info:') && !isKnown(cell, v))

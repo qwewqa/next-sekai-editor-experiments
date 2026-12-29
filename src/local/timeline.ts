@@ -79,6 +79,12 @@ export type ReplayEntry = EntryDescription & {
     readonly stack?: RecoveredStack
 }
 
+/** A recovered entry also needs the states it pushed onto the stack. */
+export const entrySnapshots = (entry: Pick<ReplayEntry, 'snapshot' | 'stack'>) => [
+    entry.snapshot,
+    ...(entry.stack?.push.map((slot) => slot.snapshot) ?? []),
+]
+
 export type ReplayedStack = { readonly slots: readonly ReplaySlot[]; readonly index: number }
 
 /** Entries replay can't follow: the stack they describe isn't one replay gives. */

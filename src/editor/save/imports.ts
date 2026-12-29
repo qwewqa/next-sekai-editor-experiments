@@ -1,6 +1,12 @@
-import { isImporting, onImportProgress, whenImported } from '../../local/open/importLoop'
+import {
+    isImporting,
+    onImportProgress,
+    RESUME_POLL_MS,
+    RESUME_WAIT_MS,
+    resumeOnce,
+    whenImported,
+} from '../../local/open/importLoop'
 import { storedRead } from '../../local/storedRead'
-import { appVersion } from '../../platform'
 import type { BuildEnv } from './build'
 import type { Preparing, PreparingKind, SaveUi } from './dialogs'
 
@@ -38,9 +44,7 @@ export const openPreparing = (slot: PreparingSlot) => {
 /** A build longer than this shows "Preparing…". */
 export const PREPARING_MS = 1000
 
-/** How long a Save waits for a reload's import resume to start, as a slot load does. */
-export const RESUME_WAIT_MS = 4000
-const RESUME_POLL_MS = 250
+export { RESUME_WAIT_MS }
 
 /** Resolves true after `ms`, or false at once when `signal` aborts. */
 export const pause = (ms: number, signal?: AbortSignal) =>
@@ -60,48 +64,27 @@ export const pause = (ms: number, signal?: AbortSignal) =>
         signal?.addEventListener('abort', stop, { once: true })
     })
 
-/** Resumes the imports no tab runs, as the next load does (`resumeUnfinishedImports`). */
-const resumeOrphans = async () => {
-    try {
-        const { resumeUnfinishedImports } = await import('../../local/open/project')
-        await resumeUnfinishedImports(appVersion().appVersion)
-    } catch {
-        // No resume: the wait goes on to its bound.
-    }
-}
-
 /**
- * Waits for every import of env's chain that storage lists with `importPending`: one running in
- * this tab with its progress in "Preparing…", one running nowhere here polled for up to
- * RESUME_WAIT_MS. An import no tab runs (its run threw, its tab closed) is resumed once, as a
- * load does for every chain's unfinished imports (`resume`), and then waited for as one running
- * here. A list that can't be read counts as pending: it is read again within the same bound. At
- * the bound the result is 'done' and the caller does what it does while an import is still
- * pending (the build's `importing` refusal, `recordOwnSave`'s check). 'unlinked' only when the open
- * session's own import ended unlinked.
+ * Show progress for imports running in this tab. Try to resume idle imports.
+ * Poll for up to RESUME_WAIT_MS if another tab holds the lock or the list cannot be read.
+ * 'done' ends the wait. The build and `recordOwnSave` still check for pending imports.
+ * Return 'unlinked' only if the open session lost its file binding during its own import.
  */
 export const waitForChainImports = async (
     env: Pick<BuildEnv, 'worker' | 'session'> & { chainId: string },
     slot: PreparingSlot,
-    resume: () => Promise<void> = resumeOrphans,
+    resume?: () => Promise<void>,
 ): Promise<'done' | 'cancelled' | 'unlinked'> => {
-    let resumed = false
+    const request = resumeOnce(resume)
     for (let waited = 0; ;) {
-        const listed = await storedRead(env.worker, 'openPendingImports', undefined)
-        const pending =
-            listed.storedRead === 'failed'
-                ? undefined
-                : listed.storedValue.filter((each) => each.chainId === env.chainId)
+        const listed = await storedRead(env.worker, 'openPendingImports', { chainId: env.chainId })
+        const pending = listed.storedRead === 'failed' ? undefined : listed.storedValue
         if (pending && !pending.length) return 'done'
         const here = pending?.find((each) => isImporting(each.sessionId))
         if (!here) {
             if (waited >= RESUME_WAIT_MS) return 'done'
             openPreparing(slot)
-            // Once: an import another tab holds is skipped, and one that never starts is polled.
-            if (pending && !resumed) {
-                resumed = true
-                void resume()
-            }
+            if (pending?.[0]) request(pending[0].sessionId)
             if (!(await pause(RESUME_POLL_MS, slot.cancel.signal))) return 'cancelled'
             waited += RESUME_POLL_MS
             continue

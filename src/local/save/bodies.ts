@@ -12,6 +12,7 @@ import {
     type NodesRow,
 } from '../records/rows'
 import { isNewerRootVersion, isReadableRootVersion } from '../records/unknownValues'
+import { requiredStates, type SessionRow } from './cut'
 import { ModelError } from './model'
 
 // The bodies a write takes: this tab's pending records first, then the
@@ -48,6 +49,8 @@ export type Bodies = {
     complete: Set<string>
     /** Hashes missing from storage or failing their check: damage in storage. */
     bad: Set<string>
+    /** A step crossed by Undo or Redo before its import stopped. */
+    skipped: Set<string>
 }
 
 /** Keys read in one transaction. */
@@ -128,7 +131,17 @@ const nodeChildren = (json: readonly RecordValue[]) => {
 export const loadBodies = async (
     store: SaveStore,
     wanted: Iterable<string>,
-    { pending, source }: { pending?: PendingRecords; source?: SourceKeys } = {},
+    {
+        pending,
+        source,
+        sessions,
+        head,
+    }: {
+        pending?: PendingRecords
+        source?: SourceKeys
+        sessions?: readonly SessionRow[]
+        head?: string
+    } = {},
 ): Promise<Bodies> => {
     const bodies: Bodies = {
         roots: new Map(),
@@ -136,6 +149,7 @@ export const loadBodies = async (
         chunks: new Map(),
         complete: new Set(),
         bad: new Set(),
+        skipped: new Set(),
     }
     await verifyPending(pending, bodies)
     const inSource = (kind: keyof SourceKeys, hex: string) => source?.[kind].has(hex) ?? false
@@ -197,6 +211,7 @@ export const loadBodies = async (
         const node = json && nodeChildren(json)
         if (node?.depth === 0) chunkKeys.push(...node.children)
     }
+    const missing = new Set<string>()
     const chunkList = [...new Set(chunkKeys)].filter(needChunk)
     for (const [hex, row] of await readRows(store, 'chunks', chunkList)) {
         const value = row as { bytes?: unknown; crc32?: unknown; size?: unknown } | undefined
@@ -207,25 +222,47 @@ export const loadBodies = async (
             isChunkRowIntact(fromHex16(hex), { bytes: value.bytes, crc32: value.crc32 })
         )
             bodies.chunks.set(hex, { stored: value.bytes, crc32: value.crc32, size: value.size })
+        else if (sessions && value === undefined) missing.add(hex)
         else bodies.bad.add(hex)
     }
 
-    // Which roots are whole: every node and chunk here or in the source.
-    const hasNode = (hex: string) => bodies.nodes.has(hex) || inSource('nodes', hex)
-    const hasChunk = (hex: string) => bodies.chunks.has(hex) || inSource('chunks', hex)
-    const nodeWhole = (hex: string, depth: number): boolean => {
-        if (inSource('nodes', hex)) return true
-        const json = bodies.nodes.get(hex)
-        const node = json && nodeChildren(json)
-        if (!node || (depth === 1 && node.depth !== 0)) return false
-        return node.depth === 0
-            ? node.children.every(hasChunk)
-            : node.children.every((child) => hasNode(child) && nodeWhole(child, 1))
-    }
+    // A stopped import leaves roots and nodes but can lack chunks. Check
+    // these against the sessions only on a miss. A shared missing chunk is
+    // still damage if any state we needed to store used it.
+    const held =
+        missing.size && sessions
+            ? await store.read(['entries', 'sessions', 'chains'], (tx) =>
+                  requiredStates(tx, sessions),
+              )
+            : undefined
+    // Find every gap, even after a corrupt part. Check can repair each one from the file.
     for (const [hex, json] of bodies.roots) {
         const parts = rootParts(json)
-        if (parts && hasChunk(parts.header) && parts.nodes.every((node) => nodeWhole(node, 0)))
-            bodies.complete.add(hex)
+        if (!parts) continue
+        const gaps: string[] = []
+        const visitChunk = (hash: string) => {
+            if (!bodies.chunks.has(hash) && !inSource('chunks', hash)) gaps.push(hash)
+        }
+        const visitNode = (hash: string, leaf = false) => {
+            if (inSource('nodes', hash)) return
+            const record = bodies.nodes.get(hash)
+            const node = record && nodeChildren(record)
+            if (!node || (leaf && node.depth !== 0)) gaps.push(hash)
+            else if (node.depth === 0) node.children.forEach(visitChunk)
+            else for (const child of node.children) visitNode(child, true)
+        }
+        visitChunk(parts.header)
+        for (const top of parts.nodes) visitNode(top)
+        if (!gaps.length) bodies.complete.add(hex)
+        else if (
+            held &&
+            !held.importing &&
+            head !== hex &&
+            !held.required.has(hex) &&
+            gaps.every((hash) => missing.has(hash))
+        )
+            bodies.skipped.add(hex)
+        else for (const gap of gaps) bodies.bad.add(gap)
     }
     if (source) for (const hex of source.roots) bodies.complete.add(hex)
     return bodies

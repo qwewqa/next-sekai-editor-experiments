@@ -10,7 +10,6 @@ import { onBeforeUnmount, onMounted, useTemplateRef } from 'vue'
 import type { Notice } from './notification'
 import SeparatedText from './SeparatedText.vue'
 
-// Quick feedback, as v0.5.22 drew it: a mint pill that fades to a ghost over a second, with no input.
 const props = defineProps<{ notice: Notice }>()
 
 const pill = useTemplateRef<HTMLElement>('pill')
@@ -28,6 +27,7 @@ onBeforeUnmount(() => {
 <template>
     <div
         ref="pill"
+        aria-hidden="true"
         class="notification max-w-full min-w-0 rounded-full px-6 py-2 text-center wrap-anywhere whitespace-break-spaces"
     >
         <SeparatedText :text="notice.message?.() ?? ''" />
@@ -36,26 +36,16 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .notification {
-    animation-name: fade;
-    animation-duration: 1s;
-    animation-fill-mode: forwards;
+    z-index: 100;
+    color: var(--color-on-accent);
+    background-color: var(--color-accent);
+    animation: fade 1s cubic-bezier(0.75, 0, 1, 0.25) forwards;
 }
 
+/* Forced colors can keep transparent text visible. */
 @keyframes fade {
-    0% {
-        z-index: 100;
-        /* Dark text on mint, as on every accent fill (8.9:1). */
-        color: var(--color-on-accent);
-        background-color: var(--color-accent);
-    }
-
-    99% {
-        z-index: 100;
-    }
-
-    100% {
-        color: rgb(255 255 255 / 0.25);
-        background-color: transparent;
+    to {
+        opacity: 0;
     }
 }
 </style>

@@ -2738,6 +2738,7 @@
         "include": "Include",
         "historySize": "{0} step · {1}|{0} steps · {1}",
         "historyNote": "Anyone with the file can view its history.",
+        "laterSaves": "Later saves and Download Again include all available items by default.",
         "bgmNotLoaded": "BGM not loaded",
         "keptOptions": "Already in {0}",
         "noHistoryHere": "History requires a secure connection.",
@@ -2893,7 +2894,8 @@
         "newMessage": "“{0}” has changes that are not saved to a project file. You can reopen it from Recent Sessions.",
         "newMessageUntitled": "The session from {0} has changes that are not saved to a project file. You can reopen it from Recent Sessions.",
         "newChart": "New Chart",
-        "notStored": "Your changes are not being stored in this browser. Leaving will discard them.",
+        "leaveTitle": "Save Before Leaving?",
+        "notStored": "If you leave now, you may lose recent changes or need to choose files again.",
         "save": "Save",
         "leaveAnyway": "Leave Anyway"
     },

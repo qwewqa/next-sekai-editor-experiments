@@ -4,9 +4,9 @@ import { executePlan, planNxsp, readNxsp } from '../../src/local/nxsp'
 import { fresh } from '../local/nxsp/chain'
 import { damagedFile } from '../local/open/files'
 import { closePage, waitForStartup } from './editorFixture'
+import { openHistory, row } from './historyJourney'
 import {
     chainOf,
-    deferResume,
     edit,
     holdImport,
     importing,
@@ -15,7 +15,7 @@ import {
     projectOf,
     queuePicks,
     releaseImport,
-    resumeImport,
+    reloadPendingImport,
     rows,
     saveDialog,
     sessionOf,
@@ -139,60 +139,53 @@ test('a kill right after the unlink, with a pending journal, comes back unlinked
     expect(chain.revision).toBeUndefined()
 })
 
-test('Undo right after a reload mid-import waits for the resumed import', async ({ page }) => {
+const reloadDuringImport = async (page: Page) => {
     await start(page)
     await writeFile(page, 'coconut.nxsp', await freshBytes())
     // No batch runs before the reload, so the earlier states' chunks are all still to come.
     await holdImport(page)
     await open(page, 'coconut.nxsp')
-    const chain = await chainOf(page)
-    const { handles } = await rows(page, ['handles'])
-    const token = (
-        handles!.find((row) => row.value.chainId === chain.chainId)!.value.handle as {
-            testHandle: string
-        }
-    ).testHandle
-    // The next load reads the handle back as a fake one: a spec cannot hold a real OPFS handle.
-    await page.addInitScript(
-        ({ token, name }) => {
-            const opfs = async () => (await navigator.storage.getDirectory()).getFileHandle(name)
-            const handle = {
-                kind: 'file',
-                name,
-                getFile: async () => (await opfs()).getFile(),
-                queryPermission: () => Promise.resolve('granted'),
-                isSameEntry: (other: { name?: string }) => Promise.resolve(other.name === name),
-            }
-            window.nseTestHandles = new Map([[token, handle as unknown as FileSystemFileHandle]])
-        },
-        { token, name: 'coconut.nxsp' },
-    )
-    await deferResume(page)
-    await page.reload()
-    await waitForStartup(page)
-    // The resumed import is held before it opens the file, which the worker would also read a
-    // snapshot from: until then the missing snapshot has to wait for the import.
-    await holdImport(page, 'resume')
-    await resumeImport(page)
+    // Hold the resumed read before the worker can supply the missing snapshot.
+    const continueStartup = await reloadPendingImport(page, 'resume')
     const notes = () =>
         page.evaluate(async () => {
             const { state } = await import('/src/history/index.ts')
             return [...state.value.store.slides.note.values()].flat().length
         })
-    const before = await notes()
-    // At once: the earlier states' chunks are not imported.
+    return { continueStartup, notes, before: await notes() }
+}
+
+test('Undo right after a reload mid-import waits for the resumed import', async ({ page }) => {
+    const { continueStartup, notes, before } = await reloadDuringImport(page)
     await page.keyboard.press('Control+z')
     await page.keyboard.press('Control+z')
-    // The moves are queued behind the slot's load, which waits for the import.
-    await expect
-        .poll(() =>
-            page.evaluate(async () => (await import('/src/history/stack.ts')).slotLoading.value),
-        )
-        .toBe(true)
-    expect(await importing(page)).toBe(true)
+    // The moves queue before the import starts and stay queued until it supplies the snapshot.
+    const loading = () =>
+        page.evaluate(async () => (await import('/src/history/stack.ts')).slotLoading.value)
+    await expect.poll(loading).toBe(true)
+    expect(await importing(page)).toBe(false)
+    await continueStartup()
+    expect(await loading()).toBe(true)
     expect(await notes()).toBe(before)
     await releaseImport(page)
-    await expect.poll(notes, { timeout: 15_000 }).toBe(before - 1)
+    await expect.poll(loading, { timeout: 15_000 }).toBe(false)
+    expect(await notes()).toBe(before - 1)
+})
+
+test('History shows an older step clicked before a reload resumes the import', async ({ page }) => {
+    const { continueStartup, notes, before } = await reloadDuringImport(page)
+    await openHistory(page)
+    const oldest = row(page, 'Imported a level')
+    await oldest.click()
+    const loading = () =>
+        page.evaluate(async () => (await import('/src/history/peek.ts')).peekLoading.value)
+    await expect.poll(loading).toBe(true)
+    await continueStartup()
+    await releaseImport(page)
+    await expect.poll(loading).toBe(false)
+    expect(await notes()).toBe(before - 1)
+    await expect(oldest).toHaveAttribute('aria-selected', 'true')
+    await expect(oldest).not.toHaveAttribute('aria-label', /damaged/)
 })
 
 test('a Save waiting for a held, multi-batch import shows its progress, and finishes after it', async ({

@@ -28,7 +28,7 @@ import {
 } from '../../../src/local/worker/core'
 import { flushHandlers } from '../../../src/local/worker/flushHandlers'
 import type { WorkerContext } from '../../../src/local/worker/handlers'
-import { nativeOperation } from '../../helpers/historySteps'
+import { editStep, nativeOperation } from '../../helpers/historySteps'
 import { leaseOf } from '../../helpers/leases'
 
 // A tab's storage worker and page on the test core: a StorageCore over the tab's store, the flush
@@ -38,6 +38,17 @@ import { leaseOf } from '../../helpers/leases'
 let ids = 0
 
 export const testId = () => `id-${ids++}`
+
+/** Edit description for a `widen` step. */
+export const widenedNoteEntry = {
+    kind: 'edit' as const,
+    step: editStep(
+        nativeOperation(
+            { id: 'nse.object.edit', data: { subject: 'note', changed: { note: 1 } } },
+            'Changed note',
+        ),
+    ),
+}
 
 export const workerCore = (world: World, tab: Tab, deps: Partial<CoreDeps> = {}) => {
     const fallback = world.memoryStore()

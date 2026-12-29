@@ -66,7 +66,7 @@ Like the other pages, these are principles with reasons. Depart from one when a 
 
 ## 8. Keep prerelease compatibility explicit and narrow
 
-**Rule.** Until v0.6.0 ships, formats, codecs and the IndexedDB schema normally change in place at their current version, without migrations, repairs or version bumps for earlier test builds. Before adding compatibility, name the writer and the data that needs preserving. An explicit exception stays limited to that writer and that data. For other unshipped stored data, clear the test profile.
+**Rule.** Formats, codecs and the IndexedDB schema shipped at v1 in v0.6.0. Follow the [versioning rules](format-versioning.md) for changes to shipped data. Before adding compatibility, name the writer and the data that needs preserving. An explicit exception stays limited to that writer and that data. For other unshipped stored data, clear the test profile.
 
 **Why.** Most test-build data needs no permanent reader. Deployed test files can still hold work worth preserving. A named boundary protects that work without committing to every earlier experiment.
 

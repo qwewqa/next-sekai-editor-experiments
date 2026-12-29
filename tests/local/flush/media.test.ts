@@ -311,25 +311,32 @@ test("a Blob the database refuses, as WebKit's private windows do, blocks no his
     assert.deepEqual(checkStored(world.memory), [])
 })
 
-test("a media row that can't be read is kept, and read back again later", async () => {
+test("a media row that can't be read is kept until the retry stores a fresh copy", async () => {
     const world = createWorld({ seed: 11 })
     const page = await openPage(world, world.tab('a'))
+    const picked = await withSong(stateOf(goldenChart()), 11)
     setMediaReadBackHookForTests(() => {
         throw new DOMException('Unreadable', 'NotReadableError')
     })
     try {
-        begin(page, await withSong(stateOf(goldenChart()), 11))
+        begin(page, picked)
         await page.flusher.flush()
     } finally {
         setMediaReadBackHookForTests(undefined)
     }
     assert.equal(rows(world, 'media').size, 1)
     assert.equal(page.core.status.reason, undefined)
-    assert.equal(page.core.status.mediaPending?.length, 1)
+    const hash = picked.bgm.meta!.hash
+    assert.deepEqual(page.core.status.mediaPending, [hash])
     assert.equal(page.flusher.hasPending, false)
+    // The stored key is still present, but the Blob is unavailable.
+    const key = hashKey(fromHex16(hash))
+    await page.tab.run(() => page.core.write(['media'], (tx) => tx.put('media', { day: 1 }, key)))
     await page.flusher.retryMedia()
     assert.deepEqual(page.core.status, { mode: 'stored' })
-    assert.equal(rows(world, 'media').size, 1)
+    const [row] = rows(world, 'media').values()
+    assert.ok(row?.blob instanceof Blob)
+    assert.deepEqual(await row.blob.arrayBuffer(), song(11))
 })
 
 test('a BGM an earlier load stored and read back is not read back again', async () => {

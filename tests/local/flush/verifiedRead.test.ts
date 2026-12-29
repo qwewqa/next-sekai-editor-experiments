@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { maxBeat } from '../../../src/chart/limits'
 import { PeekError, entryKey } from '../../../src/history/peek'
@@ -79,8 +78,10 @@ const stored = async (seed: number, change: (state: State) => State = widen) => 
     const handlers = peekHandlers({ core: page.core, test: true, emit: () => undefined })
     const read = (hex: string) => page.tab.run(() => handlers.readSnapshotVerified(hex))
     const worker = {
-        call: (method: 'readEntry' | 'readSnapshotVerified', arg: never) =>
-            page.tab.run((): Promise<unknown> => handlers[method](arg)),
+        call: (method: 'readEntry' | 'readSnapshotVerified' | 'openPendingImports', arg: never) =>
+            method === 'openPendingImports'
+                ? Promise.resolve([])
+                : page.tab.run((): Promise<unknown> => handlers[method](arg)),
     } as unknown as StorageWorker
     const seqOf = (state: State) =>
         storedEntries(world, session.id).find((entry) => toHex(entry.snapshot) === hexOf(state))!
@@ -137,7 +138,7 @@ test('a root a newer build wrote reads newer, never damaged: peek says so, and U
     assert.deepEqual(await readStoredState(read, hexOf(b)), { kind: 'newer' })
     const source = createPeekSource(worker, () => undefined)
     await rejectsWith(source.load(entryKey(session.id, seqOf(b))), 'newer')
-    await assert.rejects(slotLoader(read)(encoded(b).root.hash), /newer/)
+    await assert.rejects(slotLoader(worker, () => session)(encoded(b).root.hash), /newer/)
     // A root whose v is no version at all is not newer: it is damage.
     for (const v of [0, -1, 1.5, '1', undefined]) {
         await putRow(page, 'nodes', key, { ...row, v })
@@ -159,11 +160,11 @@ test('a chunk whose bytes changed reads damaged: peek rejects, and Undo never la
     assert.deepEqual(await readStoredState(read, hexOf(b)), { kind: 'damaged' })
     const source = createPeekSource(worker, () => undefined)
     await rejectsWith(source.load(entryKey(session.id, seqOf(b))), 'damaged')
-    await assert.rejects(slotLoader(read)(encoded(b).root.hash))
+    await assert.rejects(slotLoader(worker, () => session)(encoded(b).root.hash))
 
     // The restored stack's slot for B fails to load: the move is cancelled, C stays live.
     resetStates({ isDirty: false, step: initialStep(originOperation('import')), state: a })
-    setSlotLoader(slotLoader(read))
+    setSlotLoader(slotLoader(worker, () => session))
     const slots = [a, b, c].map((state, index) => ({
         snapshot: encoded(state).root.hash,
         step: index
@@ -198,10 +199,10 @@ test('a snapshot with a coordinate past the limits reads damaged: peek rejects, 
     assert.deepEqual(await quietly(() => readStoredState(read, hexOf(b))), { kind: 'damaged' })
     const source = createPeekSource(worker, () => undefined)
     await quietly(() => rejectsWith(source.load(entryKey(session.id, seqOf(b))), 'damaged'))
-    await assert.rejects(quietly(() => slotLoader(read)(encoded(b).root.hash)))
+    await assert.rejects(quietly(() => slotLoader(worker, () => session)(encoded(b).root.hash)))
 
     resetStates({ isDirty: false, step: initialStep(originOperation('import')), state: a })
-    setSlotLoader(slotLoader(read))
+    setSlotLoader(slotLoader(worker, () => session))
     const slots = [a, b, c].map((state, index) => ({
         snapshot: encoded(state).root.hash,
         step: index
@@ -274,12 +275,21 @@ test('Already matches compares known roots, hashing neither chart', () => {
     assert.equal(source.sameSnapshot(x, z), false)
 })
 
-test('storing loads restored undo slots through the verified read', () => {
-    const source = readFileSync(new URL('../../../src/local/storing.ts', import.meta.url), 'utf8')
-    assert.match(
-        source,
-        /const load = slotLoader\(\(hex\) => worker\.call\('readSnapshotVerified', hex\)\)/,
-    )
-    // Retried once after the resumed import, through the same verified read.
-    assert.match(source, /setSlotLoader\(async \(snapshot\) => \{/)
+test('Undo in a new tab can load a slot as another tab finishes the parent import', async () => {
+    const { session, b, read } = await stored(31)
+    const snapshot = encoded(b).root.hash
+    const next = { ...session, id: 'next', parent: { id: session.id, uptoSeq: 3 } }
+    const worker = {
+        call: (method: string, hex: string) => {
+            if (method === 'openPendingImports')
+                return [{ sessionId: session.id, chainId: session.chainId }]
+            assert.equal(method, 'readSnapshotVerified')
+            assert.equal(hex, toHex(snapshot))
+            if (++attempt === 1) return { kind: 'missing' }
+            if (attempt === 2) return { kind: 'damaged' }
+            return read(hex)
+        },
+    } as unknown as StorageWorker
+    let attempt = 0
+    assert.equal(hexOf(await slotLoader(worker, () => next)(snapshot)), hexOf(b))
 })

@@ -2738,6 +2738,7 @@
     "include": "包含",
     "historySize": "{0} 步 · {1}",
     "historyNote": "拥有该文件的人可以查看其中的历史记录。",
+    "laterSaves": "后续保存和“再次下载”默认包含所有可用项目。",
     "bgmNotLoaded": "背景音乐未加载",
     "keptOptions": "已在 {0} 中",
     "noHistoryHere": "包含历史记录需要安全连接。",
@@ -2893,7 +2894,8 @@
     "newMessage": "“{0}”有尚未保存到项目文件的更改。您可以从“最近会话”重新打开此会话。",
     "newMessageUntitled": "{0} 的会话有尚未保存到项目文件的更改。您可以从“最近会话”重新打开此会话。",
     "newChart": "新建谱面",
-    "notStored": "更改未存储在此浏览器中。离开后这些更改将丢失。",
+    "leaveTitle": "离开前要保存吗？",
+    "notStored": "现在离开可能会丢失最近的更改，或需要重新选择文件。",
     "save": "保存",
     "leaveAnyway": "仍然离开"
   },

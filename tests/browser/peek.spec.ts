@@ -1,7 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
+import { pcm16Wav } from '../helpers/wav'
 import { confirmWhenReady } from './confirmWhenReady'
 import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { en } from './messages'
 
 // Peek and its gating: an entry's state shown read-only while writers keep the
 // live state, commands and tools refused with the notice, Undo leaving first, drags and scaling
@@ -39,10 +41,7 @@ const storesNewSession = (page: Page, previous: string | undefined) =>
     expect
         .poll(() =>
             page.evaluate(async (previous) => {
-                const { flusher } =
-                    await window.editorTest.appImport<typeof import('../../src/local/storing')>(
-                        '/src/local/storing.ts',
-                    )
+                const { flusher } = await import('/src/local/storing.ts')
                 const session = flusher?.session
                 return !!session && session.id !== previous && flusher.newestSeq(session) > 0
             }, previous),
@@ -57,10 +56,7 @@ test.afterEach(({ page }) => {
 /** The newest entry's seq in the open session. */
 const newestSeq = (page: Page) =>
     page.evaluate(async () => {
-        const { flusher } =
-            await window.editorTest.appImport<typeof import('../../src/local/storing')>(
-                '/src/local/storing.ts',
-            )
+        const { flusher } = await import('/src/local/storing.ts')
         return flusher!.newestSeq(flusher!.session!)
     })
 
@@ -68,10 +64,9 @@ const newestSeq = (page: Page) =>
 const act = (page: Page, action: 'peekEntry' | 'restoreEntry' | 'leavePeek', seq = 0) =>
     page.evaluate(
         async ([action, seq]) => {
-            const { appImport } = window.editorTest
             const [peek, { flusher }] = await Promise.all([
-                appImport<typeof import('../../src/history/peek')>('/src/history/peek.ts'),
-                appImport<typeof import('../../src/local/storing')>('/src/local/storing.ts'),
+                import('/src/history/peek.ts'),
+                import('/src/local/storing.ts'),
             ])
             if (action === 'leavePeek') peek.leavePeek()
             else await peek[action](peek.entryKey(flusher!.session!.id, seq))
@@ -123,10 +118,7 @@ const notePoint = (page: Page, beat: number) =>
 /** Writes what is pending, so the open session counts as stored. */
 const flushStorage = (page: Page) =>
     page.evaluate(async () => {
-        const { flusher } =
-            await window.editorTest.appImport<typeof import('../../src/local/storing')>(
-                '/src/local/storing.ts',
-            )
+        const { flusher } = await import('/src/local/storing.ts')
         await flusher!.flush()
         await flusher!.flush()
         if (flusher!.hasPending) throw new Error('Still pending')
@@ -216,8 +208,7 @@ test('Undo leaves the peek first, then undoes', async ({ page }) => {
 /** Swaps the file picker for one that answers in turn: a file, or null for a cancel. */
 const stubPicker = (page: Page, answers: ({ name: string; text: string } | null)[]) =>
     page.evaluate(async (answers) => {
-        const { setPlatformForTests, platform } =
-            (await import('/src/platform/index.ts')) as typeof import('../../src/platform')
+        const { setPlatformForTests, platform } = await import('/src/platform/index.ts')
         const queue = [...answers]
         const stub = window as unknown as { pickerCalls: number }
         stub.pickerCalls = 0
@@ -290,14 +281,11 @@ test('Undo and Redo with nothing to cross keep the peek', async ({ page }) => {
 /** Makes the open session not durably stored, so that leaving it asks first. */
 const markNotStored = (page: Page) =>
     page.evaluate(async () => {
-        const { flusher } =
-            await window.editorTest.appImport<typeof import('../../src/local/storing')>(
-                '/src/local/storing.ts',
-            )
+        const { flusher } = await import('/src/local/storing.ts')
         flusher!.session!.stored = false
     })
 
-const notStoredPrompt = (page: Page) => page.getByRole('dialog', { name: 'Changes Not Stored' })
+const notStoredPrompt = (page: Page) => page.getByRole('dialog', { name: en.prompt.leaveTitle })
 
 for (const [command, key] of [
     ['Open', 'o'],
@@ -356,8 +344,7 @@ test('Save from the unstored-changes prompt in a peek saves the live chart, and 
     // The file holds the live chart, not the peeked step.
     const savedBeats = await page.evaluate(
         async (bytes) => {
-            const { readProjectFile } =
-                (await import('/src/local/open/project.ts')) as typeof import('../../src/local/open/project')
+            const { readProjectFile } = await import('/src/local/open/project.ts')
             const read = await readProjectFile(new File([new Uint8Array(bytes)], 'peek.nxsp'))
             if (read.kind !== 'nxsp') throw new Error('Not a project file')
             const { entities } = read.level as {
@@ -456,20 +443,18 @@ test('leaving a peek cancels a box selection, so no peeked object reaches the li
 test('entering a peek cancels a scaling session', async ({ page }) => {
     const first = await newestSeq(page)
     await page.evaluate(async () => {
-        const { history, appImport } = window.editorTest
+        const { history } = window.editorTest
         const notes = [...history.state.value.store.slides.note.values()].flat().slice(0, 2)
         history.replaceState({ ...history.state.value, selectedEntities: notes })
-        const { beginScalingSession } = await appImport<
-            typeof import('../../src/editor/commands/scaleSelection/session')
-        >('/src/editor/commands/scaleSelection/session.ts')
+        const { beginScalingSession } =
+            await import('/src/editor/commands/scaleSelection/session.ts')
         beginScalingSession('beat')
     })
     await peek(page, first)
     expect(
         await page.evaluate(async () => {
-            const { scalingSession } = await window.editorTest.appImport<
-                typeof import('../../src/editor/commands/scaleSelection/session')
-            >('/src/editor/commands/scaleSelection/session.ts')
+            const { scalingSession } =
+                await import('/src/editor/commands/scaleSelection/session.ts')
             return scalingSession.value === undefined
         }),
     ).toBe(true)
@@ -510,9 +495,7 @@ test('side by side, the Elevation Editor shows the peek behind its overlay', asy
     // The wheel still scrolls the pane under the overlay.
     const center = () =>
         page.evaluate(async () => {
-            const { elevationViewport } = await window.editorTest.appImport<
-                typeof import('../../src/editor/elevation/viewport')
-            >('/src/editor/elevation/viewport.ts')
+            const { elevationViewport } = await import('/src/editor/elevation/viewport.ts')
             return elevationViewport.center
         })
     const before = await center()
@@ -648,10 +631,8 @@ test('Group Properties opens while peeking with the peeked values and cannot cha
     const first = await newestSeq(page)
     // The group is renamed after the first step, so the peek and the live chart differ.
     await page.evaluate(async () => {
-        const { history, appImport } = window.editorTest
-        const { groupEditOperation } = await appImport<
-            typeof import('../../src/editor/headerLabels')
-        >('/src/editor/headerLabels.ts')
+        const { history } = window.editorTest
+        const { groupEditOperation } = await import('/src/editor/headerLabels.ts')
         const id = 1 as never
         const object = history.state.value.groups.get(id)!
         const groups = new Map(history.state.value.groups)
@@ -740,12 +721,9 @@ test('Level Info opens read-only while peeking', async ({ page }) => {
     await deleteAt(page, 3)
     await peek(page, first)
     await page.evaluate(async () => {
-        const { appImport } = window.editorTest
         const [{ commands }, { runCommand }] = await Promise.all([
-            appImport<typeof import('../../src/editor/commands')>('/src/editor/commands/index.ts'),
-            appImport<typeof import('../../src/editor/commands/runCommand')>(
-                '/src/editor/commands/runCommand.ts',
-            ),
+            import('/src/editor/commands/index.ts'),
+            import('/src/editor/commands/runCommand.ts'),
         ])
         void runCommand(commands.properties, 'button')
     })
@@ -768,12 +746,9 @@ test('Statistics opens while peeking and counts the peeked chart', async ({ page
     const deleted = await newestSeq(page)
     await peek(page, first)
     await page.evaluate(async () => {
-        const { appImport } = window.editorTest
         const [{ commands }, { runCommand }] = await Promise.all([
-            appImport<typeof import('../../src/editor/commands')>('/src/editor/commands/index.ts'),
-            appImport<typeof import('../../src/editor/commands/runCommand')>(
-                '/src/editor/commands/runCommand.ts',
-            ),
+            import('/src/editor/commands/index.ts'),
+            import('/src/editor/commands/runCommand.ts'),
         ])
         void runCommand(commands.statistics, 'button')
     })
@@ -810,34 +785,17 @@ test('Restore pushes the entry as an undoable step, and a matching one changes n
 /** A 12 s mono WAV whose loudness steps every 250 ms in a pattern that repeats every 750 ms. */
 const steppedWav = (gain: number) => {
     const rate = 8000
-    const samples = 12 * rate
-    const data = Buffer.alloc(44 + samples * 2)
-    data.write('RIFF', 0)
-    data.writeUInt32LE(data.length - 8, 4)
-    data.write('WAVEfmt ', 8)
-    data.writeUInt32LE(16, 16)
-    data.writeUInt16LE(1, 20)
-    data.writeUInt16LE(1, 22)
-    data.writeUInt32LE(rate, 24)
-    data.writeUInt32LE(rate * 2, 28)
-    data.writeUInt16LE(2, 32)
-    data.writeUInt16LE(16, 34)
-    data.write('data', 36)
-    data.writeUInt32LE(samples * 2, 40)
-    for (let index = 0; index < samples; index++) {
+    return pcm16Wav(rate, 12 * rate, (index) => {
         const level = [0.9, 0.1, 0.5][Math.floor(index / (rate / 4)) % 3]!
-        data.writeInt16LE(Math.round(Math.sin(index / 3) * level * gain * 32767), 44 + index * 2)
-    }
-    return data.toString('base64')
+        return Math.sin(index / 3) * level * gain * 32767
+    }).toString('base64')
 }
 
 /** Picks a BGM with an offset in the BGM dialog. */
 const pickBgm = async (page: Page, base64: string, offsetMs: string) => {
     await page.evaluate(async (base64) => {
         const bytes = Uint8Array.from(atob(base64), (value) => value.charCodeAt(0))
-        const { changeBgm } = await window.editorTest.appImport<
-            typeof import('../../src/editor/commands/bgm')
-        >('/src/editor/commands/bgm/index.ts')
+        const { changeBgm } = await import('/src/editor/commands/bgm/index.ts')
         void changeBgm(new File([bytes], 'song.wav', { type: 'audio/wav' }))
     }, base64)
     // Once the file is read: the loading dialog has closed.

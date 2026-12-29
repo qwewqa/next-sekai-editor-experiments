@@ -29,11 +29,10 @@ export const parseEntryKey = (key: EntryKey) => {
 }
 
 /**
- * Why an entry can't be peeked: no such entry (yet) in storage, its snapshot removed to save
- * space, a part of it missing or failing its hash (`history.damaged`), or its root written by a
- * newer version (`history.needsNewer`, never damage).
+ * Before reporting damage, check for a pending import or a row marked as not kept.
+ * A root from a newer version is a separate failure.
  */
-export type PeekFailure = 'missing' | 'removed' | 'damaged' | 'newer'
+export type PeekFailure = 'missing' | 'importing' | 'removed' | 'damaged' | 'newer'
 
 export class PeekError extends Error {
     override name = 'PeekError'

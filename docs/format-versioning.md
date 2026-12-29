@@ -6,8 +6,7 @@ Where this page and the code disagree, the code wins. This page summarizes the r
 
 ## 1. The rules
 
-- **Until v0.6.0 ships, formats change in place at their current version**, with no version bump. Compatibility code is left out, except for the test20f reader exception below. Keep the goldens, the codec tests and `tools/fields-v1.json` in step with every such change. Regenerate a golden with `NSE_WRITE_GOLDEN=1` and say so in the commit.
-- **Once v0.6.0 ships, every rule below applies.** A format byte, a reader rule or a version value that is out in people's browsers and apps cannot be taken back. Stale tabs, store builds and the APK keep reading under the rule they shipped with.
+- **Version 1 shipped in v0.6.0.** Keep its formats, goldens and fixtures frozen. Stale tabs, store builds and the APK keep reading under the rule they shipped with.
 - **Readers before writers.** A reader that understands a thing ships (and reaches users) before any writer writes it. Auto-updating web builds soften this; stores, the APK and stale tabs do not.
 - **The lowest-version rule.** A writer writes the lowest version number that holds what it writes, so a file that uses no newer feature stays readable, with unchanged hashes, by older builds.
 
@@ -103,20 +102,20 @@ Work down the list in order. The first row that fits decides the number.
      - the checker's literals in `tools/nxsp_check.py`. In strict mode, `expected_minor` and `expected_patch` give the lowest `minor` and `patch` the content needs, as `minorOf` and `patchOf` choose them, and the checker requires the file's values to equal them. `expected_minor(has_history)` takes only whether the file has history and reads one table, `MINOR_BY_MANIFEST_VERSION`. So a `levelVersion`, root `v`, entry kind or ZIP entry whose `minor` is above 0 needs a change to the function's signature and to the checker's scan, not a table row. `expected_patch` reads `CARRIER_PATCH`, and the scan `carriers_in` completes it for the carrier rows. The checker has no `zipEntry` or `parts` rows for `patch` (all 0 today, and nothing reads them), so a new one needs the checker changed too. The other literals are `project["patch"] > 0`, `minor > 0`, `levelVersion > 1`, the manifest `version` (`== 1` in strict mode; `check_part` reads a lower one as damaged and a higher one as newer), the root `v == 1` checks (`roots.{key}: v` in strict mode and `root.v` in `check_root_form`; left alone, they make the checker refuse a raised `RECORDS_V`), `ENTRY_KINDS` (a new entry kind), `CAPS` (a changed cap), the `x` limits `EXT_BYTES` and `EXT_DEPTH`, and `PROJECT_KEYS` and the entry keys (`ENTRY_KEYS` and the inline list in `entry_form`);
    - for an `x` a build starts to write, its row in `PATCH_TABLE.carrier`. That row makes `patchOf` write the new `patch`; the writer finds the carriers, with `carriersIn`, in what it emits and what it carries;
    - the independent checker `tools/nxsp_check.py` (strict mode and `--read`), and `tools/fields-v1.json` through `npm run format:gen` for any record change;
-   - the goldens, **in this order**:
-     1. `NSE_WRITE_GOLDEN=1 npx tsx --test tests/local/nxsp/golden.test.ts` (the builder golden, `tests/local/nxsp/golden-v1/`);
-     2. `NSE_WRITE_GOLDEN=1 npx tsx --test tests/zip/planConformance.test.ts` (the conformance cases are built from it);
-     3. `uv run python -I tools/nxsp_check.py` over `golden-v1/write-*.nxsp` and every `plan-conformance-v1/*/expected.nxsp`;
-     4. for a record change, `npm run format:gen` and the records goldens (`tests/local/records/golden-v1/`, `schema-v1/`).
+   - new goldens, in this order. Keep the v1 files frozen. Set `NSE_WRITE_GOLDEN=1` only after the two test files below write to new paths. Keep testing earlier versions.
+     1. Build the new golden in `tests/local/nxsp/golden.test.ts`.
+     2. Build the conformance cases from it in `tests/zip/planConformance.test.ts`.
+     3. Run `uv run python -I tools/nxsp_check.py` over each `write-*.nxsp` and each conformance case's `expected.nxsp`.
+     4. For a record change, run `npm run format:gen` and add the records goldens beside `tests/local/records/golden-v1/` and `schema-v1/`.
 
-     The long-history sample (`npm run samples:long-history`) is kept outside the repository, in the nearest `samples/` folder above the checkout or in `NSE_SAMPLES_DIR` (`scripts/samples.mjs`). Regenerate it and run `tests/samples/sampleFormat.test.ts`. After v0.6.0 ships, a golden is never edited: a new generation adds a new golden;
+     The long-history sample (`npm run samples:long-history`) is kept outside the repository, in the nearest `samples/` folder above the checkout or in `NSE_SAMPLES_DIR` (`scripts/samples.mjs`). Regenerate it and run `tests/samples/sampleFormat.test.ts`;
 
-   - the canonical v1 fixtures (section 8): until v0.6.0 ships, an in-place change to anything a v1 file or row holds regenerates them in the same commit (`npm run fixtures:v1`, into emptied folders, then their tests and the checker); after that, never regenerate a v1 fixture. The test20f corpus is never regenerated and has its own reader tests;
+   - the canonical v1 fixtures (section 8) and the test20f corpus. Never regenerate either set. Run their reader tests;
    - `tests/local/nxsp/agreement.test.ts`: an expectation for the new case, beside the readers' agreement;
    - the byte-level description `docs/nxsp-format.md`, this page, and `CHANGELOG.md` under Unreleased when users see the change;
    - the user-facing line, if the open should say something, in all seven locales.
 
-4. **Run** the agreement test of the two readers (both must open every probe alike), the checker over the regenerated goldens, `npm test`, and the open, save and history browser specs.
+4. **Run** the agreement test of the two readers (both must open every probe alike), the checker over the new and existing goldens, `npm test`, and the open, save and history browser specs.
 5. **Say it in the commit:** which number moved and why, and that readers ship first.
 
 The writer follows the lowest-version rule. It computes each number from the content with the pinned tables, never from feature flags, so a bug cannot over-report.
@@ -127,15 +126,15 @@ The operations, their fields and how to add one are in [history-format.md](histo
 
 Operation codecs are strict. Data with a member the codec does not list fails it, so a new field, **even an additive one**, must raise that id's `version`. Otherwise an older build shows "cannot read the details of this step" instead of "recorded by a newer version of the editor".
 
-- After v0.6.0 ships, a changed shape of an existing id raises its `version` (2, 3, …), and the old codec stays to read old data. The envelope's `version` is one literal `1` for every id, so the first such change adds a per-id version table.
+- A changed shape of an existing id raises its `version` (2, 3, …), and the old codec stays to read old data. The envelope's `version` is one literal `1` for every id, so the first such change adds a per-id version table.
 - A new operation takes a new id. An older build renders its `fallback` and treats it as opaque.
 - A descriptive field is never state. An operation is a description and must not carry what a replay needs.
-- Until v0.6.0 ships, a change to an id's data is made in place, with its codec table row (`tests/editor/historyCodecTable.test.ts`), its presentation and its receipt test. The goldens are regenerated if a golden holds that id.
+- Update the codec table (`tests/editor/historyCodecTable.test.ts`), the presentation and the receipt test together.
 
 ## 6. Field units
 
 - Times in files and rows are **milliseconds since the epoch**: an entry's `time`, `fromTime`, `targetTime`. `revision.savedAt` is the one string time, **RFC 3339 `date-time`** (`YYYY-MM-DDThh:mm:ss`, an optional fraction, `Z` or `±hh:mm`, uppercase `T` and `Z`, a date that exists, seconds 00–59). A reader takes anything else, a non-string included, as **absent**, never as a reason to open partial, and never guesses as `Date.parse` does.
-- `bgmOffset` is in **seconds** everywhere (level data, the header record, `nse.header.set` and `nse.bgm.change` data); the editor shows milliseconds.
+- The BGM offset is in **seconds** in level data, the header record and History (`bgmOffset` in `nse.header.set`, `offset` in `nse.bgm.change` and `nse.bpm.timing`). The editor shows milliseconds.
 - `durationMs` and `activeMs` carry `Ms`. `summary.durationMs` is derived from the head and used only for its `revisionId`.
 - Beats are beats; lanes are lane units; `initialLife` is the plain number the header holds.
 - Operation owner moves (`fromIndex`, `toIndex`) are **0-based**: positions among a domain's entries in tree order, or among top-level items for a folder. Step Details shows them 1-based, for a reorder only.
@@ -164,19 +163,15 @@ The canonical v1 fixtures below follow the current writer. The separate immutabl
 
 **Only what v1 can write is frozen.** Content a v1 build cannot write (a newer `levelVersion`, a `parts` key, an unknown choice value) is not a v1 artifact. Its correct reading changes when a later version defines it, so a frozen copy would pin the wrong behavior. v1's rules for such content are in the crafted reader tests (`tests/local/nxsp/read.test.ts` and the agreement probes). Tests that need such a file make it from a fixture when they run.
 
-**How they are made, and when.** `npm run fixtures:v1` (`tests/fixtures-v1/write.fixtures.ts`) drives the real editor in Chromium on a dev server through a scripted scenario, and writes both folders. Run it with `NSE_WRITE_FIXTURES=1` and `TZ=UTC`. It writes only into empty folders and refuses otherwise; `NSE_FIXTURES_OUT=<dir>` writes `<dir>/nxsp-v1` and `<dir>/web-storage-v1` instead, for a dry run. It runs once, before the v0.6.0 tag and after the last in-place format change. An in-place change that lands before the tag empties the folders (`git rm`) and runs it again in the same commit; then set `FIXTURE_BUILDS`, `SUMS_DIGESTS` and `FIXTURES_CONFIRMED_AT` in `tests/local/fixturesV1Pins.ts`, which pin the build and each `SHA256SUMS` from outside the folders (a regenerated folder cannot pass as the old one). It never runs after v0.6.0 ships.
-
-**Derived views before the tag.** A change limited to the disposable `sonolus/` projection may refresh those entries alone. Verify that every other entry keeps its compressed bytes and metadata, and that the storage dumps, raw export and journal remain byte-identical. Keep the original `appVersion` and `FIXTURE_BUILDS`; document the refresh in both fixture READMEs and update `SHA256SUMS` and `SUMS_DIGESTS`. This does not confirm a new producer commit or advance `FIXTURES_CONFIRMED_AT`. Changes to authoritative content still require the full scenario above.
-
-**The tag check.** `npm run release:tag -- 0.6.0` reads `FIXTURES_CONFIRMED_AT` from the pins file at the commit it tags and stops when `src/local`, `src/zip`, `src/history/operations`, `src/levelData`, `src/chart`, `src/editor/save`, `src/editor/commands/exportLevel/memory.ts`, `src/storage.ts` or `tools/fields-v1.json` changed since that commit, or when the commit is not in the history (merge the fixtures' branch with a merge commit, not a squash or a rebase). A change that leaves every file and row the fixtures hold as it was is confirmed by setting `FIXTURES_CONFIRMED_AT` to the commit checked. Other versions are not checked: after v0.6.0 ships, the fixtures are never regenerated.
+**How the fixtures were made.** `npm run fixtures:v1` (`tests/fixtures-v1/write.fixtures.ts`) ran the scenario in Chromium before the v0.6.0 tag. The release check compared the last format change with `FIXTURES_CONFIRMED_AT` in `tests/local/fixturesV1Pins.ts`. That file also pins the build and the digest of each set's `SHA256SUMS`. Do not regenerate the frozen sets.
 
 **A gap found later** (a state the scenario did not reach) is filled from the `v0.6.0` tag, never a later build, which would write its own format:
 1. Branch from the `v0.6.0` tag.
 2. Add the step to the scenario and the new file to `nxspNames` (a project file) or to the `web` map in `writeFixtures` (`tests/fixtures-v1/output.ts`), with its contents.
-3. Run the writer with `NSE_FIXTURES_OUT=<scratch folder>`.
+3. Use an empty scratch directory. From the tag, run `TZ=UTC NSE_WRITE_FIXTURES=1 NSE_FIXTURES_OUT=<scratch-directory> npm run fixtures:v1` with the path of that directory.
 4. Copy only the new files into the fixture folders. Never take that run's copies of the existing files: its ids and lineages differ, and a new file pairs only with files from its own run.
 5. Append the new files' lines to `SHA256SUMS` by hand, their rows to the README, their build to `FIXTURE_BUILDS` and the new `SHA256SUMS` digest to `SUMS_DIGESTS`. Extend the tests that read them.
 
-**Known gaps.** The scenario freezes 14 of the 35 operation ids (origin, continue, file save and export, restore, recovery, note.add, object.add, property.set, bgm.change, levelInfo.set, dynamicStages.enable, owner.create and owner.rename). A misread of the others costs the details of a step, not data, and the codec case table pins them. Also not frozen: `lastGcAt.unsafe`, `nearlyFullDay`, old OPFS `nse-kept/<chainId>` copies (outside any dump, reclaimed only after their chain is deleted), the `previewAssets` key's link to `userAssets`, and a folder's `folderId`. Sessions of origin `journal` and `replaced` are in no dump, nor is a chain's `renames` (the web never writes it) or `file.native` and `exportTarget.native` (the apps write them). The `bundled` choice of `previewAssets` is a preference that repairs to Default when misread. A tab record's `copyOf` is in sessionStorage, which no dump holds. The `usageStatistics` setting is in no dump (its default is `null`, which counts statistics on unless the browser sends a privacy signal); `tests/platform/gate.test.ts` and `tests/browser/analytics.spec.ts` pin its key and its `false` value. Each file's `appVersion` is the build that wrote it (`0.5.22+<commit>`), which predates the 0.6.0 bump; readers never compare it.
+**Known gaps.** The scenario covers 14 operation ids (origin, continue, file save and export, restore, recovery, note.add, object.add, property.set, bgm.change, levelInfo.set, dynamicStages.enable, owner.create and owner.rename). A misread of the others costs the details of a step, not data, and the codec case table pins them. Also not frozen: `lastGcAt.unsafe`, `nearlyFullDay`, old OPFS `nse-kept/<chainId>` copies (outside any dump, reclaimed only after their chain is deleted), the `previewAssets` key's link to `userAssets`, and a folder's `folderId`. Sessions of origin `journal` and `replaced` are in no dump, nor is a chain's `renames` (the web never writes it) or `file.native` and `exportTarget.native` (the apps write them). The `bundled` choice of `previewAssets` is a preference that repairs to Default when misread. A tab record's `copyOf` is in sessionStorage, which no dump holds. The `usageStatistics` setting is in no dump (its default is `null`, which counts statistics on unless the browser sends a privacy signal); `tests/platform/gate.test.ts` and `tests/browser/analytics.spec.ts` pin its key and its `false` value. Each file's `appVersion` is the build that wrote it (`0.5.22+<commit>`), which predates the 0.6.0 bump; readers never compare it.
 
 **A later format version** adds its own fixtures: its own writer, new folders (`nxsp-v2` and the like) and its own reader tests. The v1 folders and tests are never edited, and the later build keeps passing them.

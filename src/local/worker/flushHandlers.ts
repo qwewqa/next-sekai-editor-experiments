@@ -4,8 +4,8 @@ import { hashKey, readMeta } from '../db'
 import {
     FLUSH_STORES,
     FlushBatchError,
-    mediaRow,
     prepareFlush,
+    putMedia,
     writeFlush,
     type BatchMedia,
     type FlushBatch,
@@ -185,8 +185,8 @@ export const flushHandlers = (context: WorkerContext, outside: Waiter = directWa
         },
 
         /**
-         * A media item stored on its own, after its flush's read-back failed: put
-         * when it's missing, then read back. Resolves whether it's stored right now.
+         * A reattachment or a retry after a failed read-back. The key may still
+         * exist even when the Blob is unreadable. Write the supplied bytes and check them.
          */
         storeMedia: async (item: BatchMedia, scope?: CallScope): Promise<boolean> => {
             const core = context.core
@@ -196,15 +196,9 @@ export const flushHandlers = (context: WorkerContext, outside: Waiter = directWa
             if (toHex(digest.subarray(0, 16)) !== item.hash)
                 throw new FlushBatchError('Media bytes do not hash to their hash')
             const carried = { ...item, sha256: digest }
-            const key = hashKey(fromHex16(item.hash))
             const put = await core.write(
                 ['media', 'meta'],
-                async (tx) => {
-                    if ((await tx.getKey('media', key)) !== undefined) return true
-                    const now = nextTime((await readMeta(tx, 'maxSeenTime')) ?? 0, Date.now())
-                    const row = mediaRow(carried, await countDayOfUse(tx, now))
-                    return tx.tryPut('media', row, key)
-                },
+                (tx) => putMedia(tx, carried, Date.now()),
                 { durability: 'strict', ...progress },
             )
             // Refused (WebKit's private windows): storing goes on, and the page tries again later.

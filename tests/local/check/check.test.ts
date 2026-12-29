@@ -6,7 +6,7 @@ import { fromHex16, toHex } from '../../../src/local/hash'
 import { unpackHashes } from '../../../src/local/records/rows'
 import { RECORDS_V } from '../../../src/local/records/version'
 import { stillBad } from '../../../src/local/save/bodies'
-import { COVER } from '../nxsp/helpers'
+import { COVER, unreadableCopy } from '../nxsp/helpers'
 import { Fixture, heldRows, save } from '../save/fixture'
 import {
     checker,
@@ -45,13 +45,18 @@ test('a chunk damaged in the file that storage holds intact: the file is damaged
     assert.ok(allKept(await keptFlags(fixture)))
 })
 
-test('a stored chunk damaged, the file intact: repaired from the file, nothing marked', async () => {
+test('Check repairs both a corrupt header and a missing chunk of the same state from the file', async () => {
     const fixture = await Fixture.create()
     const file = await savedChain(fixture)
-    const { chunk } = await ownChunk(fixture)
+    const { chunk, hex } = await ownChunk(fixture)
+    const { history } = await heldRows(file)
+    const header = history.roots.get(hex)?.[1]
+    assert.ok(typeof header === 'string' && header !== chunk)
     const needing = await rowsReaching(fixture, chunk)
     assert.ok(needing.size > 0 && needing.size < (await keptFlags(fixture)).size)
-    await damageChunkRow(fixture, chunk)
+    for (const key of await rowsReaching(fixture, header)) needing.add(key)
+    await damageChunkRow(fixture, header)
+    await fixture.store.write(['chunks'], (tx) => tx.delete('chunks', hashKey(fromHex16(chunk))))
 
     const { file: state, result } = await runCheck(await checker(fixture), fixture.chainId, file)
     assert.equal(state, 'clean')
@@ -59,7 +64,7 @@ test('a stored chunk damaged, the file intact: repaired from the file, nothing m
     assert.equal(result.damaged, 0)
     assert.equal(result.markFailed, undefined)
     assert.ok(allKept(await keptFlags(fixture)))
-    assert.equal((await stillBad(fixture.store, [chunk])).size, 0)
+    assert.equal((await stillBad(fixture.store, [header, chunk])).size, 0)
     assert.equal((await fixture.chain()).badChunks, undefined)
 })
 
@@ -115,6 +120,31 @@ const damageCover = (fixture: Fixture) =>
 
 const coverRow = (fixture: Fixture) =>
     fixture.store.read(['media'], (tx) => tx.get('media', hashKey(fromHex16(COVER.ref.hash))))
+
+test('Check keeps an unreadable cover unless the file contains a verified copy', async (t) => {
+    const fixture = await Fixture.create()
+    const file = await savedChain(fixture)
+    await fixture.storeMedia([unreadableCopy(t, COVER)])
+    const stored = await coverRow(fixture)
+    assert.ok(stored)
+    await assert.rejects(runCheck(await checker(fixture), fixture.chainId), {
+        name: 'NotReadableError',
+    })
+    assert.deepEqual(await coverRow(fixture), stored)
+
+    const { built } = await save(fixture, { kind: 'copy' }, { binds: false })
+    assert.ok(!('refused' in built))
+    assert.deepEqual(built.without, ['cover'])
+    assert.deepEqual(built.damaged, [])
+
+    const { result } = await runCheck(await checker(fixture), fixture.chainId, file)
+    assert.deepEqual(result.media, [])
+    const copy = await save(fixture, { kind: 'copy' }, { binds: false })
+    assert.ok(copy.file)
+    const cover = (await heldRows(copy.file)).read.media.cover
+    assert.ok(cover)
+    assert.deepEqual(new Uint8Array(await cover.bytes.arrayBuffer()), COVER.bytes)
+})
 
 test('a stored cover damaged with no copy is removed; one stored again meanwhile is kept', async () => {
     const fixture = await Fixture.create()

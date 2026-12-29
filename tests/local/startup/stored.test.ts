@@ -9,6 +9,7 @@ import '../../helpers/lockChecks'
 import { openPage, rows, workerCore } from '../flush/harness'
 import { goldenChart, stateOf } from '../records/charts'
 import { replayed, widen } from '../timeline/helpers'
+import { beginStack } from '../timeline/stackChecks'
 import { beginIn, continueIn, handlersOf, readOpen } from './harness'
 
 // Reading a stored session to open it: its row, chain and stack in one read;
@@ -147,16 +148,7 @@ test("a continuation's missing stack is rebuilt over its parent's stored one, no
 test('a stack rebuilt over a stored parent that a later entry cuts below its window falls back to the whole replay', async () => {
     const world = createWorld({ seed: 6 })
     const page = await openPage(world, world.tab('a'))
-    const a = stateOf(goldenChart())
-    const b = widen(a)
-    const parent = beginIn(page, a)
-    // Over 1,000 slots: the parent's stored window starts above slot 0.
-    for (let i = 1; i < 1_200; i++)
-        page.flusher.append(
-            { kind: 'edit', step: editStep(futureFixtureOperation(`Edit ${i}`)) },
-            i % 2 ? b : a,
-            true,
-        )
+    const { session: parent, a } = beginStack(page, 1_200)
     await page.flusher.flush()
     const read = await readOpen(page, parent.id)
     assert.ok(read.stack.window.base > 0)

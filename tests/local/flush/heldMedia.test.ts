@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { bumpEpoch, hashKey } from '../../../src/local/db'
+import { notDurableReason } from '../../../src/local/durable'
+import { heldMediaOf } from '../../../src/local/flush'
 import type { MediaKind } from '../../../src/local/flushWrite'
 import { fromHex16, toHex } from '../../../src/local/hash'
 import { heldItem, holdMedia, resetHeldMediaForTests } from '../../../src/local/heldMedia'
@@ -20,7 +22,7 @@ import {
 import '../../helpers/lockChecks'
 import { goldenChart, stateOf } from '../records/charts'
 import { readMediaBytes } from '../startup/mediaRead'
-import { openPage, rows, testId, workerCore, type Page } from './harness'
+import { openPage, openSplitPage, rows, testId, workerCore, type Page } from './harness'
 
 // A picked cover or preview clip is held by hash and stored with the entry
 // first naming it, as the BGM is: in the same transaction as the snapshot, read back, and stored
@@ -61,7 +63,7 @@ const naming = (state: State, kind: 'cover' | 'preview', picked: Picked): State 
     levelInfo: { ...state.levelInfo, [kind]: picked.meta },
 })
 
-const begin = (page: Page, state: State) =>
+const begin = (page: Pick<Page, 'flusher'>, state: State) =>
     page.flusher.begin({
         id: testId(),
         docId: testId(),
@@ -147,6 +149,47 @@ test('a held cover and preview ride the flush that first names them, and read ba
     )
     await page.flusher.flush()
     assert.equal(page.batches.at(-1)?.media.length, 0)
+})
+
+test('a refused preview stays pending across a worker restart until its retry succeeds', async () => {
+    const world = createWorld({ seed: 5 })
+    const page = await openSplitPage(world)
+    const { flusher, host } = page
+    const reason = (state: State) =>
+        notDurableReason({
+            status: host.core.status,
+            flusher,
+            journal: undefined,
+            media: heldMediaOf(state).map((item) => item.hash),
+        })
+    const cover = naming(stateOf(goldenChart()), 'cover', await pick('cover', 8))
+    begin(page, cover)
+    await flusher.flush()
+    world.memory.faults.refuseBlobs = true
+    const both = naming(cover, 'preview', await pick('preview', 9))
+    flusher.append(
+        { kind: 'edit', step: editStep(futureFixtureOperation('Level info')) },
+        both,
+        true,
+    )
+    await flusher.flush()
+    assert.equal(reason(both), 'mediaPending')
+
+    host.worker.kill()
+    await world.idle()
+    assert.deepEqual(host.core.status, { mode: 'stored' })
+    assert.equal(reason(both), 'mediaPending')
+    // Another session reusing the stored cover has no pending media of its own.
+    begin(page, cover)
+    await flusher.flush()
+    assert.equal(reason(cover), undefined)
+    begin(page, both)
+    await flusher.flush()
+    assert.equal(reason(both), 'mediaPending')
+
+    world.memory.faults.refuseBlobs = false
+    await flusher.retryMedia()
+    assert.equal(reason(both), undefined)
 })
 
 test('a cover the tab does not hold stores its metadata only', async () => {

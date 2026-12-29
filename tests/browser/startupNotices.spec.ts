@@ -1176,7 +1176,7 @@ test.describe('New with unsaved changes', () => {
 // The first write of a visit is due about a second after the first edit. A switch inside that
 // second flushes first, and asks only when the write does not happen.
 test.describe('a switch right after the first edit of a visit', () => {
-    const prompt = (page: Page) => page.getByRole('dialog', { name: 'Changes Not Stored' })
+    const prompt = (page: Page) => page.getByRole('dialog', { name: en.prompt.leaveTitle })
 
     /** An edit, and New started in the same turn, while the session has not been written yet. */
     const editThenNew = (page: Page) =>
@@ -1216,9 +1216,7 @@ test.describe('a switch right after the first edit of a visit', () => {
         })
         await visit(page)
         expect(await editThenNew(page)).toBe(false)
-        await expect(prompt(page)).toContainText(
-            'Your changes are not being stored in this browser. Leaving will discard them.',
-        )
+        await expect(prompt(page)).toContainText(en.prompt.notStored)
         await confirmWhenReady(prompt(page).getByRole('button', { name: 'Cancel' }), prompt(page))
         expect(await lifeOf(page)).toBe(990)
     })
@@ -1279,7 +1277,7 @@ test.describe('the not-stored prompt', () => {
         })
     })
 
-    const prompt = (page: Page) => page.getByRole('dialog', { name: 'Changes Not Stored' })
+    const prompt = (page: Page) => page.getByRole('dialog', { name: en.prompt.leaveTitle })
 
     test('New with edits asks first: Cancel stays, Leave Anyway goes on, with nothing to reopen', async ({
         page,
@@ -1287,9 +1285,7 @@ test.describe('the not-stored prompt', () => {
         await visit(page)
         await edit(page, 990)
         const going = run(page, 'reset')
-        await expect(prompt(page)).toContainText(
-            'Your changes are not being stored in this browser. Leaving will discard them.',
-        )
+        await expect(prompt(page)).toContainText(en.prompt.notStored)
         // Cancel, Leave Anyway (danger), then Save (focused) on the right.
         const buttons = prompt(page).locator('[data-choice-buttons] button')
         await expect(buttons).toHaveText(['Cancel', 'Leave Anyway', 'Save'])

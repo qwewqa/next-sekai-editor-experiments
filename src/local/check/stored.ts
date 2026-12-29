@@ -1,12 +1,12 @@
 import { CHUNK_CAP, inflateStrict } from '../chunkVerify'
-import { hashKey } from '../db'
-import { equalBytes, fromHex16, hash16, sha256, toHex } from '../hash'
-import { isObject } from '../nxsp/json'
+import { equalBytes, fromHex16, hash16, toHex } from '../hash'
 import type { MediaKind } from '../nxsp/read'
 import type { RecordValue } from '../records/canonical'
 import { loadBodies, type Bodies, type SaveStore } from '../save/bodies'
-import { CUT_STORES, readCut, type EntryRow } from '../save/cut'
+import { CUT_STORES, readCut, type EntryRow, type SessionRow } from '../save/cut'
+import { readStoredMedia } from '../save/media'
 import { checkReadable, ModelError, type ModelRefusal } from '../save/model'
+import { entrySnapshots } from '../timeline'
 
 // Check File and History's stored phase: the roots of every kept row of the
 // chain, in all its sessions, verified as a Save's build verifies its bodies (`loadBodies`), and
@@ -21,6 +21,7 @@ export type BadMedia = { hash: string; kinds: MediaKind[] }
 
 export type StoredCheck = {
     chainId: string
+    sessions: SessionRow[]
     /** Kept rows by the roots their states need (snapshot and recovered pushes). */
     rows: Map<string, EntryRow[]>
     batches: string[][]
@@ -30,6 +31,8 @@ export type StoredCheck = {
     bad: Set<string>
     /** Media checked, by hash: bad (with its kinds) or not. */
     media: Map<string, BadMedia | undefined>
+    /** Media read errors by hash, kept until the stored bytes pass verification. */
+    unreadable: Map<string, unknown>
     /** Header chunks whose media were read. */
     headers: Set<string>
 }
@@ -37,14 +40,9 @@ export type StoredCheck = {
 export type StoredCheckOpen =
     | { kind: 'opened'; check: StoredCheck; roots: number }
     | { kind: 'noChain' }
+    | { kind: 'importing' }
     /** A session or row this build can't read: never judged (`needsNewer`, `unreadableHead`). */
     | { kind: 'refused'; reason: ModelRefusal }
-
-/** A row's roots: its snapshot, then its recovered pushes. */
-export const rowRoots = (entry: EntryRow) => [
-    toHex(entry.snapshot),
-    ...(entry.stack?.push.map((slot) => toHex(slot.snapshot)) ?? []),
-]
 
 /** Reads the chain's cut and plans its kept rows' roots in batches. */
 export const openStoredCheck = async (
@@ -53,6 +51,8 @@ export const openStoredCheck = async (
 ): Promise<StoredCheckOpen> => {
     const cut = await store.read(CUT_STORES, (tx) => readCut(tx, chainId))
     if (!cut) return { kind: 'noChain' }
+    // During import entries can arrive before their states, even in a copy.
+    if (cut.importing) return { kind: 'importing' }
     try {
         checkReadable(cut)
     } catch (error) {
@@ -61,11 +61,9 @@ export const openStoredCheck = async (
     }
     const rows = new Map<string, EntryRow[]>()
     for (const session of cut.sessions) {
-        // An import still pending stores its rows before their states: never judged here.
-        if (session.importPending) continue
         for (const entry of cut.entries.get(session.id) ?? []) {
             if (!entry.kept) continue
-            for (const root of new Set(rowRoots(entry))) {
+            for (const root of new Set(entrySnapshots(entry).map(toHex))) {
                 const list = rows.get(root)
                 if (list) list.push(entry)
                 else rows.set(root, [entry])
@@ -81,35 +79,15 @@ export const openStoredCheck = async (
         check: {
             chainId,
             rows,
+            sessions: cut.sessions,
             batches,
             incomplete: new Set(),
             bad: new Set(),
             media: new Map(),
+            unreadable: new Map(),
             headers: new Set(),
         },
         roots: roots.length,
-    }
-}
-
-/**
- * A stored media row: `missing`, `whole` (its Blob hashes to its key and its stored `sha256`), or
- * `bad` (present, but not whole).
- */
-export const storedMediaState = async (
-    store: SaveStore,
-    hash: string,
-): Promise<'missing' | 'whole' | 'bad'> => {
-    const row = await store.read(['media'], (tx) => tx.get('media', hashKey(fromHex16(hash))))
-    if (row === undefined) return 'missing'
-    if (!isObject(row) || !(row.blob instanceof Blob)) return 'bad'
-    try {
-        const digest = await sha256(new Uint8Array(await row.blob.arrayBuffer()))
-        const stored = row.sha256 instanceof Uint8Array ? row.sha256 : undefined
-        return toHex(digest).startsWith(hash) && (!stored || equalBytes(stored, digest))
-            ? 'whole'
-            : 'bad'
-    } catch {
-        return 'bad'
     }
 }
 
@@ -160,13 +138,14 @@ export const checkStoredRoots = async (
     const roots = check.batches[n] ?? []
     let bodies: Bodies
     try {
-        bodies = await loadBodies(store, roots)
+        bodies = await loadBodies(store, roots, { sessions: check.sessions })
     } catch (error) {
         if (error instanceof ModelError) return { kind: 'refused', reason: error.reason }
         throw error
     }
     for (const hash of bodies.bad) check.bad.add(hash)
     for (const root of roots) {
+        if (bodies.skipped.has(root)) continue
         if (!bodies.complete.has(root)) {
             check.incomplete.add(root)
             continue
@@ -177,13 +156,11 @@ export const checkStoredRoots = async (
         const json = await readHeader(bodies, header)
         if (!json) continue
         for (const [hash, kind] of headerMediaKinds(json)) {
-            if (!check.media.has(hash))
-                check.media.set(
-                    hash,
-                    (await storedMediaState(store, hash)) === 'bad'
-                        ? { hash, kinds: [] }
-                        : undefined,
-                )
+            if (!check.media.has(hash)) {
+                const stored = await readStoredMedia(store, hash)
+                if (stored.kind === 'unreadable') check.unreadable.set(hash, stored.error)
+                check.media.set(hash, stored.kind === 'bad' ? { hash, kinds: [] } : undefined)
+            }
             const bad = check.media.get(hash)
             if (bad && !bad.kinds.includes(kind)) bad.kinds.push(kind)
         }

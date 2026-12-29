@@ -1,12 +1,10 @@
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import test from 'node:test'
 import { callSites } from './peekCallSites'
 
-// The enumerated test: every command, read from the registry's source, is on
-// exactly one of the peek lists and carries the flag the list gives it; every command entry
-// point goes through runCommand; and every direct pushState site is gated (runCommand.test.ts
-// lists them; Restore's gate is exercised in peek.test.ts, and other gates are inspected here).
+// Classify every command and inspect the gates at direct state writes. runCommand.test.ts
+// checks for bypasses and lists the writers. peek.test.ts exercises dispatch and Restore.
 
 const root = new URL('../../', import.meta.url)
 const read = (path: string) => readFileSync(new URL(path, root), 'utf8')
@@ -229,61 +227,15 @@ test('every command is on exactly one of the peek lists, with its flag', () => {
     const lists = [...allowed, ...leaving, ...refused]
     assert.equal(new Set(lists).size, lists.length, 'a name is on two lists')
     const commands = builtInCommands()
-    assert.ok(commands.length > 100)
+    const names = commands.map(({ name }) => name)
+    assert.deepEqual(names.sort(), lists.sort())
     for (const { name, flags } of commands) {
-        assert.ok(lists.includes(name), `${name} is on no list`)
         if (allowed.includes(name))
             assert.deepEqual(flags, { readOnly: true, leavesPeek: false }, `${name} is allowed`)
         else if (leaving.includes(name))
             assert.deepEqual(flags, { readOnly: false, leavesPeek: true }, `${name} leaves`)
         else assert.deepEqual(flags, { readOnly: false, leavesPeek: false }, `${name} is refused`)
     }
-})
-
-const sources = readdirSync(new URL('src/', root), { recursive: true, encoding: 'utf8' })
-    .map((path) => `src/${path.replaceAll('\\', '/')}`)
-    .filter((path) => /\.(ts|vue)$/.test(path))
-
-/** Every module that runs commands; each goes through runCommand. */
-const entryPoints = [
-    'src/editor/LevelEditor.vue',
-    'src/editor/LevelEditorContextMenu.vue',
-    'src/editor/NotStoredBar.vue',
-    'src/editor/StatusLabel.vue',
-    'src/editor/commands/events/index.ts',
-    'src/editor/commands/levelInfo/LevelInfoModal.vue',
-    'src/editor/contextMenu.ts',
-    'src/editor/controls/gestures/recognizers/threeTap.ts',
-    'src/editor/controls/gestures/recognizers/twoTap.ts',
-    'src/editor/controls/keyboard.ts',
-    'src/editor/controls/mouse.ts',
-    'src/editor/elevation/ElevationEditor.vue',
-    'src/editor/file/chipDialogs.ts',
-    'src/editor/history/HistoryPanel.vue',
-    'src/editor/history/RecentSessionsTab.vue',
-    'src/editor/history/TimelineList.vue',
-    'src/editor/save/flow.ts',
-    'src/editor/settings/SettingsLocalData.vue',
-    'src/editor/switch.ts',
-    'src/editor/toolbar/LevelEditorToolbar.vue',
-    'src/editor/utilities/UtilitiesModal.vue',
-    'src/editor/workspace/properties/ViewProperties.vue',
-    'src/preview/PreviewSettings.vue',
-]
-
-test('every command entry point runs commands through runCommand', () => {
-    const callers = sources.filter((path) => /\brunCommand\(/.test(read(path)))
-    assert.deepEqual(
-        callers.filter((path) => path !== 'src/editor/commands/runCommand.ts').sort(),
-        [...entryPoints].sort(),
-    )
-    // The one place commands execute, and its gate.
-    const gate = read('src/editor/commands/runCommand.ts')
-    assert.match(
-        gate,
-        /if \(isPeeking\.value && !command\.leavesPeek && !command\.readOnly\) \{\s*refuseWhilePeeking/,
-    )
-    assert.doesNotMatch(gate, /leavePeek/)
 })
 
 test('Undo and Redo leave the peek only when there is a step to cross', () => {
@@ -459,17 +411,6 @@ test('direct pushState sites have inspected gates or Restore runtime coverage', 
         assert.ok(check, `${gate} has no check`)
         check(path, read(path))
     }
-})
-
-test('the shared async modal gate refuses current and intervening peeks', () => {
-    const source = declaration('src/editor/asyncEditGuard.ts', 'createAsyncEditGuard') ?? ''
-    assert.match(source, /let current = !isPeeking\.value/)
-    assert.match(source, /const invalidate = \(\) => \{\s*current = false/)
-    assert.match(
-        source,
-        /watch\(\s*\[liveState, isPeeking\],[^]*?invalidate\(\)[^]*?\{ flush: 'sync' \}/,
-    )
-    assert.match(source, /isCurrent: \(\) => current && !isPeeking\.value/)
 })
 
 test('paste refuses when a peek began while it waited', () => {

@@ -10,6 +10,7 @@ import { deflateChunk } from '../../../src/local/chunkVerify'
 import { hash16Sync, toHex } from '../../../src/local/hash'
 import { readNxsp } from '../../../src/local/nxsp/read'
 import { canonicalBytes, type RecordValue } from '../../../src/local/records/canonical'
+import { nxspFolder } from '../../fixtures-v1/folders'
 import { jsonOf, setJson, unzip, zipItems, type Item, type Loose } from './craft'
 
 // The independent checker (`tools/nxsp_check.py`) over the builder golden's output and
@@ -28,7 +29,11 @@ const check = (...paths: string[]) => {
             encoding: 'utf8',
         },
     )
-    return { status: result.status, output: `${result.stdout}${result.stderr}` }
+    return {
+        status: result.status,
+        stdout: result.stdout,
+        output: `${result.stdout}${result.stderr}`,
+    }
 }
 
 const encoder = new TextEncoder()
@@ -101,6 +106,27 @@ test(
         assert.equal(all.status, 0, all.output)
     },
 )
+
+test('the independent checker reads every fixture as a whole file', { skip: !hasUv }, () => {
+    // Catches a reader in another language reading a v1 file differently from the editor.
+    const files = readdirSync(nxspFolder)
+        .filter((name) => name.endsWith('.nxsp'))
+        .map((name) => join(nxspFolder, name))
+    assert.equal(files.length, 8)
+    const reader = check('--read', ...files)
+    assert.equal(reader.status, 0, reader.output)
+    const lines = reader.stdout.trim().split('\n')
+    assert.equal(lines.length, files.length)
+    for (const line of lines) {
+        const result = JSON.parse(line) as Record<string, unknown>
+        assert.equal(result.kind, 'nxsp', line)
+        assert.equal(result.open, 'full', line)
+        assert.deepEqual(result.report, [], line)
+    }
+    // Every fixture must also pass the stricter checks for the writer.
+    const strict = check(...files)
+    assert.equal(strict.status, 0, strict.output)
+})
 
 test('the checker fails each crafted file for its reason', { skip: !hasUv }, async () => {
     const dir = mkdtempSync(join(tmpdir(), 'nxsp-check-'))
@@ -436,7 +462,8 @@ test('the checker verifies completeFrom against the file it names', { skip: !has
         }, 'write-2.nxsp')
         const path = join(dir, 'thinner.nxsp')
         writeFileSync(path, thinner)
-        assert.equal(check(path).status, 0, check(path).output)
+        const alone = check(path)
+        assert.equal(alone.status, 0, alone.output)
         const both = check(join(golden, 'write-1.nxsp'), path)
         assert.equal(both.status, 1, both.output)
         assert.ok(both.output.includes('claims'), both.output)

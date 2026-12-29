@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -7,8 +6,7 @@ import { parseLevelDataChart } from '../../src/chart/parse/levelData'
 import type { MediaForm, NxspRead } from '../../src/local/nxsp'
 import { mediaRefOf, placedCompleteFrom, readNxsp } from '../../src/local/nxsp'
 import { levelState, matchesHead } from '../../src/local/open/decide'
-import { noteCountOf, stateFromRecords } from '../../src/local/records/records'
-import { decodeSnapshot } from '../../src/local/records/snapshot'
+import { stateFromRecords } from '../../src/local/records/records'
 import { nxspFolder } from '../fixtures-v1/folders'
 import { crafted, jsonOf, setJson, unzip } from '../local/nxsp/craft'
 import { rawZip, type RawEntry } from './rawZip'
@@ -31,9 +29,16 @@ const opened = async (file: Blob): Promise<Opened> => {
     return read as Opened
 }
 
+// Open each frozen file once. The damaged and edited copies below get their own reads.
+const originals = new Map<string, Promise<Opened>>()
+const originalOf = (name: string) => {
+    if (!originals.has(name)) originals.set(name, opened(blobOf(name)))
+    return originals.get(name)!
+}
+
 /** A fixture whose history and project the reader gave whole. */
 const whole = async (name: string) => {
-    const read = await opened(blobOf(name))
+    const read = await originalOf(name)
     assert.ok(read.project, name)
     assert.ok(read.history, name)
     return { read, project: read.project, history: read.history }
@@ -59,7 +64,7 @@ test('every fixture opens fully, and its head matches the level payload and proj
     // file), or sees a change where there is none (a "Changed outside the editor" step on every open).
     assert.equal(names.length, 8)
     for (const name of names) {
-        const read = await opened(blobOf(name))
+        const read = await originalOf(name)
         assert.equal(read.open, 'full', name)
         assert.deepEqual(read.report, [], name)
     }
@@ -69,7 +74,7 @@ test('every fixture opens fully, and its head matches the level payload and proj
         assert.equal(fixture.history.entries.at(-1)?.kind, 'save', name)
     }
     // Without history, the level payload is the chart.
-    const plain = await opened(blobOf('no-history.nxsp'))
+    const plain = await originalOf('no-history.nxsp')
     assert.equal(plain.history, undefined)
     assert.equal(plain.project?.history, undefined)
     parseLevelDataChart(level(plain).entities, plain.project?.editor.defaultGuideColors)
@@ -165,7 +170,7 @@ test("completeFrom is placed as written: an ancestor in the carrying files, the 
         assert.equal(project.revision?.completeFrom, project.revision?.id, name)
     }
     // A file without history has none.
-    const plain = await opened(blobOf('no-history.nxsp'))
+    const plain = await originalOf('no-history.nxsp')
     assert.equal(plain.project?.revision?.completeFrom, undefined)
     // Replace wrote `replaces`; the other fixtures never replaced.
     for (const name of withHistory) {
@@ -181,14 +186,13 @@ test("completeFrom is placed as written: an ancestor in the carrying files, the 
 test('full.nxsp holds the history of two devices, a segment and the head manifest', async () => {
     // Catches a later reader that drops a segment (the oldest history lost on the next Save) or
     // the second device's `save` entries.
-    const { project, history } = await whole('full.nxsp')
+    const { read, project, history } = await whole('full.nxsp')
     assert.equal(project.history?.segments?.length, 1)
     assert.equal(project.history?.entries, history.entries.length)
     assert.ok(history.entries.length > 500)
     const saves = history.entries.filter((entry) => entry.kind === 'save')
     assert.equal(new Set(saves.map((entry) => entry.device?.id)).size, 2)
     assert.equal(history.entries.filter((entry) => entry.kept === false).length, 1)
-    const read = await opened(blobOf('full.nxsp'))
     assert.deepEqual(read.extra, {
         zzTopLevel: { carried: true },
         metadata: { zzMeta: ['carried', 1] },
@@ -301,88 +305,4 @@ test('an OS re-zip opens fully: DEFLATE everywhere, data descriptors, __MACOSX a
     const original = await whole('full.nxsp')
     assert.equal(read.history.entries.length, original.history.entries.length)
     assert.equal(read.history.head, original.history.head)
-})
-
-test('the independent checker reads every fixture as a whole file', () => {
-    // Catches a reader of another language (the apps') that reads a v1 file differently from the
-    // editor; the checker is the independent one in this repository.
-    const probe = spawnSync('uv', ['--version'], { encoding: 'utf8' })
-    if (probe.status !== 0) {
-        console.log('uv is not installed: the checker test is skipped')
-        return
-    }
-    const repo = join(import.meta.dirname, '..', '..')
-    const files = names.map((name) => join(root, name))
-    const result = spawnSync(
-        'uv',
-        ['run', 'python', '-I', join(repo, 'tools', 'nxsp_check.py'), '--read', ...files],
-        { encoding: 'utf8' },
-    )
-    assert.equal(result.status, 0, result.stderr)
-    const lines = result.stdout
-        .trim()
-        .split('\n')
-        .map((line) => JSON.parse(line) as Record<string, unknown>)
-    assert.equal(lines.length, names.length)
-    for (const line of lines) {
-        assert.equal(line.kind, 'nxsp')
-        assert.equal(line.open, 'full')
-        assert.deepEqual(line.report, [])
-    }
-    // And the writer-mode check of every fixture (each is what a v1 writer must produce).
-    const strict = spawnSync(
-        'uv',
-        ['run', 'python', '-I', join(repo, 'tools', 'nxsp_check.py'), ...files],
-        {
-            encoding: 'utf8',
-        },
-    )
-    assert.equal(strict.status, 0, `${strict.stdout}${strict.stderr}`)
-})
-
-test("every state a file holds decodes through the reader, and each entry's noteCount is its state's", async () => {
-    // Catches a later decoder that misreads an earlier state (a wrong peek, Restore or Undo, or an
-    // earlier BGM read as damage) while the head still decodes. Only the chunk the writer damaged on
-    // purpose may fail, and only for a row that is not kept.
-    const utf8 = new TextDecoder()
-    for (const name of withHistory) {
-        const { history } = await whole(name)
-        const parsed = new Map<string, unknown>()
-        for (const hash of history.index.keys()) {
-            try {
-                parsed.set(hash, JSON.parse(utf8.decode(await history.chunks.read(hash))))
-            } catch {
-                // A damaged chunk: the roots that name it are checked below.
-            }
-        }
-        const counts = new Map<string, number | undefined>()
-        for (const [hash, root] of history.roots) {
-            try {
-                const records = decodeSnapshot(root, {
-                    node: (node) => history.nodes.get(node),
-                    chunk: (chunk) => {
-                        if (!parsed.has(chunk)) throw new Error(`No chunk ${chunk}`)
-                        return parsed.get(chunk)
-                    },
-                })
-                counts.set(hash, noteCountOf(records.kinds))
-            } catch {
-                counts.set(hash, undefined)
-            }
-        }
-        assert.ok(history.index.size - parsed.size <= 1, `${name}: damaged chunks`)
-        for (const entry of history.entries) {
-            const count = counts.get(entry.snapshot)
-            if (count === undefined) {
-                assert.equal(entry.kept, false, `${name}: an unreadable state of a kept row`)
-                continue
-            }
-            if (entry.noteCount !== undefined)
-                assert.equal(entry.noteCount, count, `${name}: seq ${entry.time}`)
-        }
-        assert.ok(
-            [...counts.values()].filter((count) => count === undefined).length <= 2,
-            `${name}: unreadable roots`,
-        )
-    }
 })

@@ -14,6 +14,7 @@ import { openPage, rows, workerCore } from '../flush/harness'
 import { append, beginSession, openJournalPage, type JournalPage } from '../journal/harness'
 import { goldenChart, stateOf } from '../records/charts'
 import { sessionRow, widen } from '../timeline/helpers'
+import { beginStack } from '../timeline/stackChecks'
 import { beginIn, continueIn, readOpen } from './harness'
 import { load, openSession, recordTab, type TabStorage } from './load'
 
@@ -99,23 +100,17 @@ test("a fork's missing stack is rebuilt over its parent as it was forked, not as
 test("a rebuilt window never starts below the stored parent's own window", async () => {
     const world = createWorld({ seed: 2 })
     const page = await openPage(world, world.tab('a'))
-    const a = stateOf(goldenChart())
-    const b = widen(a)
-    const parent = beginIn(page, a)
-    for (let i = 1; i < 6_000; i++)
-        page.flusher.append(
-            { kind: 'edit', step: editStep(futureFixtureOperation(`Edit ${i}`)) },
-            i % 2 ? b : a,
-            true,
-        )
+    const entries = 2080
+    const { session: parent, a, b } = beginStack(page, entries)
     await page.flusher.flush()
     const read = await readOpen(page, parent.id)
+    assert.deepEqual(read.stack.window, { base: 1080, length: 1000, index: 2079 })
     const continuation = continueIn(page, read)
     // Ten undos, then an edit: the stack ends below the parent's window's top.
     for (let i = 1; i <= 10; i++)
         page.flusher.append(
-            { kind: 'undo', step: editStep(futureFixtureOperation(`Edit ${6000 - i}`)) },
-            (5999 - i) % 2 ? b : a,
+            { kind: 'undo', step: editStep(futureFixtureOperation(`Edit ${entries - i}`)) },
+            (entries - 1 - i) % 2 ? b : a,
             true,
         )
     page.flusher.append(
@@ -126,7 +121,7 @@ test("a rebuilt window never starts below the stored parent's own window", async
     await page.flusher.flush()
     await dropStack(world, continuation.id)
     const rebuilt = await readOpen(page, continuation.id)
-    assert.equal(rebuilt.stack.window.base, read.stack.window.base)
+    assert.deepEqual(rebuilt.stack.window, { base: 1080, length: 991, index: 2070 })
     assert.ok(rebuilt.stack.slots.every((slot) => slot !== undefined))
 })
 

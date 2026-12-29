@@ -36,7 +36,7 @@ export type ExecuteRefusal =
     /** The post-build check failed: nothing is handed over. */
     | { refused: 'check'; message: string }
 
-export type BuiltSave = Omit<SavePlan, 'plan'> & { blob: Blob }
+export type BuiltSave = Omit<SavePlan, 'plan' | 'unreadableMedia'> & { blob: Blob }
 
 type Hooks = { built?: (blob: Blob) => Blob | Promise<Blob> }
 
@@ -134,7 +134,7 @@ export const executeSave = async (
         console.error('A built file failed its check', error)
         return { refused: 'check', message: error.message }
     }
-    const { plan: _plan, ...rest } = planned
+    const { plan: _plan, unreadableMedia: _unreadableMedia, ...rest } = planned
     return { ...rest, blob }
 }
 
@@ -165,9 +165,11 @@ export const buildSave = async (
         const file = files.find((each) => each.token === kind.source)?.file
         // After the check, so it never changes what was built; a failure is only logged.
         if (source && file)
-            await repairFromSource(store, source, file).catch((error: unknown) => {
-                console.error("Putting damage in storage right from the chain's file failed", error)
-            })
+            await repairFromSource(store, source, file, { media: planned.unreadableMedia }).catch(
+                (error: unknown) => {
+                    console.error('Could not restore stored data from the project file', error)
+                },
+            )
     }
     return built
 }

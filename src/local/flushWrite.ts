@@ -13,8 +13,9 @@ import { hashKey, readEpoch, readMeta, writeMeta } from './db'
 import { splitHandles } from './handleRows'
 import { equalBytes, fromHex16, hash16, sha256, toHex } from './hash'
 import { KeyRange, type KvTx } from './kv/types'
+import { isObject } from './nxsp/json'
 import { putChunk } from './putChunk'
-import { nodeRow, rootRow, type NodesRow } from './records/rows'
+import { nodeRow, rootRow, storedDay, type NodesRow } from './records/rows'
 import type { KindName } from './records/schema'
 import { buildKindNodes, buildRoot, type EncodedNode, type EncodedRoot } from './records/snapshot'
 import { isReadableSessionVersion } from './records/unknownValues'
@@ -27,7 +28,9 @@ import {
     unitApplies,
     type IdentityUnit,
 } from './save/commit'
+import { skippedMove } from './save/cut'
 import { directWaiter, type Waiter } from './scheduler'
+import { canSkipLoading } from './snapshotCheck'
 import { clampTime, nextTime } from './time'
 import {
     blockRow,
@@ -40,11 +43,9 @@ import type { FlushCommitted } from './worker/flushHooks'
 
 export { forkRecord } from './chainFields'
 
-// The storage worker's half of a flush: deflate,
-// verify and hash first, then one transaction holding `nse-maint` shared: the epoch and the
-// closure check, the head check against the chain record, the puts, the entries, and field-level
-// updates of the session row and the chain record. Every read comes before the first write, so
-// a flush that finds something missing or its session no longer the head writes nothing.
+// Deflate, verify and hash before opening the transaction under the shared `nse-maint` lock.
+// Check the epoch, the chain head and any reused chunks before writing anything.
+// Store the entries and update the session and chain in the same transaction.
 
 /** How a session began. */
 export type SessionOrigin =
@@ -382,6 +383,19 @@ export const mediaRow = (item: BatchMedia & { sha256: Uint8Array }, day: UseDay)
     day,
 })
 
+/** Stores a verified media copy while keeping any existing row's day of use. */
+export const putMedia = async (
+    tx: KvTx,
+    item: BatchMedia & { sha256: Uint8Array },
+    wall: number,
+) => {
+    const key = hashKey(fromHex16(item.hash))
+    const old = await tx.get('media', key)
+    const now = nextTime((await readMeta(tx, 'maxSeenTime')) ?? 0, wall)
+    const day = storedDay(isObject(old) ? old.day : undefined, await countDayOfUse(tx, now))
+    return tx.tryPut('media', mediaRow(item, day), key)
+}
+
 /** Rough bytes of a stored value: its strings, byte arrays, numbers and field names. */
 export const rowBytes = (value: unknown): number => {
     if (value === null || value === undefined) return 1
@@ -661,6 +675,9 @@ export const writeFlush = async (
     let written = 0
     let activeMs = typeof session?.activeMs === 'number' ? session.activeMs : 0
     let edited = false
+    // A move across an unloaded slot can have only a root. Do not mark
+    // it while its import can still finish (even after Undo Delete).
+    const missed = storedRoots.size && skippedMove(tx, [session ?? parentRow])
     for (const entry of batch.entries) {
         if (entry.seq <= lastSeq ? !missing.has(entry.seq) : entry.seq <= newLastSeq) continue
         const root = rootOf(entry.snapshot)
@@ -687,7 +704,11 @@ export const writeFlush = async (
                       },
                   }
                 : {}),
-            kept: true,
+            kept:
+                typeof entry.snapshot === 'number' ||
+                !canSkipLoading(entry.kind) ||
+                !missed ||
+                (await missed(root.hash)) !== 'unavailable',
             ...(entry.revisionId === undefined ? {} : { revisionId: entry.revisionId }),
             ...(entry.device ? { device: { id: entry.device.id, label: entry.device.label } } : {}),
             ...(entry.appVersion === undefined ? {} : { appVersion: entry.appVersion }),

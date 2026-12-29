@@ -2,6 +2,7 @@ import type { JsonValue } from '../../history/operations'
 import { deleteHandleRow, HANDLES, splitHandles, withoutHandles } from '../handleRows'
 import type { KvTx } from '../kv/types'
 import { keptNameOf } from '../names'
+import { importStatus } from '../open/pending'
 import {
     clearIdentityExport,
     sessionVersionReader,
@@ -165,8 +166,8 @@ export const recordOwnSave = async (
         (await read(writer.sessionId)) === undefined
     if (typeof head !== 'string' || (head !== writer.sessionId && !continues)) return 'notHead'
     if (!writableSession(await read(head))) return 'unsupported'
-    for (const session of await tx.index('sessions', 'chainId').getAll(chainId))
-        if (isRow(session) && session.importPending === true) return 'importing'
+    const sessions = await tx.index('sessions', 'chainId').getAll(chainId)
+    if ((await importStatus(tx, sessions)).pending.length) return 'importing'
     if (!unitApplies(chain, unit)) return 'stale'
     if (!(await storeMarks(tx, unit.marks, read))) return 'marks'
     const file = { ...unit.file }

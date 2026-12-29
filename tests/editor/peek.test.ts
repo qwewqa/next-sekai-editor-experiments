@@ -65,7 +65,6 @@ const fake = (name: string, offset = 0, extra: Partial<State> = {}) =>
 
 const nameOf = (value: State) => (value as Fake).name
 
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const deferred = <T>() => {
     let resolve!: (value: T) => void
     let reject!: (error: unknown) => void
@@ -102,6 +101,12 @@ setPeekEffects({
 })
 
 const key = (seq: number): EntryKey => entryKey('session', seq)
+
+const peekNow = (seq: number) => {
+    const pending = peekEntry(key(seq))
+    runPendingPeek()
+    return pending
+}
 
 beforeEach(() => {
     resetPeekForTests()
@@ -183,7 +188,7 @@ test("a session's peek plays without the live audio, while it loads and once sho
     assert.equal(state.value.bgm.offset, 2)
     // The live state keeps its audio, and a step's peek still shows with it.
     assert.equal(liveState.value.bgm.buffer, buffer)
-    await peekEntry(key(1))
+    await peekNow(1)
     assert.equal(state.value.bgm.buffer, buffer)
     assert.equal(state.value.bgm.waveform, waveform)
 })
@@ -489,7 +494,7 @@ test('a synchronous leave hook starting a newer peek prevents the obsolete push'
     await peekEntry(key(1))
     let next: Promise<void> | undefined
     const stop = onPeekLeft(() => {
-        next = peekEntry(key(2))
+        next = peekNow(2)
     })
     try {
         await restoreEntry(key(1))
@@ -523,28 +528,47 @@ test('drags end before the peeked state shows', async () => {
         seen.push(`${String(isPeeking.value)} ${nameOf(state.value)}`)
     })
     await peekEntry(key(1))
-    await peekEntry(key(1))
+    await peekNow(1)
     stop()
     assert.deepEqual(seen, ['false live'])
 })
 
-test('requests close together wait for the last, and earlier ones resolve', async () => {
-    const loads = source({
-        [key(1)]: { state: fake('one'), time: 1 },
-        [key(2)]: { state: fake('two'), time: 2 },
-        [key(3)]: { state: fake('three'), time: 3 },
-    })
-    const first = peekEntry(key(1))
-    const second = peekEntry(key(2))
-    const third = peekEntry(key(3))
-    await Promise.all([first, second, third])
-    assert.equal(nameOf(state.value), 'three')
-    assert.equal(peekedKey.value, key(3))
-    // The first ran at once; the second was replaced before its debounce ended.
-    assert.deepEqual(loads, [key(1), key(3)])
-})
+for (const flush of [false, true]) {
+    const when = flush ? 'on runPendingPeek' : 'when the debounce ends'
+    test(`only the last request runs ${when} and earlier requests resolve`, async (t) => {
+        t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 })
+        const loads = source({
+            [key(1)]: { state: fake('one'), time: 1 },
+            [key(2)]: { state: fake('two'), time: 2 },
+            [key(3)]: { state: fake('three'), time: 3 },
+        })
+        const ready = t.mock.fn(() => undefined)
+        runPendingPeek()
+        const first = peekEntry(key(1))
+        const second = peekEntry(key(2))
+        const third = peekEntry(key(3), { ready })
+        await Promise.all([first, second])
+        t.mock.timers.tick(PEEK_DEBOUNCE_MS - 1)
+        assert.deepEqual(loads, [key(1)])
+        if (flush) runPendingPeek()
+        else t.mock.timers.tick(1)
+        await settleTasks()
+        assert.equal(nameOf(state.value), 'three')
+        assert.equal(peekedKey.value, key(3))
+        assert.deepEqual(loads, [key(1), key(3)])
+        await third
 
-test('the state shows once ready resolves, not before', async () => {
+        // A second delivery from the cache would not show up in loads.
+        runPendingPeek()
+        t.mock.timers.tick(PEEK_DEBOUNCE_MS)
+        await settleTasks()
+        assert.equal(ready.mock.callCount(), 1)
+        assert.deepEqual(loads, [key(1), key(3)])
+    })
+}
+
+test('the state shows once ready resolves, not before', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
     source({ [key(1)]: { state: fake('one'), time: 1 } })
     const gate = deferred<void>()
     const seen: string[] = []
@@ -554,7 +578,8 @@ test('the state shows once ready resolves, not before', async () => {
             return gate.promise
         },
     })
-    await wait(20)
+    await settleTasks()
+    assert.deepEqual(seen, ['one'])
     assert.equal(nameOf(state.value), 'live')
     assert.equal(displayedPeekKey.value, undefined)
     gate.resolve()
@@ -564,82 +589,59 @@ test('the state shows once ready resolves, not before', async () => {
     assert.deepEqual(seen, ['one'])
 })
 
-test('the state shows after the bound when ready does not settle, and a failing ready only ends the wait', async () => {
+test('ready times out at the bound and a failed read ends the wait', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 })
     source({
         [key(1)]: { state: fake('one'), time: 1 },
         [key(2)]: { state: fake('two'), time: 2 },
     })
-    const started = Date.now()
-    await peekEntry(key(1), { ready: () => new Promise(() => undefined) })
-    const waited = Date.now() - started
+    const held = peekEntry(key(1), { ready: () => new Promise(() => undefined) })
+    await settleTasks()
+    t.mock.timers.tick(PEEK_READY_MAX_MS - 1)
+    await settleTasks()
+    assert.equal(nameOf(state.value), 'live')
+    t.mock.timers.tick(1)
+    await settleTasks()
     assert.equal(nameOf(state.value), 'one')
-    assert.ok(waited >= PEEK_READY_MAX_MS - 20)
-    assert.ok(waited < PEEK_READY_MAX_MS + 200)
-    await peekEntry(key(2), { ready: () => Promise.reject(new Error('read failed')) })
-    assert.equal(nameOf(state.value), 'two')
-})
-
-test('a newer request, a leave or a Restore during the wait drops the waiting state', async () => {
-    source({
-        [key(1)]: { state: fake('one'), time: 1 },
-        [key(2)]: { state: fake('two'), time: 2 },
-    })
-    const gate = deferred<void>()
-    const first = peekEntry(key(1), { ready: () => gate.promise })
-    await wait(20)
-    const second = peekEntry(key(2))
-    await Promise.all([first, second])
-    assert.equal(nameOf(state.value), 'two')
-    gate.resolve()
-    await wait(10)
-    assert.equal(nameOf(state.value), 'two')
-
-    await wait(110)
-    const later = deferred<void>()
-    const waiting = peekEntry(key(1), { ready: () => later.promise })
-    await wait(20)
-    leavePeek()
-    await waiting
-    later.resolve()
-    await wait(10)
-    assert.equal(isPeeking.value, false)
-    assert.equal(displayedPeekKey.value, undefined)
-
-    await wait(110)
-    const restoring = deferred<void>()
-    const held = peekEntry(key(1), { ready: () => restoring.promise })
-    await wait(20)
-    await restoreEntry(key(2))
     await held
-    restoring.resolve()
-    await wait(10)
-    assert.equal(isPeeking.value, false)
-    assert.equal(nameOf(liveState.value), 'two')
+    const failed = peekEntry(key(2), { ready: () => Promise.reject(new Error('read failed')) })
+    runPendingPeek()
+    await failed
+    assert.equal(nameOf(state.value), 'two')
 })
 
-test('a request waiting out the debounce runs at once on runPendingPeek, and only the latest runs', async () => {
-    const loads = source({
-        [key(1)]: { state: fake('one'), time: 1 },
-        [key(2)]: { state: fake('two'), time: 2 },
-        [key(3)]: { state: fake('three'), time: 3 },
+for (const action of ['a newer request', 'leaving', 'Restore']) {
+    test(`${action} during the wait drops the waiting state`, async (t) => {
+        t.mock.timers.enable({ apis: ['setTimeout'] })
+        source({
+            [key(1)]: { state: fake('one'), time: 1 },
+            [key(2)]: { state: fake('two'), time: 2 },
+        })
+        const gate = deferred<void>()
+        const ready = t.mock.fn(() => gate.promise)
+        if (action === 'leaving') await peekEntry(key(2))
+        const first = peekEntry(key(1), { ready })
+        runPendingPeek()
+        await settleTasks()
+        assert.equal(ready.mock.callCount(), 1)
+        if (action === 'a newer request') {
+            await peekNow(2)
+            assert.equal(nameOf(state.value), 'two')
+        } else if (action === 'leaving') {
+            assert.equal(displayedPeekKey.value, key(2))
+            leavePeek()
+        } else await restoreEntry(key(2))
+        await first
+        gate.resolve()
+        await settleTasks()
+        if (action === 'a newer request') assert.equal(nameOf(state.value), 'two')
+        else {
+            assert.equal(isPeeking.value, false)
+            assert.equal(displayedPeekKey.value, undefined)
+            if (action === 'Restore') assert.equal(nameOf(liveState.value), 'two')
+        }
     })
-    runPendingPeek()
-    const first = peekEntry(key(1))
-    const second = peekEntry(key(2))
-    const third = peekEntry(key(3))
-    await first
-    const flushed = Date.now()
-    runPendingPeek()
-    await Promise.all([second, third])
-    // Well inside the debounce: the third was shown without waiting for it.
-    assert.ok(Date.now() - flushed < PEEK_DEBOUNCE_MS / 2)
-    assert.equal(nameOf(state.value), 'three')
-    assert.deepEqual(loads, [key(1), key(3)])
-    // Nothing waits now.
-    runPendingPeek()
-    await wait(PEEK_DEBOUNCE_MS + 20)
-    assert.deepEqual(loads, [key(1), key(3)])
-})
+}
 
 test('an entry that cannot be read rejects and leaves the peek', async () => {
     source({}, [key(1)])
@@ -656,7 +658,7 @@ test('an entry that cannot be read rejects and leaves the peek', async () => {
 test('a failure of a replaced request leaves the newer peek alone', async () => {
     source({ [key(2)]: { state: fake('two'), time: 2 } }, [key(1)])
     const first = peekEntry(key(1))
-    const second = peekEntry(key(2))
+    const second = peekNow(2)
     await first
     await second
     assert.equal(nameOf(state.value), 'two')
@@ -670,8 +672,7 @@ test('leaving runs the leave hooks; a reset ends the peek without them', async (
     await peekEntry(key(1))
     leavePeek()
     assert.equal(left, 1)
-    await wait(110)
-    await peekEntry(key(1))
+    await peekNow(1)
     resetStates({ isDirty: false, step: initialStep(), state: fake('new') })
     assert.equal(isPeeking.value, false)
     assert.equal(peekedKey.value, undefined)
@@ -704,7 +705,7 @@ test('readiness retains the displayed endpoint while another request loads', asy
         sameSnapshot: (a, b) => a === b,
     })
     await peekEntry(key(1))
-    const second = peekEntry(key(2))
+    const second = peekNow(2)
     await started.promise
     assert.equal(peekedKey.value, key(2))
     assert.equal(displayedPeekKey.value, key(1))
@@ -846,7 +847,7 @@ test("a step's peek plays with its offset only when its BGM is the current one",
     assert.equal(state.value.bgm.offset, 3)
     assert.equal(playbackBgm.value.offset, 7)
     assert.equal(playbackBgm.value.buffer, buffer)
-    await peekEntry(key(2))
+    await peekNow(2)
     assert.equal(playbackBgm.value.offset, 5)
     assert.equal(playbackBgm.value.buffer, buffer)
     leavePeek()
@@ -877,13 +878,9 @@ test('states are kept for peeking, the least recently used dropped first', async
     for (let seq = 0; seq <= PEEK_LRU; seq++)
         entries[key(seq)] = { state: fake(`s${seq}`), time: seq }
     const loads = source(entries)
-    for (let seq = 0; seq <= PEEK_LRU; seq++) {
-        await peekEntry(key(seq))
-        await wait(110)
-    }
-    await peekEntry(key(PEEK_LRU))
-    await wait(110)
-    await peekEntry(key(0))
+    for (let seq = 0; seq <= PEEK_LRU; seq++) await peekNow(seq)
+    await peekNow(PEEK_LRU)
+    await peekNow(0)
     assert.equal(loads.filter((each) => each === key(PEEK_LRU)).length, 1)
     assert.equal(loads.filter((each) => each === key(0)).length, 2)
 })
@@ -920,7 +917,9 @@ test('runCommand refuses edits while peeking and says why; Open, New, Undo and R
     assert.equal(isPeeking.value, true)
     leavePeek()
     void runCommand(edit.value, 'button')
+    void runCommand(view.value, 'button')
     assert.deepEqual(edit.runs, [false])
+    assert.deepEqual(view.runs, [true, false])
     stop()
 })
 
@@ -1008,11 +1007,10 @@ test('a displayed peek counts once with its load time, a cached one as cached, a
         })
         // Two requests close together: the first is replaced before it displays.
         const first = peekEntry(key(1))
-        const second = peekEntry(key(2))
+        const second = peekNow(2)
         await Promise.all([first, second])
         // A later request for an entry held in the cache.
-        await wait(PEEK_DEBOUNCE_MS + 10)
-        await peekEntry(key(2))
+        await peekNow(2)
         const counted = Object.fromEntries(tally.collect().counts)
         assert.equal(counted['features.peek'], 2)
         assert.equal(counted['peek.peek.cached'], 1)

@@ -922,11 +922,15 @@ const runCellCore = async (
         w.cancel()
         w.press()
     }
-    if (armed.driver)
+    if (armed.driver) {
         await Promise.race([
             armed.driver.catch(() => undefined),
-            new Promise<void>((resolve) => realSetTimeout(resolve, 3000)),
+            new Promise<void>((resolve) => {
+                timer = realSetTimeout(resolve, 3000)
+            }),
         ])
+        realClearTimeout(timer)
+    }
     await settle()
     const facts: Facts = {
         unwritten: UNWRITTEN.has(fault.id),

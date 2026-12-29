@@ -1,10 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
 import { executePlan, planNxsp } from '../../src/local/nxsp'
 import { fresh } from '../local/nxsp/chain'
-import { waitForStartup } from './editorFixture'
+import { pauseClock, waitForStartup } from './editorFixture'
 import {
-    chainOf,
-    deferResume,
     edit,
     editPastUndo,
     holdImport,
@@ -15,7 +13,7 @@ import {
     prompts,
     queuePicks,
     releaseImport,
-    resumeImport,
+    reloadPendingImport,
     rows,
     saveDialog,
     sessionOf,
@@ -117,43 +115,13 @@ test("the Save dialog shows no count while an open's import runs, and counts onc
     await expect(dialog).toContainText(/\d steps? ·/)
 })
 
-/**
- * Opens coconut.nxsp with its import held, then reloads mid-import with its handle readable. The
- * resumed import is held too; the startup resume waits for `resumeImport` ('late') or never runs.
- */
-const reloadMidImport = async (page: Page, resume: 'late' | 'never') => {
+const reloadMidImport = async (page: Page, at: 'batch' | 'orphan') => {
     await start(page)
     await writeFile(page, 'coconut.nxsp', await freshBytes())
     await holdImport(page)
     await openFile(page, 'coconut.nxsp')
-    const chain = await chainOf(page)
-    const { handles } = await rows(page, ['handles'])
-    const token = (
-        handles!.find((row) => row.value.chainId === chain.chainId)!.value.handle as {
-            testHandle: string
-        }
-    ).testHandle
-    await page.addInitScript(
-        ({ token, name }) => {
-            const opfs = async () => (await navigator.storage.getDirectory()).getFileHandle(name)
-            const handle = {
-                kind: 'file',
-                name,
-                getFile: async () => (await opfs()).getFile(),
-                queryPermission: () => Promise.resolve('granted'),
-                isSameEntry: (other: { name?: string }) => Promise.resolve(other.name === name),
-            }
-            window.nseTestHandles = new Map([[token, handle as unknown as FileSystemFileHandle]])
-        },
-        { token, name: 'coconut.nxsp' },
-    )
-    await deferResume(page, { never: resume === 'never' })
-    await page.reload()
-    await waitForStartup(page)
-    // Nothing has resumed the import yet, so the hold is in place before any batch.
-    await holdImport(page)
-    const { sessions } = await rows(page, ['sessions'])
-    expect(sessions!.some((row) => row.value.importPending === true)).toBe(true)
+    const continueStartup = await reloadPendingImport(page, at)
+    await continueStartup()
 }
 
 /** A Save's "Preparing…" wait for an import. */
@@ -163,10 +131,7 @@ const preparing = (page: Page) =>
 test('a Save right after a reload mid-import waits for the resumed import, then saves', async ({
     page,
 }) => {
-    await reloadMidImport(page, 'late')
-    // The startup resume runs, and the Save finds its import running.
-    await resumeImport(page)
-    await expect.poll(() => importing(page)).toBe(true)
+    await reloadMidImport(page, 'batch')
     await saveAs(page)
     await expect(saveDialog(page, 'Save As')).toBeVisible()
     await settle(page)
@@ -183,11 +148,12 @@ test('a Save right after a reload mid-import waits for the resumed import, then 
 test('a Save whose import startup never resumed resumes it and saves, never "could not be prepared"', async ({
     page,
 }) => {
-    await reloadMidImport(page, 'never')
+    await reloadMidImport(page, 'orphan')
     await saveAs(page)
     await expect(saveDialog(page, 'Save As')).toBeVisible()
     await settle(page)
     await queuePicks(page, ['other.nxsp'])
+    expect(await importing(page)).toBe(false)
     await submitSave(page, 'other', 'Save As')
     // No tab runs the import, so the Save's wait resumes it as a reload would.
     await expect(preparing(page)).toBeVisible()
@@ -255,29 +221,40 @@ test("Recent Sessions' Save… shows no count while an open's import runs, and c
 test('the Save dialog stops counting again when an import stays pending that never runs', async ({
     page,
 }) => {
-    await reloadMidImport(page, 'never')
-    await page.evaluate(() => {
+    await page.clock.install()
+    await reloadMidImport(page, 'orphan')
+    await pauseClock(page)
+    const estimates = await page.evaluateHandle(() => {
         type Call = (method: string, ...rest: unknown[]) => Promise<unknown>
         const worker = window.nseStorageTest!.worker as unknown as { call: Call }
         const own = worker.call.bind(worker)
-        const seen = window as unknown as { estimates: number }
-        seen.estimates = 0
+        const calls: Promise<unknown>[] = []
         worker.call = (method, ...rest) => {
-            if (method === 'estimateSaveSize') seen.estimates++
-            return own(method, ...rest)
+            const reply = own(method, ...rest)
+            if (method === 'estimateSaveSize') calls.push(reply)
+            return reply
         }
+        return async () => (await Promise.all(calls)).length
     })
     await saveAs(page)
     const dialog = saveDialog(page, 'Save As')
     await expect(dialog).toBeVisible()
     const total = dialog.locator('[data-save-total]')
     await expect(total).toHaveText('Estimating size…')
-    const estimates = () =>
-        page.evaluate(() => (window as unknown as { estimates: number }).estimates)
-    await page.waitForTimeout(6000)
-    const settled = await estimates()
-    await page.waitForTimeout(4000)
-    expect(await estimates()).toBe(settled)
+    const count = () => estimates.evaluate((read) => read())
+    await expect.poll(count).toBe(1)
+    // Each retry starts its timer after the real worker answers. Advance one second at a time.
+    const advance = async (seconds: number) => {
+        let completed = 0
+        for (let i = 0; i < seconds; i++) {
+            await page.clock.fastForward(1000)
+            completed = await count()
+        }
+        return completed
+    }
+    const settled = await advance(6)
+    expect(settled).toBeGreaterThan(1)
+    expect(await advance(4)).toBe(settled)
     await expect(total).toHaveText('Estimating size…')
 })
 

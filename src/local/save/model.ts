@@ -1,4 +1,5 @@
 import { cappedSpan } from '../../history/cap'
+import { equalJson, pushedStep, type UndoableStep } from '../../history/operations'
 import { toHex } from '../hash'
 import { sessionReadability } from '../records/unknownValues'
 import {
@@ -205,20 +206,56 @@ export const capStack = (stack: WriteStack): WriteStack => {
 }
 
 /**
- * The stack cut at slots whose snapshot the file doesn't hold: the longest run of held
- * slots around the index. The head itself is always held.
+ * The longest run around the index that `held` permits. Walking back crosses the step of the slot
+ * left (`first`), and walking forward crosses the step of the slot entered (`end`).
  */
-export const cutStack = (stack: WriteStack, held: (slot: ReplaySlot) => boolean): WriteStack => {
-    const at = stack.index - stack.base
-    let first = at
-    let end = at + 1
-    const heldAt = (i: number) => {
-        const slot = stack.slots[i]
-        return !!slot && held(slot)
+export const cutStack = (
+    stack: WriteStack,
+    held: (state: ReplaySlot, crossed: ReplaySlot) => boolean,
+): WriteStack => {
+    let first = stack.index - stack.base
+    let end = first + 1
+    const canReach = (i: number, via: number) => {
+        const state = stack.slots[i]
+        const step = stack.slots[via]
+        return !!state && !!step && held(state, step)
     }
-    while (first > 0 && heldAt(first - 1)) first--
-    while (end < stack.slots.length && heldAt(end)) end++
+    while (first > 0 && canReach(first - 1, first)) first--
+    while (end < stack.slots.length && canReach(end, end)) end++
     return { base: stack.base + first, slots: stack.slots.slice(first, end), index: stack.index }
+}
+
+/**
+ * Limits a stack to states and crossed transitions present in `entries` when replay fails. If the
+ * first slot's step predates the file's chronology, omit its description.
+ */
+export const cutToEntries = (stack: WriteStack, entries: readonly ReplayEntry[]): WriteStack => {
+    const written = new Map<string, UndoableStep[]>()
+    const stepsFor = (snapshot: Uint8Array) => {
+        const key = toHex(snapshot)
+        const steps = written.get(key)
+        if (steps) return steps
+        const empty: UndoableStep[] = []
+        written.set(key, empty)
+        return empty
+    }
+    let previous: UndoableStep[] | undefined
+    for (const entry of entries) {
+        const current = stepsFor(entry.snapshot)
+        if (!previous && (entry.kind === 'init' || entry.kind === 'continue'))
+            current.push(pushedStep(entry))
+        if (entry.step) (entry.kind === 'undo' ? previous : current)?.push(entry.step)
+        for (const slot of entry.stack?.push ?? []) stepsFor(slot.snapshot).push(slot.step)
+        previous = current
+    }
+    const known = (slot: ReplaySlot) =>
+        written.get(toHex(slot.snapshot))?.some((step) => equalJson(step, slot.step))
+    const kept = cutStack(stack, (state, via) => written.has(toHex(state.snapshot)) && !!known(via))
+    const first = kept.slots[0]
+    // Undo and Redo never cross the first step. Its original description can predate the copy.
+    if (first && !known(first))
+        kept.slots[0] = { snapshot: first.snapshot, step: { kind: 'init', operation: null } }
+    return kept
 }
 
 /**

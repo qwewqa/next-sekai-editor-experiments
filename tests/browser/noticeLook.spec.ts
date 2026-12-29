@@ -5,7 +5,6 @@ import { installCanvasCounters, installEditorFixture, waitForStartup } from './e
 // errors and info and none for neutral notices, and the one-line-or-stacked layout of an action.
 
 type Severity = 'info' | 'warning' | 'error'
-type Module = typeof import('../../src/editor/notification')
 
 const boot = async (page: Page, older = false) => {
     await page.addInitScript(installCanvasCounters)
@@ -31,7 +30,7 @@ const raise = (
     options: { message: string; action?: string; card?: boolean; severity?: Severity },
 ) =>
     page.evaluate(async ({ message, action, card, severity }) => {
-        const n = await window.editorTest.appImport<Module>('/src/editor/notification.ts')
+        const n = await import('/src/editor/notification.ts')
         n.dismissNoticeCard()
         n.notify(() => message, {
             action: action ? { label: () => action, run: () => undefined } : undefined,
@@ -76,49 +75,56 @@ const textOf = (card: Locator, selector: string) =>
     }, selector)
 
 test.describe('the severity glyph', () => {
-    const cases: { name: string; severity?: Severity; action?: string }[] = [
-        { name: 'a neutral card with an action', action: 'Open History' },
-        { name: 'a neutral card without an action' },
-        { name: 'an info card with an action', severity: 'info', action: 'Restore Session' },
-        { name: 'an info card without an action', severity: 'info' },
-        { name: 'a warning card with an action', severity: 'warning', action: 'Try Again' },
-        { name: 'a warning card without an action', severity: 'warning' },
-        { name: 'an error card without an action', severity: 'error' },
-        { name: 'an error card with an action', severity: 'error', action: 'Choose Audio…' },
-    ]
-    for (const { name, severity, action } of cases)
-        test(`${name} ${severity ? `shows the ${severity} glyph` : 'has no glyph'}`, async ({
-            page,
-        }) => {
-            await boot(page)
-            await raise(page, {
-                message: 'Something happened to this file.',
-                action,
-                card: action ? undefined : true,
-                severity,
-            })
-            await settled(page)
-            if (!severity) {
-                await expect(glyphs(page)).toHaveCount(0)
-                // The text starts at the dialog edge, 16 px in (4 padding and 12 of its own).
-                expect((await textOf(card(page), 'p')).left).toBe(16)
-                return
-            }
-            const glyph = glyphs(page)
-            await expect(glyph).toHaveCount(1)
-            await expect(glyph).toHaveAttribute('data-severity', severity)
-            await expect(glyph).toHaveAttribute('aria-hidden', 'true')
-            // The token colour, a 16 px glyph on the first line, and the text 40 px in.
-            const colour = { info: 'text-info', warning: 'text-warning', error: 'text-danger' }
-            await expect(glyph).toHaveClass(new RegExp(colour[severity]))
-            const box = (await glyph.boundingBox())!
-            expect([box.width, box.height]).toEqual([16, 16])
-            const text = await textOf(card(page), 'p')
-            expect(text.left).toBe(40)
-            expect(Math.abs(box.y + 8 - text.lineMid)).toBeLessThan(1)
-            // The glyph is a second cue: the card still names the problem in text.
-            await expect(card(page)).toContainText('Something happened to this file.')
+    const checkCard = async (page: Page, severity: Severity | undefined, action?: string) => {
+        await raise(page, {
+            message: 'Something happened to this file.',
+            action,
+            card: action ? undefined : true,
+            severity,
         })
+        await settled(page)
+        const button = card(page).locator('[data-notice-action]')
+        if (action) {
+            await expect(button).toBeVisible()
+            await expect(button).toHaveText(action)
+        } else await expect(button).toHaveCount(0)
+        if (!severity) {
+            await expect(glyphs(page)).toHaveCount(0)
+            // The text starts at the dialog edge, 16 px in (4 padding and 12 of its own).
+            expect((await textOf(card(page), 'p')).left).toBe(16)
+            return
+        }
+        const glyph = glyphs(page)
+        await expect(glyph).toHaveCount(1)
+        await expect(glyph).toHaveAttribute('data-severity', severity)
+        await expect(glyph).toHaveAttribute('aria-hidden', 'true')
+        // The token colour, a 16 px glyph on the first line, and the text 40 px in.
+        const colour = { info: 'text-info', warning: 'text-warning', error: 'text-danger' }
+        await expect(glyph).toHaveClass(new RegExp(colour[severity]))
+        const box = (await glyph.boundingBox())!
+        expect([box.width, box.height]).toEqual([16, 16])
+        const text = await textOf(card(page), 'p')
+        expect(text.left).toBe(40)
+        expect(Math.abs(box.y + 8 - text.lineMid)).toBeLessThan(1)
+        // The glyph is a second cue: the card still names the problem in text.
+        await expect(card(page)).toContainText('Something happened to this file.')
+    }
+
+    for (const withAction of [true, false]) {
+        test(`cards ${withAction ? 'with' : 'without'} an action`, async ({ page }) => {
+            await boot(page)
+            for (const [severity, action] of [
+                [undefined, 'Open History'],
+                ['info', 'Restore Session'],
+                ['warning', 'Try Again'],
+                ['error', 'Choose Audio…'],
+            ] as const) {
+                await test.step(severity ?? 'neutral', () =>
+                    checkCard(page, severity, withAction ? action : undefined),
+                )
+            }
+        })
+    }
 
     test('the glyphs are not read by the live region and add no text', async ({ page }) => {
         await boot(page)
@@ -171,10 +177,7 @@ test.describe('severity beyond the plain card', () => {
     }) => {
         await boot(page)
         await page.evaluate(async () => {
-            const { showChoice } =
-                await window.editorTest.appImport<typeof import('../../src/modals/choice')>(
-                    '/src/modals/choice.ts',
-                )
+            const { showChoice } = await import('/src/modals/choice.ts')
             void showChoice({
                 title: () => 'Blocking',
                 choices: [{ value: 'go', label: () => 'Go', default: true }],
@@ -197,9 +200,7 @@ test.describe("the producers' severities", () => {
     test('a save error is an error card', async ({ page }) => {
         await boot(page)
         await page.evaluate(async () => {
-            const { defaultSaveUi } = await window.editorTest.appImport<
-                typeof import('../../src/editor/save/dialogs')
-            >('/src/editor/save/dialogs.ts')
+            const { defaultSaveUi } = await import('/src/editor/save/dialogs.ts')
             defaultSaveUi.error(() => '“coconut.nxsp” could not be downloaded.')
         })
         await expect(card(page)).toContainText('“coconut.nxsp” could not be downloaded.')
@@ -211,10 +212,8 @@ test.describe('the start-up card', () => {
     /** The load notices of real events, as the loader adds them. */
     const raiseLoad = (page: Page, events: unknown[]) =>
         page.evaluate(async (events) => {
-            const n = await window.editorTest.appImport<Module>('/src/editor/notification.ts')
-            const L = await window.editorTest.appImport<
-                typeof import('../../src/editor/loadNotices')
-            >('/src/editor/loadNotices.ts')
+            const n = await import('/src/editor/notification.ts')
+            const L = await import('/src/editor/loadNotices.ts')
             for (const event of events) {
                 const line = L.lineOf(event as never)
                 n.addLoadNotice(line.message, line.action, line.order, line.severity)

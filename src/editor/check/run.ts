@@ -66,6 +66,11 @@ const changedFailure = (name: string): CheckOutcome => ({
     message: interpolate(() => i18n.value.check.changed, name),
 })
 
+const stillOpening = (name: string): CheckOutcome => ({
+    kind: 'failed',
+    message: interpolate(() => i18n.value.check.stillOpening, name),
+})
+
 /** A chain this build cannot judge ends the run with its own line, not the storage one. */
 const refusedFailure = (reason: ModelRefusal, name: string, fileRead: boolean): CheckOutcome => ({
     kind: 'failed',
@@ -250,13 +255,9 @@ const perform = async (
         signal.removeEventListener('abort', forward)
     }
     checkpoint()
-    const pending = await storedRead(env.worker, 'openPendingImports', undefined)
+    const pending = await storedRead(env.worker, 'openPendingImports', { chainId: env.chainId })
     if (pending.storedRead === 'failed') throw new End(storageFailed())
-    if (pending.storedValue.some((each) => each.chainId === env.chainId))
-        throw new End({
-            kind: 'failed',
-            message: interpolate(() => i18n.value.check.stillOpening, name),
-        })
+    if (pending.storedValue.length) throw new End(stillOpening(name))
 
     // 3. `nse-maint` shared from here to the finish: deleters back off.
     held.release = await holdMaint(signal)
@@ -323,6 +324,7 @@ const perform = async (
     let storedId: string | undefined
     const opened = await storedRead(env.worker, 'checkStoredOpen', env.chainId)
     if (opened.storedRead === 'failed') throw new End(storageFailed())
+    if (opened.storedValue.kind === 'importing') throw new End(stillOpening(name))
     if (opened.storedValue.kind === 'refused')
         throw new End(refusedFailure(opened.storedValue.reason, name, !!plan.file))
     if (opened.storedValue.kind === 'opened') {

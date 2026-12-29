@@ -516,6 +516,22 @@ export class Flusher {
         return this.sessions.some((session) => session.pending.length > 0)
     }
 
+    /** A missing item must be sent again, even after an earlier successful write. */
+    mediaKnown(hash: string) {
+        return this.knownMedia.has(hash) && !this.resendMedia.has(hash)
+    }
+
+    /** A failed write still awaiting retry, unless a separate read or write confirmed it. */
+    mediaPending(hash: string) {
+        return this.failedMedia.has(hash)
+    }
+
+    rememberMedia(hash: string) {
+        this.failedMedia.delete(hash)
+        this.knownMedia.add(hash)
+        this.resendMedia.delete(hash)
+    }
+
     /**
      * Starts a session with its first entry: `init`. A new or blank session is stored
      * from its first own entry; one that brings content in is stored at once. The replaced
@@ -828,7 +844,7 @@ export class Flusher {
         if (
             !(state instanceof Uint8Array) &&
             heldMediaOf(state).some(
-                (item) => !this.knownMedia.has(item.hash) && !this.failedMedia.has(item.hash),
+                (item) => !this.mediaKnown(item.hash) && !this.failedMedia.has(item.hash),
             )
         )
             void this.flush({ strict: true })
@@ -1114,8 +1130,7 @@ export class Flusher {
                     return false
                 })
                 if (!stored) continue
-                this.failedMedia.delete(hash)
-                this.knownMedia.add(hash)
+                this.rememberMedia(hash)
             }
             if (!this.failedMedia.size) {
                 this.mediaAttempts = 0
@@ -1336,8 +1351,7 @@ export class Flusher {
                 sent.add(item.hash)
                 // Stored alone meanwhile: the root names it, and it reads as not held till then.
                 if (this.failedMedia.has(item.hash)) continue
-                if (this.knownMedia.has(item.hash) && !this.resendMedia.has(item.hash))
-                    held.push(item.hash)
+                if (this.mediaKnown(item.hash)) held.push(item.hash)
                 else media.push(item)
             }
         // Bytes attached without a step: checked as held, so a head's missing media is stored again.
@@ -1514,11 +1528,12 @@ export class Flusher {
                 const failed = new Set(result.mediaFailed)
                 for (const item of media) {
                     this.unconfirmed.delete(item.hash)
-                    if (failed.has(item.hash)) this.failedMedia.set(item.hash, item)
-                    else this.knownMedia.add(item.hash)
+                    if (failed.has(item.hash)) {
+                        this.knownMedia.delete(item.hash)
+                        this.failedMedia.set(item.hash, item)
+                    } else this.rememberMedia(item.hash)
                 }
-                for (const hash of [...media.map((item) => item.hash), ...held])
-                    this.resendMedia.delete(hash)
+                for (const hash of held) this.rememberMedia(hash)
                 if (failed.size && this.mediaTimer === undefined) {
                     this.mediaAttempts = 0
                     this.scheduleMedia(Math.max(this.mediaRetryMs, RETRY_MS))

@@ -394,6 +394,7 @@ export const storeKept = async (keep: KeepVersion) => {
         if (stored.kind !== 'stored') return false
         if (!stored.batches) return true
         const outcome = await startImport({
+            keep: true,
             worker: deps.worker,
             locks: deps.locks,
             sessionId,
@@ -467,17 +468,17 @@ const unlinkedSession = (
 }
 
 /**
- * Resumes the open's imports that no tab runs, or ends them. The next load runs it after
- * startup, and a Save's or a Check's wait for the chain's imports runs it for an import that
- * nothing runs. An import this tab started is read from the file the tab kept, and any other
- * from the bound handle. It skips an import this tab runs and one whose lock another tab holds.
+ * After startup, resume unfinished imports that no tab runs. A Save, Check, Undo or peek
+ * can also resume a single import without waiting for other files.
  */
-export const resumeUnfinishedImports = (appVersion: string) => {
-    const { open: deps } = context()
+export const resumeUnfinishedImports = (appVersion: string, target?: string) => {
+    const deps = sessionContext()?.open
+    if (!deps || deps.safe) return
     return resumeImports({
         worker: deps.worker,
         locks: deps.locks,
         appVersion,
+        ...(target ? { only: target } : {}),
         onResumedUnlink: (sessionId, name, record, first) => {
             unlinkedSession(sessionId, name, record, first, true)
         },

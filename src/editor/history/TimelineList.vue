@@ -1246,26 +1246,37 @@ const onKeydown = (event: KeyboardEvent) => {
 }
 
 // --- Loading older entries as the list scrolls.
+const loadOlder = (ahead: number) => {
+    const element = list.value
+    if (
+        element &&
+        historyFilter.value !== 'here' &&
+        !replacing.value &&
+        viewport.value > 0 &&
+        canLoadMore.value &&
+        !loadingMore.value &&
+        !loadMoreFailed.value &&
+        element.scrollTop + viewport.value + ahead >= geometry.value.total
+    )
+        void loadMore()
+}
 const onScroll = () => {
     cancelLongPress()
     const element = list.value
     if (!element) return
     scrollTop.value = element.scrollTop
-    if (
-        historyFilter.value !== 'here' &&
-        canLoadMore.value &&
-        !loadMoreFailed.value &&
-        element.scrollTop + element.clientHeight > geometry.value.total - 400
-    )
-        void loadMore()
+    loadOlder(400)
     if (gapInView()) void loadNewer()
 }
-// A short list loads on until it fills the pane.
-watch([() => geometry.value.total, viewport, canLoadMore], () => {
-    if (historyFilter.value === 'here') return
-    if (canLoadMore.value && !loadMoreFailed.value && geometry.value.total < viewport.value + 400)
-        void loadMore()
-})
+// An entire page can join the last group without making the list any taller.
+// Read on while the end is visible. Only a scroll asks for a page in advance.
+watch(
+    [() => geometry.value.total, viewport, canLoadMore, loadingMore, historyFilter, replacing],
+    () => {
+        loadOlder(0)
+    },
+    { flush: 'post' },
+)
 
 let observer: ResizeObserver | undefined
 onMounted(() => {

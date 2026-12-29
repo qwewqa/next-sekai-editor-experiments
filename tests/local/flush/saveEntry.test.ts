@@ -9,8 +9,6 @@ import { checkStored, checkStrict } from '../../../src/local/testing/invariants'
 import { replay } from '../../../src/local/timeline'
 import { startupHandlers } from '../../../src/local/worker/startupHandlers'
 import type { State } from '../../../src/state'
-import { replaceNote } from '../../../src/state/mutations/slides/note'
-import { createTransaction } from '../../../src/state/transaction'
 import {
     editStep,
     futureFixtureOperation,
@@ -20,8 +18,8 @@ import {
 import { append, beginSession, openJournalPage, replayAll } from '../journal/harness'
 import { goldenChart, stateOf } from '../records/charts'
 import { continueIn, readOpen } from '../startup/harness'
-import { storedEntries, widen as widenBy } from '../timeline/helpers'
-import { openPage, rows, testId, type Page } from './harness'
+import { storedEntries, widen } from '../timeline/helpers'
+import { openPage, rows, testId, widenedNoteEntry, type Page } from './harness'
 import {
     createCheckedWorld as createWorld,
     expectViolations,
@@ -31,14 +29,6 @@ import {
 // A Save's `save` entry: its `seq` reserved before the build, edits made
 // meanwhile after it and held until the entry is appended, its `revisionId` and `device` stored,
 // and the identity unit committed with it in one transaction.
-
-const widen = (state: State) => {
-    const notes = [...state.store.slides.note.values()].flat()
-    const target = notes[0]!
-    const transaction = createTransaction(state)
-    replaceNote(transaction, target, { ...target, size: target.size + 0.25 })
-    return transaction.commit([])
-}
 
 const begin = (page: Page, state: State) =>
     page.flusher.begin({
@@ -77,19 +67,7 @@ test('a save entry takes its reserved seq; edits during the build wait and follo
     assert.equal(page.flusher.newestSeq(session), 1)
 
     const edited = widen(first)
-    page.flusher.append(
-        {
-            kind: 'edit',
-            step: editStep(
-                nativeOperation(
-                    { id: 'nse.object.edit', data: { subject: 'note', changed: { note: 1 } } },
-                    'Changed note',
-                ),
-            ),
-        },
-        edited,
-        true,
-    )
+    page.flusher.append(widenedNoteEntry, edited, true)
     await page.flusher.flush()
     // Held behind the reservation.
     assert.equal(rows(world, 'entries').size, 1)
@@ -430,19 +408,7 @@ test('new Export metadata commits after a pending Save As identity and survives 
 
 const editNote = (page: Page, state: State) => {
     const next = widen(state)
-    page.flusher.append(
-        {
-            kind: 'edit',
-            step: editStep(
-                nativeOperation(
-                    { id: 'nse.object.edit', data: { subject: 'note', changed: { note: 1 } } },
-                    'Changed note',
-                ),
-            ),
-        },
-        next,
-        true,
-    )
+    page.flusher.append(widenedNoteEntry, next, true)
     return next
 }
 
@@ -676,14 +642,14 @@ const diedMidSave = async (seed: number, journal: boolean) => {
     const a = stateOf(goldenChart())
     const session = beginSession(page, a)
     await page.flusher.flush()
-    const b = widenBy(a)
+    const b = widen(a)
     append(page, { kind: 'edit', step: editStep(futureFixtureOperation('Changed note')) }, b)
     const reservation = page.flusher.reserveSave()!
     assert.equal(reservation.seq, 3)
     append(
         page,
         { kind: 'edit', step: editStep(futureFixtureOperation('Moved notes')) },
-        widenBy(b, 1),
+        widen(b, 1),
     )
     if (journal) assert.equal(page.writer.write(), true)
     page.tab.kill()

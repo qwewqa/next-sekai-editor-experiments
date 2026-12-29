@@ -294,6 +294,7 @@ const reaches = async (
     bad: ReadonlySet<string>,
     memo: Map<string, boolean>,
 ) => {
+    if (bad.has(root)) return true
     const known = memo.get(root)
     if (known !== undefined) return known
     // A cycle in damaged rows ends here as not reaching.
@@ -316,7 +317,11 @@ const reaches = async (
  * Marks the `kept: false` entries that read damaged: their roots reach a hash in the chain's
  * `badChunks`, which the open's unlink and a Save's marks write.
  */
-const markDamagedRows = async (tx: KvTx, sessionId: string, entries: readonly TimelineEntry[]) => {
+export const markDamagedRows = async (
+    tx: KvTx,
+    sessionId: string,
+    entries: readonly Pick<TimelineEntry, 'kept' | 'snapshot' | 'damaged'>[],
+) => {
     const dropped = entries.filter((entry) => !entry.kept && entry.snapshot)
     if (!dropped.length) return
     const session = await tx.get('sessions', sessionId)

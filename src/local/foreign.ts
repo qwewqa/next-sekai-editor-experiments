@@ -1,7 +1,7 @@
 import { CHUNK_CAP, inflateStrict, verifyChunk, type VerifiedChunk } from './chunkVerify'
 import type { UseDay } from './days'
 import { hashKey } from './db'
-import type { BatchMedia } from './flushWrite'
+import { mediaRow, type BatchMedia } from './flushWrite'
 import { equalBytes, fromHex16, hash16, sha256, toHex } from './hash'
 import type { KvTx } from './kv/types'
 import { putChunk } from './putChunk'
@@ -9,6 +9,7 @@ import type { RecordValue } from './records/canonical'
 import {
     isChunkRowIntact,
     packHashes,
+    storedDay,
     unpackHashes,
     type ChunkRow,
     type NodeRow,
@@ -167,6 +168,19 @@ export const prepareForeign = async (
     return { rows, chunks, media }
 }
 
+// Ordinary opens share existing records. Replace must keep a verified
+// copy before overwriting the file, even if a local record has gone bad.
+export const importedNodeDay = async (
+    tx: KvTx,
+    key: ArrayBuffer,
+    day: UseDay,
+    replace: boolean,
+) => {
+    if (!replace) return (await tx.getKey('nodes', key)) === undefined ? day : undefined
+    const row = (await tx.get('nodes', key)) as { day?: unknown } | undefined
+    return storedDay(row?.day, day)
+}
+
 /**
  * The closure check and the puts, in one strict transaction. Reads first: every node and chunk
  * reached from the roots, in the batch or in storage, and the header of each new root, for its
@@ -179,6 +193,7 @@ export const writeForeign = async (
     prepared: PreparedForeign,
     roots: readonly Uint8Array[],
     day: UseDay,
+    replace = false,
 ): Promise<ForeignResult> => {
     const missing: string[] = []
     const seen = new Set<string>()
@@ -230,33 +245,24 @@ export const writeForeign = async (
     for (const [hex, item] of prepared.rows) {
         if (!seen.has(hex)) continue
         const { hash, row } = item
-        if ((await tx.getKey('nodes', hashKey(hash))) !== undefined) continue
+        const key = hashKey(hash)
+        const stamp = await importedNodeDay(tx, key, day, replace)
+        if (stamp === undefined) continue
         let refs = row.refs
         if ('header' in item) {
             // Reached, so its header was read.
             if (!item.media) throw new Error(`Root ${hex} has no media read`)
             refs = packHashes([...unpackHashes(row.refs), ...item.media])
         }
-        await tx.put('nodes', { ...row, refs, day }, hashKey(hash))
+        await tx.put('nodes', { ...row, refs, day: stamp }, key)
     }
     const mediaFailed: string[] = []
     for (const item of prepared.media.values()) {
         const key = hashKey(fromHex16(item.hash))
         if ((await tx.getKey('media', key)) !== undefined) continue
-        const stored = await tx.tryPut(
-            'media',
-            {
-                blob: new Blob([item.bytes], item.type ? { type: item.type } : {}),
-                sha256: item.sha256,
-                size: item.bytes.byteLength,
-                type: item.type,
-                ...(item.filename === undefined ? {} : { filename: item.filename }),
-                kind: item.kind,
-                day,
-            },
-            key,
-        )
-        if (!stored) mediaFailed.push(item.hash)
+        // Replace checked each item before this transaction. If it disappeared, stop.
+        if (replace || !(await tx.tryPut('media', mediaRow(item, day), key)))
+            mediaFailed.push(item.hash)
     }
     return { kind: 'stored', ...(mediaFailed.length ? { mediaFailed } : {}) }
 }

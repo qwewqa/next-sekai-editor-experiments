@@ -62,6 +62,9 @@ const historyDisabled = computed(
     () => historyRow.value.kind !== 'available' || historyRow.value.locked,
 )
 const bgmDisabled = computed(() => bgmRow.value.kind !== 'held')
+const showDefaults = computed(
+    () => props.input.kind !== 'saveToFile' && (!historyDisabled.value || !bgmDisabled.value),
+)
 
 // --- The size preview: never blocking; a cached estimate shows at once and is refreshed.
 const estimate = ref<SaveSizeEstimate | undefined>(props.input.estimate.cached)
@@ -216,7 +219,11 @@ const boxClass =
                 </p>
             </div>
 
-            <fieldset class="flex flex-col" data-save-include>
+            <fieldset
+                class="flex flex-col"
+                :aria-describedby="showDefaults ? `${ids}-defaults` : undefined"
+                data-save-include
+            >
                 <legend class="mb-1 px-3 text-fg/80">{{ i18n.save.include }}</legend>
                 <label :class="rowClass" data-save-row="history">
                     <input
@@ -275,6 +282,9 @@ const boxClass =
                         </span>
                     </span>
                 </label>
+                <p v-if="showDefaults" :id="`${ids}-defaults`" class="mt-1 px-3 text-sm text-fg/80">
+                    {{ i18n.save.laterSaves }}
+                </p>
             </fieldset>
 
             <p v-if="!failed" class="px-3 font-medium" aria-live="polite" data-save-total>

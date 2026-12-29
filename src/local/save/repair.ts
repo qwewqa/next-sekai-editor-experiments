@@ -30,8 +30,8 @@ import { knownDamage } from './predicate'
 // again from the source's bytes once they check against its key: a chunk must inflate and hash to
 // it (`verifyChunk`, then `putChunk`), a root or kind node's JSON form must pass its schema and
 // hash to it, a media item's bytes must hash to its whole `sha256`. Content-addressed, so it can
-// only repair: any other writer of that key writes the same content. Only a row that's missing or
-// fails its own check is replaced. A node or root is stored only once everything it reaches is in
+// only repair: any other writer of that key writes the same content. Repair replaces missing or
+// invalid rows and unreadable media. A node or root is stored only once everything it reaches is in
 // storage and whole, so a repair never stores a state that isn't whole. A root's media come from
 // its header chunk, read back from storage once whole. Runs after a build is checked, so it never
 // changes what the build wrote; a repair that fails leaves storing as it was and is only logged.
@@ -268,7 +268,7 @@ const repairRecords = async (store: SaveStore, source: PinnedSource, bad: Readon
     return done
 }
 
-/** Known-bad media the source holds as a STORE entry, stored again once it hashes to its `sha256`. */
+/** Restore a damaged or unreadable copy only after verifying the file's STORE entry. */
 const repairMedia = async (
     store: SaveStore,
     source: PinnedSource,
@@ -337,18 +337,19 @@ const repairMedia = async (
 }
 
 /**
- * Puts back known-bad stored bodies the source holds; resolves the hashes stored again. `bad`
- * names them (Check File and History's findings); without it, every chain's `badChunks`.
+ * Repairs items in Check's `bad` set or any chain's `badChunks`. The additional
+ * media hashes allow repair after a read failure without marking damage.
  */
 export const repairFromSource = async (
     store: SaveStore,
     source: PinnedSource,
     file: Blob,
-    bad?: ReadonlySet<string>,
+    { bad, media = [] }: { bad?: ReadonlySet<string>; media?: readonly string[] } = {},
 ): Promise<string[]> => {
     const known = bad ?? (await knownDamage(store))
-    if (!known.size) return []
-    const still = source.manifest ? await stillBad(store, [...known]) : new Set<string>()
+    if (!known.size && !media.length) return []
+    const still =
+        source.manifest && known.size ? await stillBad(store, [...known]) : new Set<string>()
     const done: string[] = []
     // Each kind on its own: one that fails leaves the others to be put right.
     const step = async (kind: string, run: () => Promise<string[]>) => {
@@ -362,7 +363,8 @@ export const repairFromSource = async (
         await step('chunks', () => repairChunks(store, source, file, still))
         await step('records', () => repairRecords(store, source, still))
     }
-    await step('media', () => repairMedia(store, source, file, known))
-    if (done.length) console.info("Damage in storage put right from the chain's file", done)
+    const candidates = media.length ? new Set([...known, ...media]) : known
+    await step('media', () => repairMedia(store, source, file, candidates))
+    if (done.length) console.info('Restored stored data from the project file', done)
     return done
 }

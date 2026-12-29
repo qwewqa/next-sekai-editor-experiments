@@ -9,6 +9,7 @@ import {
     waitForStartup,
 } from './editorFixture'
 import { en, said } from './messages'
+import { devTest } from './server'
 import { skipWhereTheEditorCannotStart } from './webkitSupport'
 
 // The support gate, the startup gate and safe mode in a real browser.
@@ -69,16 +70,10 @@ const gate = (page: Page) => page.locator('dialog[data-startup-gate]')
 /** Edits through the app's own modules, as its tools do. */
 const addNote = (page: Page) =>
     page.evaluate(async () => {
-        const { history, appImport } = window.editorTest
-        const { createTransaction } = await appImport<typeof import('../../src/state/transaction')>(
-            '/src/state/transaction.ts',
-        )
-        const { addNote } = await appImport<typeof import('../../src/state/mutations/slides/note')>(
-            '/src/state/mutations/slides/note.ts',
-        )
-        const { createSlideId } = await appImport<typeof import('../../src/state/entities/slides')>(
-            '/src/state/entities/slides/index.ts',
-        )
+        const { history } = window.editorTest
+        const { createTransaction } = await import('/src/state/transaction.ts')
+        const { addNote } = await import('/src/state/mutations/slides/note.ts')
+        const { createSlideId } = await import('/src/state/entities/slides/index.ts')
         const live = history.liveState.value
         const transaction = createTransaction(live)
         addNote(transaction, createSlideId(), {
@@ -112,33 +107,36 @@ const addNote = (page: Page) =>
 test.describe('the support gate', () => {
     const autoSave = JSON.stringify({ version: 1, filename: 'coconut', levelData: 'H4sIAAAAAAAA' })
 
-    test('a browser without a needed feature gets the plain page, and the bundle never starts', async ({
-        page,
-    }) => {
-        // The bundle's entry stops at once; one that ran on would throw something else.
-        const errors: string[] = []
-        page.on('pageerror', (error) => errors.push(error.message))
-        await page.addInitScript(
-            ({ prefix, autoSave }) => {
-                Object.defineProperty(Navigator.prototype, 'locks', { get: () => undefined })
-                localStorage.setItem(`${prefix}autoSave.levelData`, autoSave)
-            },
-            { prefix, autoSave },
-        )
-        await page.goto('/')
-        await expect(page.locator('html')).toHaveAttribute('data-gate', 'unsupported')
-        await expect(
-            page.getByText(
-                'This browser does not support the features required by the editor. Update it, or open the editor in another browser.',
-            ),
-        ).toBeVisible()
-        await expect(page.getByRole('button', { name: 'Download Last Auto Save' })).toBeVisible()
-        await page.waitForTimeout(500)
-        expect(errors).toEqual(['This browser is not supported.'])
-        await expect(page.locator('#app')).toBeEmpty()
-        // The development server adds a style element for each stylesheet the bundle imports.
-        await expect(page.locator('style[data-vite-dev-id]')).toHaveCount(0)
-    })
+    devTest(
+        'a browser without a needed feature gets the plain page, and the bundle never starts',
+        async ({ page }) => {
+            // The bundle's entry stops at once; one that ran on would throw something else.
+            const errors: string[] = []
+            page.on('pageerror', (error) => errors.push(error.message))
+            await page.addInitScript(
+                ({ prefix, autoSave }) => {
+                    Object.defineProperty(Navigator.prototype, 'locks', { get: () => undefined })
+                    localStorage.setItem(`${prefix}autoSave.levelData`, autoSave)
+                },
+                { prefix, autoSave },
+            )
+            await page.goto('/')
+            await expect(page.locator('html')).toHaveAttribute('data-gate', 'unsupported')
+            await expect(
+                page.getByText(
+                    'This browser does not support the features required by the editor. Update it, or open the editor in another browser.',
+                ),
+            ).toBeVisible()
+            await expect(
+                page.getByRole('button', { name: 'Download Last Auto Save' }),
+            ).toBeVisible()
+            await page.waitForTimeout(500)
+            expect(errors).toEqual(['This browser is not supported.'])
+            await expect(page.locator('#app')).toBeEmpty()
+            // The development server adds a style element for each stylesheet the bundle imports.
+            await expect(page.locator('style[data-vite-dev-id]')).toHaveCount(0)
+        },
+    )
 
     test('WebKit gets the Safari line', async ({ page }) => {
         await page.addInitScript(() => {
@@ -223,10 +221,7 @@ test.describe('the startup gate', () => {
         await boot(page)
         await page.evaluate(installEditorFixture)
         await page.evaluate(async () => {
-            const gate =
-                await window.editorTest.appImport<typeof import('../../src/startup/gate')>(
-                    '/src/startup/gate.ts',
-                )
+            const gate = await import('/src/startup/gate.ts')
             gate.setOpeningName('Coconut (Master)')
         })
         await expect(gate(page).getByRole('status')).toHaveText('Opening “Coconut (Master)”…')
@@ -239,10 +234,7 @@ test.describe('the startup gate', () => {
         await boot(page)
         await page.evaluate(installEditorFixture)
         await page.evaluate(async () => {
-            const gate =
-                await window.editorTest.appImport<typeof import('../../src/startup/gate')>(
-                    '/src/startup/gate.ts',
-                )
+            const gate = await import('/src/startup/gate.ts')
             gate.setOpeningName('Kiwi\n\u202Eevil')
         })
         await expect(gate(page).getByRole('status')).toHaveText(
@@ -384,17 +376,18 @@ test.describe('the startup gate', () => {
         )
     })
 
-    test("an export whose code does not load says so on the gate, with the file's name", async ({
-        page,
-    }) => {
-        await page.route('**/src/local/rawExport.ts*', (route) => route.abort())
-        await startupFlags(page, { fail: 'A row could not be read' })
-        await boot(page)
-        await gate(page).getByRole('button', { name: 'Export Raw Data' }).click()
-        await expect(gate(page).locator('[data-raw-export-note]')).toHaveText(
-            /^“Next SEKAI Editor raw data \d{4}-\d{2}-\d{2}\.zip” could not be downloaded\.$/,
-        )
-    })
+    devTest(
+        "an export whose code does not load says so on the gate, with the file's name",
+        async ({ page }) => {
+            await page.route('**/src/local/rawExport.ts*', (route) => route.abort())
+            await startupFlags(page, { fail: 'A row could not be read' })
+            await boot(page)
+            await gate(page).getByRole('button', { name: 'Export Raw Data' }).click()
+            await expect(gate(page).locator('[data-raw-export-note]')).toHaveText(
+                /^“Next SEKAI Editor raw data \d{4}-\d{2}-\d{2}\.zip” could not be downloaded\.$/,
+            )
+        },
+    )
 
     test('a database that will not open is said so, and the rest is still exported', async ({
         page,
@@ -428,44 +421,44 @@ test.describe('the startup gate', () => {
         )
     })
 
-    test('the export reads a real database, and never creates a missing one', async ({ page }) => {
-        // A page of the app's origin that is not the editor, so nothing else opens the database.
-        await page.goto('/gate.js')
-        const run = () =>
-            page.evaluate(async () => {
-                const path = '/src/local/rawExport.ts'
-                const { buildRawExport } = (await import(
-                    path
-                )) as typeof import('../../src/local/rawExport')
-                const zip = await buildRawExport('0.0.0')
-                const names = (await indexedDB.databases()).map((db) => db.name)
-                return { bytes: Array.from(new Uint8Array(await zip.arrayBuffer())), names }
-            })
-        const missing = await run()
-        expect(missing.names).not.toContain('nse-local-data')
-        expect(dumpOfZip(Buffer.from(missing.bytes)).stores).toEqual([])
-        await page.evaluate(
-            () =>
-                new Promise<void>((resolve, reject) => {
-                    const open = indexedDB.open('nse-local-data', 1)
-                    open.onupgradeneeded = () => {
-                        open.result.createObjectStore('chains', { keyPath: 'chainId' })
-                        open.transaction!.objectStore('chains').put({ chainId: 'c1', head: 7 })
-                    }
-                    open.onsuccess = () => {
-                        open.result.close()
-                        resolve()
-                    }
-                    open.onerror = () => reject(open.error)
-                }),
-        )
-        const stored = dumpOfZip(Buffer.from((await run()).bytes))
-        expect(stored.stores.map((store) => [store.name, store.records.length])).toEqual([
-            ['chains', 1],
-        ])
-    })
+    devTest(
+        'the export reads a real database, and never creates a missing one',
+        async ({ page }) => {
+            // A page of the app's origin that is not the editor, so nothing else opens the database.
+            await page.goto('/gate.js')
+            const run = () =>
+                page.evaluate(async () => {
+                    const { buildRawExport } = await import('/src/local/rawExport.ts')
+                    const zip = await buildRawExport('0.0.0')
+                    const names = (await indexedDB.databases()).map((db) => db.name)
+                    return { bytes: Array.from(new Uint8Array(await zip.arrayBuffer())), names }
+                })
+            const missing = await run()
+            expect(missing.names).not.toContain('nse-local-data')
+            expect(dumpOfZip(Buffer.from(missing.bytes)).stores).toEqual([])
+            await page.evaluate(
+                () =>
+                    new Promise<void>((resolve, reject) => {
+                        const open = indexedDB.open('nse-local-data', 1)
+                        open.onupgradeneeded = () => {
+                            open.result.createObjectStore('chains', { keyPath: 'chainId' })
+                            open.transaction!.objectStore('chains').put({ chainId: 'c1', head: 7 })
+                        }
+                        open.onsuccess = () => {
+                            open.result.close()
+                            resolve()
+                        }
+                        open.onerror = () => reject(open.error)
+                    }),
+            )
+            const stored = dumpOfZip(Buffer.from((await run()).bytes))
+            expect(stored.stores.map((store) => [store.name, store.records.length])).toEqual([
+                ['chains', 1],
+            ])
+        },
+    )
 
-    test('a stored Blob goes into its own STORE entry, byte for byte', async ({ page }) => {
+    devTest('a stored Blob goes into its own STORE entry, byte for byte', async ({ page }) => {
         // Catches an export that reads a stored Blob whole or as base64, or one whose entry an
         // engine cannot read back after the database closes.
         await page.goto('/gate.js')
@@ -489,12 +482,8 @@ test.describe('the startup gate', () => {
                 }
                 open.onerror = () => reject(open.error)
             })
-            const rawPath = '/src/local/rawExport.ts'
-            const zipPath = '/src/zip/index.ts'
-            const { buildRawExport } = (await import(
-                rawPath
-            )) as typeof import('../../src/local/rawExport')
-            const { ZipReader } = (await import(zipPath)) as typeof import('../../src/zip')
+            const { buildRawExport } = await import('/src/local/rawExport.ts')
+            const { ZipReader } = await import('/src/zip/index.ts')
             const reader = await ZipReader.open(await buildRawExport('0.0.0'))
             const text = new TextDecoder().decode(
                 await reader.read(reader.get('dump.json')!, { maxSize: 1 << 20 }),
@@ -620,10 +609,8 @@ test.describe('safe mode', () => {
         await page.evaluate(installEditorFixture)
         await addNote(page)
         await leave(page).click()
-        const dialog = page.getByRole('dialog', { name: 'Changes Not Stored' })
-        await expect(dialog).toContainText(
-            'Your changes are not being stored in this browser. Leaving will discard them.',
-        )
+        const dialog = page.getByRole('dialog', { name: en.prompt.leaveTitle })
+        await expect(dialog).toContainText(en.prompt.notStored)
         // The safe default is Save, on the right.
         await expect(dialog.getByRole('button', { name: 'Save' })).toBeFocused()
         // A press in the dialog's first moments is not a choice.
@@ -639,8 +626,7 @@ test.describe('safe mode', () => {
         await boot(page, '/?safe')
         await page.evaluate(installEditorFixture)
         await page.evaluate(async () => {
-            const safe =
-                await window.editorTest.appImport<typeof import('../../src/safe')>('/src/safe.ts')
+            const safe = await import('/src/safe.ts')
             window.asked = 0
             safe.setLeaveSafeModeGuard(() => ++window.asked > 1)
         })
@@ -666,8 +652,7 @@ test.describe('a session that did not finish opening', () => {
 
     const lifeOf = (page: Page) =>
         page.evaluate(async () => {
-            const { state } =
-                (await import('/src/history/index.ts')) as typeof import('../../src/history')
+            const { state } = await import('/src/history/index.ts')
             return state.value.initialLife
         })
 
@@ -684,10 +669,8 @@ test.describe('a session that did not finish opening', () => {
         await expect(page.locator('canvas.editor-chart')).toBeVisible()
         await waitForStartup(page)
         await page.evaluate(async (title) => {
-            const { pushState, state } =
-                (await import('/src/history/index.ts')) as typeof import('../../src/history')
-            const { initialLife } =
-                (await import('/tests/helpers/historySteps.ts')) as typeof import('../helpers/historySteps')
+            const { pushState, state } = await import('/src/history/index.ts')
+            const { initialLife } = await import('/tests/helpers/historySteps.ts')
             pushState(initialLife(state.value.initialLife, 990), {
                 ...state.value,
                 initialLife: 990,

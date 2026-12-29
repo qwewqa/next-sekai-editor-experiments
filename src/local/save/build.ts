@@ -26,7 +26,7 @@ import { PlanError, type PinnedSource, type PlanLimit, type WritePlan } from '..
 import { placedCompleteFrom, type DeviceForm, type RevisionForm } from '../nxsp/project'
 import { stateFromRecords } from '../records/records'
 import { decodeSnapshot } from '../records/snapshot'
-import { replay, ReplayError, type ReplayEntry, type ReplaySlot } from '../timeline'
+import { entrySnapshots, replay, ReplayError, type ReplayEntry, type ReplaySlot } from '../timeline'
 import { assertAppend, plannedParts, plannedProject, sourceParts } from './assert'
 import {
     isWhole,
@@ -54,6 +54,7 @@ import {
     chainRows,
     checkReadable,
     cutStack,
+    cutToEntries,
     isLater,
     ModelError,
     ownRow,
@@ -220,6 +221,8 @@ export type SavePlan = {
     project: Record<string, unknown>
     /** For the post-build check: chunks taken from storage. */
     storageChunks: PlannedChunk[]
+    /** Unreadable stored media to repair from the append source without marking damage. */
+    unreadableMedia: string[]
     /**
      * The line a write that doesn't carry its base gets: "were not kept" for
      * steps known missing, "may not be included" when none is known missing, none otherwise.
@@ -303,11 +306,6 @@ const headFromBodies = (bodies: Bodies, hex: string): HeadInput => {
     })
     return headOf(stateFromRecords(records))
 }
-
-const rowSnapshots = (entry: { snapshot: Uint8Array; stack?: EntryRow['stack'] }) => [
-    toHex(entry.snapshot),
-    ...(entry.stack?.push.map((slot) => toHex(slot.snapshot)) ?? []),
-]
 
 /** The keys an append source's parts hold. */
 const keysOf = (source: PinnedSource): SourceKeys => {
@@ -418,6 +416,7 @@ export const planSave = async (
 ): Promise<SavePlan | SaveRefusal> => {
     const savedSession =
         target.kind === 'new' ? (target.sessionId ?? options.sessionId) : options.sessionId
+    const pending = options.pending
     // The consistent cut: one read-only transaction.
     const stored = await store
         .read(CUT_STORES, (tx) => readCut(tx, chainId, savedSession))
@@ -435,7 +434,6 @@ export const planSave = async (
             : undefined)
     if (!cut) return refuse('noChain')
     const chain = chainOf(cut.chain, options.identity)
-    const pending = options.pending
     let rows: ChainRow[]
     try {
         checkReadable(cut)
@@ -450,7 +448,7 @@ export const planSave = async (
         if (error instanceof ModelError) return refuse(error.reason)
         throw error
     }
-    if (cut.sessions.some((session) => session.importPending)) return refuse('importing')
+    if (cut.importing) return refuse('importing')
 
     // The append source: the chain's own file at the base (its revision id and `<cd>`).
     let source: PinnedSource | undefined
@@ -500,34 +498,28 @@ export const planSave = async (
 
     // Rows flagged before this build: stored `kept: false`, or marked by an earlier write whose
     // binding is still in memory.
-    const priorMarks = new Set((options.identity?.marks ?? []).map(keyOf))
-    const flaggedBefore = (entry: EntryRow) => !entry.kept || priorMarks.has(keyOf(entry))
+    const marks = new Map((options.identity?.marks ?? []).map((row) => [keyOf(row), row]))
+    const flagged = (entry: EntryRow) => !entry.kept || marks.has(keyOf(entry))
 
-    // Bodies: every root the rows, their pushes, the stack and the head need, verified. Without
-    // history only the head is written: the stack's other states are neither read nor marked.
-    const wanted = new Set<string>([
-        head,
-        ...(history ? (stack?.slots.map((slot) => toHex(slot.snapshot)) ?? []) : []),
-    ])
-    if (history)
-        for (const { entry } of own)
-            if (!flaggedBefore(entry)) for (const hex of rowSnapshots(entry)) wanted.add(hex)
+    const wanted = new Set([head])
+    const optional = new Set<string>()
+    if (history) {
+        for (const slot of stack?.slots ?? []) wanted.add(toHex(slot.snapshot))
+        for (const { entry } of own) {
+            const roots = flagged(entry) ? optional : wanted
+            for (const hash of entrySnapshots(entry)) roots.add(toHex(hash))
+        }
+    }
     const loadFrom = {
         ...(pending ? { pending: pending.records } : {}),
         ...(sourceKeys ? { source: sourceKeys } : {}),
     }
     let bodies: Bodies
     try {
-        bodies = await loadBodies(store, wanted, loadFrom)
-        // Flagged rows' states too, when storage still holds them whole (H-2); a miss is no damage.
-        const flaggedStates = new Set<string>()
-        if (history)
-            for (const { entry } of own)
-                if (flaggedBefore(entry))
-                    for (const hex of rowSnapshots(entry))
-                        if (!bodies.complete.has(hex)) flaggedStates.add(hex)
-        if (flaggedStates.size)
-            takeWhole(bodies, await loadBodies(store, flaggedStates, loadFrom), flaggedStates)
+        bodies = await loadBodies(store, wanted, { ...loadFrom, sessions: cut.sessions, head })
+        for (const hex of optional)
+            if (wanted.has(hex) || bodies.complete.has(hex)) optional.delete(hex)
+        if (optional.size) takeWhole(bodies, await loadBodies(store, optional, loadFrom), optional)
     } catch (error) {
         if (error instanceof ModelError) return refuse(error.reason)
         throw error
@@ -546,21 +538,26 @@ export const planSave = async (
         }
     } else if (!isWhole(bodies, head)) return refuse('unreadableHead')
 
-    // Damage in storage: rows whose state isn't whole become `kept: false`, marked before the
-    // plan is final.
-    const needsMark = (entry: EntryRow) =>
-        history &&
-        !flaggedBefore(entry) &&
-        rowSnapshots(entry).some((hex) => !bodies.complete.has(hex))
-    const markRows = own.filter(({ entry }) => needsMark(entry)).map(({ entry }) => entry)
-    const markedKeys = new Set(markRows.map(keyOf))
-    const flagged = (entry: EntryRow) => flaggedBefore(entry) || markedKeys.has(keyOf(entry))
+    // Mark every omitted state at bind. A missing pending reference
+    // does not prove damage in storage.
+    const markRows: EntryRow[] = []
+    if (history)
+        for (const { entry } of own) {
+            if (
+                flagged(entry) ||
+                entrySnapshots(entry).every((hash) => bodies.complete.has(toHex(hash)))
+            )
+                continue
+            marks.set(keyOf(entry), { sessionId: entry.sessionId, seq: entry.seq })
+            if (!bodies.skipped.has(toHex(entry.snapshot))) markRows.push(entry)
+        }
 
     // The media rule.
     const media: BuildInput['media'] = {}
     const without: MediaKind[] = []
     const tooLarge: MediaKind[] = []
     const damagedMedia: string[] = []
+    const unreadableMedia: string[] = []
     const items: [MediaKind, MediaRef | undefined][] = [
         ['bgm', options.bgm ? headInput.bgm : undefined],
         ['cover', headInput.levelInfo.cover],
@@ -576,16 +573,14 @@ export const planSave = async (
         media[kind] = item.input satisfies MediaInput
         if (item.without) without.push(kind)
         if (item.tooLarge) tooLarge.push(kind)
-        if (item.damaged) damagedMedia.push(ref.hash)
+        if (item.issue === 'bad') damagedMedia.push(ref.hash)
+        if (item.issue === 'unreadable') unreadableMedia.push(ref.hash)
     }
 
     const damaged = [...new Set([...bodies.bad, ...damagedMedia])]
     let markStored = true
     if (markRows.length || damaged.length)
         markStored = (await markDamaged(store, chainId, markRows, damaged)) !== undefined
-    const marks = new Map<string, RowKey>()
-    for (const { sessionId, seq } of [...(options.identity?.marks ?? []), ...markRows])
-        marks.set(keyOf({ sessionId, seq }), { sessionId, seq })
 
     // `completeFrom`, the carry test and the line.
     const baseHadHistory = !!chain.revision && bindingHasHistory(chain.file)
@@ -666,7 +661,7 @@ export const planSave = async (
             })
         entries.push(saveEntry)
 
-        // The undo stack: cut at slots the file doesn't hold, numbered by replay of the file.
+        // Cut at missing states. Use replay to number the slots when possible.
         const cutSlots = cutStack(stack, (slot) => bodies.complete.has(toHex(slot.snapshot)))
         const replayed: ReplayEntry[] = []
         let seq = 0
@@ -707,7 +702,12 @@ export const planSave = async (
                 if (offset)
                     for (const form of entries)
                         if (form.stack) form.stack = withShift(form.stack, offset)
-                undoStack = { base, slots, index: cutSlots.index - offset }
+                // Use replay's slots so step descriptions come only from the written chronology.
+                undoStack = {
+                    base,
+                    slots: file.slots.slice(base, base + slots.length),
+                    index: file.index,
+                }
             } else {
                 // Sessions removed from the chain's middle: replay of the file gives another
                 // stack than the session's, and replay defines the stack.
@@ -717,17 +717,7 @@ export const planSave = async (
                     held,
                 )
             }
-        } else {
-            // Replay can't follow the chronology (a session removed from its middle): the stack
-            // is cut to its head, so no slot claims a number replay doesn't give.
-            console.warn(
-                'A Save could not replay its chronology; its undo stack is the head only',
-                {
-                    chainId,
-                },
-            )
-            undoStack = { base: 0, slots: [headSlot], index: 0 }
-        }
+        } else undoStack = cutToEntries(cutSlots, replayed)
 
         historyInput = {
             ...(appending && source ? { append: source.token } : {}),
@@ -865,6 +855,7 @@ export const planSave = async (
         },
         saveEntry,
         damaged,
+        unreadableMedia,
         marked: markRows.length,
         markStored,
     }

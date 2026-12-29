@@ -4,8 +4,13 @@ import {
     type EntryDescription,
     type UndoableStep,
 } from '../../history/operations'
+import { toHex } from '../hash'
 import { KeyRange, type KvTx } from '../kv/types'
+import { importStatus } from '../open/pending'
+import { isReadableSessionVersion } from '../records/unknownValues'
+import { canSkipLoading, snapshotCheck } from '../snapshotCheck'
 import {
+    entrySnapshots,
     storedSlots,
     windowBlocks,
     type ReplaySlot,
@@ -49,7 +54,6 @@ export type SessionRow = {
     parent?: { id: string; uptoSeq: number }
     stack?: StackWindow
     lastSeq: number
-    importPending?: true
 }
 
 /** The chain's binding as stored, the fields the writer reads. */
@@ -86,6 +90,7 @@ export type StoredStackCut = { window: StackWindow; slots: ReplaySlot[] | undefi
 export type ChainCut = {
     chain: ChainRecord
     sessions: SessionRow[]
+    importing?: true
     /** Each session's entries by `seq`; an entry that doesn't read is left out and counted. */
     entries: Map<string, EntryRow[]>
     /** Rows that didn't read as entries: the chain is not usable by this build. */
@@ -189,7 +194,6 @@ const readSession = (value: unknown): SessionRow | undefined => {
             length: stack.length as number,
             index: stack.index as number,
         }
-    if (value.importPending === true) session.importPending = true
     return session
 }
 
@@ -212,7 +216,9 @@ export const readCut = async (
     const sessions: SessionRow[] = []
     const entries = new Map<string, EntryRow[]>()
     let unreadable = 0
-    for (const value of await tx.index('sessions', 'chainId').getAll(chainId)) {
+    const stored = await tx.index('sessions', 'chainId').getAll(chainId)
+    const { pending } = await importStatus(tx, stored)
+    for (const value of stored) {
         const session = readSession(value)
         if (!session) {
             unreadable++
@@ -222,8 +228,11 @@ export const readCut = async (
         const rows: EntryRow[] = []
         for (const row of await sessionEntries(tx, session.id)) {
             const entry = readEntryRow(row)
-            if (entry) rows.push(entry)
-            else unreadable++
+            if (!entry) {
+                unreadable++
+                continue
+            }
+            rows.push(entry)
         }
         entries.set(session.id, rows)
     }
@@ -243,9 +252,56 @@ export const readCut = async (
     return {
         chain: chain as ChainRecord,
         sessions,
+        ...(pending.length ? { importing: true } : {}),
         entries,
         unreadable,
         sessionId: saved,
         ...(stack ? { stack } : {}),
+    }
+}
+
+// An Undo or Redo can pass through a state without loading it. Missing chunks
+// may belong to a stopped import. Session heads and kept edits, including
+// those in a parent session, were stored whole. Look for them only on a miss.
+export const requiredStates = async (tx: KvTx, rows: readonly unknown[]) => {
+    const { pending, hidden, sessions } = await importStatus(tx, rows)
+    const required = new Set<string>()
+    for (const [id, session] of sessions) {
+        if (!isReadableSessionVersion(session.v)) continue
+        // Earlier rows came from the file. After import, every kept row
+        // had its state, even an Undo that was the only row to use it.
+        const entries = await sessionEntries(tx, id)
+        let fromFile = false
+        let beforePush = false
+        for (let i = entries.length - 1; i >= 0; i--) {
+            const entry = readEntryRow(entries[i])
+            if (
+                entry?.kept &&
+                (fromFile ||
+                    beforePush ||
+                    entry.seq === session.lastSeq ||
+                    !canSkipLoading(entry.kind))
+            )
+                for (const hash of entrySnapshots(entry)) required.add(toHex(hash))
+            // An edit or Restore starts from a loaded slot. A journal recovery can replace
+            // the remaining moves of a batch, so it gives no such guarantee.
+            beforePush = entry?.kind === 'edit' || entry?.kind === 'restore'
+            if (entry?.kind === 'continue') {
+                if (session.importPending === true) break
+                fromFile = true
+            }
+        }
+    }
+    return { required, hidden, importing: pending.length > 0 }
+}
+
+export const skippedMove = (tx: KvTx, rows: readonly unknown[]) => {
+    const check = snapshotCheck(tx)
+    let states: Awaited<ReturnType<typeof requiredStates>> | undefined
+    return async (hash: Uint8Array) => {
+        if ((await check(hash)) !== 'missingChunk') return 'required'
+        states ??= await requiredStates(tx, rows)
+        if (states.required.has(toHex(hash))) return 'required'
+        return states.importing || states.hidden ? 'importing' : 'unavailable'
     }
 }

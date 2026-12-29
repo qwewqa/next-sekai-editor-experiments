@@ -36,7 +36,6 @@ import {
 } from '../../local/records/records'
 import type { KindName } from '../../local/records/schema'
 import { storageWorker } from '../../local/start'
-import { testKeysOpen, testWindowMs } from '../../platform/testKeys'
 import { settings } from '../../settings'
 import { createState, type State } from '../../state'
 import type { Entity, EntityType } from '../../state/entities'
@@ -309,13 +308,10 @@ watch(
             slowTimer = undefined
             slowRead.value = false
         } else if (!slowTimer && !slowRead.value)
-            slowTimer = setTimeout(
-                () => {
-                    slowTimer = undefined
-                    slowRead.value = true
-                },
-                testKeysOpen ? testWindowMs('nse.test.slowRead', SLOW_READ_MS) : SLOW_READ_MS,
-            )
+            slowTimer = setTimeout(() => {
+                slowTimer = undefined
+                slowRead.value = true
+            }, SLOW_READ_MS)
     },
     { immediate: true, flush: 'sync' },
 )

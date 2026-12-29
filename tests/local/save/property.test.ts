@@ -39,7 +39,7 @@ import {
 // - the line shows exactly when the write doesn't carry its base, and only for a loss or the stated
 //   remainder (a flagged row whose state the base held through the stack, the head or its
 //   own root): never a repeated line after nothing was lost;
-// - the undo stack is replay's;
+// - the undo stack follows replay or, when replay fails, the session;
 // - a self-pick is written from storage, and the line shows whenever it lacks a row of the
 //   picked file with its state.
 // Every file passes `tools/nxsp_check.py` at the end of each run. `npm test` runs a few; set
@@ -174,7 +174,7 @@ class Scenario {
         const file = asFile(built.blob)
         const written = await facts(file)
         this.check(target, written, built.stepsLine !== 'none')
-        await checkStack(file)
+        await checkStack(file, session)
         this.files.push(written)
         this.line = built.stepsLine !== 'none'
         if (kind === 'none') return

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { hashKey } from '../../../src/local/db'
 import { fromHex16, toHex } from '../../../src/local/hash'
 import { executePlan, planNxsp } from '../../../src/local/nxsp'
 import {
@@ -13,16 +14,22 @@ import {
 } from '../../../src/local/open/importLoop'
 import type { OpenStoreRequest } from '../../../src/local/open/importWrite'
 import { openedFile, type OpenReadReply } from '../../../src/local/open/opened'
+import { slotLoader } from '../../../src/local/peekSource'
 import { createWorld } from '../../../src/local/testing/world'
+import type { StorageWorker } from '../../../src/local/worker/client'
 import type { WorkerContext } from '../../../src/local/worker/handlers'
 import { readHandle } from '../../../src/local/worker/handlers'
 import { openHandlers } from '../../../src/local/worker/openHandlers'
+import { peekHandlers } from '../../../src/local/worker/peekHandlers'
 import { connect, RpcError, serve, type Endpoint } from '../../../src/local/worker/rpc'
 import type { LockService } from '../../../src/platform/types'
 import '../../editor/saveMatrix/env'
 import { nativeOperation, originOperation } from '../../helpers/historySteps'
-import { openPage, rows, storedRecords } from '../flush/harness'
+import { openPage, rows, storedRecords, widenedNoteEntry } from '../flush/harness'
 import { fresh } from '../nxsp/chain'
+import { BGM_2, unreadableCopy } from '../nxsp/helpers'
+import { continueIn, readOpen } from '../startup/harness'
+import { widen } from '../timeline/helpers'
 import { damagedFile } from './files'
 
 // An open's import when the storage worker restarts under it: a call the restart cuts off, or one
@@ -67,6 +74,7 @@ const setup = async (seed: number) => {
     const open = openHandlers(context, page.tab.waiter)
     const handlers: Record<string, (arg: unknown) => unknown> = {
         ...(open as unknown as Record<string, (arg: unknown) => unknown>),
+        ...(peekHandlers(context) as unknown as Record<string, (arg: unknown) => unknown>),
         readHandle: (arg) => readHandle(page.core, arg as Parameters<typeof readHandle>[1]),
     }
     const calls: string[] = []
@@ -310,6 +318,37 @@ test('a failed import is resumed from the file this tab holds, never abandoned',
     assert.ok(!s.calls.includes('readHandle'))
 })
 
+test('Undo after continuing a fork resumes the original import from the file this tab holds', async () => {
+    const s = await setup(18)
+    const { file, hashes, c } = await freshFile()
+    const { job } = await opened(s, file)
+    s.faults.push({ method: 'openBatch', n: 0, when: 'fails' })
+    assert.deepEqual(await startImport(job), { kind: 'failed' })
+    const fork = continueIn(s.page, await readOpen(s.page, s.ids.sessionId), { asFork: true })
+    s.page.flusher.append(widenedNoteEntry, widen(c), true)
+    await s.page.flusher.flush({ strict: true })
+    const next = continueIn(s.page, await readOpen(s.page, fork.id))
+    setSessionContext({ worker: s.worker, locks } as never, {} as never)
+    const before = await s.worker.call('readSnapshotVerified', hashes[0]!)
+    assert.notEqual(before.kind, 'found')
+    const load = slotLoader(s.worker as StorageWorker, () => next)
+    await load(fromHex16(hashes[0]!))
+    await whenImported(s.ids.sessionId)
+    assertWhole(s, hashes)
+})
+
+test('an import stays pending if ending it fails', async () => {
+    const s = await setup(17)
+    const { file } = await freshFile()
+    const { job } = await opened(s, file)
+    s.faults.push({ method: 'openBatch', when: 'before' }, { method: 'openAbandon', when: 'fails' })
+    job.source.disk!.fingerprint = 'zip:other'
+    assert.deepEqual(await startImport(job), { kind: 'failed' })
+    assert.equal(sessionRow(s)?.importPending, true)
+    await resumeImports({ worker: s.worker, locks, appVersion: 'test' })
+    assert.equal(sessionRow(s)?.importPending, undefined)
+})
+
 test('the next load, with no handle and no file held, still ends the import', async () => {
     const s = await setup(10)
     const { file } = await freshFile()
@@ -385,16 +424,13 @@ test('a Save waiting for the import waits through its resume and never resumes i
     assertWhole(s, hashes)
 })
 
-test("Replace's kept version resumes after a restart", async () => {
-    const s = await setup(12)
-    const { file, hashes } = await freshFile()
+const keepFile = async (s: Setup, file: Blob) => {
     setSessionContext({ worker: s.worker, locks } as never, {} as never)
     // Replace reads the `File` its check pinned, and keeps that same `File`.
     const picked = new File([file], 'coconut.nxsp', { lastModified: 5000 })
     const read = await readProjectFile(picked)
     if (read.kind !== 'nxsp') throw new Error('not nxsp')
-    s.faults.push({ method: 'openBatch', n: 0, when: 'before' })
-    const kept = await storeKept({
+    return storeKept({
         read,
         file: picked,
         sourceName: 'coconut.nxsp',
@@ -402,7 +438,42 @@ test("Replace's kept version resumes after a restart", async () => {
         operations: storeRequest(read.id, s.ids).operations,
         appVersion: '0.6.0',
     })
-    assert.equal(kept, true)
+}
+
+test('Replace stops if the browser refuses to store the audio', async () => {
+    const s = await setup(37)
+    s.world.memory.faults.refuseBlobs = true
+    assert.equal(await keepFile(s, (await freshFile()).file), false)
+})
+
+test('Replace keeps the audio when the stored copy is unreadable', async (t) => {
+    const s = await setup(38)
+    const old = unreadableCopy(t, BGM_2)
+    const key = hashKey(fromHex16(old.ref.hash))
+    const blob = new Blob([old.bytes], { type: old.ref.type })
+    await s.page.tab.run(() => s.page.core.write(['media'], (tx) => tx.put('media', { blob }, key)))
+
+    assert.equal(await keepFile(s, (await freshFile()).file), true)
+    const stored = await s.page.tab.run(() =>
+        s.page.core.read(['media'], (tx) => tx.get('media', key)),
+    )
+    assert.deepEqual(
+        new Uint8Array(await (stored as { blob: Blob }).blob.arrayBuffer()),
+        BGM_2.bytes,
+    )
+})
+
+test("Replace keeps the file's own records across a worker restart", async () => {
+    const s = await setup(12)
+    const { file, hashes } = await freshFile()
+    // A damaged local record already occupies the key of a state in the file.
+    const earlier = hashes[0]!
+    await s.page.tab.run(() =>
+        s.page.core.write(['nodes'], (tx) => tx.put('nodes', {}, hashKey(fromHex16(earlier)))),
+    )
+    s.faults.push({ method: 'openBatch', n: 0, when: 'before' })
+    assert.equal(await keepFile(s, file), true)
+    assert.equal((await s.worker.call('readSnapshotVerified', earlier)).kind, 'found')
     const session = [...rows(s.world, 'sessions').values()].find(
         (row) => row.origin === 'replaced',
     )!
@@ -422,7 +493,7 @@ test("a worker's own TimeoutError reads the file again and leaves no earlier cop
 
 /** The next load's resume of an import bound to a handle, whose run throws `error`. */
 let handleResumes = 0
-const resumeFromHandle = async (error: Error) => {
+const resumeFromHandle = async (error: Error, failAt: 'readHandle' | 'openBatch' = 'openBatch') => {
     const sessionId = `handle-${++handleResumes}`
     const calls: string[] = []
     const file = new File(['x'], 'a.nxsp', { lastModified: 0 })
@@ -436,7 +507,8 @@ const resumeFromHandle = async (error: Error) => {
             queryPermission: () => Promise.resolve('granted'),
         }),
         openResume: () => ({ kind: 'resumed', id: 'resumed', batches: 1 }),
-        openBatch: () => {
+        openBatch: () => ({ kind: 'done' }),
+        [failAt]: () => {
             throw error
         },
         openDrop: () => true,
@@ -453,6 +525,14 @@ const resumeFromHandle = async (error: Error) => {
     await resumeImports({ worker, locks, appVersion: '0.6.0' })
     return calls
 }
+
+test('a worker restart during the handle read leaves the import pending', async () => {
+    const calls = await resumeFromHandle(
+        new RpcError('WorkerRestartedError', 'restart'),
+        'readHandle',
+    )
+    assert.ok(!calls.includes('openAbandon'), calls.join())
+})
 
 test('a resumed run from a handle that fails the same way each time ends the import', async () => {
     const calls = await resumeFromHandle(new RangeError('Array buffer allocation failed (test)'))

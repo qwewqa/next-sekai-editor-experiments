@@ -8,33 +8,40 @@ import { ChunkVerifyError, verifyChunk, type VerifiedChunk } from '../chunkVerif
 import { countDayOfUse, NO_USE_DAY, type UseDay } from '../days'
 import { hashKey, readMeta, writeMeta } from '../db'
 import type { BatchMedia, ChainSummary, PreparedFlush } from '../flushWrite'
-import { prepareForeign, writeForeign, type PreparedForeign } from '../foreign'
+import { importedNodeDay, prepareForeign, writeForeign, type PreparedForeign } from '../foreign'
 import { deleteHandleRow, splitHandles } from '../handleRows'
 import { fromHex16, sha256, toHex } from '../hash'
 import { KeyRange, type KvTx } from '../kv/types'
 import { keptNameOf } from '../names'
 import type { ReadHistory } from '../nxsp'
 import type { EntryForm } from '../nxsp/manifest'
-import { putChunk } from '../putChunk'
+import { isIntactChunkRow, putChunk } from '../putChunk'
 import { canonicalBytes, type RecordValue } from '../records/canonical'
 import {
-    isChunkRowIntact,
     nodeRow,
     packHashes,
     rootRow,
     unpackHashes,
-    type ChunkRow,
     type NodeRow,
-    type NodesRow,
     type RootRow,
 } from '../records/rows'
 import type { KindName } from '../records/schema'
 import { headerMedia } from '../records/snapshot'
+import { isReadableSessionVersion } from '../records/unknownValues'
 import { SESSION_V } from '../records/version'
+import { readEntryRow } from '../save/cut'
 import { directWaiter, type Waiter } from '../scheduler'
+import { snapshotCheck } from '../snapshotCheck'
 import type { StateBatch } from '../stateBatch'
 import { nextTime } from '../time'
-import { BLOCK_SLOTS, blockOf, blockRow, storedWindow, type ReplaySlot } from '../timeline'
+import {
+    BLOCK_SLOTS,
+    blockOf,
+    blockRow,
+    entrySnapshots,
+    storedWindow,
+    type ReplaySlot,
+} from '../timeline'
 import { lackingRoots, type OpenedFile } from './opened'
 import { BATCH_ROWS, chunksOfRoot, nodesOfRoot, stackOrder, type ImportBatch } from './plan'
 
@@ -310,11 +317,11 @@ const stackRows = (
     return { window, blocks }
 }
 
-const putRecords = async (tx: KvTx, records: PreparedRecords, day: UseDay) => {
+const putRecords = async (tx: KvTx, records: PreparedRecords, day: UseDay, replace: boolean) => {
     for (const [key, row] of records) {
         const hashed = hashKey(fromHex16(key))
-        if ((await tx.getKey('nodes', hashed)) !== undefined) continue
-        await tx.put('nodes', { ...row, day }, hashed)
+        const stamp = await importedNodeDay(tx, hashed, day, replace)
+        if (stamp !== undefined) await tx.put('nodes', { ...row, day: stamp }, hashed)
     }
 }
 
@@ -341,16 +348,17 @@ export const writeOpenHead = async (
     const now = (maxSeen = nextTime(maxSeen, request.wall))
     const day = await countDayOfUse(tx, now)
 
+    const replace = request.origin === 'replaced'
     let mediaFailed: string[] | undefined
     if (prepared.foreign) {
         const roots = history ? [fromHex16(history.head)] : []
-        const result = await writeForeign(tx, prepared.foreign, roots, day)
+        const result = await writeForeign(tx, prepared.foreign, roots, day, replace)
         // The reader resolved every part of the head, so nothing can be missing but by a bug.
         if (result.kind !== 'stored')
             throw new Error(`The opened file’s head lacks ${result.hashes.join(', ')}`)
         mediaFailed = result.mediaFailed
     }
-    await putRecords(tx, prepared.records, day)
+    await putRecords(tx, prepared.records, day, replace)
 
     let levelRoot: Uint8Array | undefined
     let levelNotes = 0
@@ -359,9 +367,11 @@ export const writeOpenHead = async (
         const root = prepared.level.roots[0]!
         for (const chunk of prepared.level.chunks) await putChunk(tx, chunk, day)
         for (const node of [...prepared.level.nodes, root]) {
-            if ((await tx.getKey('nodes', hashKey(node.hash))) !== undefined) continue
-            const row = node === root ? rootRow(root, day) : nodeRow(node as never, day)
-            await tx.put('nodes', row, hashKey(node.hash))
+            const key = hashKey(node.hash)
+            const stamp = await importedNodeDay(tx, key, day, replace)
+            if (stamp === undefined) continue
+            const row = node === root ? rootRow(root, stamp) : nodeRow(node as never, stamp)
+            await tx.put('nodes', row, key)
         }
         levelRoot = root.hash.slice()
         levelNotes = root.noteCount
@@ -571,8 +581,7 @@ export const readStoredChunks = async (tx: KvTx, hashes: readonly string[]) => {
     const found = new Set<string>()
     for (const hash of hashes) {
         const key = fromHex16(hash)
-        const row = (await tx.get('chunks', hashKey(key))) as ChunkRow | undefined
-        if (row?.bytes instanceof Uint8Array && isChunkRowIntact(key, row)) found.add(hash)
+        if (isIntactChunkRow(key, await tx.get('chunks', hashKey(key)))) found.add(hash)
     }
     return found
 }
@@ -585,7 +594,8 @@ export const writeBatch = async (
     wall: number,
 ): Promise<BatchOutcome> => {
     const session = await tx.get('sessions', sessionId)
-    if (!isRow(session) || session.importPending !== true) return { kind: 'gone' }
+    if (!isRow(session) || !isReadableSessionVersion(session.v) || session.importPending !== true)
+        return { kind: 'gone' }
     const maxSeen = (await readMeta(tx, 'maxSeenTime')) ?? 0
     const day = await countDayOfUse(tx, nextTime(maxSeen, wall))
     switch (prepared.kind) {
@@ -606,7 +616,7 @@ export const writeBatch = async (
             return { kind: 'done' }
         }
         case 'records': {
-            await putRecords(tx, prepared.rows, day)
+            await putRecords(tx, prepared.rows, day, session.origin === 'replaced')
             return { kind: 'done' }
         }
         case 'chunks': {
@@ -643,6 +653,24 @@ export type UnlinkRequest = {
     appVersion: string
 }
 
+const dropIncomplete = async (
+    tx: KvTx,
+    id: string,
+    whole: (hash: Uint8Array) => boolean | Promise<boolean>,
+) => {
+    const rows = await tx.getAll('entries', KeyRange.bound([id, -Infinity], [id, Infinity]))
+    for (const row of rows) {
+        if (!isRow(row) || row.kept === false) continue
+        const entry = readEntryRow(row)
+        if (!entry) continue
+        for (const hash of entrySnapshots(entry)) {
+            if (await whole(hash)) continue
+            await tx.put('entries', { ...row, kept: false })
+            break
+        }
+    }
+}
+
 /**
  * Damage in the chain's own file found after its open: in one transaction the chain
  * gets a new `docId` and loses `revision` and `file`, its `badChunks` gain the hashes, and the
@@ -653,17 +681,7 @@ export const writeUnlink = async (tx: KvTx, request: UnlinkRequest) => {
     const chain = await tx.get('chains', request.chainId)
     if (!isRow(chain)) return
     const roots = new Set(request.roots)
-    const rows = (await tx.getAll(
-        'entries',
-        KeyRange.bound([request.sessionId, -Infinity], [request.sessionId, Infinity]),
-    )) as Row[]
-    for (const row of rows)
-        if (
-            row.kept !== false &&
-            row.snapshot instanceof Uint8Array &&
-            roots.has(toHex(row.snapshot))
-        )
-            await tx.put('entries', { ...row, kept: false })
+    await dropIncomplete(tx, request.sessionId, (hash) => !roots.has(toHex(hash)))
     const old =
         chain.badChunks instanceof Uint8Array ? unpackHashes(chain.badChunks).map(toHex) : []
     const bad = [...new Set([...old, ...request.hashes])].map(fromHex16)
@@ -685,52 +703,17 @@ export const writeUnlink = async (tx: KvTx, request: UnlinkRequest) => {
 
 /**
  * Ends an import that can't go on (the tab ended, the file changed or can't be read):
- * the session's rows whose states storage doesn't hold whole become `kept: false`, and
- * `importPending` goes. False when there was nothing to end.
+ * mark the rows whose states never arrived. A copy can also have used these
+ * steps. Its Undo and Redo entries are checked when read.
  */
 export const writeAbandon = async (tx: KvTx, sessionId: string): Promise<boolean> => {
     const session = await tx.get('sessions', sessionId)
-    if (!isRow(session) || session.importPending !== true) return false
-    const complete = new Map<string, boolean>()
-    const chunkHeld = async (hash: Uint8Array) => {
-        const row = (await tx.get('chunks', hashKey(hash))) as ChunkRow | undefined
-        return row?.bytes instanceof Uint8Array && isChunkRowIntact(hash, row)
-    }
-    const whole = async (hash: Uint8Array): Promise<boolean> => {
-        const hex = toHex(hash)
-        const known = complete.get(hex)
-        if (known !== undefined) return known
-        complete.set(hex, false)
-        const row = (await tx.get('nodes', hashKey(hash))) as NodesRow | undefined
-        let ok = false
-        if (row?.t === 'root' || row?.t === 'node') {
-            const refs = unpackHashes(row.refs)
-            ok = true
-            if (row.t === 'root') {
-                // The header, then the kind nodes; media aren't part of a state's records.
-                const [header, ...kinds] = refs
-                if (!header || !(await chunkHeld(header))) ok = false
-                for (const kind of kinds.slice(0, row.kinds.length))
-                    if (ok && !(await whole(kind))) ok = false
-            } else
-                for (const child of refs)
-                    if (ok && !(row.depth === 1 ? await whole(child) : await chunkHeld(child)))
-                        ok = false
-        }
-        complete.set(hex, ok)
-        return ok
-    }
-    const rows = (await tx.getAll(
-        'entries',
-        KeyRange.bound([sessionId, -Infinity], [sessionId, Infinity]),
-    )) as Row[]
-    for (const row of rows)
-        if (
-            row.kept !== false &&
-            row.snapshot instanceof Uint8Array &&
-            !(await whole(row.snapshot))
-        )
-            await tx.put('entries', { ...row, kept: false })
+    if (!isRow(session) || !isReadableSessionVersion(session.v) || session.importPending !== true)
+        return false
+    const check = snapshotCheck(tx, async (hash) =>
+        isIntactChunkRow(hash, await tx.get('chunks', hashKey(hash))),
+    )
+    await dropIncomplete(tx, sessionId, async (hash) => (await check(hash)) === 'held')
     const { importPending: _ended, ...rest } = session
     await tx.put('sessions', rest)
     return true

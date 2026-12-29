@@ -2,10 +2,7 @@ import type { Flusher } from './flush'
 import type { JournalWriter } from './journal/writer'
 import type { StorageStatus } from './worker/core'
 
-// "Not durably stored": the one predicate every session switch and the leave
-// prompt use. Safety never depends on an unverified write: an
-// ordinary pending flush counts as stored only because the journal of its entries verified.
-
+// The journal can cover pending edits. New media also needs a confirmed write.
 export type DurabilityInputs = {
     /** What storing can do in this tab; undefined until the worker answers. */
     status: StorageStatus | undefined
@@ -27,12 +24,14 @@ export const notDurableReason = ({ status, flusher, journal, media = [] }: Durab
     if (!flusher || !session) return 'unavailable'
     // An edit made before the first flush finished.
     if (!session.stored) return 'notWritten'
-    // A picked file is always stored, and the journal doesn't carry media:
-    // the head's media the store refused or didn't read back is in this tab's memory only.
-    if (media.some((hash) => status.mediaPending?.includes(hash))) return 'mediaPending'
+    // After a worker restart, only the tab tracks writes awaiting retry.
+    if (media.some((hash) => flusher.mediaPending(hash) || status.mediaPending?.includes(hash)))
+        return 'mediaPending'
     if (!flusher.unflushed(session)) return
     // The last flush failed, and so did any strict flush since.
     if (flusher.failed) return 'flushFailed'
+    // The journal can restore the file name and offset, but it has no audio or image bytes.
+    if (media.some((hash) => !flusher.mediaKnown(hash))) return 'notWritten'
     // Unflushed entries the journal doesn't cover: it couldn't be written, or didn't verify.
     if (!journal?.verified(session.id, flusher.newestSeq(session))) return 'journal'
 }

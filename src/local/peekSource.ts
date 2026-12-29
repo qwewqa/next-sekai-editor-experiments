@@ -1,14 +1,16 @@
 import { recordError } from '../diagnostics'
-import { PeekError, parseEntryKey, type PeekSource } from '../history/peek'
+import { parseEntryKey, PeekError, type PeekSource } from '../history/peek'
 import { loadedStates } from '../history/stack'
 import type { State } from '../state'
 import type { BgmMeta } from '../state/bgm'
-import type { Flusher } from './flush'
+import type { Flusher, FlushSession } from './flush'
 import { toHex } from './hash'
+import { RESUME_POLL_MS, RESUME_WAIT_MS, resumeOnce, whenImported } from './open/importLoop'
 import { stateFromRecords, toRecords } from './records/records'
 import { decodeSnapshot, encodeSnapshot } from './records/snapshot'
+import { storedRead } from './storedRead'
 import type { StorageWorker } from './worker/client'
-import type { SnapshotRead } from './worker/peekHandlers'
+import type { EntryInfo, SnapshotRead } from './worker/peekHandlers'
 
 // Where peek gets an entry's state: this tab's memory first (an
 // entry not yet stored, or a state the undo stack still holds), else the stored snapshot, read
@@ -97,13 +99,48 @@ export const readStoredState = async (
     }
 }
 
+// After a reload or worker restart, an import may have neither its open file nor
+// all its chunks yet. A new session can inherit the importing session's Undo steps.
+const snapshotReader =
+    (worker: StorageWorker, sessionId?: string) =>
+    async (hex: string): Promise<SnapshotRead> => {
+        const read = () => worker.call('readSnapshotVerified', hex)
+        const first = await read()
+        if (first.kind === 'found' || first.kind === 'newer' || !sessionId) return first
+
+        const request = resumeOnce()
+        let from = sessionId
+        for (let waited = 0; ; waited += RESUME_POLL_MS) {
+            const imports = await storedRead(worker, 'openPendingImports', from)
+            if (imports.storedRead === 'failed') throw imports.storedError
+            const pending = imports.storedValue[0]
+            // The import can finish between the snapshot read and the list.
+            if (!pending) return read()
+            from = pending.sessionId
+            const outcome = await whenImported(from)
+            if (outcome.kind === 'none' && waited < RESUME_WAIT_MS) {
+                request(from)
+                await new Promise((resolve) => setTimeout(resolve, RESUME_POLL_MS))
+            }
+            // Even a failed run may have stored this snapshot.
+            const result = await read()
+            if (result.kind === 'found' || result.kind === 'newer') return result
+            if (outcome.kind === 'failed' || (outcome.kind === 'none' && waited >= RESUME_WAIT_MS))
+                throw new PeekError('importing')
+            if (outcome.kind !== 'none') return result
+        }
+    }
+
 /**
  * The undo stack's loader for a restored slot: verified, since the slot becomes the
  * live head. A missing or damaged snapshot fails the load, which cancels the move.
  */
 export const slotLoader =
-    (read: (hex: string) => Promise<SnapshotRead>) => async (snapshot: Uint8Array) => {
-        const stored = await readStoredState(read, toHex(snapshot))
+    (worker: StorageWorker, session: () => FlushSession | undefined) =>
+    async (snapshot: Uint8Array, prefetch = false) => {
+        const active = session()
+        const from = prefetch ? undefined : (active?.parent?.id ?? active?.id)
+        const stored = await readStoredState(snapshotReader(worker, from), toHex(snapshot))
         if (stored.kind !== 'found') throw new Error(`The stored undo step is ${stored.kind}`)
         return stored.state
     }
@@ -114,33 +151,41 @@ export const createPeekSource = (
     worker: StorageWorker,
     flusher: () => Flusher | undefined,
 ): PeekSource => {
-    const build = async (hex: string, kept: boolean) => {
-        const held = heldState(hex, flusher())
-        const read = held
-            ? { kind: 'found' as const, state: held }
-            : await readStoredState((hex) => worker.call('readSnapshotVerified', hex), hex)
-        if (read.kind === 'missing') throw new PeekError(kept ? 'damaged' : 'removed')
-        if (read.kind === 'damaged') throw new PeekError('damaged')
-        if (read.kind === 'newer') throw new PeekError('newer')
-        // Restore compares by root when both are known, with no hashing.
-        remember(read.state, hex)
-        return read.state
-    }
     return {
         load: async (key) => {
             const { sessionId, seq } = parseEntryKey(key)
             const session = flusher()?.session
+            let pending: EntryInfo | undefined
             if (session?.id === sessionId) {
                 const entry =
                     session.pending.find((each) => each.seq === seq) ??
                     session.memoryOnly.find((each) => each.seq === seq)
                 if (entry?.state) return { state: entry.state, time: entry.wall }
                 if (entry?.snapshot)
-                    return { state: await build(toHex(entry.snapshot), true), time: entry.wall }
+                    pending = { snapshot: toHex(entry.snapshot), kept: true, time: entry.wall }
             }
-            const info = await worker.call('readEntry', { sessionId, seq })
+            const info = pending ?? (await worker.call('readEntry', { sessionId, seq }))
             if (!info) throw new PeekError('missing')
-            return { state: await build(info.snapshot, info.kept), time: info.time }
+            const hex = info.snapshot
+            const held = heldState(hex, flusher())
+            const from = sessionId === session?.id ? (session.parent?.id ?? sessionId) : sessionId
+            const read = held
+                ? { kind: 'found' as const, state: held }
+                : await readStoredState(snapshotReader(worker, info.kept ? from : undefined), hex)
+            if (read.kind === 'newer') throw new PeekError('newer')
+            if (read.kind !== 'found') {
+                // An import that stopped may have dropped this snapshot in the meantime.
+                const latest = await worker.call('readEntry', {
+                    sessionId,
+                    seq,
+                    failed: { from, ...(pending ? { pending } : {}) },
+                })
+                if (!latest) throw new PeekError('missing')
+                if (latest.importing) throw new PeekError('importing')
+                throw new PeekError(latest.kept || latest.damaged ? 'damaged' : 'removed')
+            }
+            remember(read.state, hex)
+            return { state: read.state, time: info.time }
         },
         sameSnapshot: (a, b) => {
             if (sameParts(a, b)) return true

@@ -5,15 +5,23 @@ import { snapshotFromOpened } from '../open/opened'
 import { canonicalBytes, type RecordValue } from '../records/canonical'
 import { nodeJsonFromRow, rootJsonFromRow, type NodesRow } from '../records/rows'
 import { isNewerRootVersion, isReadableRootVersion } from '../records/unknownValues'
+import { skippedMove } from '../save/cut'
 import type { SnapshotParts } from './flushHandlers'
 import type { WorkerContext } from './handlers'
+import { markDamagedRows } from './timelineHandlers'
 
 // Peek's reads: a History entry's row, and a snapshot verified, so the
 // page can build the entry's state. Rows are read in one transaction; hashing waits until it
 // has ended, since an await on anything else would end it early.
 
 /** An entry's row as peek reads it. */
-export type EntryInfo = { time: number; snapshot: string; kept: boolean }
+export type EntryInfo = {
+    time: number
+    snapshot: string
+    kept: boolean
+    damaged?: true
+    importing?: true
+}
 
 /**
  * A snapshot read for peek: `missing` when its root is gone, `damaged` when a part is, `newer`
@@ -40,13 +48,46 @@ const parsed = <T>(parse: () => T) => {
 
 export const peekHandlers = (context: WorkerContext) => ({
     /** An entry's time and snapshot; undefined when there's no such entry. */
-    readEntry: ({ sessionId, seq }: { sessionId: string; seq: number }) =>
-        context.core.read(['entries'], async (tx): Promise<EntryInfo | undefined> => {
-            const row = (await tx.get('entries', [sessionId, seq])) as EntryRow | undefined
-            if (!row || !(row.snapshot instanceof Uint8Array) || typeof row.time !== 'number')
-                return
-            return { time: row.time, snapshot: toHex(row.snapshot), kept: row.kept !== false }
-        }),
+    readEntry: ({
+        sessionId,
+        seq,
+        failed,
+    }: {
+        sessionId: string
+        seq: number
+        /** Only a failed snapshot read can require a search for its original state. */
+        failed?: { from: string; pending?: EntryInfo }
+    }) =>
+        context.core.read(
+            ['entries', 'sessions', 'chains', 'nodes', 'chunks'],
+            async (tx): Promise<EntryInfo | undefined> => {
+                const row = (await tx.get('entries', [sessionId, seq])) as EntryRow | undefined
+                let info = failed?.pending
+                if (row) {
+                    if (!(row.snapshot instanceof Uint8Array) || typeof row.time !== 'number')
+                        return
+                    info = {
+                        time: row.time,
+                        snapshot: toHex(row.snapshot),
+                        kept: row.kept !== false,
+                    }
+                }
+                if (!info) return
+                let id = sessionId
+                if (failed && info.kept && isHash16Hex(info.snapshot)) {
+                    let source = await tx.get('sessions', id)
+                    if (!source && failed.from !== id) {
+                        id = failed.from
+                        source = await tx.get('sessions', id)
+                    }
+                    const status = await skippedMove(tx, [source])(fromHex16(info.snapshot))
+                    if (status === 'importing') return { ...info, importing: true }
+                    info.kept = status === 'required'
+                }
+                if (!info.kept) await markDamagedRows(tx, id, [info])
+                return info
+            },
+        ),
 
     /**
      * A snapshot's root, nodes and chunks, each checked against its hash; one an open's import

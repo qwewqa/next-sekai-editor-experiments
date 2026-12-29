@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
-import { captureEntryDescription, captureName } from '../../../src/history/operations'
+import {
+    captureEntryDescription,
+    captureName,
+    entryOperation,
+} from '../../../src/history/operations'
 import { DB_NAME, hashKey } from '../../../src/local/db'
 import { fromHex16, toHex } from '../../../src/local/hash'
 import { keyText } from '../../../src/local/kv/keys'
@@ -9,6 +13,8 @@ import { executePlan, planNxsp, readNxsp, type ReadHistory } from '../../../src/
 import { resumeImports, startImport } from '../../../src/local/open/importLoop'
 import { headCount, type OpenStoreRequest } from '../../../src/local/open/importWrite'
 import type { OpenReadReply } from '../../../src/local/open/opened'
+import { planSave } from '../../../src/local/save/build'
+import { CUT_STORES, readCut } from '../../../src/local/save/cut'
 import { carryStatus, type ChainRow } from '../../../src/local/save/model'
 import { stateBatch } from '../../../src/local/stateBatch'
 import { createWorld, type World } from '../../../src/local/testing/world'
@@ -25,11 +31,14 @@ import { openHandlers } from '../../../src/local/worker/openHandlers'
 import { peekHandlers } from '../../../src/local/worker/peekHandlers'
 import { initialStep, nativeOperation, originOperation } from '../../helpers/historySteps'
 import '../../helpers/lockChecks'
+import { MemoryStorage, openDeleter } from '../deletion/harness'
 import { openPage, rows, storedRecords } from '../flush/harness'
 import { fresh } from '../nxsp/chain'
 import { crafted, jsonOf, setJson, setLevel } from '../nxsp/craft'
 import { chartWith, headInput as headInputOf, levelOf } from '../nxsp/helpers'
 import { stateOf } from '../records/charts'
+import { DEVICE, Fixture, save, stateAt } from '../save/fixture'
+import { continueIn, readOpen } from '../startup/harness'
 import { damagedFile } from './files'
 
 // The open's first transaction and its background import: the head stored at
@@ -257,6 +266,8 @@ test('a chunk failing its hash in the import is damage: the chain unlinks and it
     assert.deepEqual(chain.badChunks, fromHex16(bad))
     const entries = sessionEntries(s.world)
     // The first state's row is damaged; the others are whole.
+    const first = await s.run(() => s.peek.readEntry({ sessionId: ids.sessionId, seq: 1 }))
+    assert.equal(first?.damaged, true)
     assert.deepEqual(
         entries.map((row) => [toHex(row.snapshot as Uint8Array) === hashes[0], row.kept]),
         [
@@ -269,6 +280,63 @@ test('a chunk failing its hash in the import is damage: the chain unlinks and it
     )
 })
 
+const planCopy = async (s: Awaited<ReturnType<typeof setup>>, chainId: string) => {
+    const { input } = fresh()
+    const result = await planSave(
+        {
+            read: (stores, fn) => s.run(() => s.page.core.read(stores, fn)),
+            write: (stores, fn, options) => s.run(() => s.page.core.write(stores, fn, options)),
+        },
+        chainId,
+        { kind: 'copy' },
+        {
+            history: true,
+            bgm: false,
+            save: { time: 3_000_000, operation: entryOperation(input.history!.entries.at(-1)!) },
+            context: { ...input.context, device: DEVICE },
+        },
+    )
+    assert.ok(!('refused' in result))
+    return result
+}
+
+test('a pending import stops blocking its copy when marked for Delete', async () => {
+    const s = await setup(11)
+    const writer = await Fixture.create()
+    await writer.start()
+    await writer.edit(1)
+    await writer.edit(2)
+    await writer.flush()
+    const { file } = await save(writer, { kind: 'copy' })
+    assert.ok(file)
+    const reply = nxsp(await s.run(() => s.open.openRead(file)))
+    await s.run(() => s.open.openStore(storeRequest(reply.id)))
+    const read = await readOpen(s.page, ids.sessionId)
+    const copy = continueIn(s.page, read, { asFork: true })
+    // A rapid Undo passed through a slot the import has not filled.
+    const slots = read.stack.slots
+    s.page.flusher.append({ kind: 'undo', step: slots[2]!.step }, slots[1]!.snapshot, true)
+    s.page.flusher.append({ kind: 'undo', step: slots[1]!.step }, stateAt(0).state, false)
+    await s.page.flusher.flush({ strict: true })
+    const cut = () => s.run(() => s.page.core.read(CUT_STORES, (tx) => readCut(tx, copy.chainId)))
+    const deleter = await openDeleter(s.world, s.world.tab('b'), new MemoryStorage())
+    const pending = () => deleter.tab.run(() => deleter.worker.call('openPendingImports'))
+    assert.deepEqual(await pending(), [{ sessionId: ids.sessionId, chainId: ids.chainId }])
+    assert.equal((await cut())?.importing, true)
+    const marked = await deleter.mark(ids.chainId)
+    assert.equal(marked.kind, 'marked')
+    assert.deepEqual(await pending(), [])
+    assert.equal((await cut())?.importing, undefined)
+    const saved = await planCopy(s, copy.chainId)
+    assert.deepEqual(saved.identity.marks, [{ sessionId: copy.id, seq: 2 }])
+    assert.deepEqual(saved.damaged, [])
+    await deleter.undo([marked.mark])
+    assert.equal((await cut())?.importing, true)
+    await deleter.mark(ids.chainId)
+    assert.equal((await deleter.sweep()).removed, 1)
+    assert.deepEqual((await planCopy(s, copy.chainId)).damaged, [])
+})
+
 test("an import that can't go on marks the rows whose states never arrived kept: false", async () => {
     const s = await setup(5)
     const { file, hashes } = await freshFile()
@@ -278,6 +346,9 @@ test("an import that can't go on marks the rows whose states never arrived kept:
     // The tab ends before any batch.
     assert.equal(await s.run(() => s.open.openAbandon(ids.sessionId)), true)
     assert.equal(sessionRow(s.world)?.importPending, undefined)
+    const removed = await s.run(() => s.peek.readEntry({ sessionId: ids.sessionId, seq: 1 }))
+    assert.equal(removed?.kept, false)
+    assert.equal(removed?.damaged, undefined)
     const head = hashes[2]!
     assert.deepEqual(
         sessionEntries(s.world).map((row) => [row.seq, row.kept]),
@@ -293,6 +364,13 @@ test("an import that can't go on marks the rows whose states never arrived kept:
     // A batch after it finds the import ended.
     const late = await s.run(() => s.open.openBatch({ id: reply.id, n: 1 }))
     assert.equal(late.kind, 'notOpened')
+
+    // The stack still names the missing states. Saving a copy must keep the rows
+    // without recording the missing chunks as damage.
+    const result = await planCopy(s, ids.chainId)
+    assert.deepEqual(result.identity.entry, { count: 6, notKept: 2 })
+    assert.deepEqual(result.damaged, [])
+    assert.equal(chainRow(s.world)?.badChunks, undefined)
 })
 
 test('a resumed import reads the file again and finishes it', async () => {

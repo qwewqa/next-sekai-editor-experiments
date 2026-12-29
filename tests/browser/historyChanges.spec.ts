@@ -1,6 +1,12 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture, waitForStartup } from './editorFixture'
-import { row as historyRow, holdWorker, insideAnHour, release } from './historyJourney'
+import {
+    installCanvasCounters,
+    installEditorFixture,
+    pauseClock,
+    waitForStartup,
+} from './editorFixture'
+import { row as historyRow, holdWorker, insideAnHour, newestSeq, release } from './historyJourney'
+import { devTest } from './server'
 
 // The change view: what a peeked entry changed against the
 // entry before it, marked on the chart with the rest dimmed, counted on the peek bar, brought
@@ -45,24 +51,14 @@ type Change =
 const edit = (page: Page, label: string, change: Change, known = false) =>
     page.evaluate(
         async ({ label, change, known }) => {
-            const { appImport, history, historySteps } = window.editorTest
+            const { history, historySteps } = window.editorTest
             const [{ createTransaction }, notes, bpm, { noteObjectOf }, { createSlideId }] =
                 await Promise.all([
-                    appImport<typeof import('../../src/state/transaction')>(
-                        '/src/state/transaction.ts',
-                    ),
-                    appImport<typeof import('../../src/state/mutations/slides/note')>(
-                        '/src/state/mutations/slides/note.ts',
-                    ),
-                    appImport<typeof import('../../src/state/mutations/bpm')>(
-                        '/src/state/mutations/bpm.ts',
-                    ),
-                    appImport<typeof import('../../src/local/records/extract')>(
-                        '/src/local/records/extract.ts',
-                    ),
-                    appImport<typeof import('../../src/state/entities/slides')>(
-                        '/src/state/entities/slides/index.ts',
-                    ),
+                    import('/src/state/transaction.ts'),
+                    import('/src/state/mutations/slides/note.ts'),
+                    import('/src/state/mutations/bpm.ts'),
+                    import('/src/local/records/extract.ts'),
+                    import('/src/state/entities/slides/index.ts'),
                 ])
             const state = history.state.value
             const all = [...state.store.slides.note.values()].flat()
@@ -203,9 +199,7 @@ const stored = (page: Page) =>
 /** The change view's state, as the page holds it. */
 const changes = (page: Page) =>
     page.evaluate(async () => {
-        const module = await window.editorTest.appImport<
-            typeof import('../../src/editor/history/changes')
-        >('/src/editor/history/changes.ts')
+        const module = await import('/src/editor/history/changes.ts')
         const { view } = window.editorTest
         return {
             line: module.changeLine.value,
@@ -239,9 +233,7 @@ const frames = (page: Page) =>
 /** How the peek's comparison stands: 'loading', 'known', 'initial' or 'unavailable'. */
 const comparison = (page: Page) =>
     page.evaluate(async () => {
-        const { comparisonStatus } = await window.editorTest.appImport<
-            typeof import('../../src/editor/history/changes')
-        >('/src/editor/history/changes.ts')
+        const { comparisonStatus } = await import('/src/editor/history/changes.ts')
         return comparisonStatus.value
     })
 
@@ -263,21 +255,16 @@ const viewAt = (page: Page, beat: number) =>
 
 const centreBeat = (page: Page) =>
     page.evaluate(async () => {
-        const { appImport, history, view } = window.editorTest
-        const { timeToBeat } = await appImport<typeof import('../../src/state/integrals/bpms')>(
-            '/src/state/integrals/bpms.ts',
-        )
+        const { history, view } = window.editorTest
+        const { timeToBeat } = await import('/src/state/integrals/bpms.ts')
         return timeToBeat(history.state.value.bpms, view.time)
     })
 
 const runCommand = (page: Page, name: string) =>
     page.evaluate(async (name) => {
-        const { appImport } = window.editorTest
         const [{ commands }, { runCommand }] = await Promise.all([
-            appImport<typeof import('../../src/editor/commands')>('/src/editor/commands/index.ts'),
-            appImport<typeof import('../../src/editor/commands/runCommand')>(
-                '/src/editor/commands/runCommand.ts',
-            ),
+            import('/src/editor/commands/index.ts'),
+            import('/src/editor/commands/runCommand.ts'),
         ])
         await runCommand(commands[name as keyof typeof commands], 'button')
     }, name)
@@ -418,27 +405,15 @@ test('the chart marks a change exactly where the minimap ticks it, and dims what
     // One step changing a note (moved from beat 5 to 11 and into group 2), a BPM change (beat 6),
     // a time scale in group 2 (beat 8) and a pivot event in stage 2 (beat 10), on dynamic stages.
     await page.evaluate(async () => {
-        const { appImport, history, historySteps } = window.editorTest
+        const { history, historySteps } = window.editorTest
         const [{ createTransaction }, notes, bpm, timeScale, pivot, { noteObjectOf }] =
             await Promise.all([
-                appImport<typeof import('../../src/state/transaction')>(
-                    '/src/state/transaction.ts',
-                ),
-                appImport<typeof import('../../src/state/mutations/slides/note')>(
-                    '/src/state/mutations/slides/note.ts',
-                ),
-                appImport<typeof import('../../src/state/mutations/bpm')>(
-                    '/src/state/mutations/bpm.ts',
-                ),
-                appImport<typeof import('../../src/state/mutations/timeScale')>(
-                    '/src/state/mutations/timeScale.ts',
-                ),
-                appImport<typeof import('../../src/state/mutations/events/stage/pivot')>(
-                    '/src/state/mutations/events/stage/pivot.ts',
-                ),
-                appImport<typeof import('../../src/local/records/extract')>(
-                    '/src/local/records/extract.ts',
-                ),
+                import('/src/state/transaction.ts'),
+                import('/src/state/mutations/slides/note.ts'),
+                import('/src/state/mutations/bpm.ts'),
+                import('/src/state/mutations/timeScale.ts'),
+                import('/src/state/mutations/events/stage/pivot.ts'),
+                import('/src/local/records/extract.ts'),
             ])
         const step = (label: string) => ({
             ...historySteps.nativeOperation({ id: 'nse.externalChange', data: {} }, label),
@@ -514,10 +489,7 @@ test('the chart marks a change exactly where the minimap ticks it, and dims what
                     }
                     return sum
                 })
-                const { appImport } = window.editorTest
-                const { minimapChangePlaces } = await appImport<
-                    typeof import('../../src/editor/history/changes')
-                >('/src/editor/history/changes.ts')
+                const { minimapChangePlaces } = await import('/src/editor/history/changes.ts')
                 const ticked = [
                     ...new Set(
                         (minimapChangePlaces.value ?? []).map(({ time }) => Math.round(time * 2)),
@@ -607,11 +579,7 @@ test("the row menu's Show Change peeks the row and brings its change into view",
     await expect
         .poll(async () => {
             const module = await page.evaluate(async () =>
-                (
-                    await window.editorTest.appImport<
-                        typeof import('../../src/editor/history/changes')
-                    >('/src/editor/history/changes.ts')
-                ).bandTimes(),
+                (await import('/src/editor/history/changes.ts')).bandTimes(),
             )
             return Math.round(module.top + module.bottom)
         })
@@ -654,9 +622,7 @@ test("a Restore's change is against the state just before it", async ({ page }) 
     await expect
         .poll(() =>
             page.evaluate(async () => {
-                const { shownChange } = await window.editorTest.appImport<
-                    typeof import('../../src/editor/history/changes')
-                >('/src/editor/history/changes.ts')
+                const { shownChange } = await import('/src/editor/history/changes.ts')
                 return shownChange.value?.set.objects.map((object) => object.beat)
             }),
         )
@@ -691,17 +657,13 @@ test('an entry whose previous state cannot be read shows its label alone, with n
     await edit(page, 'Moved 1 note', { kind: 'move', beats: [5] })
     await stored(page)
     await page.evaluate(async () => {
-        const { appImport } = window.editorTest
         const [{ requestPeek, keyOf }, { flusher }] = await Promise.all([
-            appImport<typeof import('../../src/editor/history/selection')>(
-                '/src/editor/history/selection.ts',
-            ),
-            appImport<typeof import('../../src/local/storing')>('/src/local/storing.ts'),
+            import('/src/editor/history/selection.ts'),
+            import('/src/local/storing.ts'),
         ])
         const session = flusher!.session!
         const seq = flusher!.newestSeq(session)
-        const { storageWorker } =
-            await appImport<typeof import('../../src/local/start')>('/src/local/start.ts')
+        const { storageWorker } = await import('/src/local/start.ts')
         const entry = await storageWorker!.call('readEntry', { sessionId: session.id, seq })
         const metadata = (
             await storageWorker!.call('readTimeline', {
@@ -714,9 +676,7 @@ test('an entry whose previous state cannot be read shows its label alone, with n
             key: keyOf({ sessionId: session.id, seq }),
             time: entry!.time,
             recipe: (
-                await appImport<typeof import('../../src/history/operationPresentation')>(
-                    '/src/history/operationPresentation/index.ts',
-                )
+                await import('/src/history/operationPresentation/index.ts')
             ).captureOperationRecipe([{ description: metadata }]),
             snapshot: entry!.snapshot,
             // A previous state whose root is gone.
@@ -784,9 +744,7 @@ test('the History sheet counts as covering the chart', async ({ page }) => {
     await edit(page, 'Added 1 note', { kind: 'add', beats: [4] })
     await stored(page)
     await page.evaluate(async () => {
-        const { openHistoryDialog } = await window.editorTest.appImport<
-            typeof import('../../src/editor/history/openHistory')
-        >('/src/editor/history/openHistory.ts')
+        const { openHistoryDialog } = await import('/src/editor/history/openHistory.ts')
         void openHistoryDialog('timeline')
     })
     const sheet = page.locator('[data-tool-dialog][data-sheet]')
@@ -798,9 +756,7 @@ test('the History sheet counts as covering the chart', async ({ page }) => {
         .click()
     await expect(peekLine(page)).toHaveText('1 change')
     const size = await page.evaluate(async () => {
-        const { sheetBox } = await window.editorTest.appImport<
-            typeof import('../../src/editor/toolModals')
-        >('/src/editor/toolModals.ts')
+        const { sheetBox } = await import('/src/editor/toolModals.ts')
         return sheetBox.value
     })
     expect(size?.side).toBe('bottom')
@@ -819,9 +775,7 @@ test('arrowing keeps the dim and holds the beat across a tempo change', async ({
     const beat = await centreBeat(page)
     // Record whether the dim lifts, or the marks are missing, in any frame between steps.
     await page.evaluate(async () => {
-        const { undimmed, changeMarks } = await window.editorTest.appImport<
-            typeof import('../../src/editor/history/changes')
-        >('/src/editor/history/changes.ts')
+        const { undimmed, changeMarks } = await import('/src/editor/history/changes.ts')
         const record = window as unknown as { dimLifted: boolean; marksMissing: boolean }
         record.dimLifted = false
         record.marksMissing = false
@@ -859,9 +813,7 @@ test('a header-only step shown without its change draws none of the step before 
     await expect(peekLine(page)).toHaveText('1 change')
     const marked = () =>
         page.evaluate(async () => {
-            const module = await window.editorTest.appImport<
-                typeof import('../../src/editor/history/changes')
-            >('/src/editor/history/changes.ts')
+            const module = await import('/src/editor/history/changes.ts')
             return {
                 marks: !!module.changeMarks.value,
                 ticks: !!module.minimapChangePlaces.value,
@@ -870,9 +822,7 @@ test('a header-only step shown without its change draws none of the step before 
     expect(await marked()).toEqual({ marks: true, ticks: true })
     // A change read that never lands: the next step shows at the cap without its change.
     await page.evaluate(async () => {
-        const { setPeekReady } = await window.editorTest.appImport<
-            typeof import('../../src/editor/history/selection')
-        >('/src/editor/history/selection.ts')
+        const { setPeekReady } = await import('/src/editor/history/selection.ts')
         setPeekReady(() => new Promise(() => undefined))
     })
     await list(page).press('ArrowUp')
@@ -880,16 +830,96 @@ test('a header-only step shown without its change draws none of the step before 
     await expect
         .poll(() =>
             page.evaluate(async () => {
-                const { displayedPeekKey, peekedKey } =
-                    await window.editorTest.appImport<typeof import('../../src/history/peek')>(
-                        '/src/history/peek.ts',
-                    )
+                const { displayedPeekKey, peekedKey } = await import('/src/history/peek.ts')
                 return displayedPeekKey.value === peekedKey.value
             }),
         )
         .toBe(true)
     expect(await marked()).toEqual({ marks: false, ticks: false })
 })
+
+type PeekBarLook = {
+    visible: [boolean, boolean]
+    title: string
+    date: string
+    change: string
+    counts: string[]
+    disabled: string[]
+    names: string[]
+    edits: string
+    summary: boolean
+}
+
+const filledLook = (title: string, change: string, above: number) => ({
+    visible: [true, true],
+    title,
+    date: expect.stringMatching(/\S/),
+    change,
+    counts: [String(above), '0'],
+    disabled: ['false', 'true'],
+    names: [`Changes Above: ${above}`, 'Changes Below: 0'],
+    edits: 'true',
+    summary: false,
+})
+
+const pauseChangeRead = async (page: Page) => {
+    await page.clock.install()
+    await pauseClock(page)
+    return holdWorker(page, 'readChanges')
+}
+
+/** Record changes as soon as either half of the peek bar appears. */
+const recordPeekBar = async (page: Page) => {
+    return page.evaluateHandle(() => {
+        const pane = document.querySelector('.chart-pane')!
+        const seen: PeekBarLook[] = []
+        const shown = (element: Element | null) =>
+            !!element && getComputedStyle(element).visibility !== 'hidden'
+        const look = () => {
+            const bar = pane.querySelector('[data-peek-bar]')
+            const date = bar?.querySelector('[data-peek-text]') ?? null
+            const nav = bar?.querySelector('[data-peek-navigation]') ?? null
+            const visible: [boolean, boolean] = [shown(date), shown(nav)]
+            if (!visible[0] && !visible[1] && !seen.length) return
+            const arrow = (direction: string) =>
+                nav?.querySelector(`[data-change-arrow="${direction}"]`) ?? null
+            const now: PeekBarLook = {
+                visible,
+                title: date?.getAttribute('title') ?? '',
+                date: date?.querySelector('.truncate')?.textContent?.trim() ?? '',
+                change: nav?.querySelector('[data-peek-change]')?.textContent ?? '',
+                counts: ['up', 'down'].map(
+                    (direction) =>
+                        arrow(direction)?.querySelector('.change-count')?.textContent ?? '',
+                ),
+                disabled: ['up', 'down'].map(
+                    (direction) => arrow(direction)?.getAttribute('aria-disabled') ?? '',
+                ),
+                names: ['up', 'down'].map(
+                    (direction) => arrow(direction)?.getAttribute('aria-label') ?? '',
+                ),
+                edits: nav?.querySelector('[data-show-edits]')?.getAttribute('aria-pressed') ?? '',
+                summary: !!nav?.querySelector('[data-property-summary]'),
+            }
+            if (JSON.stringify(seen.at(-1)) !== JSON.stringify(now)) seen.push(now)
+        }
+        const observer = new MutationObserver(look)
+        observer.observe(pane, {
+            subtree: true,
+            childList: true,
+            characterData: true,
+            attributes: true,
+        })
+        look()
+        return {
+            read: () => seen,
+            stop: () => {
+                observer.disconnect()
+                return seen
+            },
+        }
+    })
+}
 
 test('switching entries keeps the whole peek bar filled, never blank or dashed between', async ({
     page,
@@ -902,156 +932,50 @@ test('switching entries keeps the whole peek bar filled, never blank or dashed b
     await openTab(page)
     await row(page, 'Added B').click()
     await expect(peekLine(page)).toHaveText('1 change')
-    // Every frame and every change to the bar: the date, the line, the arrows and the toggle.
-    await page.evaluate(() => {
-        const bar = document.querySelector('[data-peek-bar]')!
-        const seen: BarLook[] = []
-        const arrow = (direction: string) => bar.querySelector(`[data-change-arrow="${direction}"]`)
-        const look = () => {
-            const now: BarLook = {
-                date: bar.querySelector('[data-peek-text] .truncate')?.textContent ?? '',
-                change: bar.querySelector('[data-peek-change]')?.textContent ?? '',
-                counts: ['up', 'down'].map(
-                    (direction) =>
-                        arrow(direction)?.querySelector('.change-count')?.textContent ?? '',
-                ),
-                disabled: ['up', 'down'].map((direction) =>
-                    arrow(direction)?.getAttribute('aria-disabled'),
-                ),
-                names: ['up', 'down'].map((direction) => arrow(direction)?.ariaLabel ?? ''),
-                edits: bar.querySelector('[data-show-edits]')?.getAttribute('aria-pressed') ?? '',
-                summary: !!bar.querySelector('[data-property-summary]'),
-            }
-            const last = seen[seen.length - 1]
-            if (!last || JSON.stringify(last) !== JSON.stringify(now)) seen.push(now)
-        }
-        new MutationObserver(look).observe(bar, {
-            subtree: true,
-            childList: true,
-            characterData: true,
-            attributes: true,
-        })
-        const frame = () => {
-            look()
-            requestAnimationFrame(frame)
-        }
-        look()
-        requestAnimationFrame(frame)
-        ;(window as unknown as { barSeen: BarLook[] }).barSeen = seen
-        type BarLook = {
-            date: string
-            change: string
-            counts: string[]
-            disabled: (string | null | undefined)[]
-            names: string[]
-            edits: string
-            summary: boolean
-        }
-    })
-    await list(page).press('ArrowDown')
-    await expect(page.locator('[data-peek-text]')).toHaveAttribute('title', 'Added A')
+    const hold = await pauseChangeRead(page)
+    const bar = await recordPeekBar(page)
+    try {
+        await list(page).press('ArrowDown')
+        await hold.reached()
+        // While the next read is in flight, the bar still holds B.
+        expect(await bar.evaluate((recorder) => recorder.read())).toHaveLength(1)
+    } finally {
+        await hold.release()
+    }
     await expect(peekLine(page)).toHaveText('2 changes')
-    await frames(page)
-    const seen = await page.evaluate(
-        () =>
-            (
-                window as unknown as {
-                    barSeen: {
-                        date: string
-                        change: string
-                        counts: string[]
-                        disabled: string[]
-                        names: string[]
-                        edits: string
-                        summary: boolean
-                    }[]
-                }
-            ).barSeen,
-    )
-    test.info().annotations.push({ type: 'seen', description: JSON.stringify(seen) })
-    expect(seen.length).toBeGreaterThan(0)
-    // Never blank, never dashed, the arrows never disabled, the summary never toggling.
-    expect(seen.filter((look) => !look.date || !look.change)).toEqual([])
-    expect(seen.filter((look) => look.counts.includes('–'))).toEqual([])
-    expect(seen.filter((look) => look.disabled[0] !== 'false')).toEqual([])
-    expect(new Set(seen.map((look) => look.summary)).size).toBe(1)
-    // The counts, the line and the date swap in one step: B's, then A's, nothing between.
-    expect(seen.map((look) => look.counts[0])).toEqual(['1', '2'])
-    expect(seen.map((look) => look.names[0])).toEqual(['Changes Above: 1', 'Changes Above: 2'])
-    expect(seen.map((look) => look.change)).toEqual(['1 change', '2 changes'])
+    const seen = await bar.evaluate((recorder) => recorder.stop())
+    expect(seen).toMatchObject([
+        filledLook('Added B', '1 change', 1),
+        filledLook('Added A', '2 changes', 2),
+    ])
 })
 
 test('the first peek from Now paints no blank line or dashed counts before its change is read', async ({
     page,
 }) => {
-    // A read that takes 250 ms shows the loading line, which this test does not look at.
-    await page.evaluate(() => localStorage.setItem('nse.test.slowRead', '600000'))
     await edit(page, 'Added A', { kind: 'add', beats: [40, 41] })
     await stored(page)
     await viewAt(page, 6)
     await openTab(page)
-    // Every frame and every change to the page, from before the bar exists: what the bar paints.
-    await page.evaluate(() => {
-        type Look = { date: string; change: string; counts: string[] }
-        const seen: Look[] = []
-        const painted = (element: Element | null) =>
-            !!element && getComputedStyle(element).visibility !== 'hidden'
-        const look = () => {
-            const bar = document.querySelector('[data-peek-bar]')
-            const date = bar?.querySelector('[data-peek-text]') ?? null
-            const nav = bar?.querySelector('[data-peek-navigation]') ?? null
-            if (!painted(date) && !painted(nav)) return
-            const now: Look = {
-                date: painted(date) ? (date?.textContent?.trim() ?? '') : 'hidden',
-                change: painted(nav)
-                    ? (nav?.querySelector('[data-peek-change]')?.textContent ?? '')
-                    : 'hidden',
-                counts: ['up', 'down'].map((direction) =>
-                    painted(nav)
-                        ? (nav?.querySelector(`[data-change-arrow="${direction}"] .change-count`)
-                              ?.textContent ?? '')
-                        : 'hidden',
-                ),
-            }
-            const last = seen[seen.length - 1]
-            if (!last || JSON.stringify(last) !== JSON.stringify(now)) seen.push(now)
-        }
-        new MutationObserver(look).observe(document.body, {
-            subtree: true,
-            childList: true,
-            characterData: true,
-            attributes: true,
-        })
-        const frame = () => {
-            look()
-            requestAnimationFrame(frame)
-        }
-        requestAnimationFrame(frame)
-        ;(window as unknown as { barSeen: Look[] }).barSeen = seen
-    })
-    await row(page, 'Added A').click()
+    await expect(row(page, 'Added A')).toBeVisible()
+    await expect(list(page).locator('[data-history-loading]')).toHaveCount(0)
+    const hold = await pauseChangeRead(page)
+    const bar = await recordPeekBar(page)
+    try {
+        await row(page, 'Added A').click()
+        await hold.reached()
+        await expect(page.locator('[data-peek-bar]')).toBeVisible()
+        // The chart can appear after 100 ms. The date and arrows stay hidden until 250 ms.
+        await page.clock.fastForward(249)
+        await expect(page.locator('[data-peek-text]')).toHaveCSS('visibility', 'hidden')
+        await expect(page.locator('[data-peek-navigation]')).toHaveCSS('visibility', 'hidden')
+        expect(await bar.evaluate((recorder) => recorder.read())).toEqual([])
+    } finally {
+        await hold.release()
+    }
     await expect(peekLine(page)).toHaveText('2 changes')
-    await frames(page)
-    const seen = await page.evaluate(
-        () =>
-            (
-                window as unknown as {
-                    barSeen: { date: string; change: string; counts: string[] }[]
-                }
-            ).barSeen,
-    )
-    test.info().annotations.push({ type: 'seen', description: JSON.stringify(seen) })
-    expect(seen.length).toBeGreaterThan(0)
-    // What is painted is whole: a date, a line and counts, or hidden, never half of them.
-    expect(
-        seen.filter(
-            (look) =>
-                look.date === '' ||
-                look.change === '' ||
-                look.counts.some((count) => count === '–' || count === ''),
-        ),
-    ).toEqual([])
-    expect(seen[seen.length - 1]!.change).toBe('2 changes')
+    const seen = await bar.evaluate((recorder) => recorder.stop())
+    expect(seen).toMatchObject([filledLook('Added A', '2 changes', 2)])
 })
 
 test('a slow read names the new entry with the loading line, not the old one', async ({ page }) => {
@@ -1088,7 +1012,7 @@ for (const press of ['arrow', 'Show Change', 'Step Details'] as const) {
         await holdWorker(page, 'readChanges')
         // The page clock stands still, so the 250 ms that ends the hold cannot pass before the press.
         await page.clock.install()
-        await page.clock.pauseAt(new Date(Date.now() + 60_000))
+        await pauseClock(page)
         try {
             await list(page).press('ArrowDown')
             // Still the held step's bar, its arrow enabled: the press waits for A's change.
@@ -1130,39 +1054,33 @@ test('quick switches in a row reach the loading state 250 ms after the first, no
     await openTab(page)
     await row(page, 'Added D').click()
     await expect(peekLine(page)).toHaveText('1 change')
-    // When the first key went down, and when the line first read Loading.
-    await page.evaluate(() => {
-        const marks = { keyAt: 0, loadingAt: 0 }
-        ;(window as unknown as { marks: typeof marks }).marks = marks
-        document.addEventListener('keydown', () => (marks.keyAt ||= performance.now()), true)
-        const check = () => {
-            const line = document.querySelector('[data-peek-change]')?.textContent ?? ''
-            if (!marks.loadingAt && line.startsWith('Loading')) marks.loadingAt = performance.now()
-            requestAnimationFrame(check)
-        }
-        requestAnimationFrame(check)
-    })
-    await holdWorker(page, 'readChanges')
+    const hold = await pauseChangeRead(page)
     try {
         // Three switches 100 ms apart, none letting a read land.
         await list(page).press('ArrowDown')
-        await page.waitForTimeout(100)
+        await expect(row(page, 'Added C')).toHaveAttribute('aria-selected', 'true')
+        await page.clock.fastForward(100)
         await list(page).press('ArrowDown')
-        await page.waitForTimeout(100)
+        await expect(row(page, 'Added B')).toHaveAttribute('aria-selected', 'true')
+        await page.clock.fastForward(100)
         await list(page).press('ArrowDown')
+        await expect(row(page, 'Added A')).toHaveAttribute('aria-selected', 'true')
+        await hold.reached()
+        // Still holding D at 249 ms from the first switch.
+        await page.clock.fastForward(49)
+        await expect(peekLine(page)).toHaveText('1 change')
+        await expect(page.locator('[data-peek-text]')).toHaveAttribute('title', 'Added D')
+        await expect(arrow(page, 'up')).toHaveAttribute('data-count', '1')
+        // At 250 ms from the first switch, and only 50 ms from the last, loading shows for A.
+        await page.clock.fastForward(1)
         await expect(peekLine(page)).toHaveText(/^Loading/)
         await expect(page.locator('[data-peek-text]')).toHaveAttribute('title', 'Added A')
         await expect(arrow(page, 'up')).not.toHaveAttribute('data-count')
-        // 250 ms after the first switch, not after the last (about 450 ms).
-        const { keyAt, loadingAt } = await page.evaluate(
-            () => (window as unknown as { marks: { keyAt: number; loadingAt: number } }).marks,
-        )
-        expect(loadingAt - keyAt).toBeGreaterThan(200)
-        expect(loadingAt - keyAt).toBeLessThan(380)
     } finally {
-        await release(page)
+        await hold.release()
     }
     await expect(peekLine(page)).toHaveText('2 changes')
+    await expect(page.locator('[data-peek-text]')).toHaveAttribute('title', 'Added A')
 })
 
 test('Show Edits default off leaves the chart undimmed and unmarked', async ({ page }) => {
@@ -1189,9 +1107,7 @@ test('a notice card stays clear of the adjacent spatial controls', async ({ page
     await row(page, 'Added 2 notes').click()
     await expect(arrow(page, 'down')).toBeVisible()
     await page.evaluate(async () => {
-        const { notify } = await window.editorTest.appImport<
-            typeof import('../../src/editor/notification')
-        >('/src/editor/notification.ts')
+        const { notify } = await import('/src/editor/notification.ts')
         notify(() => 'Nothing to undo', { action: { label: () => 'Open History', run: () => {} } })
     })
     const card = page.locator('[data-notice-card]')
@@ -1226,9 +1142,7 @@ test('equal-count action groups retain exact group, child and Restore scopes', a
     // The list loads from storage after the panel opens: read the scopes once all are in.
     const readScopes = () =>
         page.evaluate(async () => {
-            const { listedEntries } = await window.editorTest.appImport<
-                typeof import('../../src/editor/history/source')
-            >('/src/editor/history/source.ts')
+            const { listedEntries } = await import('/src/editor/history/source.ts')
             return listedEntries.value
                 .slice(0, 7)
                 .map(({ sessionId, seq }) => `${sessionId}:${seq}`)
@@ -1255,15 +1169,10 @@ test('equal-count action groups retain exact group, child and Restore scopes', a
         await expect(peekLine(page)).toHaveText('2 changes')
         expect(
             await page.evaluate(async () => {
-                const { peekedInfo, peekedLabel } = await window.editorTest.appImport<
-                    typeof import('../../src/editor/history/selection')
-                >('/src/editor/history/selection.ts')
-                const { historyCalendar } = await window.editorTest.appImport<
-                    typeof import('../../src/editor/history/calendarClock')
-                >('/src/editor/history/calendarClock.ts')
-                const { historyOperationContext } = await window.editorTest.appImport<
-                    typeof import('../../src/editor/history/historyOperationContext')
-                >('/src/editor/history/historyOperationContext.ts')
+                const { peekedInfo, peekedLabel } = await import('/src/editor/history/selection.ts')
+                const { historyCalendar } = await import('/src/editor/history/calendarClock.ts')
+                const { historyOperationContext } =
+                    await import('/src/editor/history/historyOperationContext.ts')
                 const info = peekedInfo.value!
                 return {
                     key: info.key,
@@ -1339,10 +1248,7 @@ test('a delayed group Show Change cannot scroll a child comparison with the same
     await openTab(page)
     await viewAt(page, 6)
     await page.evaluate(async () => {
-        const { storageWorker } =
-            await window.editorTest.appImport<typeof import('../../src/local/start')>(
-                '/src/local/start.ts',
-            )
+        const { storageWorker } = await import('/src/local/start.ts')
         const gates: (() => Promise<void>)[] = []
         ;(window as unknown as { diffGates: (() => Promise<void>)[] }).diffGates = gates
         storageWorker!.call = new Proxy(storageWorker!.call, {
@@ -1401,9 +1307,7 @@ test('a group at a page boundary reads the predecessor of its oldest member', as
     await row(page, 'Added 3 notes').click()
     await expect(peekLine(page)).toHaveText('3 changes')
     await page.evaluate(async () => {
-        const { requestPeek, peekedInfo } = await window.editorTest.appImport<
-            typeof import('../../src/editor/history/selection')
-        >('/src/editor/history/selection.ts')
+        const { requestPeek, peekedInfo } = await import('/src/editor/history/selection.ts')
         requestPeek({ ...peekedInfo.value!, previous: undefined })
     })
     await expect(peekLine(page)).toHaveText('3 changes')
@@ -1425,9 +1329,7 @@ test('an arrow keeps focus after its last target enters the visible band, and a 
     await page.keyboard.press('Space')
     expect((await changes(page)).time).toBe(time)
     await page.evaluate(async () => {
-        const { changeBand } = await window.editorTest.appImport<
-            typeof import('../../src/editor/history/changes')
-        >('/src/editor/history/changes.ts')
+        const { changeBand } = await import('/src/editor/history/changes.ts')
         changeBand.value = { top: window.editorTest.view.h, bottom: 1 }
     })
     await expect(arrow(page, 'down')).toHaveAttribute('aria-disabled', 'true')
@@ -1475,15 +1377,11 @@ test('both footprints of a moved object remain reachable on opposite sides of th
     page,
 }) => {
     await page.evaluate(async () => {
-        const { history, appImport, settings, view } = window.editorTest
+        const { history, settings, view } = window.editorTest
         const [{ createTransaction }, { replaceNote }, { noteObjectOf }] = await Promise.all([
-            appImport<typeof import('../../src/state/transaction')>('/src/state/transaction.ts'),
-            appImport<typeof import('../../src/state/mutations/slides/note')>(
-                '/src/state/mutations/slides/note.ts',
-            ),
-            appImport<typeof import('../../src/local/records/extract')>(
-                '/src/local/records/extract.ts',
-            ),
+            import('/src/state/transaction.ts'),
+            import('/src/state/mutations/slides/note.ts'),
+            import('/src/local/records/extract.ts'),
         ])
         const transaction = createTransaction(history.state.value)
         const note = [...history.state.value.store.slides.note.values()]
@@ -1519,10 +1417,7 @@ test('a selected edge singleton stays separate when an older matching page arriv
     for (const beat of [40, 50, 60]) await edit(page, 'Add', { kind: 'add', beats: [beat] }, true)
     await stored(page)
     await page.evaluate(async () => {
-        const { storageWorker } =
-            await window.editorTest.appImport<typeof import('../../src/local/start')>(
-                '/src/local/start.ts',
-            )
+        const { storageWorker } = await import('/src/local/start.ts')
         let first = true
         storageWorker!.call = new Proxy(storageWorker!.call, {
             apply(target, self, args) {
@@ -1584,9 +1479,7 @@ test('Find Edits Here measures the live chart before and after peeking', async (
     await page.locator('[data-peek-back]').click()
     await expect.poll(async () => (await changes(page)).band.top).toBe(0)
     const result = await page.evaluate(async () => {
-        const { takeHereRange } = await window.editorTest.appImport<
-            typeof import('../../src/editor/history/editsHere')
-        >('/src/editor/history/editsHere.ts')
+        const { takeHereRange } = await import('/src/editor/history/editsHere.ts')
         return takeHereRange()
     })
     expect(result.to).toBeGreaterThan(result.from)
@@ -1613,114 +1506,114 @@ test('Find Edits Here follows toolbar stack height without resizing the pane', a
     expect(errors.filter((message) => message.includes('ResizeObserver'))).toEqual([])
 })
 
-test('inactive History band waits for focus and resumes with current layout at Now and peek', async ({
-    page,
-}) => {
-    await edit(page, 'Moved 1 note', { kind: 'move', beats: [5] })
-    await stored(page)
-    await openTab(page)
-    await page.evaluate(installCanvasCounters, false)
-    await page.evaluate(async () => {
-        window.installEditorRendering!(
-            await window.editorTest.appImport<typeof import('../../src/rendering/context')>(
-                '/src/rendering/context.ts',
-            ),
-        )
-    })
-    for (const mode of ['now', 'peek'] as const) {
-        if (mode === 'peek') {
-            await row(page, 'Moved 1 note').click()
-            await expect(peekLine(page)).toHaveText('1 change')
-            await expect.poll(async () => (await changes(page)).band.top).toBeGreaterThan(0)
-        }
-        const before = (await changes(page)).band
-        const result = await page.evaluate(async () => {
-            const { appImport, nextTick } = window.editorTest
-            const [{ changeBand }, { peekClearance }, { isAppActive }] = await Promise.all([
-                appImport<typeof import('../../src/editor/history/changes')>(
-                    '/src/editor/history/changes.ts',
-                ),
-                appImport<typeof import('../../src/editor/toolModals')>(
-                    '/src/editor/toolModals.ts',
-                ),
-                appImport<typeof import('../../src/activity')>('/src/activity.ts'),
-            ])
-            const pane = document.querySelector('.chart-pane')!
-            const stack = pane.querySelector<HTMLElement>(':scope > [data-editor-toolbar] > div')!
-            const bar = pane.querySelector<HTMLElement>(':scope > [data-peek-bar]')
-            window.dispatchEvent(new Event('blur'))
-            await nextTick()
-            let frames = 0
-            const request = window.requestAnimationFrame
-            // The band's own frame requests are the ones that must not come: other parts of the
-            // page, such as the overlay scrollbars, measure after the resize as they should.
-            window.requestAnimationFrame = (callback) => {
-                if (new Error().stack?.includes('ChangeBand')) frames++
-                return request.call(window, callback)
+devTest(
+    'inactive History band waits for focus and resumes with current layout at Now and peek',
+    async ({ page }) => {
+        await edit(page, 'Moved 1 note', { kind: 'move', beats: [5] })
+        await stored(page)
+        await openTab(page)
+        await page.evaluate(installCanvasCounters, false)
+        await page.evaluate(async () => {
+            window.installEditorRendering!(await import('/src/rendering/context.ts'))
+        })
+        for (const mode of ['now', 'peek'] as const) {
+            if (mode === 'peek') {
+                await row(page, 'Moved 1 note').click()
+                await expect(peekLine(page)).toHaveText('1 change')
+                await expect.poll(async () => (await changes(page)).band.top).toBeGreaterThan(0)
             }
-            window.editorFrames = { chart: 0, overlay: 0 }
-            try {
-                stack.style.height = `${stack.getBoundingClientRect().height + 90}px`
-                if (bar) bar.style.height = `${bar.getBoundingClientRect().height + 60}px`
+            const before = (await changes(page)).band
+            const result = await page.evaluate(async () => {
+                const { nextTick } = window.editorTest
+                const [{ changeBand }, { peekClearance }, { isAppActive }] = await Promise.all([
+                    import('/src/editor/history/changes.ts'),
+                    import('/src/editor/toolModals.ts'),
+                    import('/src/activity.ts'),
+                ])
+                const pane = document.querySelector('.chart-pane')!
+                const stack = pane.querySelector<HTMLElement>(
+                    ':scope > [data-editor-toolbar] > div',
+                )!
+                const bar = pane.querySelector<HTMLElement>(':scope > [data-peek-bar]')
+                window.dispatchEvent(new Event('blur'))
                 await nextTick()
-                // Let observers deliver without counting a frame: they run in the draw step, so two
-                // frames of the page's own, asked for before the count began, are enough.
-                await new Promise<void>((resolve) =>
-                    request.call(window, () => request.call(window, () => resolve())),
-                )
-                const box = pane.getBoundingClientRect()
-                return {
-                    active: isAppActive.value,
-                    frames,
-                    draws: { ...window.editorFrames },
-                    band: { ...changeBand.value },
-                    clearance: peekClearance.value,
-                    expected: {
-                        top: bar ? Math.max(0, bar.getBoundingClientRect().bottom - box.top) : 0,
-                        bottom: Math.max(0, box.bottom - stack.getBoundingClientRect().top),
-                    },
+                let frames = 0
+                const request = window.requestAnimationFrame
+                // The band's own frame requests are the ones that must not come: other parts of the
+                // page, such as the overlay scrollbars, measure after the resize as they should.
+                window.requestAnimationFrame = (callback) => {
+                    if (new Error().stack?.includes('ChangeBand')) frames++
+                    return request.call(window, callback)
                 }
-            } finally {
-                window.requestAnimationFrame = request
-            }
-        })
-        expect(result.active).toBe(false)
-        expect(result.frames).toBe(0)
-        expect(result.draws).toEqual({ chart: 0, overlay: 0 })
-        expect(result.band).toEqual(before)
-        expect(result.clearance).toBe(before.top)
-        expect(result.expected.bottom).toBeGreaterThan(before.bottom + 80)
-        if (mode === 'peek') expect(result.expected.top).toBeGreaterThan(before.top + 50)
-        await page.evaluate(() => window.dispatchEvent(new Event('focus')))
-        await expect
-            .poll(async () => (await changes(page)).band.bottom)
-            .toBeCloseTo(result.expected.bottom, 0)
-        await expect
-            .poll(async () => (await changes(page)).band.top)
-            .toBeCloseTo(result.expected.top, 0)
-        await expect
-            .poll(() =>
-                page.evaluate(async () => {
-                    const { peekClearance } = await window.editorTest.appImport<
-                        typeof import('../../src/editor/toolModals')
-                    >('/src/editor/toolModals.ts')
-                    return peekClearance.value
-                }),
-            )
-            .toBeCloseTo(result.expected.top, 0)
-        await page.evaluate(() => {
-            const pane = document.querySelector('.chart-pane')!
-            pane.querySelector<HTMLElement>(':scope > [data-editor-toolbar] > div')!.style.height =
-                ''
-            const bar = pane.querySelector<HTMLElement>(':scope > [data-peek-bar]')
-            if (bar) bar.style.height = ''
-        })
-        await expect
-            .poll(async () => (await changes(page)).band.bottom)
-            .toBeCloseTo(before.bottom, 0)
-        await expect.poll(async () => (await changes(page)).band.top).toBeCloseTo(before.top, 0)
-    }
-})
+                window.editorFrames = { chart: 0, overlay: 0 }
+                try {
+                    stack.style.height = `${stack.getBoundingClientRect().height + 90}px`
+                    if (bar) bar.style.height = `${bar.getBoundingClientRect().height + 60}px`
+                    await nextTick()
+                    // Let observers deliver without counting a frame: they run in the draw step, so two
+                    // frames of the page's own, asked for before the count began, are enough.
+                    await new Promise<void>((resolve) =>
+                        request.call(window, () => request.call(window, () => resolve())),
+                    )
+                    const box = pane.getBoundingClientRect()
+                    const inactive = {
+                        active: isAppActive.value,
+                        frames,
+                        draws: { ...window.editorFrames },
+                        band: { ...changeBand.value },
+                        clearance: peekClearance.value,
+                        expected: {
+                            top: bar
+                                ? Math.max(0, bar.getBoundingClientRect().bottom - box.top)
+                                : 0,
+                            bottom: Math.max(0, box.bottom - stack.getBoundingClientRect().top),
+                        },
+                    }
+                    // Check that the stack still identifies the band's frame when focus returns.
+                    window.dispatchEvent(new Event('focus'))
+                    await new Promise<void>((resolve) => request.call(window, () => resolve()))
+                    return { ...inactive, resumedFrames: frames - inactive.frames }
+                } finally {
+                    window.requestAnimationFrame = request
+                }
+            })
+            expect(result.active).toBe(false)
+            expect(result.frames).toBe(0)
+            expect(result.resumedFrames).toBeGreaterThan(0)
+            expect(result.draws).toEqual({ chart: 0, overlay: 0 })
+            expect(result.band).toEqual(before)
+            expect(result.clearance).toBe(before.top)
+            expect(result.expected.bottom).toBeGreaterThan(before.bottom + 80)
+            if (mode === 'peek') expect(result.expected.top).toBeGreaterThan(before.top + 50)
+            await expect
+                .poll(async () => (await changes(page)).band.bottom)
+                .toBeCloseTo(result.expected.bottom, 0)
+            await expect
+                .poll(async () => (await changes(page)).band.top)
+                .toBeCloseTo(result.expected.top, 0)
+            await expect
+                .poll(() =>
+                    page.evaluate(async () => {
+                        const { peekClearance } = await import('/src/editor/toolModals.ts')
+                        return peekClearance.value
+                    }),
+                )
+                .toBeCloseTo(result.expected.top, 0)
+            await page.evaluate(() => {
+                const pane = document.querySelector('.chart-pane')!
+                pane.querySelector<HTMLElement>(
+                    ':scope > [data-editor-toolbar] > div',
+                )!.style.height = ''
+                const bar = pane.querySelector<HTMLElement>(':scope > [data-peek-bar]')
+                if (bar) bar.style.height = ''
+            })
+            await expect
+                .poll(async () => (await changes(page)).band.bottom)
+                .toBeCloseTo(before.bottom, 0)
+            await expect.poll(async () => (await changes(page)).band.top).toBeCloseTo(before.top, 0)
+        }
+    },
+)
 
 test('Edits Here counts its last group exactly once its scan has finished, whatever the Timeline pages', async ({
     page,
@@ -1732,10 +1625,7 @@ test('Edits Here counts its last group exactly once its scan has finished, whate
     // The ordinary Timeline has older entries it has not loaded: its first page names a next one
     // and the next read never lands, so `canLoadMore` stays true.
     await page.evaluate(async () => {
-        const start =
-            await window.editorTest.appImport<typeof import('../../src/local/start')>(
-                '/src/local/start.ts',
-            )
+        const start = await import('/src/local/start.ts')
         const worker = start.storageWorker as unknown as {
             call: (name: string, ...args: unknown[]) => Promise<unknown>
         }
@@ -1836,9 +1726,7 @@ test('a failed Edits Here with nothing to search offers no Try Again', async ({ 
     await chooseHere(page)
     await expect(row(page, 'Moved near')).toBeVisible()
     await page.evaluate(async () => {
-        const { here } = await window.editorTest.appImport<
-            typeof import('../../src/editor/history/source')
-        >('/src/editor/history/source.ts')
+        const { here } = await import('/src/editor/history/source.ts')
         here.canRetry = false
         here.failed = true
     })
@@ -1849,9 +1737,7 @@ test('a failed Edits Here with nothing to search offers no Try Again', async ({ 
 
 const hereMatchIds = (page: Page) =>
     page.evaluate(async () => {
-        const { here } = await window.editorTest.appImport<
-            typeof import('../../src/editor/history/source')
-        >('/src/editor/history/source.ts')
+        const { here } = await import('/src/editor/history/source.ts')
         return here.matches.map((entry) => `${entry.sessionId}:${entry.seq}`)
     })
 
@@ -1876,19 +1762,21 @@ test('the panel and the dialog both following Edits Here check newer entries onc
     await expect(row(page, 'Moved near')).toBeVisible()
     await expect(surface(page).locator('[data-history-scan]')).toHaveCount(0)
     await openDialog(page)
+    await page.clock.install()
     const hold = await holdWorker(page, 'findEdits')
     try {
         await edit(page, 'Moved again', { kind: 'move', beats: [7] })
         await stored(page)
+        await page.clock.fastForward(1500)
         await hold.reached()
         // Both lists' timers have fired by now: one check is out, the other waits for it.
-        await page.waitForTimeout(2500)
+        await page.clock.fastForward(2500)
         expect(await hold.count()).toBe(1)
     } finally {
         await release(page)
     }
     await expect.poll(() => hereMatchIds(page).then((ids) => ids.length)).toBe(2)
-    await page.waitForTimeout(1500)
+    await page.clock.fastForward(1500)
     const ids = await hereMatchIds(page)
     expect(new Set(ids).size).toBe(ids.length)
     expect(ids).toHaveLength(2)
@@ -1901,42 +1789,31 @@ test('an edit stored while the Edits Here scan runs is listed once the scan ends
     await stored(page)
     await viewAt(page, 6)
     await openTab(page)
-    // The scan reads the chain at once, but its answer reaches the list only when released: the
-    // chain it saw does not include the edit stored meanwhile.
-    await page.evaluate(async () => {
-        const { storageWorker } =
-            await window.editorTest.appImport<typeof import('../../src/local/start')>(
-                '/src/local/start.ts',
-            )
-        const worker = storageWorker!
-        const original = worker.call
-        const win = window as unknown as { releaseScan: () => void }
-        const gate = new Promise<void>((resolve) => {
-            win.releaseScan = () => {
-                worker.call = original
-                resolve()
-            }
-        })
-        worker.call = new Proxy(original, {
-            async apply(target, self, args) {
-                const result = await Reflect.apply(target, self, args)
-                if (args[0] === 'findEdits') await gate
-                return result
-            },
-        })
-    })
+    // Hold the first result before making the next edit. The scan must have read the old chain.
+    await page.clock.install()
+    const scan = await holdWorker(page, 'findEdits', { afterRead: true })
     try {
         await chooseHere(page)
+        await scan.reached()
         await expect(surface(page).locator('[data-history-scan]')).toHaveAttribute(
             'data-scan',
             'checking',
         )
         await edit(page, 'Moved again', { kind: 'move', beats: [7] })
         await stored(page)
-        // The follow timer has fired while the scan is out: its check returned without looking.
-        await page.waitForTimeout(2500)
+        // Let the follow timer refresh the Timeline while Edits Here is still scanning.
+        await page.clock.fastForward(1500)
+        await expect
+            .poll(() =>
+                page.evaluate(async () => {
+                    const { entries } = await import('/src/editor/history/source.ts')
+                    const latest = entries.value[0]
+                    return latest?.pending ? undefined : latest?.seq
+                }),
+            )
+            .toBe(await newestSeq(page))
     } finally {
-        await page.evaluate(() => (window as unknown as { releaseScan: () => void }).releaseScan())
+        await scan.release()
     }
     await expect(row(page, 'Moved near')).toBeVisible()
     await expect(row(page, 'Moved again')).toBeVisible({ timeout: 10_000 })
@@ -1957,10 +1834,9 @@ test('Edits Here chosen before anything is stored lists the entries stored after
     await expect(surface(page).locator('[data-history-empty]')).toHaveText('No edits here')
     // The scan read an empty chain: it has no newest entry to continue from.
     const top = await page.evaluate(async () => {
-        const { appImport } = window.editorTest
         const [{ storageWorker }, { session }] = await Promise.all([
-            appImport<typeof import('../../src/local/start')>('/src/local/start.ts'),
-            appImport<typeof import('../../src/history/session')>('/src/history/session.ts'),
+            import('/src/local/start.ts'),
+            import('/src/history/session.ts'),
         ])
         const found = await storageWorker!.call('findEdits', {
             sessionId: session.value.sessionId,
@@ -1984,10 +1860,7 @@ test('a list closed while its follow timer runs does not read again', async ({ p
     })
     // Entries waiting for the worker keep a timer re-arming while its list shows.
     await page.evaluate(async () => {
-        const start =
-            await window.editorTest.appImport<typeof import('../../src/local/start')>(
-                '/src/local/start.ts',
-            )
+        const start = await import('/src/local/start.ts')
         const worker = start.storageWorker as unknown as {
             call: (name: string, ...args: unknown[]) => Promise<unknown>
         }
@@ -2000,28 +1873,27 @@ test('a list closed while its follow timer runs does not read again', async ({ p
         }
     })
     await openDialog(page)
-    const hold = await holdWorker(page, 'readTimeline')
+    await page.clock.install()
+    const hold = await holdWorker(page, 'readTimeline', { afterRead: true })
     try {
         await edit(page, 'Moved near', { kind: 'move', beats: [5] })
+        await page.clock.fastForward(1500)
         await hold.reached()
         await page.keyboard.press('Escape')
         await expect(page.locator('[data-history-surface="dialog"]')).toHaveCount(0)
     } finally {
         await release(page)
     }
-    await page.waitForTimeout(500)
     const reads = () =>
         page.evaluate(() => (window as unknown as { timelineReads: number }).timelineReads)
     const settled = await reads()
-    await page.waitForTimeout(4000)
+    await page.clock.fastForward(4000)
     expect(await reads()).toBe(settled)
 })
 
 test('Edits Here takes the beats of a very large selection', async ({ page }) => {
     const span = await page.evaluate(async () => {
-        const { beatSpan } = await window.editorTest.appImport<
-            typeof import('../../src/editor/history/editsHere')
-        >('/src/editor/history/editsHere.ts')
+        const { beatSpan } = await import('/src/editor/history/editsHere.ts')
         const entities = Array.from({ length: 400_000 }, (_, i) => ({ beat: 10 + (i % 1000) }))
         return beatSpan(entities)
     })
@@ -2179,14 +2051,10 @@ test("Edits Here's range names its first and last beats, for a selection and for
     })
     await viewAt(page, 40)
     const expected = await page.evaluate(async () => {
-        const { appImport, history } = window.editorTest
+        const { history } = window.editorTest
         const [{ bandTimes }, { timeToBeat }] = await Promise.all([
-            appImport<typeof import('../../src/editor/history/changes')>(
-                '/src/editor/history/changes.ts',
-            ),
-            appImport<typeof import('../../src/state/integrals/bpms')>(
-                '/src/state/integrals/bpms.ts',
-            ),
+            import('/src/editor/history/changes.ts'),
+            import('/src/state/integrals/bpms.ts'),
         ])
         const band = bandTimes()
         const label = (time: number) => {
@@ -2211,9 +2079,7 @@ test("a change under the sheet at the chart's start counts in neither direction 
     await stored(page)
     await viewAt(page, 0)
     await page.evaluate(async () => {
-        const { openHistoryDialog } = await window.editorTest.appImport<
-            typeof import('../../src/editor/history/openHistory')
-        >('/src/editor/history/openHistory.ts')
+        const { openHistoryDialog } = await import('/src/editor/history/openHistory.ts')
         void openHistoryDialog('timeline')
     })
     const sheet = page.locator('[data-tool-dialog][data-sheet]')

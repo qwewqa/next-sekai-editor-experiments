@@ -2738,6 +2738,7 @@
     "include": "Dahil Edilecekler",
     "historySize": "{0} adım · {1}",
     "historyNote": "Dosyaya sahip herkes dosyanın geçmişini görebilir.",
+    "laterSaves": "Sonraki kaydetmelerde ve Tekrar İndir’de kullanılabilir tüm öğeler varsayılan olarak dahil edilir.",
     "bgmNotLoaded": "Arka plan müziği yüklenmedi",
     "keptOptions": "Zaten {0} içinde",
     "noHistoryHere": "Geçmiş için güvenli bir bağlantı gerekir.",
@@ -2893,7 +2894,8 @@
     "newMessage": "“{0}” oturumunda bir proje dosyasına kaydedilmemiş değişiklikler var. Bu oturumu Son Oturumlar’dan yeniden açabilirsiniz.",
     "newMessageUntitled": "{0} tarihli oturumda bir proje dosyasına kaydedilmemiş değişiklikler var. Bu oturumu Son Oturumlar’dan yeniden açabilirsiniz.",
     "newChart": "Yeni Çizelge",
-    "notStored": "Değişiklikleriniz bu tarayıcıda saklanmıyor. Ayrılırsanız bu değişiklikler kaybolur.",
+    "leaveTitle": "Ayrılmadan Önce Kaydedilsin mi?",
+    "notStored": "Şimdi ayrılırsanız son değişikliklerinizi kaybedebilir veya dosyaları yeniden seçmek zorunda kalabilirsiniz.",
     "save": "Kaydet",
     "leaveAnyway": "Yine de Ayrıl"
   },

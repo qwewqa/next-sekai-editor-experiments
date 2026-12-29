@@ -135,16 +135,12 @@ export const registerGateElement = (target: HTMLElement | undefined) => {
     element = target
 }
 
-const startSlowTimer = (ms: number) => {
+const startSlowTimer = (flags: StartupFlags) => {
     clearTimeout(slowTimer)
     slowTimer = setTimeout(() => {
         if (startupGate.phase === 'opening') startupGate.slow = true
-    }, ms)
+    }, flags.slowMs ?? SLOW_MS)
 }
-
-const slowDelay = () => readFlags().slowMs ?? SLOW_MS
-
-if (listening) startSlowTimer(slowDelay())
 
 /**
  * Resolves once startup has ended, whether it opened the session or stopped at an error. Work
@@ -201,6 +197,7 @@ export const failStartup = (error: unknown) => {
  */
 export const trackStartup = (task: Promise<unknown>) => {
     const flags = readFlags()
+    if (listening) startSlowTimer(flags)
     void (async () => {
         await task
         if (flags.hold)
@@ -255,7 +252,7 @@ export const answerUnfinished = async (answer: UnfinishedAnswer) => {
     if (!resolve) return
     answerAsk = undefined
     if (answer === 'blank') await startBlank()
-    else if (!startupGate.slow) startSlowTimer(slowDelay())
+    else if (!startupGate.slow) startSlowTimer(readFlags())
     startupGate.asking = undefined
     resolve(answer)
 }

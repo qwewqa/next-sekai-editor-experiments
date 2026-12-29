@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { notDurableReason } from '../../../src/local/durable'
+import { heldMediaOf } from '../../../src/local/flush'
+import { captureMedia } from '../../../src/local/media'
 import { createWorld } from '../../../src/local/testing/world'
 import { editStep, futureFixtureOperation } from '../../helpers/historySteps'
 import '../../helpers/lockChecks'
@@ -8,14 +10,11 @@ import { goldenChart, stateOf } from '../records/charts'
 import { widen } from '../timeline/helpers'
 import { append, beginSession, openJournalPage, type JournalPage } from './harness'
 
-// The not-durably-stored predicate: false while storage is unavailable or paused, before
-// the session row is written, after a failed flush, and while unflushed entries have no verified
-// journal; true for an ordinary pending flush with a verified journal.
-
 const inputs = (page: JournalPage) => ({
     status: page.core.status,
     flusher: page.flusher,
     journal: page.writer,
+    media: heldMediaOf(page.live.state).map((item) => item.hash),
 })
 
 const start = async (seed: number) => {
@@ -100,6 +99,24 @@ test("a failed flush with unflushed entries isn't durably stored, whatever the j
     page.writer.write()
     page.flusher.failed = true
     assert.equal(notDurableReason(inputs(page)), 'flushFailed')
+})
+
+test('a verified journal covers an offset edit but cannot store a new audio file', async () => {
+    const { page, a } = await start(7)
+    const edit = { kind: 'edit', step: editStep(futureFixtureOperation('Changed BGM')) } as const
+    append(page, edit, widen(a))
+    await page.flusher.flush({ strict: true })
+
+    const picked = await captureMedia(new ArrayBuffer(16), { name: 'new.wav', type: 'audio/wav' })
+    const bgm = { ...a.bgm, ...picked, filename: picked.meta.filename }
+    append(page, edit, { ...a, bgm })
+    assert.equal(page.writer.write(), true)
+    assert.equal(notDurableReason(inputs(page)), 'notWritten')
+
+    await page.flusher.flush({ strict: true })
+    append(page, edit, { ...a, bgm: { ...bgm, offset: bgm.offset + 0.01 } })
+    assert.equal(page.writer.write(), true)
+    assert.equal(notDurableReason(inputs(page)), undefined)
 })
 
 test("the head's media the store refused leaves the session not durably stored", async () => {

@@ -114,7 +114,7 @@ const publish = (state: State) => {
 }
 
 /** Builds a restored slot's state from its snapshot; set once storing has started. */
-let loader: ((snapshot: Uint8Array) => Promise<State>) | undefined
+let loader: ((snapshot: Uint8Array, prefetch: boolean) => Promise<State>) | undefined
 
 export const setSlotLoader = (load: typeof loader) => {
     loader = load
@@ -215,27 +215,28 @@ const loaded = (slot: Slot, state: State) => {
     if (slot.snapshot && states.includes(slot)) evictRestored(slot)
 }
 
-/** Reads in flight, so a prefetch and a queued move read a slot once. */
-const reading = new WeakMap<Slot, Promise<boolean>>()
+type LoadResult = 'loaded' | 'retry' | 'failed'
+const reading = new WeakMap<Slot, Promise<LoadResult>>()
 
-/** Loads a slot's state; resolves false when it can't (no loader, a failed read). */
-const load = (slot: Slot): Promise<boolean> => {
-    if (slot.state) return Promise.resolve(true)
+/** A failed prefetch leaves the slot unloaded. A queued move will try it again. */
+const load = (slot: Slot, prefetch = false): Promise<LoadResult> => {
+    if (slot.state) return Promise.resolve('loaded')
     const { snapshot } = slot
-    if (!snapshot || !loader) return Promise.resolve(false)
+    if (!snapshot || !loader) return Promise.resolve('failed')
     let read = reading.get(slot)
     if (!read) {
-        read = loader(snapshot).then(
+        read = loader(snapshot, prefetch).then(
             (state) => {
                 reading.delete(slot)
                 if (!slot.state) loaded(slot, state)
-                return true
+                return 'loaded' as const
             },
             (error: unknown) => {
                 reading.delete(slot)
+                if (prefetch) return 'retry' as const
                 recordError(error)
                 console.error('A stored undo step could not be loaded', error)
-                return false
+                return 'failed' as const
             },
         )
         reading.set(slot, read)
@@ -262,7 +263,7 @@ const prefetch = () => {
     const run = () => {
         if (at !== generation) return
         for (const slot of [states[index.value - 1], states[index.value + 1]])
-            if (slot && !slot.state) void load(slot)
+            if (slot && !slot.state) void load(slot, true)
     }
     if (typeof requestIdleCallback === 'function') requestIdleCallback(run)
     else setTimeout(run, 0)
@@ -278,7 +279,7 @@ const settle = async () => {
             return
         }
         if (target.state) break
-        if (!(await load(target))) {
+        if ((await load(target)) === 'failed') {
             if (at === generation) {
                 // Nothing moved, and the user can try again: the next press reads the slot anew.
                 endBatch({ kind: 'failed', direction: pendingMove.value < 0 ? -1 : 1 })

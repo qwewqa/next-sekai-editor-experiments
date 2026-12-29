@@ -1,5 +1,6 @@
 import { recordDiagnostic, recordError } from '../../diagnostics'
 import type { DiskState, LockService } from '../../platform/types'
+import { appVersion } from '../../platform/version'
 import { zipFingerprint } from '../../zip/fingerprint'
 import { handleOf, readableWithoutPrompt } from '../handles'
 import { hasWebLocks, importLock } from '../locks'
@@ -56,6 +57,8 @@ export type ImportJob = {
     id: string
     batches: number
     source: ImportSource
+    /** The only copy of a file that Replace will overwrite. */
+    keep?: true
     appVersion: string
     newId?: () => string
     /** The chain unlinked: its new record, after the first damage found. */
@@ -71,6 +74,31 @@ const BATCH_TIMEOUT_MS = 120_000
 const MAX_RESUMES = 2
 
 const running = new Map<string, Promise<ImportOutcome>>()
+
+/** A request for the import lock is in flight. The import starts only on a grant. */
+const claiming = new Set<string>()
+
+export const RESUME_WAIT_MS = 4000
+export const RESUME_POLL_MS = 250
+
+const resumeOne = async (sessionId: string) => {
+    const { resumeUnfinishedImports } = await import('./project')
+    return resumeUnfinishedImports(appVersion().appVersion, sessionId)
+}
+
+/** One attempt per wait. If another tab holds the lock, try again on the next poll. */
+export const resumeOnce = (resume: typeof resumeOne | (() => Promise<void>) = resumeOne) => {
+    const tried = new Set<string>()
+    return (sessionId: string) => {
+        if (tried.has(sessionId) || claiming.has(sessionId) || running.has(sessionId)) return
+        tried.add(sessionId)
+        void resume(sessionId)
+            .then((result) => {
+                if (result === 'busy') tried.delete(sessionId)
+            })
+            .catch(recordError)
+    }
+}
 
 /**
  * The imports this tab started, with their files. An entry is dropped when its import ends other
@@ -188,7 +216,7 @@ const runBatches = async (job: ImportJob, reread = false): Promise<ImportOutcome
     let resumes = 0
     let unlinkAs = job.unlinkedAs
     const stop = async (): Promise<ImportOutcome> => {
-        await worker.call('openAbandon', sessionId).catch(() => undefined)
+        await worker.call('openAbandon', sessionId)
         return { kind: 'stopped' }
     }
     const done = (): ImportOutcome => {
@@ -239,7 +267,11 @@ const runBatches = async (job: ImportJob, reread = false): Promise<ImportOutcome
             report(sessionId, { done: n, total: batches })
             if (!(await unchanged(source, false))) return await stop()
             const outcome = await unlessRestarted(
-                worker.call('openBatch', { id, n }, { timeoutMs: BATCH_TIMEOUT_MS }),
+                worker.call(
+                    'openBatch',
+                    { id, n, ...(job.keep ? { keep: true } : {}) },
+                    { timeoutMs: BATCH_TIMEOUT_MS },
+                ),
                 NOT_OPENED,
             )
             if (outcome.kind === 'done') continue
@@ -322,6 +354,8 @@ export type ResumeDeps = Omit<
 > & {
     /** Only the imports of this tab that failed and have not run this way yet, from their files. */
     heldOnly?: boolean
+    /** Resume this import alone while a caller waits for it. */
+    only?: string
     /** A resumed import found damage: the session's chain unlinked. */
     onResumedUnlink?: (
         sessionId: string,
@@ -339,17 +373,18 @@ export type ResumeDeps = Omit<
  * handle is never read during startup or recovery.
  */
 export const resumeImports = async (deps: ResumeDeps) => {
-    const { worker, locks } = deps
-    const listed = await storedRead(worker, 'openPendingImports', undefined)
+    const { worker, locks, only } = deps
+    const listed = await storedRead(worker, 'openPendingImports', only)
     // A list that can't be read resumes nothing: every import stays pending for the next load.
     if (listed.storedRead === 'failed') return
     // The file kept for an import that ended elsewhere, or whose chain is marked for Delete or
     // deleted, is dropped.
     const pending = new Set(listed.storedValue.map((each) => each.sessionId))
     for (const sessionId of held.keys())
-        if (!pending.has(sessionId) && !running.has(sessionId)) release(sessionId)
+        if ((!only || only === sessionId) && !pending.has(sessionId) && !running.has(sessionId))
+            release(sessionId)
     for (const { sessionId, chainId } of listed.storedValue) {
-        if (running.has(sessionId)) continue
+        if (running.has(sessionId) || claiming.has(sessionId)) continue
         const own = held.get(sessionId)
         if (deps.heldOnly) {
             if (!own || rerun.has(sessionId)) continue
@@ -363,8 +398,9 @@ export const resumeImports = async (deps: ResumeDeps) => {
             const target = read.storedValue
             const disk = target?.file?.disk
             const stored = disk ? await handleOf(worker, chainId, 'file') : undefined
-            // A handle that can't be read ends the import as a missing one does (the
-            // rows stay in the file, and a write-back append keeps them).
+            // Allow a retry after a storage failure. A missing or unreadable handle ends the import.
+            if (stored?.storedRead === 'failed' && isStorageFailureName(stored.storedError))
+                return { kind: 'failed' }
             const handle = stored?.storedRead === 'value' ? stored.storedValue : undefined
             let file: File | undefined
             if (disk && handle && (await readableWithoutPrompt(handle)))
@@ -409,10 +445,21 @@ export const resumeImports = async (deps: ResumeDeps) => {
             continue
         }
         // A second tab never resumes an import whose lock is held.
-        await locks.request(importLock(sessionId), { ifAvailable: true }, async (granted) => {
-            if (!granted) return
-            await track(sessionId, resume())
-        })
+        claiming.add(sessionId)
+        try {
+            const ran = await locks.request(
+                importLock(sessionId),
+                { ifAvailable: true },
+                async (granted) => {
+                    if (!granted) return false
+                    await track(sessionId, resume())
+                    return true
+                },
+            )
+            if (!ran && only) return 'busy' as const
+        } finally {
+            claiming.delete(sessionId)
+        }
     }
 }
 

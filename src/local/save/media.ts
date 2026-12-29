@@ -5,6 +5,7 @@ import type { MediaInput } from '../nxsp/build'
 import { isObject } from '../nxsp/json'
 import type { PinnedSource } from '../nxsp/plan'
 import { NXSP_CAPS } from '../nxsp/read'
+import { directWaiter, type Waiter } from '../scheduler'
 import type { SaveStore } from './bodies'
 
 // The media rule: the head's BGM, cover and preview
@@ -24,25 +25,38 @@ export type MediaPlan = {
     without: boolean
     /** Over the reader's 1 GB media cap, though held: the "without its …" line. */
     tooLarge?: boolean
-    /** A stored copy failed its check: damage in storage. */
-    damaged?: boolean
+    /** A malformed row or a hash mismatch counts as damage. A failed read permits repair. */
+    issue?: 'bad' | 'unreadable'
 }
 
-/**
- * Whether the media store holds `hash` whole: its Blob re-hashed as a build takes it. False for a
- * row missing, unreadable or gone bad.
- */
-export const isStoredMediaWhole = async (store: SaveStore, hash: string) => {
+// A database error stops the operation. An unreadable Blob can be replaced
+// from a verified file copy without treating the stored row as damaged.
+export const readStoredMedia = async (
+    store: SaveStore,
+    hash: string,
+    waiter: Waiter = directWaiter,
+) => {
     const row = await store.read(['media'], (tx) => tx.get('media', hashKey(fromHex16(hash))))
-    if (!isObject(row) || !(row.blob instanceof Blob)) return false
+    if (row === undefined) return { kind: 'missing' } as const
+    if (!isObject(row) || !(row.blob instanceof Blob)) return { kind: 'bad' } as const
     try {
-        const digest = await sha256(new Uint8Array(await row.blob.arrayBuffer()))
-        const stored = row.sha256 instanceof Uint8Array ? row.sha256 : undefined
-        return toHex(digest).startsWith(hash) && (!stored || equalBytes(stored, digest))
-    } catch {
-        return false
+        const bytes = await waiter.wait(row.blob.arrayBuffer())
+        const digest = await waiter.wait(sha256(new Uint8Array(bytes)))
+        const hex = toHex(digest)
+        if (
+            !hex.startsWith(hash) ||
+            (row.sha256 instanceof Uint8Array && !equalBytes(row.sha256, digest))
+        )
+            return { kind: 'bad' } as const
+        const type = typeof row.type === 'string' ? row.type : ''
+        return { kind: 'whole', bytes, sha256: hex, type } as const
+    } catch (error) {
+        return { kind: 'unreadable', error } as const
     }
 }
+
+export const isStoredMediaWhole = async (store: SaveStore, hash: string, waiter?: Waiter) =>
+    (await readStoredMedia(store, hash, waiter)).kind === 'whole'
 
 /** The project.json form of an append source's item, by kind. */
 const sourceForm = (source: PinnedSource, kind: MediaKind) => {
@@ -82,8 +96,6 @@ export const fromSource = (source: PinnedSource, kind: MediaKind, hash: string) 
     }
 }
 
-const hex = (bytes: Uint8Array) => toHex(bytes)
-
 /**
  * The plan of one media item the head uses. `held` is this tab's copy; the media store is read
  * and re-hashed next; then the append source's entry.
@@ -95,48 +107,38 @@ export const planMediaItem = async (
     { held, source }: { held?: HeldMedia; source?: PinnedSource },
 ): Promise<MediaPlan> => {
     const filename = ref.filename
-    const metadataOnly = (damaged?: boolean, tooLarge?: boolean): MediaPlan => ({
+    const metadataOnly = (issue?: MediaPlan['issue'], tooLarge?: boolean): MediaPlan => ({
         input: { hash: ref.hash, size: ref.size, type: ref.type, filename },
         without: true,
-        ...(damaged ? { damaged } : {}),
+        ...(issue ? { issue } : {}),
         ...(tooLarge ? { tooLarge } : {}),
     })
-    if (ref.size > NXSP_CAPS.media) return metadataOnly(false, true)
+    if (ref.size > NXSP_CAPS.media) return metadataOnly(undefined, true)
     if (held?.hash === ref.hash) {
         const digest = await sha256(held.bytes)
-        if (hex(digest).startsWith(ref.hash))
+        if (toHex(digest).startsWith(ref.hash))
             return {
                 input: {
                     bytes: held.bytes,
-                    sha256: hex(digest),
+                    sha256: toHex(digest),
                     type: ref.type || held.type,
                     filename,
                 },
                 without: false,
             }
     }
-    let damaged = false
-    const row = await store.read(['media'], (tx) => tx.get('media', hashKey(fromHex16(ref.hash))))
-    if (isObject(row) && row.blob instanceof Blob) {
-        try {
-            const bytes = new Uint8Array(await row.blob.arrayBuffer())
-            const digest = await sha256(bytes)
-            const stored = row.sha256 instanceof Uint8Array ? row.sha256 : undefined
-            if (hex(digest).startsWith(ref.hash) && (!stored || equalBytes(stored, digest)))
-                return {
-                    input: {
-                        bytes,
-                        sha256: hex(digest),
-                        type: ref.type || (typeof row.type === 'string' ? row.type : ''),
-                        filename,
-                    },
-                    without: false,
-                }
-            damaged = true
-        } catch {
-            damaged = true
+    const stored = await readStoredMedia(store, ref.hash)
+    if (stored.kind === 'whole')
+        return {
+            input: {
+                bytes: new Uint8Array(stored.bytes),
+                sha256: stored.sha256,
+                type: ref.type || stored.type,
+                filename,
+            },
+            without: false,
         }
-    }
+    const issue = stored.kind === 'missing' ? undefined : stored.kind
     const copied = source && fromSource(source, kind, ref.hash)
     if (source && copied)
         return {
@@ -147,7 +149,7 @@ export const planMediaItem = async (
                 filename,
             },
             without: false,
-            ...(damaged ? { damaged } : {}),
+            ...(issue ? { issue } : {}),
         }
-    return metadataOnly(damaged)
+    return metadataOnly(issue)
 }

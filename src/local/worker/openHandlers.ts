@@ -1,4 +1,5 @@
-import { FLUSH_STORES, prepareFlush, type FlushBatch } from '../flushWrite'
+import { FLUSH_STORES, prepareFlush, putMedia, type FlushBatch } from '../flushWrite'
+import type { PreparedForeign } from '../foreign'
 import { HANDLES } from '../handleRows'
 import { KeyRange } from '../kv/types'
 import { readEarlierChains } from '../open/earlier'
@@ -24,8 +25,10 @@ import {
     readOpened,
     type OpenReadReply,
 } from '../open/opened'
+import { importStatus } from '../open/pending'
+import { isStoredMediaWhole } from '../save/media'
 import { directWaiter, type Waiter } from '../scheduler'
-import type { Progress } from './core'
+import { refuseUnlessStored, StorageRefusedError, type Progress, type StorageCore } from './core'
 import type { WorkerContext } from './handlers'
 import type { CallScope } from './rpc'
 
@@ -35,6 +38,28 @@ import type { CallScope } from './rpc'
 
 /** Why a batch couldn't run: the file isn't open in this worker (a restart): read it again. */
 export type NotOpened = { kind: 'notOpened' }
+
+// Verify the file's media before adding the session to Recent Sessions. A failed
+// Replace has no open tab that could retry a pending Blob write.
+const keepMedia = async (
+    core: StorageCore,
+    media: PreparedForeign['media'],
+    wall: number,
+    waiter: Waiter,
+    progress: Progress,
+) => {
+    for (const [hash, item] of media) {
+        if (!(await isStoredMediaWhole(core, hash, waiter))) {
+            const stored = await core.write(['media', 'meta'], (tx) => putMedia(tx, item, wall), {
+                durability: 'strict',
+                ...progress,
+            })
+            if (!stored || !(await isStoredMediaWhole(core, hash, waiter)))
+                throw new StorageRefusedError('failed')
+        }
+        core.mediaStored(hash)
+    }
+}
 
 export const openHandlers = (context: WorkerContext, outside: Waiter = directWaiter) => {
     const waiterOf = (progress: Progress): Waiter => ({
@@ -67,6 +92,8 @@ export const openHandlers = (context: WorkerContext, outside: Waiter = directWai
             const progress: Progress = scope ?? {}
             const opened = openedFile(request.id)
             if (!opened) return { kind: 'notOpened' }
+            const keep = request.origin === 'replaced'
+            if (keep) refuseUnlessStored(context.core.status)
             const waiter = waiterOf(progress)
             const prepared = await prepareOpenHead(
                 opened,
@@ -84,9 +111,21 @@ export const openHandlers = (context: WorkerContext, outside: Waiter = directWai
                     ),
                 waiter,
             )
+            if (keep && prepared.foreign)
+                await keepMedia(
+                    context.core,
+                    prepared.foreign.media,
+                    request.wall,
+                    waiter,
+                    progress,
+                )
             const result = await context.core.write(
                 FLUSH_STORES,
-                (tx) => writeOpenHead(tx, opened, request, prepared),
+                async (tx) => {
+                    const stored = await writeOpenHead(tx, opened, request, prepared)
+                    if (keep && stored.mediaFailed?.length) throw new StorageRefusedError('failed')
+                    return stored
+                },
                 { durability: 'strict', ...progress },
             )
             for (const hash of result.mediaFailed ?? []) context.core.mediaFailed(hash)
@@ -130,7 +169,7 @@ export const openHandlers = (context: WorkerContext, outside: Waiter = directWai
 
         /** One background batch: prepared, then its own transaction. */
         openBatch: async (
-            { id, n }: { id: string; n: number },
+            { id, n, keep }: { id: string; n: number; keep?: true },
             scope?: CallScope,
         ): Promise<BatchOutcome | NotOpened> => {
             const progress: Progress = scope ?? {}
@@ -139,6 +178,7 @@ export const openHandlers = (context: WorkerContext, outside: Waiter = directWai
             const history = opened?.read.history
             const sessionId = opened?.sessionId
             if (!opened || !batch || !history || !sessionId) return { kind: 'notOpened' }
+            if (keep) refuseUnlessStored(context.core.status)
             const storedChunks =
                 batch.kind === 'chunks'
                     ? await context.core.read(
@@ -158,7 +198,7 @@ export const openHandlers = (context: WorkerContext, outside: Waiter = directWai
             return context.core.write(
                 ['sessions', 'entries', 'nodes', 'chunks', 'meta'],
                 (tx) => writeBatch(tx, sessionId, prepared, Date.now()),
-                progress,
+                keep ? { durability: 'strict', ...progress } : progress,
             )
         },
 
@@ -232,24 +272,16 @@ export const openHandlers = (context: WorkerContext, outside: Waiter = directWai
                 readEarlierChains(tx, docId, exclude),
             ),
 
-        /**
-         * Sessions whose open's import hasn't finished, with their chains
-         * (`importPending`); never one of a chain marked for Delete (R8).
-         */
-        openPendingImports: () =>
+        /** Imports a session or chain depends on. Startup resumes all unfinished imports. */
+        openPendingImports: (from?: string | { chainId: string }) =>
             context.core.read(['sessions', 'chains'], async (tx) => {
-                const out: { sessionId: string; chainId: string }[] = []
-                for (const row of (await tx.getAll('sessions', KeyRange.lowerBound(''))) as Record<
-                    string,
-                    unknown
-                >[]) {
-                    if (row.importPending !== true || typeof row.chainId !== 'string') continue
-                    const chain = (await tx.get('chains', row.chainId)) as
-                        Record<string, unknown> | undefined
-                    if (chain?.deleting !== undefined) continue
-                    out.push({ sessionId: String(row.id), chainId: row.chainId })
-                }
-                return out
+                const rows =
+                    from === undefined
+                        ? await tx.getAll('sessions', KeyRange.lowerBound(''))
+                        : typeof from === 'string'
+                          ? [await tx.get('sessions', from)]
+                          : await tx.index('sessions', 'chainId').getAll(from.chainId)
+                return (await importStatus(tx, rows)).pending
             }),
     }
 }

@@ -42,7 +42,6 @@ import { notifyFlusherStart, onFlusherStart } from './flusherStart'
 import { checkPrivateWindow, handleOf } from './handles'
 import { JournalWriter, type JournalWrite } from './journal/writer'
 import { displayName, forkNameOf, namePartsOf, sessionCopyOf } from './names'
-import { isImporting, whenImported } from './open/importLoop'
 import { createPeekSource, rememberRoots, slotLoader } from './peekSource'
 import { inspectSnapshot } from './records/inspect'
 import { setRetrySource } from './retryStoring'
@@ -145,10 +144,7 @@ export const offerReopen = (leaving: FlushSession, outgoing: Promise<boolean>) =
 
 let storingWorker: StorageWorker | undefined
 
-/**
- * Whether leaving the open session can lose it. The journal is written
- * first when it's due, as the leave and switch triggers do; its verification decides.
- */
+// Both the close prompt and session switches check the files used by the current chart.
 const durabilityInputs = () => ({
     status: storingWorker?.status,
     flusher,
@@ -162,9 +158,8 @@ export const isDurablyStored = () => {
 }
 
 /**
- * Runs the strict flush when the only thing missing is the first write: an edit made within the
- * flush delay of a visit's start is not stored yet, and the flush is due. A storing that is
- * paused or unavailable gets none, and a flush that fails leaves the reason in place.
+ * On a switch, give the first write of a session or a new media file time to finish.
+ * Do not retry a failed write here.
  */
 export const flushFirstWrite = async () => {
     if (notDurableReason(durabilityInputs()) !== 'notWritten') return
@@ -196,18 +191,6 @@ export const watchLifecycle = () => {
 /** Waits while a spec holds flushes, to leave edits only the journal has, as a kill does. */
 const whileStalled = async () => {
     while (window.nseFlushTest?.stall) await new Promise((resolve) => setTimeout(resolve, 50))
-}
-
-/** How long a slot load waits for the next load's import resume to start. */
-const RESUME_WAIT_MS = 4000
-
-/** Whether the session's import runs here, or starts within `RESUME_WAIT_MS` (the resume). */
-const importStarted = async (sessionId: string) => {
-    for (let waited = 0; waited < RESUME_WAIT_MS; waited += 100) {
-        if (isImporting(sessionId)) return true
-        await new Promise((resolve) => setTimeout(resolve, 100))
-    }
-    return isImporting(sessionId)
 }
 
 /** About every 10 s while storage is unavailable and there are changes. */
@@ -501,41 +484,28 @@ export const startStoring = (
         void instance.restarted()
     })
 
-    // A restored undo slot is built from its stored records, verified, when Undo or Redo reaches it.
-    // Right after a reload, a slot the resumed import hasn't brought yet loads once it has: the
-    // load waits for the resume to start, then for the import, and tries again.
-    const load = slotLoader((hex) => worker.call('readSnapshotVerified', hex))
-    // A BGM this tab holds is attached to the slot it names, so Undo and Redo land with audio.
-    setSlotLoader(async (snapshot) => {
-        try {
-            return withCachedBgm(await load(snapshot))
-        } catch (error) {
-            const id = instance.session?.id
-            // Only a session whose open's import hasn't finished waits for it.
-            const pending = id
-                ? await storedRead(worker, 'openPendingImports', undefined)
-                : undefined
-            // A failed read of the pending list rethrows the load's error.
-            if (
-                !id ||
-                pending?.storedRead !== 'value' ||
-                !pending.storedValue.some((each) => each.sessionId === id)
-            )
-                throw error
-            if (!(await importStarted(id))) throw error
-            await whenImported(id)
-            return withCachedBgm(await load(snapshot))
-        }
-    })
+    // Restored Undo and Redo steps use verified snapshots and any audio this tab holds.
+    const load = slotLoader(worker, () => instance.session)
+    setSlotLoader(async (snapshot, prefetch) => withCachedBgm(await load(snapshot, prefetch)))
 
     // A state that names audio it does not hold gets it from the media store.
     configureHeldBgm({
-        read: (hash, size) =>
-            worker.call('readMedia', hash, { timeoutMs: mediaTimeoutMs(size ?? 0) }),
+        read: async (hash, size) => {
+            const bytes = await worker.call('readMedia', hash, {
+                timeoutMs: mediaTimeoutMs(size ?? 0),
+            })
+            if (bytes && worker.status?.mode === 'stored') instance.rememberMedia(hash)
+            return bytes
+        },
         decode: decodeBgmData,
         atStartup: () => startupGate.phase !== 'done',
-        store: (item) =>
-            worker.call('storeMedia', item, { timeoutMs: mediaTimeoutMs(item.bytes.byteLength) }),
+        store: async (item) => {
+            const stored = await worker.call('storeMedia', item, {
+                timeoutMs: mediaTimeoutMs(item.bytes.byteLength),
+            })
+            if (stored && worker.status?.mode === 'stored') instance.rememberMedia(item.hash)
+            return stored
+        },
     })
 
     // History's entries are peeked from memory or their stored snapshots.

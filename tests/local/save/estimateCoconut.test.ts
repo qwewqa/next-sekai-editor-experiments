@@ -3,26 +3,14 @@ import { existsSync } from 'node:fs'
 import test from 'node:test'
 import { totalOf } from '../../../src/editor/save/total'
 import { estimateSaveSize } from '../../../src/local/save/estimate'
-import type { State } from '../../../src/state'
-import { replaceNote } from '../../../src/state/mutations/slides/note'
-import { createTransaction } from '../../../src/state/transaction'
 import { sampleState } from '../records/samples'
-import { Fixture, save } from './fixture'
+import { Fixture, save, widenForStep } from './fixture'
 
 // The size preview on the coconut level (AUD-A-10): the generated large chart deflates its
 // `level.json` to 0.21 of the canonical bytes and coconut to 0.16, so a ratio fixed on the first
 // ran 12 to 28% high on the second. The level is not in the repository (test_level_data/).
 
 const LEVEL = 'test_level_data/coconut-next-sekai-24887.json'
-
-const widen = (state: State, n: number) => {
-    const notes = [...state.store.slides.note.values()].flat()
-    const target = notes[(n * 7919) % notes.length]
-    assert.ok(target)
-    const transaction = createTransaction(state)
-    replaceNote(transaction, target, { ...target, size: target.size + 0.25 })
-    return transaction.commit([])
-}
 
 for (const steps of [3, 30]) {
     test(
@@ -33,7 +21,7 @@ for (const steps of [3, 30]) {
             let state = sampleState(LEVEL)
             await fixture.start(state)
             for (let k = 1; k < steps; k++) {
-                state = widen(state, k)
+                state = widenForStep(state, k)
                 await fixture.editState(state, `Edit ${k}`)
             }
             await fixture.flush()

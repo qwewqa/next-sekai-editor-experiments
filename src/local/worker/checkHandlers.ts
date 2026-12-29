@@ -5,11 +5,11 @@ import {
     openStoredCheck,
     type StoredBatchResult,
     type StoredCheck,
+    type StoredCheckOpen,
 } from '../check/stored'
 import { hashKey } from '../db'
 import { fromHex16 } from '../hash'
 import type { SaveStore } from '../save/bodies'
-import type { ModelRefusal } from '../save/model'
 import type { Progress } from './core'
 import type { WorkerContext } from './handlers'
 import type { CallScope } from './rpc'
@@ -30,8 +30,7 @@ export type CheckFileOpenResult =
     | { kind: 'read'; id: string; batches: number; bytes: number }
 
 export type CheckStoredOpenResult =
-    | { kind: 'noChain' }
-    | { kind: 'refused'; reason: ModelRefusal }
+    | Exclude<StoredCheckOpen, { kind: 'opened' }>
     /** `batches` of roots to check with `checkStoredBatch`, `roots` in all. */
     | { kind: 'opened'; id: string; batches: number; roots: number }
 
