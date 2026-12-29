@@ -22,8 +22,8 @@ export type ChainRow = {
     /** This tab's chain: the open session stands for it, and the row is Back to Now. */
     thisTab: boolean
     badge?: Badge
-    /** `newer` and `damaged` rows are shown but can be neither peeked nor restored. */
-    readable: RecentReadable
+    /** Only a current, readable copy can be previewed or restored. */
+    readable: RecentReadable | 'closing'
 }
 
 /**
@@ -49,6 +49,8 @@ export type ListContext = {
     calendar: Calendar
     /** The chain this tab has open, when it is stored. */
     thisChain: string | undefined
+    /** The stored row is out of date while the last edits are still in this tab. */
+    closing?: ReadonlySet<string> | undefined
     /** Sessions another tab or window holds. */
     elsewhere: ReadonlySet<string>
     /** Rows a peek or Restore found unreadable since the read, by chain. */
@@ -118,13 +120,18 @@ export const buildRows = (chains: readonly RecentChain[], context: ListContext):
             thisTab,
             ...(badge ? { badge } : {}),
             readable:
-                chain.readable === 'yes'
-                    ? (context.failed.get(chain.chainId) ?? 'yes')
-                    : chain.readable,
+                !thisTab && context.closing?.has(chain.chainId)
+                    ? 'closing'
+                    : chain.readable === 'yes'
+                      ? (context.failed.get(chain.chainId) ?? 'yes')
+                      : chain.readable,
         })
     }
     return rows
 }
+
+/** This tab's open session and sessions still being written have no menu or Delete action. */
+export const canManageSession = (row: SessionRow) => !row.thisTab && row.readable !== 'closing'
 
 /** Whether the row can be peeked: readable, and not this tab's own (that one is Back to Now). */
 export const peekable = (row: SessionRow) => row.readable === 'yes' && !row.thisTab

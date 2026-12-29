@@ -7,6 +7,7 @@ import {
 } from '../editor/commands/exportLevel/memory'
 import { setTargetLock } from '../editor/commands/exportLevel/targetLock'
 import { setFileActions } from '../editor/file'
+import { sessionsChanged } from '../editor/history/sessionsChanged'
 import { loadForAction } from '../editor/loadFailure'
 import { configureHeldBgm, decodeBgmData, withCachedBgm } from '../editor/media/heldBgm'
 import { getVerticalScale } from '../editor/navigation'
@@ -310,6 +311,8 @@ export const startStoring = (
             createHistoryOperation({ id: 'nse.continue', data: { fromTime } }),
         onRoots: rememberRoots,
         onFlushed: (report) => {
+            // The list may have read the previous session before its last write finished.
+            if (report.sessionId !== instance.session?.id) sessionsChanged()
             if (test) reports.push(report)
         },
         onError: (error) => {

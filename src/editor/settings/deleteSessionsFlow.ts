@@ -11,7 +11,7 @@ import { interpolate } from '../../utils/interpolate'
 import { causeOf } from '../file/notStored'
 import { pausedReasonLine } from '../file/notStoredReason'
 import { backToNow, peekedSession } from '../history/selection'
-import { deleteChanged } from '../history/sessionsChanged'
+import { sessionsChanged } from '../history/sessionsChanged'
 import { notify } from '../notification'
 import { shownName } from '../shownName'
 import { confirmLines } from './deleteChoices'
@@ -124,7 +124,7 @@ export const runDeleteSessions = async (): Promise<void> => {
         else if (done) notify(done, { card: true })
         else if (failed) notify(failed, { card: true, severity: 'error' })
         // The user's own act, so Recent Sessions is read again at once, even while the pointer or focus holds its rows still.
-        if (result.deleted > 0) deleteChanged()
+        if (result.deleted > 0) sessionsChanged()
     } finally {
         deleteSessionsRunning.value = false
     }

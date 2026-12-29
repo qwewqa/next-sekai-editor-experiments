@@ -50,6 +50,7 @@ import {
 } from './sessionActions'
 import {
     buildRows,
+    canManageSession,
     createRecentList,
     peekable,
     restoreMode,
@@ -58,7 +59,7 @@ import {
     type NavRow,
 } from './sessions'
 import { sessionDelete } from './sessionDeleteLive'
-import { onDeleteChanged } from './sessionsChanged'
+import { onSessionsChanged } from './sessionsChanged'
 import { listFocus } from './state'
 
 // Recent Sessions: one row per chain, newest first, under the Timeline's day
@@ -115,6 +116,7 @@ const rows = computed(() =>
     buildRows(list.chains.value, {
         calendar: calendar.value,
         thisChain: thisChain.value,
+        closing: flusher?.closingChains,
         elsewhere: list.elsewhere.value,
         failed: failedRows.value,
         deleted: sessionDelete.inline.value,
@@ -185,6 +187,7 @@ const notesText = (row: ChainRow) => {
 
 /** The caption: time, the notes (or why the session cannot be opened), the file name. */
 const captionOf = (row: ChainRow) => {
+    if (row.readable === 'closing') return i18n.value.state.notStored
     const label = row.thisTab
         ? liveRow.value.label
         : labelOf({
@@ -201,6 +204,7 @@ const captionOf = (row: ChainRow) => {
 
 const accessibleOf = (row: ChainRow) => {
     const name = nameOf(row)
+    if (row.readable === 'closing') return [name, i18n.value.state.notStored].join(', ')
     const file = row.chain.file
     const label = row.thisTab
         ? liveRow.value.accessible
@@ -321,10 +325,10 @@ const onFocusout = (event: FocusEvent) => {
     list.hold('focus', false)
 }
 
-// --- Delete: the chain is marked, and its row becomes an inline Undo row where it stood. `?safe`
-// is read-only and this tab's own chain is open, so neither is deleted from here.
+// --- Delete. The marked chain becomes an inline Undo row where it stood.
+// Delete is unavailable in `?safe`, for this tab's open chain and for chains still being written.
 const deletable = (row: NavRow | undefined): row is ChainRow =>
-    !safe && row?.type === 'chain' && !row.thisTab
+    !safe && row?.type === 'chain' && canManageSession(row)
 
 const deleteRow = async (row: NavRow | undefined) => {
     if (!deletable(row)) return
@@ -610,12 +614,11 @@ const onVisible = () => {
     if (document.visibilityState === 'visible') refresh()
 }
 let channel: BroadcastChannel | undefined
-// A Delete, an Undo or a chain found gone changes the list: it reads at once, the user's own act.
-let stopDeleteChanges: (() => void) | undefined
+let stopSessionChanges: (() => void) | undefined
 onMounted(() => {
     bump('features.recentTab')
     sessionDelete.listShown(true)
-    stopDeleteChanges = onDeleteChanged(() => void list.refresh({ now: true }))
+    stopSessionChanges = onSessionsChanged(() => void list.refresh({ now: true }))
     void list.refresh({ now: true })
     void readBrowserFacts().then(
         (known) => {
@@ -646,7 +649,7 @@ onBeforeUnmount(() => {
     disposed = true
     focusToken++
     list.dispose()
-    stopDeleteChanges?.()
+    stopSessionChanges?.()
     sessionDelete.listShown(false)
     cancelLongPress()
     window.removeEventListener('pageshow', refresh)
@@ -814,6 +817,7 @@ const notePointer = (event: PointerEvent) => {
                                 'sessions-row-disabled': row.readable !== 'yes',
                             }"
                             :aria-selected="selectedId === row.id"
+                            :aria-disabled="row.readable === 'closing' || undefined"
                             :aria-label="accessibleOf(row)"
                             @click="onRowClick(row)"
                             @contextmenu="onContextMenu($event, row)"

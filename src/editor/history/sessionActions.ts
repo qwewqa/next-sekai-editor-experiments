@@ -8,7 +8,7 @@ import { isSafeMode } from '../../safe'
 import { loadForAction } from '../loadFailure'
 import { restoreStored } from '../restoreStored'
 import { backToNow, requestSessionPeek } from './selection'
-import { restoreMode, type ChainRow, type SessionRow } from './sessions'
+import { canManageSession, restoreMode, type ChainRow, type SessionRow } from './sessions'
 import { historyTab } from './state'
 
 // What Recent Sessions' rows do: Restore Session, Restore as a Copy
@@ -63,7 +63,7 @@ export const sessionMenuItems = (
     held: ReadonlySet<string>,
     safe = isSafeMode(),
 ): SessionMenuItem[] => {
-    if (row.thisTab) return []
+    if (!canManageSession(row)) return []
     const strings = i18n.value
     // The items follow who holds the head as the menu opens, never the badge of an earlier read.
     const elsewhere = held.has(row.chain.head.sessionId)

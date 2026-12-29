@@ -516,6 +516,19 @@ export class Flusher {
         return this.sessions.some((session) => session.pending.length > 0)
     }
 
+    /**
+     * Sessions this tab left with edits not yet available to Recent Sessions.
+     * Acknowledged entries are available even when held only in memory.
+     */
+    get closingChains() {
+        const chains = new Set<string>()
+        for (const session of this.sessions) {
+            if (session !== this.current && session.pending.length && this.unflushed(session))
+                chains.add(session.chainId)
+        }
+        return chains
+    }
+
     /** A missing item must be sent again, even after an earlier successful write. */
     mediaKnown(hash: string) {
         return this.knownMedia.has(hash) && !this.resendMedia.has(hash)

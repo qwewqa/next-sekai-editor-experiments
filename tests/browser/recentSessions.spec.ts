@@ -456,13 +456,22 @@ test('a downloaded file reads as its name on the open row and on a stored row, w
         second.chainId,
     )
 
-    // A change shows at once on the open row, and on the stored row once it is stored.
+    // The open row shows a change at once. After a switch the stored copy is out of date
+    // until the last edit reaches storage.
+    const hold = await holdWorker(page, 'flush')
     await edit(page, { title: 'Gamma', life: 970 })
     await expect(caption(second.chainId)).toHaveText(downloadCaption('beta.nxsp', true))
-    await flush(page)
     await newSession(page)
-    await expect(caption(second.chainId)).toHaveText(downloadCaption('beta.nxsp', true))
+    await hold.reached()
+    await expect(caption(second.chainId)).toHaveText(messages.state.notStored)
+    await expect(page.locator(`[data-chain="${second.chainId}"] [data-sessions-more]`)).toHaveCount(
+        0,
+    )
     await expect(caption(first.chainId)).toHaveText(downloadCaption('alpha.nxsp'))
+    await hold.release()
+    await expect(caption(second.chainId)).toHaveText(downloadCaption('beta.nxsp', true))
+    await caption(second.chainId).click()
+    await expect.poll(() => peekedLife(page)).toBe(970)
 })
 
 test('a list that cannot be read says so with Try Again, never an empty list', async ({ page }) => {
