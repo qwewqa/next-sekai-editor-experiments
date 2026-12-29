@@ -20,6 +20,9 @@ import { visibleLines } from './visibleLines'
 
 const bundle = '**/tempo-detect/staged-17-f16.rten.onnx.bundle.br'
 
+// These UI tests run the model in WebAssembly. Software WebGL is slow on shared runners.
+const useWasm = () => localStorage.setItem('nse.test.tempoBackend', 'wasm')
+
 test('WebGL 2 and its WebAssembly fallback agree within 1e-3 on the same audio', async ({
     page,
 }) => {
@@ -115,6 +118,7 @@ devTest(
         })
         await page.setViewportSize({ width: 1280, height: 800 })
         await openEditor(page)
+        await page.evaluate(useWasm)
         await seedBgm(page, makeClickTrackWav(10), 0.1)
         const before = await readChartTempoState(page)
 
@@ -441,9 +445,6 @@ test('Fit reports 8 of 16 matching clicks after a timing shift', async ({ page }
     await expect(dialog.locator('[data-timing-use-fit]')).toBeInViewport({ ratio: 1 })
     await expect(summary).toBeInViewport({ ratio: 1 })
 })
-
-// Either backend exercises the model here. Software WebGL is slow on shared runners.
-const useWasm = () => localStorage.setItem('nse.test.tempoBackend', 'wasm')
 
 test('a pending Fit does not move to a different section', async ({ page }) => {
     test.setTimeout(60_000)

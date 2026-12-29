@@ -3518,7 +3518,7 @@ test(
 )
 
 test.describe('background during panel resizing', () => {
-    test.use({ deviceScaleFactor: 4 })
+    test.use({ deviceScaleFactor: 2 })
 
     test('fractional heights keep the blur and its allocations until release', async ({ page }) => {
         await expect

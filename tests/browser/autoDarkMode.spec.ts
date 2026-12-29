@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { themes } from '../../src/themes'
 
 // Chrome on Android can darken pages itself while the system is dark (auto dark mode), and the
@@ -7,16 +7,9 @@ import { themes } from '../../src/themes'
 // A white raised button in Light, which Chrome turns dark.
 const button = (page: Page) => page.locator('[data-editor-toolbar] button[title="Undo"]')
 
-/** The element's picture once two in a row match: after load, a notice slides in just above it. */
-const settled = async (locator: Locator) => {
-    let previous = await locator.screenshot()
-    for (;;) {
-        await locator.page().waitForTimeout(100)
-        const shot = await locator.screenshot()
-        if (shot.equals(previous)) return shot
-        previous = shot
-    }
-}
+// The startup notice casts a shadow over Undo until it closes.
+const buttonShot = (page: Page) =>
+    button(page).screenshot({ style: '[data-notice-card] { visibility: hidden }' })
 
 /** A light-scheme element's `Canvas` background is white unless the browser darkens it. */
 const autoDarkActive = (page: Page) =>
@@ -38,12 +31,13 @@ for (const theme of themes)
         }, theme)
         await page.goto('/')
         await expect(page.locator('canvas.editor-chart')).toBeVisible()
+        await expect(page.locator('[data-startup-gate]')).toBeHidden()
         await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
         await expect(button(page)).toBeVisible()
-        const before = await settled(button(page))
+        const before = await buttonShot(page)
 
         const cdp = await page.context().newCDPSession(page)
         await cdp.send('Emulation.setAutoDarkModeOverride', { enabled: true })
         await expect.poll(() => autoDarkActive(page)).toBe(true)
-        expect(await button(page).screenshot()).toEqual(before)
+        expect(await buttonShot(page)).toEqual(before)
     })
