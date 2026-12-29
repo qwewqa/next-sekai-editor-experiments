@@ -239,11 +239,37 @@ export function cutAt(segs: Seg[], cuts: readonly number[]): Seg[] {
     return out
 }
 
+// Try the pulse at either end when the longer windows miss beats or peaks.
+// Keep fitGrown for merge tests. A short run on one side of a change can
+// make the combined section look steadier than it is.
+function fitSection(pt: Float64Array, pw: Float64Array): F.Line | null {
+    let best = F.fitGrown(pt, pw)
+    if (!best || F.coversPulse(best)) return best
+    for (const size of [F.MIN_PEAKS, 2 * F.MIN_PEAKS]) {
+        if (size >= pt.length) break
+        for (const start of [0, pt.length - size]) {
+            const end = start + size
+            const local = F.fitQuick(pt.subarray(start, end), pw.subarray(start, end))
+            if (!local || !F.coversPulse(local)) continue
+            const line = F.fitAt(pt, pw, local.origin, local.period, best.lo, best.hi)
+            if (
+                line &&
+                line.kept >= best.kept &&
+                line.coverage >= best.coverage &&
+                line.cost < best.cost - TIE_EPS
+            ) {
+                best = line
+            }
+        }
+    }
+    return best
+}
+
 export function fitSegments(pk: Peaks, segs: Seg[]): Seg[] {
     for (const s of segs) {
         const pt = pk.times.subarray(s.i0, s.i1)
         const pw = pk.probs.subarray(s.i0, s.i1)
-        s.line = pt.length >= MIN_FIT_BEATS ? F.fitGrown(pt, pw) : null
+        s.line = fitSection(pt, pw)
     }
     return segs
 }
@@ -649,8 +675,8 @@ export function refineBoundaries(
         if (bestCut !== null && bestCut !== b.i0) {
             a.i1 = bestCut
             b.i0 = bestCut
-            a.line = F.fitGrown(pt.subarray(a.i0, a.i1), pw.subarray(a.i0, a.i1))
-            b.line = F.fitGrown(pt.subarray(b.i0, b.i1), pw.subarray(b.i0, b.i1))
+            a.line = fitSection(pt.subarray(a.i0, a.i1), pw.subarray(a.i0, a.i1))
+            b.line = fitSection(pt.subarray(b.i0, b.i1), pw.subarray(b.i0, b.i1))
         }
     }
     return segs

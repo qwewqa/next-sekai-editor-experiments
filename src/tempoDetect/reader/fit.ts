@@ -17,6 +17,7 @@ export const SEED_S = 10.0
 export const SEED_CANDIDATES = 3
 export const GROW_S = 5.0
 export const MIN_PEAKS = 8
+export const MIN_FIT_COVERAGE = 0.75
 export const SEED_COMB_S = 0.015
 export const SCALE = 0.01
 export const CLIP = 9.0
@@ -28,11 +29,17 @@ export type Line = {
     readonly origin: number
     readonly period: number
     readonly sigma: number
+    readonly peakCount: number
     readonly kept: number
     readonly coverage: number
     readonly cost: number
     readonly lo: number
     readonly hi: number
+}
+
+// Most beats on the grid must match peaks, and most peaks must match beats.
+export function coversPulse(line: Line): boolean {
+    return line.coverage >= MIN_FIT_COVERAGE && line.kept >= MIN_FIT_COVERAGE * line.peakCount
 }
 
 export function lineBpm(line: Line): number {
@@ -200,6 +207,7 @@ export function finishLine(
         origin,
         period,
         sigma,
+        peakCount: pt.length,
         kept: ks.length,
         coverage: cov,
         cost,
@@ -629,6 +637,7 @@ export function autocorrFallbackLine(
         origin,
         period,
         sigma: 0.025,
+        peakCount: 0,
         kept: 0,
         coverage: 0.0,
         cost: 0.0,

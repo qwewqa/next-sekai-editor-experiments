@@ -15,12 +15,14 @@ import {
 } from '../../../tempoDetect/reader/calibration'
 import { SNAP_MARGIN } from '../../../tempoDetect/reader/decode'
 import {
+    coversPulse,
     fitAt,
     fitGrown,
     fitQuick,
     KEEP_TOL,
     kept,
     lineBpm,
+    MIN_FIT_COVERAGE,
     MIN_PEAKS,
     snapFree,
     type Line,
@@ -72,7 +74,6 @@ export const SUGGESTION_MATCH_BPM_REL_TOL = 0.0005
 export const WEAK_REGION_THRESHOLD = 0.5
 
 const LEVEL_MATCH_TOLERANCE = 0.02
-export const MIN_FIT_COVERAGE = 0.75
 const BEAT_EPS = 1e-9
 const TIME_EPS = 1e-12
 const SUGGESTION_MATCH_TIME_S = BEAT_MATCH_WINDOW_S + TIME_EPS
@@ -321,9 +322,6 @@ export const checkFitWithModel = (
 const fitCoverage = ({ matchedBeats, clickCount, peakCount }: FitSectionSummary) =>
     matchedBeats / Math.max(clickCount, peakCount, 1)
 
-const coversPulse = (line: Line, count: number) =>
-    line.coverage >= MIN_FIT_COVERAGE && line.kept >= MIN_FIT_COVERAGE * count
-
 const chooseBestLevelLine = (
     model: CachedTimingModel,
     pt: Float64Array,
@@ -352,7 +350,7 @@ const chooseBestLevelLine = (
     // Weak offbeats can favor double tempo even when the chart and most peaks agree.
     const untimed = hint === 'default'
     const plausible = untimed ? baseBpm >= 50 && baseBpm <= 240 : nearTempo(baseBpm, anchor.bpm)
-    if (plausible && coversPulse(line, pt.length)) return line
+    if (plausible && coversPulse(line)) return line
 
     let bestScore = Number.NEGATIVE_INFINITY
     let bestDistance = Infinity
@@ -463,8 +461,8 @@ const fitFromMarker = (
     endS: number,
 ) => {
     const startS = fitStart(anchorT)
-    let run: { line: Line; count: number; followsBars: boolean } | null = null
-    for (let size = MIN_PEAKS; (run?.count ?? 0) < pt.length; size *= 2) {
+    let run: { line: Line; followsBars: boolean } | null = null
+    for (let size = MIN_PEAKS; (run?.line.peakCount ?? 0) < pt.length; size *= 2) {
         const times = pt.subarray(0, size)
         const weights = pw.subarray(0, size)
         const hi = pt[size - 1] ?? endS
@@ -473,13 +471,13 @@ const fitFromMarker = (
             : fitQuick(times, weights, startS, hi, 4)
         // Stray peaks can distort the first estimate. Retry from scratch with
         // more peaks. Keep the shorter fit if the retry fails.
-        if (Number.isInteger(anchor.meter) && (!next || !coversPulse(next, times.length))) {
+        if (Number.isInteger(anchor.meter) && (!next || !coversPulse(next))) {
             if (size === MIN_PEAKS && size < pt.length) continue
-            if (run?.count !== MIN_PEAKS) break
+            if (run?.line.peakCount !== MIN_PEAKS) break
             next = fitQuick(times, weights, startS, hi, 4)
         }
         if (!next) break
-        const uniform: boolean = coversPulse(next, times.length)
+        const uniform: boolean = coversPulse(next)
         if (!uniform) {
             if (Number.isInteger(anchor.meter)) break
             // The last beat of a fractional bar is short. Check the clicks that
@@ -495,7 +493,7 @@ const fitFromMarker = (
             )
             if (matchedBeats < MIN_FIT_COVERAGE * Math.max(peakCount, clickCount)) break
         }
-        run = { line: next, count: times.length, followsBars: !uniform }
+        run = { line: next, followsBars: !uniform }
     }
     return run
 }
@@ -540,11 +538,11 @@ export const previewFitSectionWithModel = (
         opening && (!first || agrees)
             ? null
             : (fitGrown(pt, pw, startS, endS) ?? fitQuick(pt, pw, startS, endS, 4))
-    const run = whole && coversPulse(whole, pt.length) ? null : opening
+    const run = whole && coversPulse(whole) ? null : opening
     const base = run?.line ?? whole
     if (run) {
-        pt = pt.subarray(0, run.count)
-        pw = pw.subarray(0, run.count)
+        pt = pt.subarray(0, run.line.peakCount)
+        pw = pw.subarray(0, run.line.peakCount)
     }
     const bars = measureBars(
         model.barPeakTimes,

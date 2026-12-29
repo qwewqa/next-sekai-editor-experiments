@@ -1,3 +1,4 @@
+export { MIN_FIT_COVERAGE } from '../../../tempoDetect/reader/fit'
 export { connectSections, planFit } from './alignment'
 export {
     MIN_SECTION_BEAT_GAP,
@@ -54,7 +55,6 @@ export {
     type ScheduledPreviewClick,
 } from './math'
 export {
-    MIN_FIT_COVERAGE,
     SUGGESTION_MATCH_BPM_REL_TOL,
     WEAK_REGION_THRESHOLD,
     buildTimingSuggestions,

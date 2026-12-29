@@ -1,3 +1,9 @@
+import {
+    DEFAULT_CALIBRATION,
+    FROZEN_READER_CODE_SHA256,
+    READER_VERSION,
+    SCHEMA_VERSION,
+} from '../../src/tempoDetect/reader/calibration'
 import type {
     ReaderV2ChangeCandidate,
     ReaderV2Result,
@@ -30,13 +36,13 @@ export function makeSection(overrides: Partial<ReaderV2Section> = {}): ReaderV2S
 
 export function makeResult(sections: readonly ReaderV2Section[]): ReaderV2Result {
     return {
-        schema: 'reader-v2/1',
+        schema: SCHEMA_VERSION,
         reader: {
             name: 'reader_v2',
-            version: '2.0.0',
-            code_sha256: '5a6cecda100d84922fef4bba9efb73033a28a2c30dd37c318336db942b7d250e',
-            model: 'ship_rall_s1',
-            calibration_sha256: 'c0ea207e9f8138d74e03e07630d00c1134e9da1562bbd882342547bb0fd08650',
+            version: READER_VERSION,
+            code_sha256: FROZEN_READER_CODE_SHA256,
+            model: DEFAULT_CALIBRATION.model,
+            calibration_sha256: DEFAULT_CALIBRATION.calibrationSha256,
             mode: 'full',
         },
         refused: false,

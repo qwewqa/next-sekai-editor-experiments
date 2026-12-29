@@ -202,16 +202,7 @@ function tempoAlternativesForLine(
     cal: Platt,
     latencyS: number,
 ): ReaderV2TempoAlternative[] {
-    const baseLine: F.Line = {
-        origin: line.origin,
-        period: 60.0 / bpm,
-        sigma: line.sigma,
-        kept: line.kept,
-        coverage: line.coverage,
-        cost: line.cost,
-        lo: line.lo,
-        hi: line.hi,
-    }
+    const baseLine = { ...line, period: 60.0 / bpm }
     const [e1] = TM.levelEvidence(beatLogits, baseLine, 1.0, cal, latencyS)
     const [eh] = TM.levelEvidence(beatLogits, baseLine, 0.5, cal, latencyS)
     const [ed] = TM.levelEvidence(beatLogits, baseLine, 2.0, cal, latencyS)
@@ -313,6 +304,7 @@ export class ReaderV2 {
                 origin: startS,
                 period: per,
                 sigma: 0.05,
+                peakCount: 0,
                 kept: 0,
                 coverage: 0.0,
                 cost: 0.0,
@@ -660,14 +652,9 @@ export class ReaderV2 {
                                   ln.lo,
                                   ln.hi,
                               ) ?? {
+                                  ...ln,
                                   origin: oVal,
                                   period: ln.period / fVal,
-                                  sigma: ln.sigma,
-                                  kept: ln.kept,
-                                  coverage: ln.coverage,
-                                  cost: ln.cost,
-                                  lo: ln.lo,
-                                  hi: ln.hi,
                               })
                     if (eVal > bestScore + TIE_EPS) {
                         bestScore = eVal

@@ -244,6 +244,33 @@ test('weak periodic pulses recover a multiple of 120 BPM without tempo input', (
     )
 })
 
+test('weak offbeats alone do not double a 50 BPM pulse', () => {
+    const beat = new Float32Array(510).fill(-6)
+    const bar = new Float32Array(510).fill(-6)
+    for (let i = 30; i < beat.length; i += 60) {
+        beat[i] = 3
+        beat[i + 30] = 0.5
+    }
+    assert.equal(readTempoMapNoTempo({ beat, bar }).sections[0]?.bpm, 50)
+
+    // A bar every two pulses can also fit four beats at 100 BPM.
+    for (let i = 30; i < bar.length; i += 120) bar[i] = 5
+    assert.equal(readTempoMapNoTempo({ beat, bar }).sections[0]?.bpm, 100)
+})
+
+test('a steady opening sets the tempo despite later offbeats', () => {
+    const beat = new Float32Array(300).fill(-8)
+    const bar = new Float32Array(300).fill(-8)
+    // Eight beats at 120 BPM, then a missing beat and four peaks a third of a beat late.
+    for (let i = 0; i < 12; i++) {
+        if (i !== 8) beat[5 + 25 * i] = 5
+        if (i >= 8) beat[13 + 25 * i] = 5
+    }
+    const result = readTempoMapNoTempo({ beat, bar })
+    assert.equal(result.sections[0]?.bpm, 120)
+    assert.ok(!result.fallback)
+})
+
 test('determinism and readTempoMapNoTempo mode', () => {
     const stepCase = bundle.cases[2]
     assert.ok(stepCase)

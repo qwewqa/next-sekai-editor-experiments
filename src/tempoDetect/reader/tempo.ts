@@ -1,4 +1,4 @@
-import { type Line, lineBpm } from './fit'
+import { coversPulse, type Line, lineBpm } from './fit'
 import {
     circDist,
     diffArray,
@@ -25,6 +25,7 @@ export const EV_RADIUS = 2
 export const CONT_LO = 0.71
 export const CONT_HI = 1.41
 export const EXACT_TWO = 0.02
+const BAR_DURATION_TOLERANCE = 0.1
 export const BAR_MIN_FOR_DUR = 3
 export const FACTORS: readonly number[] = [0.5, 1.0, 2.0]
 export const ALL_FACTORS: readonly number[] = [0.25, 0.5, 1.0, 2.0, 4.0]
@@ -455,7 +456,6 @@ export function levelPathDp(
     latencyS: number,
     jumpPrice = 20.0,
     switchPrice = 4000.0,
-    globalClose = 0.2,
 ): readonly [number[], number[], number, number] {
     const n = lines.length
     if (n === 0) return [[], [], 1.0, 0.0]
@@ -467,8 +467,19 @@ export function levelPathDp(
         for (const f of ALL_FACTORS) {
             map.set(f, levelEvidence(beatLogits, ln, f, cal, latencyS)[0])
         }
+        const bar = barDurationIn(barTimes, ln)
+        const twoBeats =
+            bar !== null && Math.abs(bar / (2 * ln.period) - 1) <= BAR_DURATION_TOLERANCE + TIE_EPS
+        if (lineBpm(ln) >= 50 - TIE_EPS && coversPulse(ln) && !twoBeats) {
+            // Weak offbeats can favor double tempo. Let a faster grid win only
+            // if it fits the neighboring sections better.
+            const pulse = map.get(1) ?? 0
+            for (const [factor, score] of map) {
+                if (factor > 1 && score > pulse) map.set(factor, pulse)
+            }
+        }
         ev.push(map)
-        bdur.push(barDurationIn(barTimes, ln))
+        bdur.push(bar)
     }
 
     const trans = (i: number, fa: number, fb: number): number => {
@@ -482,7 +493,8 @@ export function levelPathDp(
         if (mults.some((m) => Math.abs(rho / m - 1.0) <= EXACT_TWO)) {
             const da = bdur[i] ?? null
             const db = bdur[i + 1] ?? null
-            const changes = da !== null && db !== null && Math.abs(da / db - 1.0) > 0.1
+            const changes =
+                da !== null && db !== null && Math.abs(da / db - 1.0) > BAR_DURATION_TOLERANCE
             if (!changes) c += switchPrice
         }
         return c
@@ -552,17 +564,13 @@ export function levelPathDp(
         if (vb !== va) return vb - va
         return a - b
     })
-    let gBest = ranked[0] ?? 1.0
+    const gBest = ranked[0] ?? 1.0
     let gMargin = 0.0
     if (ranked.length > 1) {
-        const r0 = ranked[0] ?? 1.0
         const r1 = ranked[1] ?? 1.0
-        const top = totals.get(r0) ?? 0
+        const top = totals.get(gBest) ?? 0
         const second = totals.get(r1) ?? 0
         gMargin = (top - second) / Math.max(Math.abs(top), 1e-9)
-        if (gMargin < globalClose && r1 > r0) {
-            gBest = r1
-        }
     }
 
     const factorsOut = path.map((p) => p * gBest)
