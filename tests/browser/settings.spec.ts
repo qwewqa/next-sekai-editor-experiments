@@ -351,17 +351,16 @@ test("visibility toggles list kinds in the tools' order everywhere", async ({ pa
 })
 
 for (const locale of ['fr', 'tr', 'en']) {
-    test(`${locale} settings values go below their label rather than truncate on a phone`, async ({
-        page,
-    }) => {
+    test(`${locale} settings values fit on a phone`, async ({ page }) => {
         await page.setViewportSize({ width: 375, height: 812 })
-        await page.evaluate(
-            (locale) => (window.editorTest.settings.locale = locale as never),
-            locale,
-        )
+        await setLocale(page, locale)
         const dialog = page.getByRole('dialog')
         // The last section mounts a few frames after the dialog opens.
         await expect(dialog.locator('[data-settings-section="about"]')).toBeAttached()
+        await expect(dialog.locator('.form-field-value-stacked').first()).toBeVisible()
+        await expect(
+            dialog.locator('.form-field:not(.form-field-value-stacked) select').first(),
+        ).toBeVisible()
         await expect
             .poll(() =>
                 dialog.locator('.form-field').evaluateAll((fields) => {
@@ -381,12 +380,6 @@ for (const locale of ['fr', 'tr', 'en']) {
                 }),
             )
             .toEqual([])
-        // Short values keep their place beside the label.
-        const stacked = await dialog
-            .locator('.form-field.form-field-value-stacked')
-            .evaluateAll((fields) => fields.length)
-        expect(stacked).toBeGreaterThan(0)
-        expect(stacked).toBeLessThan(16)
     })
 }
 

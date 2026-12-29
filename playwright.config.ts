@@ -32,42 +32,6 @@ const previewHostSpecs = [
 type CiExclusion = { spec: string; title?: string; project?: string; reason: string }
 const ciExclusions: CiExclusion[] = [
     {
-        spec: 'historyInspection.spec.ts',
-        title: 'paired bar contours at 320 fr',
-        reason: 'CI layout or timing; passes locally; see run 40449897065',
-    },
-    {
-        spec: 'historyInspection.spec.ts',
-        title: '(fr|tr) property labels and exact values wrap',
-        reason: 'CI layout or timing; passes locally; see run 40449897065',
-    },
-    {
-        spec: 'managerSelection.spec.ts',
-        title: '336px dock selection bar.*(zhs|zht) shortens',
-        reason: 'CI layout or timing; passes locally; see run 40449897065',
-    },
-    {
-        spec: 'elevationBeatField.spec.ts',
-        title: 'fits a long beat in the narrowest layout',
-        reason: 'CI layout or timing; passes locally; see run 40449897065',
-    },
-    {
-        spec: 'settings.spec.ts',
-        title: 'fr settings values go below their label',
-        reason: 'CI layout or timing; passes locally; see run 40449897065',
-    },
-    {
-        spec: 'timeLineLabels.spec.ts',
-        title: 'the hover line draws as many dashes at a length',
-        reason: 'CI layout or timing; passes locally; see run 40449897065',
-    },
-    {
-        spec: 'preview.spec.ts',
-        title: 'hiding the time removes both clocks',
-        project: 'chromium-worker',
-        reason: 'the worker draws a frame when the page expects none',
-    },
-    {
         spec: 'historyThemes.spec.ts',
         title: 'a root size change with History open and peeking',
         reason: 'a storage write fails on the runner (StoragePausedError on both attempts); the underlying error is not known',

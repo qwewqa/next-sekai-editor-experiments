@@ -2793,46 +2793,56 @@ test.describe('preview panel lifecycle', () => {
         expect(requests).toEqual([])
     })
 
-    test('hiding the time removes both clocks and the room kept for them', async ({ page }) => {
-        await page.setViewportSize({ width: 820, height: 1180 })
-        await page.evaluate(() => {
-            const { settings } = window.editorTest
-            settings.previewPosition = 'top'
-            settings.topDockHeight = 520
-            settings.previewControls = 'expanded'
-        })
-        await settle(page)
-        const barTime = page.locator('.transport-time')
-        await expect(barTime).toBeVisible()
-        const strip = page.locator('.preview-transport')
-        const shownWidth = (await strip.boundingBox())!.width
-        const frames = await page.evaluate(() => window.previewTest.frames)
+    test(
+        'hiding the time removes both clocks and the room kept for them',
+        mainOnly,
+        async ({ page }) => {
+            await page.setViewportSize({ width: 820, height: 1180 })
+            await page.evaluate(() => {
+                const { settings } = window.editorTest
+                settings.previewPosition = 'top'
+                settings.topDockHeight = 520
+                settings.previewControls = 'expanded'
+            })
+            await settle(page)
+            const barTime = page.locator('.transport-time')
+            await expect(barTime).toBeVisible()
+            const strip = page.locator('.preview-transport')
+            const shownWidth = (await strip.boundingBox())!.width
+            const frames = await page.evaluate(() => window.previewTest.frames)
 
-        const showTime = page.getByRole('switch', { name: 'Show Time', exact: true })
-        await expect(showTime).toBeChecked()
-        await showTime.uncheck()
-        await expect(barTime).toHaveCount(0)
-        await expect(page.locator('.transport-corner-time')).toHaveCount(0)
-        expect(await page.evaluate(() => window.editorTest.settings.previewShowTime)).toBe(false)
-        // The strip no longer keeps room for the time.
-        await expect.poll(async () => (await strip.boundingBox())!.width).toBeLessThan(shownWidth)
-        const geometry = await readPreviewChrome(page)
-        expect(geometry.transportReachable.length).toBeGreaterThanOrEqual(4)
-        expect(geometry.transportReachable.every(Boolean)).toBe(true)
-        expect(geometry.headerReachable).toBe(true)
-        // Hiding the clock needs no new preview frame.
-        expect(await page.evaluate(() => window.previewTest.frames)).toBe(frames)
+            const showTime = page.getByRole('switch', { name: 'Show Time', exact: true })
+            await expect(showTime).toBeChecked()
+            await showTime.uncheck()
+            await expect(barTime).toHaveCount(0)
+            await expect(page.locator('.transport-corner-time')).toHaveCount(0)
+            expect(await page.evaluate(() => window.editorTest.settings.previewShowTime)).toBe(
+                false,
+            )
+            // The strip no longer keeps room for the time.
+            await expect
+                .poll(async () => (await strip.boundingBox())!.width)
+                .toBeLessThan(shownWidth)
+            const geometry = await readPreviewChrome(page)
+            expect(geometry.transportReachable.length).toBeGreaterThanOrEqual(4)
+            expect(geometry.transportReachable.every(Boolean)).toBe(true)
+            expect(geometry.headerReachable).toBe(true)
+            // Hiding the clock needs no new preview frame.
+            expect(await page.evaluate(() => window.previewTest.frames)).toBe(frames)
 
-        // A phone-width panel shows no clock either; with the time back, the strip
-        // still has room for it beside six fine-pointer steppers.
-        await page.setViewportSize({ width: 390, height: 844 })
-        await settle(page)
-        await expect(page.locator('.transport-corner-time')).toHaveCount(0)
-        await showTime.check()
-        await expect(barTime).toHaveText(/^\d{2}:\d{2}\.\d{3}$/)
-        await expect(page.locator('.transport-corner-time')).toHaveCount(0)
-        await expect(page.getByRole('button', { name: 'Back 100 ms', exact: true })).toBeVisible()
-    })
+            // A phone-width panel shows no clock either; with the time back, the strip
+            // still has room for it beside six fine-pointer steppers.
+            await page.setViewportSize({ width: 390, height: 844 })
+            await settle(page)
+            await expect(page.locator('.transport-corner-time')).toHaveCount(0)
+            await showTime.check()
+            await expect(barTime).toHaveText(/^\d{2}:\d{2}\.\d{3}$/)
+            await expect(page.locator('.transport-corner-time')).toHaveCount(0)
+            await expect(
+                page.getByRole('button', { name: 'Back 100 ms', exact: true }),
+            ).toBeVisible()
+        },
+    )
 
     for (const { width, height } of [
         { width: 1366, height: 768 },

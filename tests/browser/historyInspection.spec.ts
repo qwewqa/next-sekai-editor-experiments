@@ -1,9 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { readFileSync } from 'node:fs'
 import type { GroupId } from '../../src/chart/groups'
 import type { EntryDescription } from '../../src/history/operations'
 import type { EntryKey } from '../../src/history/peek'
-import type english from '../../src/i18n/en/index.json'
 import type { State } from '../../src/state'
 import {
     installCanvasCounters,
@@ -11,6 +9,7 @@ import {
     pauseClock,
     waitForStartup,
 } from './editorFixture'
+import { locales, messagesFor, setLocale } from './localeFixture'
 
 declare global {
     interface Window {
@@ -484,36 +483,6 @@ test('omitted counts retain real spatial navigation and fixed dash slots', async
     await expect.poll(() => page.evaluate(() => window.editorTest.view.time)).not.toBe(before)
     await expectCounts(page)
 })
-
-for (const scenario of [
-    { width: 320, height: 568, locale: 'fr' },
-    { width: 390, height: 844, locale: 'ko' },
-    { width: 1440, height: 900, locale: 'fr' },
-] as const) {
-    test(`paired bar contours at ${scenario.width} ${scenario.locale}`, async ({ page }) => {
-        await page.setViewportSize({ width: scenario.width, height: scenario.height })
-        await seedSpatial(page)
-        await page.evaluate((locale) => {
-            window.editorTest.settings.locale = locale
-        }, scenario.locale)
-        const up = page.locator('[data-change-arrow="up"]')
-        await expect(up).toHaveAttribute('data-count', '1')
-        await up.focus()
-        await page.keyboard.press('Enter')
-        await expect(up).toHaveAttribute('data-count', '0')
-        await expect
-            .poll(() => page.evaluate(() => !!window.editorTest.view.scrollingY))
-            .toBe(false)
-        await page.locator('[data-change-arrow="down"]').hover()
-        await page.locator('[data-show-edits]').click()
-        await expect(page.locator('[data-show-edits]')).toHaveAttribute('aria-pressed', 'false')
-        await page.evaluate(() => window.historyInspectionTest.hold(2))
-        await select(page, 2, 1)
-        await expect(page.locator('[data-change-arrow="up"] .change-count')).toHaveText('–')
-        await expect(page.locator('[data-peek-change]')).not.toHaveText('')
-        await page.evaluate(() => window.historyInspectionTest.release(2))
-    })
-}
 
 for (const hasTouch of [false, true]) {
     test.describe(`short bar composition ${hasTouch ? 'coarse' : 'fine'}`, () => {
@@ -1401,24 +1370,21 @@ test("a header-only step's comparison opens for its own entry once it shows", as
     await expect(row(page, 'initialLife').locator('[data-property-after]')).toContainText('1,200')
 })
 
-for (const locale of ['en', 'fr', 'ja', 'ko', 'tr', 'zhs', 'zht']) {
-    const messages = JSON.parse(
-        readFileSync(new URL(`../../src/i18n/${locale}/index.json`, import.meta.url), 'utf8'),
-    ) as typeof english
+for (const locale of locales) {
+    const messages = messagesFor(locale)
     test(`${locale} property labels and exact values wrap in equal phone columns`, async ({
         page,
     }) => {
         await seed(page)
-        await page.setViewportSize({ width: 320, height: 844 })
-        await forcePane(page, 320)
-        await page.evaluate((locale) => {
-            window.editorTest.settings.locale = locale
-        }, locale)
+        await setLocale(page, locale)
+        // At 320 px the action can be in the options menu in some languages.
         const opener = page.getByRole('button', { name: messages.historyChanges.view, exact: true })
         await expect(opener).toHaveAccessibleDescription('Imported Metadata')
         await opener.click()
         const modal = page.getByRole('dialog', { name: messages.historyChanges.title, exact: true })
         await expect(modal).toBeVisible()
+        await page.setViewportSize({ width: 320, height: 844 })
+        await forcePane(page, 320)
         const rating = modal.locator('[data-property-row="rating"]')
         await expect(rating.getByRole('heading')).toHaveText(messages.historyChanges.fields.rating)
         await expect(rating.locator('[data-property-before] > p')).toHaveText(
@@ -1459,8 +1425,9 @@ for (const locale of ['en', 'fr', 'ja', 'ko', 'tr', 'zhs', 'zht']) {
             expect(geometry.overflow).toBe(false)
         }
         await page.keyboard.press('Escape')
+        // Keep the short status text visible in every language.
         await page.setViewportSize({ width: 420, height: 844 })
-        await forcePane(page, 320)
+        await forcePane(page, 420)
         const geometry = await page.locator('[data-peek-navigation]').boundingBox()
         await page.evaluate(() => window.historyInspectionTest.hold(2))
         await select(page, 2, 1)

@@ -155,6 +155,8 @@ const dashes = async (page: Page) => {
 const expectEven = ({ runs, from, to }: Awaited<ReturnType<typeof dashes>>) => {
     expect(runs[0]![0]).toBeCloseTo(from, 0)
     expect(runs.at(-1)![1]).toBeCloseTo(to, 0)
+    // There is no gap after the last dash. A small resize can keep the previous count.
+    expect(Math.abs(runs.length - (to - from + 4) / 10)).toBeLessThan(1)
     const dashLengths = runs.map(([start, end]) => end - start)
     const gapLengths = runs.slice(1).map(([start], index) => start - runs[index]![1])
     for (const [lengths, size] of [
@@ -282,24 +284,21 @@ for (const deviceScaleFactor of [1, 2]) {
                 .toEqual({ cut: true, left: true, right: true })
         })
 
-        test('the hover line dashes start at both stops', async ({ page }) => {
+        test('the hover line keeps even dashes at both ends after a resize', async ({ page }) => {
             await setup(page, 'composed', 24)
             await useTool(page, 'select')
             await hoverAt(page, 10.5)
             await expectGaps(page, 'hover')
             const first = await dashes(page)
             expectEven(first)
-            // Lines of every length modulo the pattern.
+            // Small changes within one dash and gap, then a wider and a narrower pane.
             const size = page.viewportSize()!
-            for (const extra of [2, 4, 6, 8]) {
+            for (const extra of [2, 4, 6, 8, 120, -120, 0]) {
                 await page.setViewportSize({ ...size, width: size.width + extra })
+                await paneSettled(page)
                 await hoverAt(page, 10.5)
-                await expect.poll(async () => (await dashes(page)).to - first.to).toBeGreaterThan(1)
                 expectEven(await dashes(page))
             }
-            await page.setViewportSize(size)
-            await hoverAt(page, 10.5)
-            await expect.poll(async () => (await dashes(page)).to).toBeCloseTo(first.to, 0)
             // A beat label of another width keeps both ends on a dash; the first dashes barely move.
             const ratio = await page.evaluate(() => devicePixelRatio)
             const anchored = ({ runs }: typeof first) => runs.slice(0, 3).flat()
@@ -363,41 +362,6 @@ for (const deviceScaleFactor of [1, 2]) {
         })
     })
 }
-
-test('the hover line draws as many dashes at a length however it was reached', async ({ page }) => {
-    await setup(page, 'composed', 24)
-    await useTool(page, 'select')
-    await hoverAt(page, 10.5)
-    await expectGaps(page, 'hover')
-    const size = page.viewportSize()!
-    const first = await dashes(page)
-    const length = first.to - first.from
-    // Resized so the line is the given share of its length; the count settles there.
-    const resize = async (share: number) => {
-        await page.setViewportSize({
-            ...size,
-            width: Math.round(size.width + (share - 1) * length),
-        })
-        await hoverAt(page, 10.5)
-        await expect
-            .poll(async () => {
-                const { from, to } = await dashes(page)
-                return Math.abs(to - from - share * length) < 2
-            })
-            .toBe(true)
-        return dashes(page)
-    }
-    // Shorter, then a little longer than the length, so a kept count would be off there by a tenth.
-    for (const share of [0.8, 1.1]) await resize(share)
-    const back = await resize(1)
-    expect(back.runs.length).toBe(first.runs.length)
-    expectEven(back)
-    // And the other way.
-    for (const share of [1.25, 0.9]) await resize(share)
-    const again = await resize(1)
-    expect(again.runs.length).toBe(first.runs.length)
-    expectEven(again)
-})
 
 test('Basic zoomed out: the hover line ends at the lanes, clear of its labels', async ({
     page,

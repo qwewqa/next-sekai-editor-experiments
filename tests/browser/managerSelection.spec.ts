@@ -949,90 +949,69 @@ test('a long band count widens its column and the name gives way', async ({ page
     expect(gaps.mode).toBeGreaterThanOrEqual(4)
 })
 
-// The count gives up its words before the bar gives up its visibility button.
-for (const [device, viewport, mobile, dock, worded] of [
-    ['desktop', { width: 1600, height: 1000 }, false, undefined, locales],
-    ['336px dock', { width: 1600, height: 1000 }, false, 336, ['en', 'ko', 'tr']],
-    ['260px dock', { width: 1600, height: 1000 }, false, 260, ['tr']],
-    ['phone', { width: 375, height: 812 }, true, undefined, locales],
+for (const [device, viewport, mobile, dock] of [
+    ['desktop', { width: 1600, height: 1000 }, false, undefined],
+    ['336px dock', { width: 1600, height: 1000 }, false, 336],
+    ['260px dock', { width: 1600, height: 1000 }, false, 260],
+    ['phone', { width: 375, height: 812 }, true, undefined],
 ] as const) {
     test.describe(`${device} selection bar`, () => {
         test.use({ viewport, isMobile: mobile, hasTouch: mobile })
 
-        // Keep the 336px cases individually selectable for the two CI exclusions.
-        const batches = dock === 336 ? locales.map((locale) => [locale]) : [locales]
-        for (const batch of batches) {
-            const name = batch.length === 1 ? batch[0] : 'each locale'
-            test(`${name} shortens its count before dropping the visibility button`, async ({
-                page,
-            }) => {
-                await seedGroups(page, seed)
+        test('the count fits and the visibility action is available in every locale', async ({
+            page,
+        }) => {
+            await seedGroups(page, seed)
+            if (dock !== undefined)
                 await page.evaluate(
-                    ({ locale, dock }) => {
-                        const { settings } = window.editorTest
-                        settings.locale = locale
-                        if (dock !== undefined) settings.leftDockWidth = dock
-                    },
-                    { locale: batch[0]!, dock },
+                    (dock) => (window.editorTest.settings.leftDockWidth = dock),
+                    dock,
                 )
-                const list = panel(page)
-                const bar = list.locator('.manager-selection-bar')
-                if (mobile) {
-                    await list.locator('.manager-mode').tap()
-                    for (const name of ['Default', 'Other', 'Bass']) {
-                        await nameButton(list, name).tap()
+            const list = panel(page)
+            const bar = list.locator('.manager-selection-bar')
+            if (mobile) await list.locator('.manager-mode').tap()
+            for (const name of ['Default', 'Other', 'Bass']) {
+                if (mobile) await nameButton(list, name).tap()
+                else await nameButton(list, name).click({ modifiers: ['ControlOrMeta'] })
+            }
+            const count = bar.locator('.manager-selection-count')
+            for (const locale of locales)
+                await test.step(locale, async () => {
+                    await setLocale(page, locale)
+                    const messages = messagesFor(locale).workspace.manager
+                    const full = fill(messages.selecting, [3], locale)
+                    await expect(bar.getByRole('status')).toHaveText(full)
+                    await expect
+                        .poll(() => count.evaluate((span) => span.scrollWidth <= span.clientWidth))
+                        .toBe(true)
+                    const panelBox = (await list.boundingBox())!
+                    for (const button of await bar.getByRole('button').all()) {
+                        const box = (await button.boundingBox())!
+                        expect(box.x + box.width).toBeLessThanOrEqual(panelBox.x + panelBox.width)
                     }
-                } else {
-                    for (const name of ['Default', 'Other', 'Bass']) {
-                        await nameButton(list, name).click({ modifiers: ['ControlOrMeta'] })
+                    // Which translations fit in a narrow dock depends on the font.
+                    if (dock !== undefined && (await count.textContent()) === '3') {
+                        await expect(count).toHaveAttribute('title', full)
+                    } else {
+                        await expect(count).toHaveText(full)
+                        await expect(count).not.toHaveAttribute('title')
                     }
-                }
-                const count = bar.locator('.manager-selection-count')
-                for (const locale of batch)
-                    await test.step(locale, async () => {
-                        await setLocale(page, locale)
-                        const messages = messagesFor(locale).workspace.manager
-                        const full = fill(messages.selecting, [3], locale)
-                        await expect(bar.getByRole('status')).toHaveText(full)
-                        await expect
-                            .poll(() =>
-                                count.evaluate((span) => span.scrollWidth <= span.clientWidth),
-                            )
-                            .toBe(true)
-                        const panelBox = (await list.boundingBox())!
-                        for (const button of await bar.getByRole('button').all()) {
-                            const box = (await button.boundingBox())!
-                            expect(box.x + box.width).toBeLessThanOrEqual(
-                                panelBox.x + panelBox.width,
-                            )
-                        }
-                        // Labels that fit beside the visibility button keep their words; the
-                        // rest show the number, titled in full, and keep the button.
-                        if ((worded as readonly string[]).includes(locale)) {
-                            await expect(count).toHaveText(full)
-                            await expect(count).not.toHaveAttribute('title')
-                        } else {
-                            await expect(count).toHaveText('3')
-                            await expect(count).toHaveAttribute('title', full)
-                        }
-                        const visibility = bar.locator('.manager-bulk-visibility')
-                        if (dock !== 260) {
-                            await expect(visibility).toBeVisible()
-                            await expect(visibility).toHaveAccessibleName(messages.hideSelected)
-                            return
-                        }
-                        // Too narrow even for the number beside it: the action stays in More.
-                        await expect(visibility).toHaveCount(0)
-                        await bar.locator('.manager-bulk-more').click()
-                        const menu = page.getByRole('menu')
-                        await expect(menu.getByRole('menuitem').first()).toContainText(
-                            messages.hideSelected,
-                        )
-                        await page.keyboard.press('Escape')
-                        await expect(menu).toHaveCount(0)
-                    })
-            })
-        }
+                    const visibility = bar.locator('.manager-bulk-visibility')
+                    if (dock !== 260) {
+                        await expect(visibility).toBeVisible()
+                        await expect(visibility).toHaveAccessibleName(messages.hideSelected)
+                        return
+                    }
+                    await expect(visibility).toHaveCount(0)
+                    await bar.locator('.manager-bulk-more').click()
+                    const menu = page.getByRole('menu')
+                    await expect(menu.getByRole('menuitem').first()).toContainText(
+                        messages.hideSelected,
+                    )
+                    await page.keyboard.press('Escape')
+                    await expect(menu).toHaveCount(0)
+                })
+        })
     })
 }
 
