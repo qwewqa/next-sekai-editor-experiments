@@ -1,6 +1,5 @@
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test'
-import { readFileSync } from 'node:fs'
-import type english from '../../src/i18n/en/index.json'
+import { confirmWhenReady } from './confirmWhenReady'
 import {
     closePage,
     errorsFail,
@@ -13,6 +12,7 @@ import {
     peekRow,
     placeTap,
 } from './historyJourney'
+import { en as messages } from './messages'
 import { chainOf, pressSave, projectOf, queuePicks, submitSave } from './saveFlows'
 import { skipWhereTheEditorCannotStart } from './webkitSupport'
 
@@ -23,9 +23,6 @@ skipWhereTheEditorCannotStart()
 // for a session open elsewhere. A click peeks the session without BGM; Restore Session continues
 // it, or opens a copy when it cannot; the ⋯ menu offers Save….
 
-const messages = JSON.parse(
-    readFileSync(new URL('../../src/i18n/en/index.json', import.meta.url), 'utf8'),
-) as typeof english
 const { sessions } = messages.history
 
 test.afterEach(({ page }) => {
@@ -855,7 +852,7 @@ test("Recent Sessions' Save… says it saved to the file, not the current versio
 })
 
 for (const [code, line, button, label] of [
-    ['denied', 'did not allow writing', messages.save.tryAgain, 'Try Again'],
+    ['denied', 'Write access denied', messages.save.tryAgain, 'Try Again'],
     ['no-space', 'not enough space', messages.commands.saveAs.title, 'Save As'],
 ] as const)
     test(`Recent Sessions' Save: ${label} after a failed write (${code}) saves that session, not the open one`, async ({
@@ -903,9 +900,7 @@ for (const [code, line, button, label] of [
         await submitSave(page, 'failed')
         const failure = page.getByRole('dialog').filter({ hasText: line })
         await expect(failure).toBeVisible()
-        // A choice ignores a press in its first 300 ms.
-        await page.waitForTimeout(350)
-        await failure.getByRole('button', { name: button }).click()
+        await confirmWhenReady(failure.getByRole('button', { name: button }), failure)
         if (code !== 'denied') await submitSave(page, 'alpha')
         const savedName = code === 'denied' ? 'failed.nxsp' : 'alpha.nxsp'
         await expect(notice(page).filter({ hasText: `Saved to ${savedName}` })).toBeVisible()

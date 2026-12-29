@@ -12,7 +12,6 @@ import {
 } from 'vue'
 import { i18n } from '../../i18n'
 import { settings } from '../../settings'
-import type { ReaderV2WeakRegion } from '../../tempoDetect/types'
 import { theme } from '../../theme'
 import { formatTime } from '../../utils/format'
 import { interpolateRaw } from '../../utils/interpolate'
@@ -85,7 +84,6 @@ const props = defineProps<{
     lockLater: boolean
     model?: CachedTimingModel
     suggestions: readonly TimingSuggestion[]
-    weakRegions: readonly ReaderV2WeakRegion[]
     noteBeats: readonly number[]
     previewing: boolean
     contextGuideTimeS?: number | null
@@ -218,7 +216,7 @@ const drawTimeline = () => {
         hoveredTarget: hoveredTarget.value,
         loopRange: visibleLoop.value,
         suggestions: props.suggestions,
-        weakRegions: props.weakRegions,
+        weakRegions: props.model?.result.weak_regions,
         noteBeats: props.noteBeats,
         beatPeakTimes: props.model?.beatPeakTimes,
         barPeakTimes: props.model?.barPeakTimes,
@@ -248,7 +246,7 @@ watchPostEffect(() => {
         durationS: durationS.value,
         draft: props.draft,
         pyramid: pyramid.value,
-        weakRegions: props.weakRegions,
+        weakRegions: props.model?.result.weak_regions,
         loopRange: visibleLoop.value,
     })
 })
@@ -294,7 +292,6 @@ watch(
         () => props.snap,
         () => props.model,
         () => props.suggestions,
-        () => props.weakRegions,
         () => i18n.value.commands.timing,
         () => props.noteBeats,
         () => props.previewing,
@@ -905,7 +902,7 @@ const onMainPointerMove = (event: PointerEvent) => {
             `${formatTime(timeS)} · ${delta}`,
         )
     }
-    const later = formatLaterImpact(baseDraft, res.draft, index, t.laterStay)
+    const later = formatLaterImpact(baseDraft, res.draft, index)
     if (later) lines.push(later)
     updateDragVisuals(activeGesture, pt, timeS, lines)
     emit('previewDraft', res.draft, activeGesture.baseSelection)

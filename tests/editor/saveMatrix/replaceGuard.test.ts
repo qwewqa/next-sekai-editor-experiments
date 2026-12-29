@@ -22,9 +22,6 @@ const reason = async (guard: (w: Awaited<ReturnType<typeof createWorld>>) => unk
     return w.conflictInputs[0]!.replaceDisabled?.()
 }
 
-const MAY = /^It may contain earlier Timeline steps/
-const HOLDS = /^It contains earlier Timeline steps/
-
 test('Replace guard: a decision that finds nothing missing leaves Replace enabled (control)', async () => {
     assert.equal(await reason(() => undefined), undefined)
 })
@@ -33,19 +30,19 @@ test('Replace guard: a decision that the chain holds fewer rows disables Replace
     const text = await reason((w) => {
         w.decision.value = { relation: 'unrelated', holdsBase: 'missing' }
     })
-    assert.match(String(text), HOLDS)
+    assert.equal(text, en.conflict.replaceHoldsEarlier)
 })
 
 test('Replace guard: a read that fails disables Replace with the uncertain reason', async () => {
     const text = await reason((w) => w.behaviour.set('replaceDecision', () => 'throw'))
-    assert.match(String(text), MAY)
+    assert.equal(text, en.conflict.replaceMayHoldEarlier)
 })
 
 test('Replace guard: no decision disables Replace with the uncertain reason', async () => {
     const text = await reason((w) => {
         w.decision.value = undefined
     })
-    assert.match(String(text), MAY)
+    assert.equal(text, en.conflict.replaceMayHoldEarlier)
 })
 
 test('Replace guard: a file that is not a project file says it is damaged, not that it was opened', async () => {

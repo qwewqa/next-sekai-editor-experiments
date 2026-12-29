@@ -450,7 +450,7 @@ The editor's parse (`parseLevelDataChart`). A viewer that shows the head from le
 10. **Ignored, rebuilt on export:** `Connector`, `SimLine`, `TransientHiddenTickNote`, `TransientHiddenDamageTickNote`; note fields `attachHead`, `attachTail`, `activeHead`; event fields `stage`; group field `editorHidden` (another editor's display flag). **Dropped:** `Skill`, `FeverChance`, `FeverStart`.
 11. **Validate**: a BPM change at beat 0 must exist; no negative beat; no negative note size; every BPM positive and finite; every number finite.
 
-**Report and refusal.** Unknown archetypes, unknown or doubled fields, a `ref` where a `value` belongs (or the reverse), and an engine `revision` above 2 are collected in a *level report*; any item makes the open partial ("Made by a newer version"). A choice value the parser does not know (a code outside §7.4's lists, a `forceNoteSpeed` outside 0 and 1–12) is reported and replaced by the field's default; a confirmation appears before such a file opens as a copy. An unknown event `ease` is replaced by 1 (linear), while an absent one reads 0. A required field missing, a value outside the parser's schema (for example `zoom` below 0.01, an alpha outside 0–1, a `segmentAlpha` outside 0–2, `divisionSize` not a whole number `>= 1`, `initialLife` not a whole number `>= 1`, a negative `#BEAT`), a missing ref, a loop, or events without dynamic stages **refuse** the level, and nothing opens. Required fields are those §7.2 lists for each archetype, except these optional ones: every `Initialization` field, `#BPM_CHANGE.meter`, every `editor…` field, `forceNoteSpeed`, `first`, `next`, `generateSimLines`, the `first…Change` refs, `lane` (camera), `size` (camera), `zoom`, `zoomTargetLane`, `zoomTargetY`, `zoomVerticalAlign`, `rotate`, `stageTilt`, `maskNotes`, `editorLane`, `laneColor`, `judgeLineStyle`, `fullWidth`, `noteAlpha`, `divisionLineAlpha`, `alpha`, `elevation`, `xLaneTranslate`, `yLaneTranslate`, `anchor`, `rotationCenter`, `rotationCenterXOffset`, `rotationCenterYOffset`, `ease` (events), `transitionStyle`, `hideNotes`, and note `stage`, `elevation`, `style`, `isSeparator`, `segmentLayer`, `effectKind`, `segmentThroughJudgeLine`, `segmentPresentation`.
+**Report and refusal.** Unknown archetypes, unknown or doubled fields, a `ref` where a `value` belongs (or the reverse), and an engine `revision` above 2 are collected in a *level report*. Any item makes the open partial. A choice value the parser does not know (a code outside §7.4's lists, a `forceNoteSpeed` outside 0 and 1–12) is reported and replaced by the field's default; a confirmation appears before such a file opens as a copy. An unknown event `ease` is replaced by 1 (linear), while an absent one reads 0. A required field missing, a value outside the parser's schema (for example `zoom` below 0.01, an alpha outside 0–1, a `segmentAlpha` outside 0–2, `divisionSize` not a whole number `>= 1`, `initialLife` not a whole number `>= 1`, a negative `#BEAT`), a missing ref, a loop, or events without dynamic stages **refuse** the level, and nothing opens. Required fields are those §7.2 lists for each archetype, except these optional ones: every `Initialization` field, `#BPM_CHANGE.meter`, every `editor…` field, `forceNoteSpeed`, `first`, `next`, `generateSimLines`, the `first…Change` refs, `lane` (camera), `size` (camera), `zoom`, `zoomTargetLane`, `zoomTargetY`, `zoomVerticalAlign`, `rotate`, `stageTilt`, `maskNotes`, `editorLane`, `laneColor`, `judgeLineStyle`, `fullWidth`, `noteAlpha`, `divisionLineAlpha`, `alpha`, `elevation`, `xLaneTranslate`, `yLaneTranslate`, `anchor`, `rotationCenter`, `rotationCenterXOffset`, `rotationCenterYOffset`, `ease` (events), `transitionStyle`, `hideNotes`, and note `stage`, `elevation`, `style`, `isSeparator`, `segmentLayer`, `effectKind`, `segmentThroughJudgeLine`, `segmentPresentation`.
 
 ### 7.6 `editor.defaultGuideColors`
 
@@ -885,9 +885,17 @@ The editor's open is whole only when the result is `full`, the level report (§7
 
 History is read only when the report holds no `damaged` and no `newer-minor`.
 
-### 14.3 The line the editor shows
+### 14.3 Warnings after opening
 
-Most serious first (`partialLine`, `src/local/open/decide.ts`): any `damaged` "This file is damaged. It was opened without its history."; else `history-unreadable` or `newer-history` "This file's history could not be read. Saving makes a separate file."; else `unknown-entry`, `unknown-key`, `invalid-key`, `newer-level`, `newer-minor` or a non-empty level report "Made by a newer version of Next SEKAI Editor. Saving makes a separate file."; else `media-unreadable` (the media line); else `newer-version` adds none; else `newer-patch` alone "Made by a newer version of Next SEKAI Editor. Some content may not be shown." (Exact wording: `src/i18n/en/index.json`, `open.*`.)
+[`partialLine`](../src/local/open/decide.ts) selects the first applicable warning from [`open.*`](../src/i18n/en/index.json).
+
+1. Damaged file (`damaged`).
+2. Unreadable history (`history-unreadable` or `newer-history`).
+3. Unsupported content (`unknown-entry`, `unknown-key`, `invalid-key`, `newer-level`, `newer-minor` or a level report entry other than an unknown choice value).
+4. Unreadable media (`media-unreadable`).
+5. A newer patch (`newer-patch`) on a full open.
+
+A newer major version and unknown choice values require confirmation before opening. Neither triggers a second warning.
 
 ## 15. Reject, tolerate, ignore; reader caps
 

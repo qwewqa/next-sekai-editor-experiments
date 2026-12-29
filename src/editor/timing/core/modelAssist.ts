@@ -37,7 +37,7 @@ import {
     TIE_EPS,
 } from '../../../tempoDetect/reader/primitives'
 import { barDurationIn, FACTORS, levelEvidence } from '../../../tempoDetect/reader/tempo'
-import type { ReaderV2Result, ReaderV2WeakRegion } from '../../../tempoDetect/types'
+import type { ReaderV2Result } from '../../../tempoDetect/types'
 import type {
     CachedTimingModel,
     FitResult,
@@ -61,7 +61,6 @@ import {
     findSectionIndexAtAudioS,
     generateDraftPreviewBeats,
     getAnchorTimesS,
-    getSectionEndTimeS,
     isTimingDraftEqual,
     isValidTimingBpm,
     MAX_TIMING_BPM,
@@ -71,7 +70,6 @@ import {
 import { BEAT_MATCH_WINDOW_S, DETECTED_RADIUS_S, nearestGridOffset, nearestIndex } from './snap'
 
 export const SUGGESTION_MATCH_BPM_REL_TOL = 0.0005
-export const WEAK_REGION_THRESHOLD = 0.5
 
 const LEVEL_MATCH_TOLERANCE = 0.02
 const BEAT_EPS = 1e-9
@@ -837,6 +835,7 @@ export const buildTimingSuggestions = (
             timeS: targetTimeS,
             bpm,
             meter,
+            meterChanged: meter !== section.meter,
             updatesSectionIndex: insert ? undefined : current,
         })
     }
@@ -852,37 +851,3 @@ export const useTimingSuggestion = (draft: TimingDraft, suggestion: PlannedSugge
         suggestion.selectedId ?? createTimingAnchorId(),
         suggestion.updatesSectionIndex === 0 ? suggestion.timeS : draft.offset,
     )
-
-/**
- * Returns true when at least `minFraction` (default 50%) of `sectionIndex`'s audio span
- * is covered by `weakRegions`.
- */
-export const isSectionInWeakRegion = (
-    draft: TimingDraft,
-    sectionIndex: number,
-    weakRegions: readonly ReaderV2WeakRegion[],
-    durationS: number,
-    minFraction = WEAK_REGION_THRESHOLD,
-): boolean => {
-    if (weakRegions.length === 0 || !draft.anchors[sectionIndex]) return false
-    const times = getAnchorTimesS(draft)
-    const rawStart = times[sectionIndex] ?? draft.offset
-    const rawEnd = getSectionEndTimeS(draft, sectionIndex, durationS)
-    const startS = Math.max(0, rawStart)
-    const endS = durationS > 0 ? Math.min(durationS, rawEnd) : rawEnd
-    const spanS = endS - startS
-    if (!(spanS > 0)) return false
-
-    let covered = 0
-    let through = startS
-    for (const region of [...weakRegions].sort((a, b) => a.start_s - b.start_s)) {
-        if (region.start_s >= endS) break
-        const lo = Math.max(through, region.start_s)
-        const hi = Math.min(endS, region.end_s)
-        if (hi <= lo) continue
-        covered += hi - lo
-        through = hi
-    }
-    if (!covered) return false
-    return covered / spanS >= minFraction - 1e-9
-}

@@ -82,11 +82,7 @@ watch(
             :class="mode === 'inline' ? 'h-10 border-b border-fg/15' : 'py-1'"
         >
             <span class="truncate text-xs font-bold text-fg/80 tabular-nums">
-                {{
-                    previewing
-                        ? i18n.commands.timing.existingSections
-                        : i18n.commands.timing.sections
-                }}
+                {{ i18n.commands.timing.sections }}
                 ({{ formatCount(draft.anchors.length) }})
             </span>
             <button
@@ -178,7 +174,7 @@ watch(
                         :text="[
                             formatTime(sug.timeS),
                             formatSectionBpm(sug.bpm),
-                            meterLabel(sug.meter),
+                            ...(sug.meterChanged ? [meterLabel(sug.meter)] : []),
                         ]"
                     />
                 </button>

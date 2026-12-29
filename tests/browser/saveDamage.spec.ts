@@ -85,7 +85,7 @@ test('Save As writes damaged stored history as not kept, even onto its own file'
         .poll(async () => ((await projectOf(page, 'coconut.nxsp')).revision as Row).n)
         .toBe(1)
     await expect(
-        notice(page).filter({ hasText: 'Some earlier Timeline steps were not kept.' }),
+        notice(page).filter({ hasText: 'Some earlier Timeline steps were omitted.' }),
     ).toBeVisible()
     const after = await projectOf(page, 'coconut.nxsp')
     expect(after.id).not.toBe(before.id)

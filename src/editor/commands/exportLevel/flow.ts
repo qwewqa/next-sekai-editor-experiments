@@ -31,12 +31,10 @@ import { withTargetLock } from './targetLock'
 
 /** What a follow-up dialog answers; undefined is Cancel. */
 export type ExportUi = {
-    /** The conflict dialog's Export form; `opened` while the target is the opened file. */
     conflict: (
         name: string,
         /** The file as read; `lastModified` is undefined when the blob does not say. */
         disk: Omit<DiskState, 'lastModified'> & { lastModified: number | undefined },
-        opened: boolean,
     ) => Promise<'replace' | 'chooseAnother' | undefined>
     notLevelData: (name: string) => Promise<'chooseAnother' | undefined>
     notFound: (name: string) => Promise<'chooseAnother' | undefined>
@@ -256,14 +254,7 @@ const conflicted = async (ctx: ExportContext, target: ExportTarget): Promise<Exp
             return ended(await choose(ctx, () => ctx.ui.notLevelData(name)))
         case 'levelData': {
             const choice = await choose(ctx, () =>
-                ctx.ui.conflict(
-                    name,
-                    {
-                        ...found.disk,
-                        lastModified: found.modified,
-                    },
-                    !target.exported,
-                ),
+                ctx.ui.conflict(name, { ...found.disk, lastModified: found.modified }),
             )
             if (choice === 'replace') return exportToTarget(ctx, target, found.disk)
             return ended(choice)

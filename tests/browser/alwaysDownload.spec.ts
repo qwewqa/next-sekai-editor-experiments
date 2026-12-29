@@ -3,6 +3,7 @@ import { readFile as readFileBytes } from 'node:fs/promises'
 import { gunzipSync } from 'node:zlib'
 import { executePlan, planNxsp, readNxsp } from '../../src/local/nxsp'
 import { fresh } from '../local/nxsp/chain'
+import { confirmWhenReady } from './confirmWhenReady'
 import { installEditorFixture, installTestPlatform } from './editorFixture'
 import {
     openVideoDialog,
@@ -78,12 +79,9 @@ const setting = (page: Page) =>
         return settings.filePicker
     })
 
-/** Presses a choice once the dialog's guard against an accidental press has passed. */
-const choose = async (page: Page, name: string) => {
-    const button = page.getByRole('dialog').getByRole('button', { name, exact: true })
-    await expect(button).toBeVisible()
-    await page.waitForTimeout(350)
-    await button.click()
+const choose = (page: Page, name: string) => {
+    const dialog = page.getByRole('dialog')
+    return confirmWhenReady(dialog.getByRole('button', { name, exact: true }), dialog)
 }
 
 const downloadedProject = async (download: Download) => {
@@ -129,7 +127,7 @@ test('Save: a write that fails offers Always Download, which downloads the save 
     expect(lastSave(await downloadedProject(downloads[0]!))).toContain('"delivery":"download"')
     expect(await readFile(page, 'coconut.nxsp')).toEqual([])
     expect(await setting(page)).toBe('disabled')
-    // One picker: the download asked for none.
+    // Only the first attempt used the picker.
     expect(await pickerCalls(page)).toHaveLength(1)
     await flushed(page)
     expect((await chainOf(page)).file).toMatchObject({ name: 'coconut.nxsp', event: 'downloaded' })
@@ -146,7 +144,7 @@ test('Save: a refused write offers Always Download beside Save As… and Try Aga
         await submitSave(page, 'coconut')
     })
     const dialog = page.getByRole('dialog')
-    await expect(dialog).toContainText('The browser did not allow writing to coconut.nxsp.')
+    await expect(dialog).toContainText('Write access denied for coconut.nxsp.')
     await expect(dialog.locator('[data-choice-buttons] button')).toHaveText([
         'Cancel',
         'Always Download',
@@ -312,7 +310,7 @@ test('Export Video: Always Download after a refused picker exports again and dow
 }, testInfo) => {
     test.slow()
     const dialog = await videoPage(page, 'NotAllowedError')
-    await expect(dialog).toContainText('The browser did not allow writing to')
+    await expect(dialog).toContainText('Write access denied for')
     await dialog.locator('[data-export-always-download]').click()
     await expect.poll(() => videoPhase(page), { timeout: videoExportTimeout }).toBe('ready')
     const downloading = page.waitForEvent('download')

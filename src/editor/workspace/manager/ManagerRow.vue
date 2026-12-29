@@ -44,8 +44,6 @@ const props = defineProps<{
     eyeLabel: string
     /** An eye with nothing to show or hide, e.g. an empty folder's. */
     eyeDisabled?: boolean
-    /** Tooltip for the eye, e.g. with a modifier hint. */
-    eyeTitle?: string
     /** The band row of a list, titled in bold like other panel bands. */
     heading?: boolean
     /** A short number in the trailing column, such as an object count. */
@@ -407,7 +405,7 @@ const onRenameBlur = (event: FocusEvent) => {
             :class="ghost"
             :disabled="disabled || eyeDisabled"
             :aria-label="eyeLabel"
-            :title="eyeTitle ?? eyeLabel"
+            :title="eyeLabel"
             @click="onToggle"
         >
             <component

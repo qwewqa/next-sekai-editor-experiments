@@ -2,6 +2,7 @@ import { expect, test, type Download, type Page } from '@playwright/test'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { crafted } from '../local/nxsp/craft'
 import { closePage, waitForStartup } from './editorFixture'
+import { en, said } from './messages'
 import {
     chainById,
     chainOf,
@@ -86,9 +87,7 @@ test('a takeover: A picks the file B is bound to; B loses it passively and its n
     expect(await prompts(b)).toBe(true)
     await pressSave(b)
     const dialog = saveDialog(b)
-    await expect(dialog).toContainText(
-        '“coconut.nxsp” was replaced. Saving will create a separate file.',
-    )
+    await expect(dialog).toContainText(said(en.file.replaced, 'coconut.nxsp'))
     await expect(dialog.getByRole('textbox')).toHaveValue('coconut (2)')
     await submitSave(b)
     await expect(notice(b).filter({ hasText: 'Saved to coconut (2).nxsp' })).toBeVisible()
@@ -247,7 +246,7 @@ test('an empty File Name saves its placeholder, numbered past a known file as a 
     expect(kept.replaced).toBeUndefined()
 })
 
-test('the project picker lists .nxsp only, and a build that outlasted the press asks for Save', async ({
+test('the project picker opens only after a second Save when activation expires', async ({
     page,
 }) => {
     await start(page, { override: { activation: false } })
@@ -257,7 +256,6 @@ test('the project picker lists .nxsp only, and a build that outlasted the press 
     const preparing = preparingDialog(page)
     await expect(preparing).toBeVisible()
     expect(await pickerCalls(page)).toEqual([])
-    await page.waitForTimeout(350)
     await preparing.getByRole('button', { name: 'Save', exact: true }).click()
     await expect(notice(page).filter({ hasText: 'Saved to coconut.nxsp' })).toBeVisible()
     expect(await pickerCalls(page)).toHaveLength(1)
@@ -417,7 +415,7 @@ test('a sync client writing into the picked file after the pick: nothing is writ
     await writeFile(page, 'coconut.nxsp', [1, 2, 3, 4])
     await release(page)
     await expect(page.getByRole('dialog')).toContainText(
-        'The contents of coconut.nxsp have changed.',
+        said(en.save.openedContentGone, 'coconut.nxsp'),
     )
     expect(await readFile(page, 'coconut.nxsp')).toEqual([1, 2, 3, 4])
 })
@@ -446,9 +444,7 @@ test('a kill after revocation leaves the session unbound and the picked file emp
     expect(await readFile(next, 'coconut.nxsp')).toEqual([])
 })
 
-test("B mid-write: A's pick waits for B to finish, then refuses the filled file", async ({
-    context,
-}) => {
+test('a second tab cannot overwrite a file filled by a pending Save', async ({ context }) => {
     const b = await context.newPage()
     await start(b)
     await savedTo(b, 'coconut.nxsp')
@@ -464,17 +460,24 @@ test("B mid-write: A's pick waits for B to finish, then refuses the filled file"
     await queuePicks(a, ['coconut.nxsp'])
     await pressSave(a)
     await submitSave(a)
-    // A waits on nse-bind while B holds it.
-    await a.waitForTimeout(500)
-    // A's picker emptied the file, and B's write hasn't closed.
+    // Tab B still holds the lock when tab A's picker empties the file.
+    await expect
+        .poll(() =>
+            a.evaluate(async () =>
+                (await navigator.locks.query()).pending?.map((lock) => lock.name),
+            ),
+        )
+        .toContain('nse-bind')
     await expect.poll(() => readFile(b, 'coconut.nxsp')).toEqual([])
     await release(b)
-    // B's check of the emptied file goes on without a conflict: its Save lands first.
+    // Tab B finishes first.
     await expect
         .poll(async () => ((await chainById(a, bChain.chainId))?.revision as Row | undefined)?.n)
         .toBe(2)
     await expect(b.getByRole('dialog')).toHaveCount(0)
-    await expect(a.getByRole('dialog')).toContainText('The contents of coconut.nxsp have changed.')
+    await expect(a.getByRole('dialog')).toContainText(
+        said(en.save.openedContentGone, 'coconut.nxsp'),
+    )
     expect((await projectOf(a, 'coconut.nxsp')).id).toBe(bChain.docId)
     const { chains } = await rows(a, ['chains'])
     const revoked = chains!.map((row) => row.value).find((row) => row.chainId === bChain.chainId)!
@@ -504,9 +507,7 @@ test("B frozen while A takes its file: once shown, B's label goes and its Save a
     await expect.poll(async () => (await sessionOf(b)).file).toBeUndefined()
     await edit(b, 3)
     await pressSave(b)
-    await expect(saveDialog(b)).toContainText(
-        '“coconut.nxsp” was replaced. Saving will create a separate file.',
-    )
+    await expect(saveDialog(b)).toContainText(said(en.file.replaced, 'coconut.nxsp'))
 })
 
 test('Save replaces the original file of a partial open with the requested project', async ({
@@ -521,7 +522,7 @@ test('Save replaces the original file of a partial open with the requested proje
     await queuePicks(page, ['coconut.nxsp'])
     await page.keyboard.press('o')
     await expect(
-        notice(page).filter({ hasText: 'This file was created by a newer version' }),
+        notice(page).filter({ hasText: said(en.open.newerVersion, 'Next SEKAI Editor') }),
     ).toBeVisible()
     await edit(page, 3)
     await queuePicks(page, ['coconut.nxsp'])
@@ -586,7 +587,7 @@ test('a bound file whose reads are refused later is picked again at Save, never 
         .not.toEqual(first.revision)
     expect((await projectOf(page, 'coconut.nxsp')).id).toBe(first.id)
     await expect(page.getByRole('dialog')).toHaveCount(0)
-    await expect(page.getByText('The browser did not allow writing')).toHaveCount(0)
+    await expect(page.getByText('Write access denied')).toHaveCount(0)
 })
 
 for (const write of ['create', 'write', 'close'] as const)
@@ -601,8 +602,8 @@ for (const write of ['create', 'write', 'close'] as const)
         const before = await chainOf(page)
         await pressSave(page)
         await submitSave(page, 'coconut')
-        const failed = page.getByRole('dialog').filter({ hasText: 'did not allow writing' })
-        await expect(failed).toContainText('The browser did not allow writing to coconut.nxsp.')
+        const failed = page.getByRole('dialog').filter({ hasText: 'Write access denied' })
+        await expect(failed).toContainText('Write access denied for coconut.nxsp.')
         // The file cannot be read, so it is not said to be empty.
         await expect(failed).not.toContainText('The file is now empty.')
         await page.keyboard.press('Escape')

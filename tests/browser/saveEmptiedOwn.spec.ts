@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { en, said } from './messages'
 import {
     chainOf,
     edit,
@@ -142,7 +143,7 @@ for (const flow of ['Save As', 'Export Level Data', 'Recent Sessions'] as const)
         }
 
         const offer = saveDialog(page, flow === 'Export Level Data' ? flow : 'Save')
-        await expect(offer).toContainText('There is not enough space to write coconut.nxsp.')
+        await expect(offer).toContainText(said(en.save.noSpace, 'coconut.nxsp'))
         await expect(offer).toContainText('The file is now empty.')
         await expect(
             offer.getByRole('button', {

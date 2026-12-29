@@ -17,6 +17,7 @@ const en = JSON.parse(
     open: { media: CheckText['media'] }
     load: { sessionLater: string }
     save: { readFailed: string }
+    state: { changedOnDiskName: string }
     settings: { localData: { exportRawUnreadable: string } }
 }
 
@@ -60,7 +61,7 @@ test('the lines keep their order, with plural counts and each media kind once', 
         media: [['preview', 'bgm'], ['cover'], ['cover']],
     })
     assert.deepEqual(lines, [
-        '“coconut.nxsp” is damaged. Saving will create a separate file.',
+        '“coconut.nxsp” is damaged.',
         'Repaired 1 Timeline step.',
         '3 Timeline steps stored in this browser are damaged.',
         'The BGM stored in this browser was damaged.',
@@ -71,8 +72,9 @@ test('the lines keep their order, with plural counts and each media kind once', 
 })
 
 test('a history-only check says so, and a reason line follows the scope', () => {
+    const reason = en.state.changedOnDiskName.replace('{0}', 'coconut.nxsp')
     const lines = text({
-        reason: () => '“coconut.nxsp” has changed on disk since you opened or saved it here.',
+        reason: () => reason,
         repaired: 2,
         damaged: 1,
         media: [],
@@ -81,7 +83,7 @@ test('a history-only check says so, and a reason line follows the scope', () => 
         'Repaired 2 Timeline steps.',
         '1 Timeline step stored in this browser is damaged.',
         'Checked the history stored in this browser.',
-        '“coconut.nxsp” has changed on disk since you opened or saved it here.',
+        reason,
     ])
 })
 

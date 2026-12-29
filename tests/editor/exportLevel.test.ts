@@ -143,25 +143,22 @@ test('a changed target meets the conflict dialog; Replace overwrites it and keep
     assert.equal(await exportToTarget(context(ui), target), 'done')
     assert.equal(asked.length, 1)
     assert.equal(asked[0]?.dialog, 'conflict')
-    // "…since you opened it here." before the first export, with the size and time on disk.
-    const [name, disk, opened] = asked[0]!.args as [string, { size: number }, boolean]
+    const [name, disk] = asked[0]!.args as [string, { size: number }]
     assert.equal(name, 'LevelData')
     assert.equal(disk.size, level(7).size)
-    assert.equal(opened, true)
     assert.deepEqual((await read(mock, 'LevelData')).entities, [{ n: 1 }])
     assert.deepEqual([...mock.files.keys()], ['LevelData'])
     assert.deepEqual(feedback, ['exported:LevelData'])
 })
 
-test('after an export, the conflict dialog says "since your last export"', async () => {
+test('Cancel leaves the changed file intact after an export', async () => {
     const target = await openedTarget()
     const { ui } = scriptedUi([])
     await exportToTarget(context(ui), target)
     mock.writeFile('LevelData', level(8))
     const second = scriptedUi([undefined])
     assert.equal(await exportToTarget(context(second.ui, 2), exportMemory.target!), 'cancelled')
-    assert.equal(second.asked[0]?.args[2], false)
-    // Cancel writes nothing.
+    assert.equal(second.asked[0]?.dialog, 'conflict')
     assert.deepEqual((await read(mock, 'LevelData')).entities, [{ n: 8 }])
 })
 

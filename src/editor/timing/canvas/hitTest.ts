@@ -214,7 +214,9 @@ export const layoutLabels = (
         const full =
             i === 0
                 ? `${labels.offsetShort} · ${bpm} BPM`
-                : `${bpm} · ${formatTimingMeter(anchor.meter, labels.meterShort)}`
+                : anchor.meter !== draft.anchors[i - 1]?.meter
+                  ? `${bpm} · ${formatTimingMeter(anchor.meter, labels.meterShort)}`
+                  : bpm
         // Keep the dragged label steady as it moves past a neighbor. When
         // space is tight, show a grip instead of cutting a BPM in half.
         const room = anchor.id === options?.draggingId ? Infinity : Math.round(nextFx) - fx - 2

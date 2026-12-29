@@ -674,7 +674,7 @@ export const createTimingDraftHistory = (
         canUndo: () => cursor > 0,
         canRedo: () => cursor < steps.length,
         commit(next: TimingDraft, selectedId: string, beforeId = current.selectedId) {
-            // Reversing a nudge or a Beat Time edit can leave a rounding error.
+            // Reversing a nudge or a change to Time can leave a rounding error.
             // Apply needs the exact original beat and BPM to keep a stack there.
             const anchors = next.anchors.map((anchor, i, all) => {
                 const initial = original.get(anchor.id)

@@ -510,9 +510,7 @@ test('a failed export shows why, and its Close takes focus', async ({ page }) =>
     await exportButton(page).click()
     await expect.poll(() => phase(page), { timeout: videoExportTimeout }).toBe('failed')
     expect(await page.evaluate(() => window.editorTest.settings.exportVideoLastFinished)).toBeNull()
-    await expect(dialog.locator('[data-export-slot]')).toContainText(
-        'There is not enough space to write',
-    )
+    await expect(dialog.locator('[data-export-slot]')).toContainText(/not enough space to write/i)
     await expect(dialog.locator('[data-export-close]')).toBeFocused()
     await expect(exportButton(page)).toBeEnabled()
     await page.keyboard.press('Escape')

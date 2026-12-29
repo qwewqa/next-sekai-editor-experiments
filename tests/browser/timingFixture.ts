@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page } from '@playwright/test'
+import type { ReaderV2WeakRegion } from '../../src/tempoDetect/types'
 import { makeResult, makeSection } from '../helpers/tempoFixture'
 import { makeClickTrackWav } from '../helpers/wav'
 import { confirmWhenReady } from './confirmWhenReady'
@@ -34,7 +35,11 @@ export const openTimingEditor = async (page: Page) => {
     return page.getByRole('dialog', { name: 'Timing Editor' })
 }
 
-type Analysis = { stepBpm?: number; beatTimesS?: number[] }
+type Analysis = {
+    stepBpm?: number
+    beatTimesS?: number[]
+    weakRegions?: readonly ReaderV2WeakRegion[]
+}
 
 /** The editor fixture has four notes at 120 BPM. A blank chart starts at 60 BPM. */
 export const openTimingWithSong = async (
@@ -120,7 +125,10 @@ export const recordPlayback = (page: Page) =>
         return starts
     })
 
-export const cacheSteadyTempo = (page: Page, { stepBpm, beatTimesS }: Analysis = {}) => {
+export const cacheSteadyTempo = (
+    page: Page,
+    { stepBpm, beatTimesS, weakRegions = [] }: Analysis = {},
+) => {
     const bars = [0, 2, 4, 6]
     // Keep steady peaks for Fit even when Detect suggests a new tempo at the fourth bar.
     const sections = [
@@ -156,6 +164,7 @@ export const cacheSteadyTempo = (page: Page, { stepBpm, beatTimesS }: Analysis =
         },
         {
             ...makeResult(sections),
+            weak_regions: weakRegions,
             beats: beatTimesS ?? Array.from({ length: 16 }, (_, i) => i * 0.5),
             downbeats: bars,
         },

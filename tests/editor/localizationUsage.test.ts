@@ -477,27 +477,6 @@ test('removed messages stay out of every locale', () => {
     }
 })
 
-// ExportLine.vue links "Export Level Data…" inside `save.exportHint` and `save.exportHintFirst`
-// by finding the command's title in the text, and shows no link when a locale words one without
-// the other.
-test("the Save dialog's export hint contains the Export command's title in every locale", () => {
-    for (const locale of locales) {
-        const messages = read(locale)
-        const hint = messages['save.exportHint']!
-        const title = messages['commands.exportLevel.title']!
-        assert.ok(title, `${locale}: commands.exportLevel.title`)
-        assert.ok(hint.includes(title), `${locale}: save.exportHint lacks "${title}"`)
-        assert.ok(hint.trim() !== title, `${locale}: the hint is only the link`)
-        const first = messages['save.exportHintFirst']!
-        assert.equal(
-            first.split(title).length - 1,
-            1,
-            `${locale}: save.exportHintFirst must contain "${title}" once`,
-        )
-        assert.ok(first.trim() !== title, `${locale}: the first-time hint is only the link`)
-    }
-})
-
 // labelText.ts joins the file line's event to the status label by dropping the leading "{0} · ".
 test('the file line\'s opened and downloaded events start with "{0} · " in every locale', () => {
     for (const locale of locales) {

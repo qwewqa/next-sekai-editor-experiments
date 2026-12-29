@@ -110,6 +110,8 @@ test("the partial open's line: damage, then history, then newer content, then me
         },
     )
     const report = new LevelDataReport()
+    report.addValue('NormalTapNote', 'direction', 99)
+    assert.equal(partialLine([], report), undefined)
     report.addArchetype('FutureNote')
     assert.deepEqual(partialLine([], report), { kind: 'newerVersion' })
     assert.deepEqual(partialLine([item('media-unreadable', 'bgm')], undefined), {

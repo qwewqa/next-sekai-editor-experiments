@@ -1,7 +1,6 @@
 import type { Command } from '..'
 import { i18n } from '../../../i18n'
 import { getVerticalScale, setVerticalScale } from '../../navigation'
-import { notify } from '../../notification'
 import ZoomYInIcon from './ZoomYInIcon.vue'
 
 export const zoomYIn: Command = {
@@ -14,7 +13,5 @@ export const zoomYIn: Command = {
 
     execute() {
         setVerticalScale(getVerticalScale() * 1.1)
-
-        notify(() => i18n.value.commands.zooms.zoomYIn.zoomed)
     },
 }

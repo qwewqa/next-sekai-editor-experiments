@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, useId, useTemplateRef, watch } from 'vue'
+import { computed, shallowRef, useId, useTemplateRef, watch } from 'vue'
 import { maxBeat, maxMeter } from '../../chart/limits'
 import { i18n } from '../../i18n'
 import { stepNumber } from '../../modals/form/numberStep'
@@ -28,7 +28,6 @@ const props = defineProps<{
     draft: TimingDraft
     selectedIndex: number
     errorId: string
-    timeHint: string
     previewStep: (field: InspectorField, value: number) => boolean
     settleStep: (mode: 'commit' | 'cancel') => boolean
     applyField: (field: InspectorField, value: number) => string | null
@@ -151,7 +150,6 @@ const fieldSpecs: Record<InspectorField, FieldSpec> = {
 // correction until the user edits another field or cancels it.
 type FieldEdit = { field: InspectorField; text: string; error?: string }
 const edit = shallowRef<FieldEdit>()
-const editingTime = ref(false)
 const pendingEdit = computed(() => {
     const current = edit.value
     if (!current) return
@@ -183,8 +181,7 @@ watch(
     },
 )
 
-const onFieldFocus = (field: InspectorField, event: FocusEvent) => {
-    editingTime.value = field === 'time'
+const onFieldFocus = (event: FocusEvent) => {
     const input = event.target as HTMLInputElement | null
     if (input && !input.readOnly) input.select()
 }
@@ -293,7 +290,6 @@ const onFieldKeyup = (event: KeyboardEvent) => {
 
 const onFieldBlur = (field: InspectorField) => {
     textRedoAt = undefined
-    editingTime.value = false
     props.settleStep('commit')
     commitField(field)
 }
@@ -320,7 +316,6 @@ defineExpose({
     revertPendingField,
     pendingEdit,
     validationMessage,
-    editingTime,
 })
 </script>
 
@@ -347,7 +342,8 @@ defineExpose({
                 <input
                     :id="`${ids}-${field}`"
                     type="text"
-                    inputmode="decimal"
+                    :inputmode="isFieldReadOnly(field) ? 'none' : 'decimal'"
+                    :tabindex="isFieldReadOnly(field) ? -1 : undefined"
                     autocomplete="off"
                     spellcheck="false"
                     class="field h-8 w-full min-w-0 rounded-full text-base tabular-nums sm:text-sm"
@@ -364,13 +360,11 @@ defineExpose({
                     ]"
                     :value="fieldText(field)"
                     :readonly="isFieldReadOnly(field)"
-                    :aria-readonly="isFieldReadOnly(field) || undefined"
                     :aria-invalid="invalid(field) || undefined"
                     :aria-describedby="invalid(field) ? errorId : undefined"
-                    :aria-description="field === 'time' ? timeHint : undefined"
                     :[`data-timing-${field}-input`]="''"
                     :data-timing-offset-input="field === 'time' && isFirstSection ? '' : undefined"
-                    @focus="onFieldFocus(field, $event)"
+                    @focus="onFieldFocus"
                     @beforeinput="onBeforeInput"
                     @input="onFieldInput(field, $event)"
                     @blur="onFieldBlur(field)"

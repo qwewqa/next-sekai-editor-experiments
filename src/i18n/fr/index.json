@@ -256,13 +256,13 @@
       "importedChcy": "Niveau Chart Cyanvas importé",
       "importedUsc": "Partition USC importée",
       "importedSus": "Partition SUS importée",
-      "unsupported": "Fichier non pris en charge. Ouvrez un fichier de projet, un paquet Sonolus, des données de niveau, un niveau Chart Cyanvas, ou une partition USC ou SUS.",
+      "unsupported": "Format de fichier non pris en charge.",
       "tooLarge": "Ce fichier est trop volumineux pour être ouvert.",
       "invalidLevel": "Niveau non valide : {0}.",
       "invalidChart": "Partition non valide : {0}.",
       "revision": {
-        "older": "Ce niveau a été créé pour une révision plus ancienne du moteur et utilise maintenant la révision actuelle. Vérifiez qu’il s’affiche et se joue toujours comme prévu.",
-        "newer": "Ce niveau a été créé pour une révision du moteur plus récente que celle prise en charge par cet éditeur. Certaines parties risquent de ne pas s’afficher ou de ne pas être enregistrées correctement."
+        "older": "Le niveau a été mis à jour depuis une ancienne révision du moteur. L’affichage ou le jeu peuvent différer.",
+        "newer": "Ce niveau a été créé pour une révision plus récente du moteur. Certains éléments risquent de mal s’afficher ou de ne pas s’enregistrer correctement."
       },
       "refusals": {
         "dynamicStages": "le niveau utilise des scènes dynamiques sans les activer",
@@ -287,7 +287,7 @@
         "meter": "temps par mesure non valide",
         "missingMeter": "temps par mesure non défini pour la mesure {0}"
       },
-      "unsupportedParts": "Ce niveau contient des parties que cette version de l’éditeur ne prend pas en charge. Elles ont été omises."
+      "unsupportedParts": "Les éléments du niveau non pris en charge ont été omis."
     },
     "paste": {
       "title": "Coller",
@@ -428,20 +428,16 @@
     },
     "zooms": {
       "zoomXIn": {
-        "title": "Zoom avant sur l’axe X",
-        "zoomed": "Zoom avant sur l’axe X de 10 %"
+        "title": "Zoom avant sur l’axe X"
       },
       "zoomXOut": {
-        "title": "Zoom arrière sur l’axe X",
-        "zoomed": "Zoom arrière sur l’axe X de 10 %"
+        "title": "Zoom arrière sur l’axe X"
       },
       "zoomYIn": {
-        "title": "Zoom avant sur l’axe Y",
-        "zoomed": "Zoom avant sur l’axe Y de 10 %"
+        "title": "Zoom avant sur l’axe Y"
       },
       "zoomYOut": {
-        "title": "Zoom arrière sur l’axe Y",
-        "zoomed": "Zoom arrière sur l’axe Y de 10 %"
+        "title": "Zoom arrière sur l’axe Y"
       }
     },
     "bpm": {
@@ -627,7 +623,6 @@
     },
     "timing": {
       "title": "Éditeur de timing",
-      "noBgm": "Chargez d’abord une musique pour modifier son timing.",
       "detect": "Détecter",
       "loading": "Chargement…",
       "preparing": "Préparation…",
@@ -636,7 +631,7 @@
       "analyzeFailed": "Impossible d’analyser cet audio.",
       "tryAgain": "Réessayer",
       "apply": "Appliquer",
-      "chartChanged": "Les modifications de timing n’ont pas été appliquées car la partition a changé pendant que l’Éditeur de timing était ouvert.",
+      "chartChanged": "La partition a changé. Le timing n’a pas été appliqué.",
       "discardTitle": "Abandonner les modifications de timing ?",
       "discard": "Abandonner",
       "play": "Lire",
@@ -653,8 +648,7 @@
       "sectionCount": "Section {0}/{1}",
       "sectionHeading": "Section {0}",
       "sections": "Sections",
-      "existingSections": "Sections actuelles",
-      "time": "Position du temps",
+      "time": "Position",
       "offsetShort": "Décalage",
       "offsetMs": "Décalage (ms)",
       "meter": "Mesure",
@@ -678,7 +672,7 @@
       "sectionHalf": "0,5× BPM",
       "sectionDouble": "2× BPM",
       "scaleAllBpms": "Tous les BPM × {0}",
-      "scaleLimitHint": "Indisponible car le BPM ou le temps dépasserait les limites.",
+      "scaleLimitHint": "BPM ou temps hors limites.",
       "startBar": "Début de mesure",
       "barStart": "1er temps",
       "alignBar": "Aligner la mesure",
@@ -687,27 +681,22 @@
       "loopSection": "Boucler la section",
       "zoomToSection": "Zoomer sur la section",
       "showWholeSong": "Afficher tout le morceau",
-      "fitAction": "Ajuster…",
+      "fitAction": "Ajuster",
       "fitUnchanged": "Aucun changement",
-      "useFit": "Accepter",
-      "tempoWarning": "Vérifiez si le tempo est doublé ou réduit de moitié.",
-      "offsetWarning": "Vérifiez la position du premier temps.",
-      "fitDownbeatWarning": "Vérifiez le premier temps de chaque mesure.",
-      "fitClicksMatched": "{0}/{1} clics alignés sur les temps détectés",
-      "fitBeatsMatched": "{0}/{1} temps détectés alignés sur les clics",
+      "fitDownbeatWarning": "Les barres de mesure ne coïncident pas avec les premiers temps détectés",
+      "fitClicksMatched": "{0}/{1} clics alignés",
+      "fitBeatsMatched": "{0}/{1} temps détectés alignés",
       "fitFewMatches": "Seulement {0} temps aligné|Seulement {0} temps alignés",
-      "fitOffBeat": "Ce marqueur est trop éloigné de la pulsation estimée. Faites-le glisser avec l’alignement sur Temps détectés ou saisissez le BPM.",
-      "fitNoPeaks": "Trop peu de temps détectés dans cette section. Saisissez le BPM ou utilisez Taper.",
+      "fitOffBeat": "Marqueur trop éloigné de la pulsation estimée.",
       "suggestions": "Suggestions",
       "previousSuggestion": "Suggestion précédente",
       "nextSuggestion": "Suggestion suivante",
       "cancelPreview": "Annuler l’aperçu",
-      "detectNoPeaks": "Pas assez de temps détectés. Saisissez un BPM ou utilisez Taper.",
-      "fitChanged": "Analyse audio terminée. Choisissez à nouveau Ajuster.",
-      "noSuggestions": "Aucune modification du timing suggérée.",
-      "suggestionsReady": "{0} suggestion disponible.|{0} suggestions disponibles.",
+      "noPeaks": "Pas assez de temps détectés.",
+      "fitChanged": "Choisissez à nouveau Ajuster.",
+      "noSuggestions": "Aucune suggestion",
+      "suggestionsReady": "{0} suggestion|{0} suggestions",
       "replaceAll": "Remplacer tout le timing",
-      "replaceTimingHint": "Utilise le décalage, les BPM et les mesures détectés, même si vous avez ignoré des suggestions.",
       "useSuggestion": "Utiliser",
       "dismissSuggestion": "Ignorer",
       "dismissSuggestions": "Ignorer les suggestions",
@@ -719,8 +708,8 @@
       "invalidTime": "Saisissez une position valide.",
       "invalidBeat": "Saisissez un temps valide.",
       "invalidBpm": "Saisissez un BPM compris entre 1 et {0}.",
-      "invalidMeter": "Le nombre de temps par mesure doit être supérieur à 0 et au maximum de {0}.",
-      "alreadyBarStart": "Cette position est sur une barre de mesure ou juste à côté. Aligner la mesure déplace la barre. Commencer une mesure tout près nécessite de désactiver l’alignement.",
+      "invalidMeter": "Saisissez une mesure supérieure à 0, jusqu’à {0}.",
+      "alreadyBarStart": "Trop près d’une barre de mesure.",
       "sectionTooClose": "Trop près du début d’une autre section.",
       "cannotEditPrevious": "Doit rester après la section précédente.",
       "cannotEditNext": "Doit rester avant la section suivante.",
@@ -729,22 +718,12 @@
       "objectShiftWarning": "{0} objet · {1}|{0} objets · {1}",
       "tapStart": "Tapez encore…",
       "tapStatus": "{0} frappes · {1} BPM",
-      "weakSectionWarning": "La pulsation n’est pas nette dans cette section.",
-      "fallbackWarning": "La pulsation n’est pas nette.",
-      "laterShiftTime": "{0} section suivante {1} ms|{0} sections suivantes {1} ms",
-      "laterShiftBeats": "{0} section suivante {1} temps|{0} sections suivantes {1} temps",
-      "shortSectionsAdded": "{0} courte section pour aligner les temps|{0} courtes sections pour aligner les temps",
+      "laterSections": "{0} section suivante|{0} sections suivantes",
+      "beatShift": "{0} temps",
+      "shortSectionsAdded": "+{0} courte section|+{0} courtes sections",
       "shiftEarlier": "{0} ms plus tôt",
       "shiftLater": "{0} ms plus tard",
-      "shiftBoth": "de {0} ms plus tôt à {1} ms plus tard",
-      "laterStay": "Les sections suivantes ne bougent pas",
-      "hintOffset": "Faire glisser le premier marqueur, modifier « Décalage » ou utiliser les boutons en ms décale toute la partition.",
-      "hintSection": "Faire glisser le marqueur modifie « Temps ». « Position du temps » et les boutons en ms ajustent le BPM précédent.",
-      "hintBetween": "Faire glisser le marqueur modifie « Temps ». « Position du temps » et les boutons en ms ajustent les deux BPM.",
-      "hintDetected": "Sélectionnez un trait sous le spectre ou appuyez sur J ou K pour atteindre un temps détecté.",
-      "hintStriped": "Écoutez les passages hachurés. Au changement de tempo, choisissez Ajouter puis Ajuster.",
-      "hintBarline": "Faites glisser la poignée de la barre de mesure pour changer le BPM.",
-      "errorDetailsHint": "Afficher les détails."
+      "shiftBoth": "de {0} ms plus tôt à {1} ms plus tard"
     }
   },
   "help": {
@@ -789,7 +768,7 @@
         "shift": "Maintenez Maj pour appliquer le pinceau à des slides entiers."
       },
       "pasteTool": {
-        "paste": "Appuyez ou faites glisser pour placer les objets copiés. Maintenez Maj pour les retourner horizontalement.",
+        "paste": "Appuyez ou faites glisser pour placer les objets copiés.",
         "pasteClick": "Cliquez ou faites glisser pour placer les objets copiés. Maintenez Maj pour les retourner horizontalement."
       },
       "noteTool": {
@@ -813,8 +792,7 @@
         "editClick": "Avec le même outil, cliquez sur un objet sélectionné pour modifier ses propriétés.",
         "move": "Avec le même outil, faites glisser un objet pour déplacer uniquement cet objet.",
         "resize": "Faites glisser le bord d’une note, d’un événement de caméra ou d’un événement de masque de scène pour le redimensionner.",
-        "modifiers": "Maintenez Ctrl (Cmd sous macOS) et appuyez sur un objet pour l’ajouter à la sélection ou l’en retirer. Maintenez Maj et appuyez sur une note pour sélectionner son slide entier.",
-        "modifiersClick": "Maintenez Ctrl (Cmd sous macOS) et cliquez sur un objet pour l’ajouter à la sélection ou l’en retirer. Maintenez Maj et cliquez sur une note pour sélectionner son slide entier."
+        "modifiers": "Maintenez Ctrl (Cmd sous macOS) et cliquez sur un objet pour l’ajouter à la sélection ou l’en retirer. Maintenez Maj et cliquez sur une note pour sélectionner son slide entier."
       },
       "bpmTool": {
         "first": "La partition commence toujours par un changement de BPM. Le faire glisser ajoute une copie à l’endroit où vous le déposez.",
@@ -871,7 +849,7 @@
       "contents": "Exporte une vidéo de l’aperçu de la partition entière ou d’une partie, avec la musique et les effets sonores en option."
     },
     "utilities": {
-      "editors": "Ouvre l’Éditeur de la couverture pour créer une couverture à partir d’une image, l’Éditeur de l’aperçu pour créer un extrait audio à partir d’une partie de la musique, ou l’Éditeur de timing pour aligner les changements de BPM et le décalage sur la musique.",
+      "editors": "Ouvre l’Éditeur de la couverture, l’Éditeur de l’aperçu ou l’Éditeur de timing.",
       "levelInfo": "L’Éditeur de la couverture et l’Éditeur de l’aperçu exportent vers un fichier. Pour définir la couverture ou l’extrait audio du niveau, utilisez Informations du niveau."
     },
     "play": {
@@ -935,22 +913,21 @@
       "fillSelection": "Tracez un cadre en faisant glisser autour d’au moins deux notes d’un même slide pour remplir uniquement la partie entre elles."
     },
     "timing": {
-      "open": "Règle le décalage, le BPM et la mesure sur la forme d’onde et le spectre. Les modifications ne mettent à jour la partition que lorsque vous choisissez Appliquer. Pour ouvrir l’Éditeur de timing, sélectionnez le métronome dans la barre d’état ou choisissez Confirmer et modifier le timing dans Musique.",
-      "detect": "Détecter estime le timing de tout le morceau, changements de tempo compris. Sélectionner une suggestion affiche un aperçu de la grille et des clics avant de choisir Utiliser. Annuler quitte l’aperçu en conservant la suggestion. Ignorer (×) la retire. Pour utiliser tout le timing détecté, y compris les suggestions ignorées, choisissez Plus d’actions › Remplacer tout le timing. Les passages hachurés indiquent une pulsation peu nette. Détecter et Ajuster peuvent ajouter une courte section pour placer les nouveaux marqueurs sur des temps entiers et aligner la grille sur l’audio.",
-      "fit": "Ajouter commence une section à la tête de lecture. Ajuster prévisualise un BPM pour une section à partir du marqueur sélectionné et peut aligner le décalage ou le marqueur sur un temps. À un changement de tempo non marqué, choisissez Ajouter, saisissez un BPM et une mesure approximatifs si vous les connaissez, puis choisissez Ajuster. Vous pouvez lancer la lecture depuis le marqueur ou un peu plus tôt pour entendre le changement avant de choisir Accepter.",
-      "scaleBpm": "Avec deux clics par temps, choisissez Plus d’actions › 0,5× BPM. Avec un clic tous les deux temps, choisissez 2× BPM.",
-      "tap": "Appuyez sur Taper ou T à chaque temps pour régler le BPM de la section sélectionnée. Pendant la lecture, le premier appui sélectionne la section en cours de lecture.",
-      "edit": "Appuyez sur un marqueur, puis faites glisser son étiquette ou sa poignée. Le premier marqueur décale toute la partition et un marqueur suivant déplace sa section vers un autre temps. Appuyez sur une barre de mesure, puis faites glisser sa poignée pour modifier le BPM.",
-      "editClick": "Faites glisser le premier marqueur pour décaler toute la partition, ou un marqueur suivant pour déplacer sa section vers un autre temps. Faites glisser une barre de mesure pour modifier le BPM. Maintenez Alt (Option sous macOS) pour déplacer sans alignement. Un clic droit sur la forme d’onde affiche d’autres actions.",
+      "open": "Aligne la grille sur la musique.",
+      "detect": "« Détecter » estime le timing de tout le morceau. Les hachures signalent les passages incertains. « Remplacer tout le timing » inclut les suggestions ignorées.",
+      "fit": "« Ajuster » estime le BPM d’une section. À un changement de tempo, choisissez Ajouter, puis Ajuster.",
+      "tap": "Appuyez sur Taper à chaque temps pour régler le BPM. En lecture, le premier appui sélectionne la section en cours.",
+      "tapClick": "Appuyez sur Taper ou sur T à chaque temps pour régler le BPM. En lecture, le premier appui sélectionne la section en cours.",
+      "edit": "Appuyez sur un marqueur, puis faites glisser sa poignée pour modifier le décalage du premier marqueur ou le temps de départ des suivants. Appuyez sur une barre de mesure et faites glisser sa poignée pour modifier le BPM.",
+      "editClick": "Faites glisser le premier marqueur pour modifier le décalage, un autre marqueur pour changer son temps de départ ou une barre de mesure pour modifier le BPM. Maintenez Alt (Option sous macOS) pour déplacer sans alignement. Faites un clic droit sur la forme d’onde pour plus d’actions.",
       "waveformMenu": "Appuyez longuement sur la forme d’onde pour afficher d’autres actions.",
-      "lockLater": "Lorsque vous modifiez une section ou utilisez Ajuster, Fixer la suite maintient les marqueurs suivants sur leur numéro de temps (« Temps ») ou à leur position dans l’audio (« Secondes »). Modifier « Décalage » décale toujours toute la partition. Les suggestions issues de Détecter maintiennent les marqueurs suivants à leur position dans l’audio, même avec « Temps ». Les notes et événements gardent toujours leurs temps, de sorte que leur moment de lecture peut se décaler.",
-      "beatTime": "Faire glisser un marqueur suivant conserve les deux tempos. « Position du temps » et les boutons en millisecondes maintiennent un marqueur suivant sur son temps et ajustent le BPM précédent. Avec « Secondes », le BPM de la section sélectionnée s’ajuste aussi lorsqu’une section suit. Les touches virgule et point font de même par pas de 1 ms, ou de 10 ms avec Maj. Sur le premier marqueur, ces boutons et touches ajustent « Décalage ».",
-      "alignWholeBeat": "Pour déplacer un marqueur de section entre deux temps vers le temps entier le plus proche sans changer sa position dans l’audio, choisissez Plus d’actions › Aligner sur un temps entier. La section garde son BPM, le BPM précédent s’ajuste et les sections suivantes s’adaptent selon Fixer la suite. Pour limiter ce changement de BPM au dernier temps ou à la dernière mesure, ajoutez d’abord une section avant le temps cible.",
-      "alignBar": "Pour amener la barre de mesure la plus proche à la tête de lecture, choisissez Plus d’actions › Aligner la mesure. La section garde son BPM, tandis que le décalage ou le BPM précédent s’ajuste.",
-      "startBar": "Pour déplacer l’accent de mesure, choisissez Plus d’actions › Début de mesure sur le nouveau premier temps. Sans notes ni événements, Début de mesure près du début peut modifier le décalage. Pour conserver le décalage, choisissez Ajouter.",
-      "meter": "Chaque marqueur de section commence une mesure. Le BPM correspond au nombre de temps par minute. « Mesure » indique le nombre de temps par mesure et accepte les valeurs décimales comme 3,5.",
-      "ticks": "Après Détecter ou Ajuster, des traits sous le spectre indiquent les temps détectés, plus longs sur les premiers temps. En pause, sélectionnez un trait ou appuyez sur J ou K pour utiliser ce temps avec Ajouter ou Début de mesure.",
-      "snap": "L’alignement sur la grille aligne Ajouter, Début de mesure et les marqueurs suivants sur la grille. Pour aligner plutôt sur les temps détectés après Détecter ou Ajuster, choisissez Options d’alignement › Temps détectés."
+      "lockLater": "« Fixer la suite » conserve les temps ou les positions dans l’audio des marqueurs suivants. Les notes et événements gardent leurs temps.",
+      "time": "À partir du deuxième marqueur, « Position » et les boutons de réglage en millisecondes conservent le temps du marqueur et ajustent le BPM précédent. Avec « Secondes », les deux BPM peuvent changer.",
+      "alignWholeBeat": "« Aligner sur un temps entier » conserve la position du marqueur dans l’audio.",
+      "bars": "« Aligner la mesure » amène la barre de mesure la plus proche à la tête de lecture. « Début de mesure » y marque un nouveau premier temps.",
+      "meter": "« Mesure » indique le nombre de temps par mesure, y compris les valeurs décimales comme 3,5.",
+      "snap": "Après Détecter ou Ajuster, choisissez Options d’alignement › Temps détectés pour aligner les modifications sur les traits sous le spectre. Les traits longs indiquent les premiers temps de mesure.",
+      "shortcuts": "J et K passent d’un temps détecté à l’autre. La virgule et le point déplacent le marqueur de 1 ms, ou de 10 ms avec Maj."
     },
     "bpm": {
       "tempo": "Ajoute des changements de BPM pour définir le tempo de la partition."
@@ -1274,7 +1251,7 @@
       "filePicker": {
         "intro": "Enregistrement et exportation dans des fichiers que vous choisissez, ou par téléchargement.",
         "choices": {
-          "auto": "Écrit dans les fichiers choisis. Télécharge les fichiers dans certains navigateurs.",
+          "auto": "Télécharge les fichiers pour le moment.",
           "enabled": "Écrit dans les fichiers choisis.",
           "disabled": "Télécharge les fichiers."
         }
@@ -1635,8 +1612,6 @@
     "safari": "Safari supprime le travail stocké après 7 jours sans visite. Enregistrez pour conserver votre travail."
   },
   "player": {
-    "started": "Lecture démarrée",
-    "stopped": "Lecture arrêtée",
     "startFailed": "Impossible de démarrer la lecture. Réessayez.",
     "changed": "Vitesse de lecture modifiée : {0}×"
   },
@@ -2506,7 +2481,6 @@
       "target": "Les nouveaux objets sont ajoutés à {0}",
       "rename": "Renommer",
       "solo": "Afficher uniquement cet élément",
-      "soloHint": "Alt+clic pour n’afficher que cet élément",
       "select": "Sélectionner les objets",
       "selected": "{0} objet sélectionné|{0} objets sélectionnés",
       "moveSelection": "Déplacer la sélection ici",
@@ -2729,7 +2703,7 @@
     "fileName": "Nom du fichier",
     "chooseAnother": "Choisir un autre…",
     "tryAgain": "Réessayer",
-    "denied": "Le navigateur n’a pas autorisé l’écriture dans {0}.",
+    "denied": "Écriture refusée pour {0}.",
     "notFound": "« {0} » est introuvable.",
     "downloadStarted": "Téléchargement lancé : {0} · {1}",
     "preparing": "Préparation de {0}… {1}",
@@ -2740,30 +2714,24 @@
     "changedWhileWriting": "« {0} » a changé pendant son écriture.",
     "downloadFailed": "« {0} » n’a pas pu être téléchargé.",
     "notLocal": "« {0} » n’est pas encore disponible sur cet appareil.",
-    "noSpace": "Il n’y a pas assez d’espace pour écrire {0}.",
+    "noSpace": "Espace insuffisant pour écrire {0}.",
     "writeFailed": "« {0} » n’a pas pu être écrit.",
     "fileNowEmpty": "Le fichier est maintenant vide.",
-    "openedContentGone": "Le contenu de « {0} » a changé.",
-    "title": "Enregistrer le fichier de projet",
+    "openedContentGone": "« {0} » a changé.",
     "titleAs": "Enregistrer sous",
     "history": "Historique",
     "bgm": "Musique",
     "placeholder": "Sans titre",
-    "exportHint": "Pour Sonolus, utilisez Exporter les données de niveau…",
-    "exportHintFirst": "Les fichiers de projet (.nxsp) sont réservés à cet éditeur. Pour obtenir des données de niveau à envoyer à un serveur Sonolus, utilisez Exporter les données de niveau…",
-    "exportHintNames": "Les fichiers de données de niveau peuvent être sans extension ou se terminer par .nsld ou .json.gz.",
     "readOnly": "Impossible d’écrire dans « {0} ».",
     "notKept": "Non enregistré. « {0} » n’a pas pu être lu entièrement.",
-    "notKeptFull": "Non enregistré. Le stockage du navigateur est plein. Supprimez des sessions dans Paramètres › Données locales, puis enregistrez à nouveau.",
+    "notKeptFull": "Non enregistré. Le stockage du navigateur est plein. Supprimez des sessions dans Paramètres › Données locales.",
     "saved": "Enregistré dans {0}",
     "savedWithoutBgmLarge": "Enregistré dans {0} sans sa musique",
     "savedWithoutCoverLarge": "Enregistré dans {0} sans sa couverture",
     "savedWithoutPreviewLarge": "Enregistré dans {0} sans son aperçu audio",
     "savedWithoutMediaLarge": "Enregistré dans {0} sans ses médias",
-    "someStepsNotKept": "Enregistré dans {0}. Certaines étapes antérieures de la Chronologie n’ont pas été conservées.",
-    "someStepsNotKeptLine": "Certaines étapes antérieures de la Chronologie n’ont pas été conservées.",
-    "someStepsMayNotBeIncluded": "Enregistré dans {0}. Certaines étapes antérieures de la Chronologie n’y figurent peut-être pas.",
-    "someStepsMayNotBeIncludedLine": "Certaines étapes antérieures de la Chronologie n’y figurent peut-être pas.",
+    "someStepsNotKept": "Certaines étapes antérieures de la Chronologie ont été omises.",
+    "someStepsMayNotBeIncluded": "Certaines étapes antérieures de la Chronologie n’y figurent peut-être pas.",
     "committedState": "Le fichier contient la dernière version stockée de la session ouverte dans un autre onglet.",
     "noChanges": "Aucune modification depuis le téléchargement de {0}",
     "noChangesSaved": "Aucune modification depuis l’enregistrement de {0}",
@@ -2776,11 +2744,9 @@
     "fileType": "Fichier de projet Next SEKAI",
     "unavailable": "Non enregistré. Utilisez Exporter les données de niveau.",
     "sessionUnavailable": "Cette session n’a pas pu être enregistrée.",
-    "storageUnavailable": "Non enregistré. L’éditeur n’a pas pu accéder au stockage de ce navigateur. Réessayez, ou utilisez Enregistrer sous.",
-    "include": "Inclure",
+    "storageUnavailable": "Non enregistré. Stockage du navigateur inaccessible. Réessayez ou utilisez Enregistrer sous.",
+    "include": "Inclure dans cet enregistrement",
     "historySize": "{0} étape · {1}|{0} étapes · {1}",
-    "historyNote": "Toute personne disposant du fichier peut consulter son historique.",
-    "laterSaves": "Les enregistrements suivants et Télécharger à nouveau incluent par défaut tous les éléments disponibles.",
     "bgmNotLoaded": "Musique non chargée",
     "keptOptions": "Déjà dans {0}",
     "noHistoryHere": "L’historique nécessite une connexion sécurisée.",
@@ -2797,7 +2763,7 @@
     "noDamage": "Aucun dommage trouvé.",
     "scopeBoth": "« {0} » et l’historique stocké dans ce navigateur ont été vérifiés.",
     "scopeStored": "L’historique stocké dans ce navigateur a été vérifié.",
-    "fileDamaged": "« {0} » est endommagé. L’enregistrement créera un fichier séparé.",
+    "fileDamaged": "« {0} » est endommagé.",
     "repaired": "{0} étape de la Chronologie réparée.|{0} étapes de la Chronologie réparées.",
     "storedDamaged": "{0} étape de la Chronologie stockée dans ce navigateur est endommagée.|{0} étapes de la Chronologie stockées dans ce navigateur sont endommagées.",
     "mediaDamaged": "La copie de {0} stockée dans ce navigateur était endommagée."
@@ -2807,7 +2773,6 @@
     "check": "Vérifier",
     "tagsPlaceholder": "Séparés par des virgules",
     "editCover": "Modifier la couverture",
-    "emptyPreview": "Aucun extrait. Pour le morceau entier, utilisez Ouvrir.",
     "makePreview": "Créer à partir de la musique…",
     "notLoaded": "non chargé",
     "discard": "Abandonner les modifications des informations du niveau ?"
@@ -2858,26 +2823,20 @@
     "notSharedImage": "Impossible de partager l’image"
   },
   "conflict": {
-    "exportTitle": "« {0} » a changé",
-    "exportBody": "« {0} » a changé depuis votre dernière exportation.",
-    "exportBodyOpened": "« {0} » a changé depuis que vous l’avez ouvert ici.",
     "replace": "Remplacer",
     "title": "« {0} » a changé",
-    "body": "« {0} » a changé depuis que vous l’avez ouvert ou enregistré ici.",
     "saved": "{0}, {1} · {2}.",
     "savedNoNotes": "{0}, {1}.",
     "otherProject": "Un autre fichier de projet, « {0} ».",
     "otherProjectUnnamed": "Un autre fichier de projet.",
-    "notDescendant": "La version enregistrée le {0} n’est pas basée sur votre version.",
+    "older": "Version antérieure enregistrée le {0}.",
     "separate": "Enregistrer dans un fichier séparé…",
     "openOther": "Ouvrir l’autre version",
-    "openOtherNote": "Vos modifications restent dans les sessions récentes.",
-    "replaceNote": "La version sur le disque sera conservée dans les sessions récentes.",
     "keptName": "{0} (remplacé le {1})",
     "replaceNewer": "Ce fichier a été créé par une version plus récente de {0}.",
     "replaceDamaged": "Ce fichier est endommagé.",
-    "replaceHoldsEarlier": "Il contient des étapes antérieures de la Chronologie qui ne sont plus stockées dans ce navigateur.",
-    "replaceMayHoldEarlier": "Il contient peut-être des étapes antérieures de la Chronologie qui ne sont plus stockées dans ce navigateur.",
+    "replaceHoldsEarlier": "Ce fichier contient des étapes antérieures de la Chronologie qui ne sont pas stockées ici.",
+    "replaceMayHoldEarlier": "Impossible de vérifier les étapes antérieures de la Chronologie.",
     "keepEditing": "Continuer à modifier"
   },
   "name": {
@@ -2891,7 +2850,7 @@
     "useOpenFile": "Pour ouvrir un fichier, utilisez Ouvrir.",
     "sameFileElsewhere": "« {0} » est ouvert dans un autre onglet ou une autre fenêtre, ceci est donc une copie séparée.",
     "separateCopyOf": "Copie séparée de « {0} » ouverte.",
-    "storageUnavailable": "L’éditeur n’a pas pu accéder au stockage de ce navigateur. Réessayez.",
+    "storageUnavailable": "Stockage du navigateur inaccessible.",
     "chooseAudio": "Choisir l’audio…",
     "bgmMayBeTooLong": "La musique n’a pas été chargée. La durée des fichiers audio ne doit pas dépasser {0} minutes.",
     "bgmTooLong": "La musique dure plus de {0} minutes et n’a pas été chargée.",
@@ -2934,11 +2893,11 @@
   "prompt": {
     "title": "Modifications non stockées",
     "newTitle": "Créer une nouvelle partition ?",
-    "newMessage": "« {0} » contient des modifications non enregistrées dans un fichier de projet. Vous pouvez rouvrir cette session depuis les sessions récentes.",
-    "newMessageUntitled": "La session du {0} contient des modifications non enregistrées dans un fichier de projet. Vous pouvez la rouvrir depuis les sessions récentes.",
+    "newMessage": "« {0} » contient des modifications non enregistrées.",
+    "newMessageUntitled": "La session du {0} contient des modifications non enregistrées.",
     "newChart": "Nouvelle partition",
     "leaveTitle": "Enregistrer avant de quitter ?",
-    "notStored": "Si vous quittez maintenant, vous risquez de perdre vos dernières modifications ou de devoir sélectionner à nouveau des fichiers.",
+    "notStored": "Vous risquez de perdre vos dernières modifications.",
     "save": "Enregistrer",
     "leaveAnyway": "Quitter quand même"
   },
@@ -2956,34 +2915,33 @@
     "severalProjects": "Ce ZIP contient plusieurs fichiers de projet. Décompressez-le et ouvrez-les un par un.",
     "damagedUnopened": "Ce fichier est endommagé et n’a pas pu être ouvert.",
     "damaged": "Ce fichier est endommagé. Il a été ouvert sans son historique.",
-    "historyUnreadable": "L’historique de ce fichier n’a pas pu être lu. L’enregistrement créera un fichier séparé.",
-    "newerVersion": "Ce fichier a été créé par une version plus récente de {0}. L’enregistrement créera un fichier séparé.",
-    "newerRefused": "Ce fichier a été créé par une version plus récente de {0} et ne peut pas être ouvert.",
-    "newerPatch": "Ce fichier a été créé par une version plus récente de {0}. Certains contenus peuvent ne pas s’afficher.",
-    "mediaBad": "Impossible de lire {0} de ce fichier. L’enregistrement créera un fichier séparé.",
+    "historyUnreadable": "L’historique de ce fichier n’a pas pu être lu.",
+    "newerVersion": "Certains éléments ne sont pas pris en charge dans cette version de {0}.",
+    "newerRefused": "Ce fichier nécessite une version plus récente de {0}.",
+    "newerPatch": "Certains éléments peuvent nécessiter une version plus récente de {0}.",
+    "mediaBad": "Impossible de lire {0} de ce fichier.",
     "media": {
       "bgm": "la musique",
       "cover": "la couverture",
       "preview": "l’aperçu audio"
     },
-    "newerMajor": "Fichier créé par une version plus récente de {0}",
-    "newerMajorNote": "Seul le niveau contenu dans ce fichier peut être ouvert.",
-    "openLevel": "Ouvrir le niveau",
+    "newerMajor": "Format de fichier plus récent",
+    "openLevel": "Ouvrir le niveau seul",
     "newerValues": {
       "title": "« {0} » utilise des fonctionnalités plus récentes",
-      "body": "Ce niveau utilise des valeurs que cette version de l’éditeur ne prend pas en charge. L’ouverture d’une copie séparée remplace ces valeurs par les valeurs par défaut.",
+      "body": "Dans la copie, les valeurs non prises en charge seront remplacées par les valeurs par défaut.",
       "openCopy": "Ouvrir une copie"
     },
     "large": {
       "title": "« {0} » est très volumineux",
-      "body": "Ce fichier fait {0}. Son ouverture peut prendre beaucoup de temps et utiliser beaucoup d’espace de stockage dans ce navigateur.",
+      "body": "L’ouverture de ce fichier ({0}) peut prendre du temps et occuper beaucoup d’espace dans le navigateur.",
       "open": "Ouvrir quand même"
     },
-    "unsavedChanges": "{0} ouvert. Ce fichier a des modifications non enregistrées ({1}).",
+    "unsavedChanges": "Des modifications non enregistrées de {0} ({1}) sont dans les sessions récentes.",
     "unsavedEarlier": "Des modifications non enregistrées d’une version antérieure de {0} ({1}) sont dans les sessions récentes.",
-    "olderVersion": "Ceci est une version antérieure de {0}. Une version plus récente ({1}) est dans les sessions récentes.",
+    "olderVersion": "Une version plus récente de {0} ({1}) est dans les sessions récentes.",
     "restoreIt": "Restaurer la session",
-    "damagedHistory": "L’historique de {0} est endommagé. L’enregistrement créera un fichier séparé.",
+    "damagedHistory": "L’historique de {0} est endommagé.",
     "package": {
       "open": "Ouvrir",
       "import": "Importer",
@@ -2995,7 +2953,7 @@
     }
   },
   "file": {
-    "replaced": "« {0} » a été remplacé. L’enregistrement créera un fichier séparé.",
+    "replaced": "« {0} » a été remplacé.",
     "downloaded": "{0} · téléchargé ({1})",
     "opened": "{0} · ouvert ({1})"
   },
@@ -3003,7 +2961,7 @@
     "fileMissing": "Fichier introuvable",
     "changedOnDisk": "Modifié sur le disque",
     "newerOnDisk": "Plus récent sur le disque",
-    "changedOnDiskName": "« {0} » a changé sur le disque depuis que vous l’avez ouvert ou enregistré ici.",
+    "changedOnDiskName": "« {0} » a été modifié sur le disque.",
     "newerOnDiskName": "Une version plus récente de « {0} » est sur le disque.",
     "notStored": "Non stocké"
   },

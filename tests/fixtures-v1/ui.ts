@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page } from '@playwright/test'
 import { confirmWhenReady } from '../browser/confirmWhenReady'
 import { png, wav } from '../browser/levelInfoFiles'
+import { en } from '../browser/messages'
 import { queuePicks } from '../browser/saveFlows'
 import type { Tab } from './world'
 
@@ -265,15 +266,12 @@ export type SaveAsOptions = {
     name?: string
 }
 
-/**
- * Save As… (a new `docId`) or, with `plain`, Save of a chain with no file (the same dialog, titled
- * Save Project File, and the chain's own `docId`): the dialog with its rows set, then Save.
- */
+/** Save As creates a new `docId`. With `plain`, Save keeps the chain's own `docId`. */
 export const saveAs = async (tab: Tab, options: SaveAsOptions & { plain?: boolean } = {}) => {
     const { page } = tab
     if (options.plain) await page.keyboard.press('p')
     else await tab.saveAs()
-    const dialog = tab.saveDialog(options.plain ? 'Save Project File' : 'Save As')
+    const dialog = tab.saveDialog(options.plain ? en.commands.save.title : en.save.titleAs)
     await expect(dialog).toBeVisible()
     if (options.history !== undefined)
         await dialog.locator('[data-save-row="history"] input').setChecked(options.history)

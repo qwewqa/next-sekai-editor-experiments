@@ -1,32 +1,6 @@
-import { i18n } from '../../i18n'
 import type { SaveSizeEstimate } from '../../local/save/estimate'
-import { storageStatus } from '../../local/startup/events'
-import { readBrowserFacts, storageLineKey } from '../settings/storageLine'
 import type { SaveDialogInput } from './dialogs'
 import { totalOf } from './total'
-
-// What the Save dialogs know before a build: the storage line's first sentence,
-// the size preview this tab already holds, and the size that decides whether "Preparing…" opens
-// at once.
-
-/** The first sentence of a line, in any locale's full stop. */
-export const firstSentence = (text: string) => /^.*?[.。](?=\s|$)/su.exec(text)?.[0] ?? text
-
-/**
- * Safari, iPhone and iPad, the first Save in this browser: the storage line's first sentence, by
- * the same test the Settings line uses. Undefined elsewhere.
- */
-export const storageNote = async (): Promise<(() => string) | undefined> => {
-    const facts = await readBrowserFacts().catch(() => undefined)
-    if (!facts) return
-    const status = storageStatus.value
-    const key = storageLineKey({
-        ...facts,
-        unavailable: status?.mode === 'memory' || status?.mode === 'readOnly',
-    })
-    if (key !== 'safari' && key !== 'ios') return
-    return () => firstSentence(i18n.value.storage[key])
-}
 
 // The estimate this tab last loaded for a chain, kept here because the storage worker's own cache
 // is out of the page's reach. It is current while the session has taken no entry since and the

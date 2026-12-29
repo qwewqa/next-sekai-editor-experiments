@@ -51,7 +51,6 @@ import {
 import { knownTargetAvailable } from '../commands/exportLevel/ownership'
 import { fileErrorText } from '../commands/exportLevel/ui'
 import { bindFile } from '../file'
-import { firstSaveDone, markFirstSaveDone } from '../file/flags'
 import { setDiskFinding } from '../file/state'
 import { loadForAction } from '../loadFailure'
 import { withSwitchRequest, type SwitchRequest } from '../switchRequest'
@@ -107,7 +106,6 @@ import {
     LARGE_BUILD_BYTES,
     noteLoaded,
     rememberEstimate,
-    storageNote,
 } from './preview'
 import { exclusive } from './queue'
 import {
@@ -343,7 +341,6 @@ const bindWrite = async (
             },
             state,
         )
-        markFirstSaveDone()
     }
 }
 
@@ -1096,7 +1093,7 @@ const conflictInput = async (env: Env, binding: Binding, handle: FileSystemFileH
         if (disk !== 'missing' && facts.projectJson !== undefined)
             guarded = { projectJson: facts.projectJson, fingerprint: disk.fingerprint }
     } catch {
-        // What is on disk cannot be read: the title and body say enough.
+        // The file details are unavailable.
     }
     if (guarded) {
         const read = await storedRead(env.worker, 'replaceDecision', {
@@ -1120,7 +1117,7 @@ const conflictInput = async (env: Env, binding: Binding, handle: FileSystemFileH
     const version: DiskVersion =
         otherProject(facts, binding.docId) ??
         (relation === 'older' && facts.version.kind === 'saved'
-            ? { kind: 'notDescendant', savedAt: facts.version.savedAt }
+            ? { kind: 'older', savedAt: facts.version.savedAt }
             : facts.version)
     replaceDisabled ??= replaceUnavailable(facts, pinned?.disk)
     return {
@@ -1368,7 +1365,7 @@ export const afterOutcome = async (
     }
 }
 
-/** Export Level Data (the Save dialog's Export line), as its command runs. */
+/** Run Export Level Data from the Save dialog. */
 const openExport = async () => {
     const { commands } = await import('../commands')
     const { runCommand } = await import('../commands/runCommand')
@@ -1442,13 +1439,6 @@ const withHeldBgm = (estimate: SaveSizeEstimate, state: State): SaveSizeEstimate
     }
 }
 
-/** The storage line's first sentence for the first Save in this browser, where it applies. */
-const storageLineOf = async () => {
-    if (firstSaveDone.value) return
-    const storageLine = await storageNote()
-    return storageLine ? { storageLine } : undefined
-}
-
 /**
  * The BGM row of a session that isn't open (Recent Sessions' Save…), from what storage holds of its head: a
  * stored BGM is held, a head media item storage lacks is "not loaded", and none is "No BGM". With
@@ -1500,7 +1490,6 @@ const dialogInput = async (
                   }
                 : { kind: 'notLoaded' }
             : { kind: 'none' },
-        ...(await storageLineOf()),
         peeking: isPeeking.value,
         estimate: {
             ...(cached ? { cached: withHeldBgm(cached, state) } : {}),
@@ -1865,8 +1854,7 @@ const saveToFileNow = async (env: Env, asked: string) => {
     try {
         read = await env.worker.call('readSession', sessionId)
     } catch (error) {
-        // Storage could not be read: that is not a missing session. Not
-        // `save.storageUnavailable`: its "use Save As…" would save the open session, not this one.
+        // Save As would save the open session.
         recordError(error)
         saveUi.error(() => i18n.value.notice.storageUnavailable)
         return
@@ -1895,7 +1883,6 @@ const saveToFileNow = async (env: Env, asked: string) => {
             ? { kind: 'available', ticked: true, locked: false }
             : { kind: 'insecure' },
         bgm: sessionBgmRow(estimate),
-        ...(await storageLineOf()),
         peeking: false,
         estimate: {
             // One counted during an open's import is low: never shown.
@@ -2068,7 +2055,6 @@ const sessionFileBody = async (
             committedState: request.committed,
             ofStored: true,
         })
-        markFirstSaveDone()
         return { kind: 'done' }
     }
     return projectPick(
@@ -2129,7 +2115,6 @@ const sessionFilePicked = async (
         committedState: request.committed,
         ofStored: true,
     })
-    markFirstSaveDone()
     return { kind: 'done' }
 }
 
@@ -2150,7 +2135,7 @@ export const fileSaveAs = () =>
     })
 
 /**
- * Open the Other Version: the file on disk as a new session in place of this one, which
+ * Open Other Version: the file on disk as a new session in place of this one, which
  * keeps its changes. It asks first when this session's work is not stored. A file that can't
  * be read says so.
  */
@@ -2190,7 +2175,7 @@ export const prefetchHandle = async () => {
     if (handle && quickBinding(env).file?.name === handle.name) rememberHandle(env.chainId, handle)
 }
 
-/** The chip's Open the Other Version: the bound file on disk. */
+/** The chip's Open Other Version: the bound file on disk. */
 export const openOtherVersion = (supplied?: SwitchRequest) =>
     withSwitchRequest(supplied, async (request) => {
         try {

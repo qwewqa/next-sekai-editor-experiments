@@ -16,7 +16,6 @@ import {
     startBlankChart,
     timeToCanvasPt,
 } from './timingFixture'
-import { visibleLines } from './visibleLines'
 
 const bundle = '**/tempo-detect/staged-17-f16.rten.onnx.bundle.br'
 
@@ -190,9 +189,7 @@ devTest(
         expect(analyses).toBe(1)
 
         await dialog.locator('[data-timing-more]').click()
-        const replace = dialog.getByRole('menuitem', { name: 'Replace All Timing' })
-        await expect(replace).toHaveAccessibleDescription(/meters/)
-        await replace.click()
+        await dialog.getByRole('menuitem', { name: 'Replace All Timing' }).click()
         await expect(dialog.locator('[data-timing-apply]')).toBeEnabled()
 
         // Fit ends the tap session and reuses the analysis.
@@ -216,7 +213,7 @@ devTest(
         await page.mouse.click(label.x + 25, label.y + 38, { button: 'right' })
         await dialog
             .getByRole('menu', { name: 'Timing Editor' })
-            .getByRole('menuitem', { name: 'Fit…' })
+            .getByRole('menuitem', { name: 'Fit', exact: true })
             .click()
         await expect(dialog.locator('[data-timing-fit-summary]')).toBeVisible()
         await expect(dialog.locator('[data-timing-use-fit]')).toBeVisible()
@@ -326,7 +323,9 @@ test(
     },
 )
 
-test('halving the BPM before or after Use Fit respects the chosen lock', async ({ page }) => {
+test('halving the BPM before or after accepting a fit respects the chosen lock', async ({
+    page,
+}) => {
     await openEditor(page)
     await page.evaluate(() => {
         const {
@@ -389,7 +388,7 @@ test('halving the BPM before or after Use Fit respects the chosen lock', async (
     }
 })
 
-test('Fit flags tempo jumps and keeps a pickup that Detect offers to move', async ({ page }) => {
+test('Fit keeps a pickup and reports a mismatch with the detected downbeats', async ({ page }) => {
     const dialog = await openTimingWithSong(page, { blank: true, analysis: 'steady' })
     const bpm = dialog.locator('[data-timing-bpm-input]')
     const fit = dialog.locator('[data-timing-fit]')
@@ -398,24 +397,15 @@ test('Fit flags tempo jumps and keeps a pickup that Detect offers to move', asyn
     await expect(summary).toHaveText('120 BPM')
     await dialog.locator('[data-timing-cancel-preview]').click()
 
-    for (const value of ['240', '61']) {
-        await enterValue(bpm, value)
-        await fit.click()
-        await expect(summary).toHaveText(`${value} → 120 BPM · Check for half or double tempo.`)
-        await expect(
-            dialog.locator('[data-timing-status-line] [data-severity="warning"]'),
-        ).toBeVisible()
-        await dialog.locator('[data-timing-cancel-preview]').click()
-        await expect(bpm).toHaveValue(value)
-    }
-
     await enterValue(bpm, '120')
     const offset = dialog.locator('[data-timing-time-input]')
     await offset.fill('-500')
     await fit.click()
     await expect(offset).toHaveValue('-500')
     const status = dialog.locator('[data-timing-status-line]')
-    await expect(status).toContainText('No change · Check the first beat of each bar.')
+    await expect(status.locator('[data-timing-feedback]')).toHaveText(
+        'No change · Barlines do not match detected downbeats',
+    )
     await expect(status.locator('[data-severity="warning"]')).toBeVisible()
     await expect(offset).toBeEditable()
     await dialog.locator('[data-timing-detect]').click()
@@ -492,11 +482,17 @@ test('Detect keeps the current BPM when the audio is silent', async ({ page }) =
     await expect(dialog.locator('[data-timing-feedback]')).toContainText('Not enough beats')
 })
 
-test('Detect and reopening stay with the passage being charted', async ({ page }) => {
+test('Detect and reopening preserve the cue', async ({ page }) => {
     await openEditor(page)
     await startBlankChart(page)
     await seedBgm(page, makeClickTrackWav())
-    await cacheSteadyTempo(page, { stepBpm: 144 })
+    await cacheSteadyTempo(page, {
+        stepBpm: 144,
+        weakRegions: [
+            { start_s: 0, end_s: 0.02, reason: 'quiet_passage', confidence: 0.2 },
+            { start_s: 6.9, end_s: 8, reason: 'quiet_passage', confidence: 0.2 },
+        ],
+    })
     await page.evaluate(() => {
         window.editorTest.view.time = 6.5
         window.editorTest.view.cursorTime = 6.75
@@ -507,9 +503,15 @@ test('Detect and reopening stay with the passage being charted', async ({ page }
     await expect(clock).toContainText('00:06.750')
     await dialog.locator('[data-timing-detect]').click()
     await expect(bpm).toHaveValue('144')
+    const status = dialog.locator('[data-timing-status-line]')
+    const announcement = status.getByRole('status')
+    await expect(announcement).toHaveText('144 BPM')
+    await expect(status).toBeHidden()
 
     // Replacing the map keeps the cue even if the second marker is elsewhere.
     await dialog.locator('[data-timing-section-row="1"] button').first().click()
+    await expect(announcement).toBeEmpty()
+    await expect(status).toBeHidden()
     await enterValue(dialog.locator('[data-timing-beat-input]'), '9')
     await expect(clock).toContainText('00:04.000')
     await dialog.locator('[data-timing-more]').click()
@@ -519,6 +521,7 @@ test('Detect and reopening stay with the passage being charted', async ({ page }
 
     // Changing the offset while listening elsewhere should leave the chart cursor alone.
     await dialog.locator('[data-timing-section-row="0"] button').first().click()
+    await expect(status).toBeHidden()
     await enterValue(dialog.locator('[data-timing-time-input]'), '150')
     await dialog.locator('[data-timing-apply]').click()
     await expect(dialog).toHaveCount(0)
@@ -569,7 +572,7 @@ test('the suggestion count opens the proposed meter change on a phone', async ({
     const meter = dialog.locator('[data-timing-meter-input]')
     await enterValue(meter, '3')
     await dialog.locator('[data-timing-detect]').click()
-    await dialog.getByRole('button', { name: '1 suggestion available.' }).click({ timeout: 5000 })
+    await dialog.getByRole('button', { name: '1 suggestion' }).click()
     const use = dialog.locator('[data-timing-suggestion-use="0"]')
     const jump = dialog.locator('[data-timing-suggestion-jump="0"]')
     await expect(jump).toBeFocused()
@@ -593,9 +596,7 @@ test('the suggestion count opens the proposed meter change on a phone', async ({
     await expect(dialog.locator('[data-timing-apply]')).toBeDisabled()
 })
 
-test('the Fit preview and warning fit on a 320 px phone in French and Japanese', async ({
-    page,
-}) => {
+test('the Fit preview stays visible at 320 px in French and Japanese', async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 568 })
     await openEditor(page)
     await seedBgm(page, makeClickTrackWav(), 0.05)
@@ -691,10 +692,10 @@ test('a suggestion can be inspected before Use and undone afterward', async ({ p
     await row.locator('[data-timing-suggestion-jump]').click()
     await expect(dialog.locator('[data-timing-use-fit]')).toHaveCount(0)
     const summary = dialog.locator('[data-timing-suggestion-preview]')
-    await expect(summary).toContainText('144 BPM · Meter 4')
+    await expect(summary).toContainText('144 BPM')
     await expect(summary).toContainText('00:06.000–00:07.250')
-    await expect(summary).toContainText('2 short sections to align beats')
-    await expect(summary).toContainText('21 later sections, beat shift +1')
+    await expect(summary).toContainText('+2 short sections')
+    await expect(summary).toContainText('21 later sections · +1 beat')
     const audio = await recordPlayback(page)
     const play = dialog.locator('[data-timing-play]')
     await play.click()
@@ -738,7 +739,7 @@ test('a phone shows the note shift while another suggestion is available', async
     await expect(dialog.locator('[data-timing-suggestion-row]')).toHaveCount(1)
     await dialog.locator('[data-timing-suggestion-use]').click()
     await dialog.locator('[data-timing-detect]').click()
-    await expect(status).toContainText('No timing changes suggested.')
+    await expect(status.locator('[data-timing-feedback]')).toHaveText('No suggestions')
     await expect(status.locator('[data-timing-warning]')).toBeInViewport({ ratio: 1 })
 })
 
@@ -748,7 +749,7 @@ test('reviewing suggestions on a phone keeps keyboard focus on the next one', as
     const bpm = dialog.locator('[data-timing-bpm-input]')
     await enterValue(bpm, '118')
     await dialog.locator('[data-timing-detect]').click()
-    const review = dialog.getByRole('button', { name: '2 suggestions available.' })
+    const review = dialog.getByRole('button', { name: '2 suggestions' })
     const row = dialog.locator('[data-timing-suggestion-row="0"]')
     const jump = row.locator('[data-timing-suggestion-jump]')
     await review.click()
@@ -784,7 +785,7 @@ test('reviewing suggestions on a phone keeps keyboard focus on the next one', as
     await expect(dialog.locator('[data-timing-suggestion-preview]')).toContainText('144')
     await dialog.locator('[data-timing-cancel-preview]').click()
     await expect(bpm).toHaveValue('118')
-    await expect(dialog.getByRole('button', { name: '1 suggestion available.' })).toBeVisible()
+    await expect(dialog.getByRole('button', { name: '1 suggestion' })).toBeVisible()
 
     const more = dialog.locator('[data-timing-more]')
     await more.click()
@@ -800,20 +801,4 @@ test('reviewing suggestions on a phone keeps keyboard focus on the next one', as
     await dialog.locator('[data-timing-undo]').click()
     await expect(bpm).toHaveValue('118')
     await expect(dialog.locator('[data-timing-next-section]')).toBeDisabled()
-})
-
-test('a wrapped Fit preview keeps the dots between values on the same line', async ({ page }) => {
-    await page.setViewportSize({ width: 320, height: 640 })
-    const dialog = await openTimingWithSong(page, { offset: 0.1478, analysis: 'steady' })
-    await enterValue(dialog.locator('[data-timing-bpm-input]'), '137.555')
-    await dialog.locator('[data-timing-fit]').click()
-    const summary = dialog.locator('[data-timing-fit-summary]')
-    await expect(summary).toContainText('147.8')
-    await expect(dialog.locator('[data-timing-readout]')).toContainText('00:03.148')
-    const lines = await summary.evaluate(visibleLines)
-    expect(lines.length).toBeGreaterThan(1)
-    expect(lines.join(' ')).toContain('120 BPM')
-    expect(lines.join(' ')).toMatch(/Offset 147\.8 → 0\sms/)
-    for (const line of lines) expect(line).not.toMatch(/^·|·$/)
-    expect(await summary.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1)
 })

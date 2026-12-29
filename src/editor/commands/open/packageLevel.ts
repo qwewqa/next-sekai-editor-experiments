@@ -3,7 +3,6 @@ import { resetImportedState } from '../../../history'
 import { captureName } from '../../../history/operations'
 import { createSessionDescriptor } from '../../../history/session'
 import { i18n } from '../../../i18n'
-import { getLevelDataRevision, getRevisionWarning } from '../../../levelData/revision'
 import { COVER_MAX_SIDE, readCoverSize } from '../../../local/media'
 import { showModal } from '../../../modals'
 import LoadingModal from '../../../modals/LoadingModal.vue'
@@ -25,7 +24,7 @@ import type { SwitchRequest } from '../../switchRequest'
 import { refusalLine } from '../bgm/chooseAudio'
 import { loadPickedBgm } from '../bgm/loadPicked'
 import { exportMemory, rememberExport } from '../exportLevel/memory'
-import { confirmNewerValues, localizedOpenError, showOpenWarning, type OpenWarning } from './index'
+import { confirmNewerValues, levelWarning, localizedOpenError, showOpenWarning } from './index'
 import { LevelUnreadableError, RefusedFileError, type Parsed } from './levelData'
 import { levelInfoOf, readDescription, readLevelData, readMedia } from './packageData'
 import { endOpen, openFormat } from './report'
@@ -223,14 +222,7 @@ const publish = (request: SwitchRequest, level: PackageLevel, prepared: Prepared
 const after = async (request: SwitchRequest, prepared: Prepared) => {
     const { parsed, lines } = prepared
     // Parts left out make it partial, so pickers suggest a copy's name, as for level data.
-    const complete = parsed.type !== 'levelData' || parsed.report.isEmpty
-    const warning: OpenWarning | undefined =
-        parsed.type !== 'levelData'
-            ? undefined
-            : complete
-              ? getRevisionWarning(getLevelDataRevision(parsed.levelData.entities), parsed.chart)
-              : 'unsupportedParts'
-    if (!complete) exportMemory.partial = true
+    if (parsed.type === 'levelData' && !parsed.report.isEmpty) exportMemory.partial = true
     await rememberExport()
     endOpen('done')
     if (!request.isCurrent()) return
@@ -239,6 +231,7 @@ const after = async (request: SwitchRequest, prepared: Prepared) => {
         true,
         lines,
     )
+    const warning = parsed.type === 'levelData' ? levelWarning(parsed) : undefined
     if (warning) showOpenWarning(warning)
 }
 

@@ -3,12 +3,10 @@ import type { LevelData } from '@sonolus/core'
 import { readFileSync } from 'node:fs'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { waitForStartup } from './editorFixture'
+import { en } from './messages'
 
-const older =
-    'This level was made for an older engine revision and now uses the current one. Check that it still looks and plays as expected.'
-// A newer revision is content this build does not read, so Open says so in place of the warning.
-const newer =
-    'This level has parts that this version of the editor does not support. They were left out.'
+const older = en.commands.open.revision.older
+const newer = en.commands.open.revision.newer
 const recoveryKey = 'sonolus-next-sekai-editor.autoSave.levelData'
 const asideKey = 'sonolus-next-sekai-editor.autoSave.unreadable'
 

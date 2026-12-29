@@ -2,8 +2,9 @@ import { expect, test, type Page } from '@playwright/test'
 import { executePlan, planNxsp } from '../../src/local/nxsp'
 import { fresh } from '../local/nxsp/chain'
 import { crafted } from '../local/nxsp/craft'
-import { confirmNew } from './confirmWhenReady'
+import { confirmNew, confirmWhenReady } from './confirmWhenReady'
 import { closePage, installTestPlatform, waitForStartup } from './editorFixture'
+import { en, said } from './messages'
 import {
     chainById,
     chainOf,
@@ -39,9 +40,6 @@ const savedTo = async (page: Page, name: string) => {
     await expect(notice(page).filter({ hasText: `Saved to ${name}` })).toBeVisible()
     await expect.poll(async () => (await chainOf(page)).file).toMatchObject({ name })
 }
-
-/** A dialog ignores presses in its first moments. */
-const afterGuard = (page: Page) => page.waitForTimeout(400)
 
 const freshBytes = async () =>
     new Uint8Array(await (await executePlan(planNxsp(fresh().input).plan, new Map())).arrayBuffer())
@@ -144,13 +142,11 @@ test('a write-back that finds itself revoked opens the Save dialog with the reas
     await submitSave(a)
     await expect(notice(a).filter({ hasText: 'Saved to coconut.nxsp' })).toBeVisible()
 
-    // B's Save finds the revocation under nse-bind, and says why it asks.
+    // Tab B checks the binding under nse-bind before writing.
     expect((await sessionOf(b)).file?.name).toBe('coconut.nxsp')
     await edit(b, 3)
     await pressSave(b)
-    await expect(saveDialog(b)).toContainText(
-        '“coconut.nxsp” was replaced. Saving will create a separate file.',
-    )
+    await expect(saveDialog(b)).toContainText(said(en.file.replaced, 'coconut.nxsp'))
     await expect.poll(async () => (await sessionOf(b)).file).toBeUndefined()
 })
 
@@ -213,9 +209,8 @@ test('Save as a Separate File writes a copy onto its own changed file', async ({
     await pressSave(page)
     const dialog = page.getByRole('dialog')
     await expect(dialog).toContainText('“coconut.nxsp” Changed')
-    await afterGuard(page)
     await queuePicks(page, ['coconut.nxsp'])
-    await dialog.getByRole('button', { name: 'Save as a Separate File…' }).click()
+    await confirmWhenReady(dialog.getByRole('button', { name: 'Save as a Separate File…' }), dialog)
     await expect(notice(page).filter({ hasText: 'Saved to coconut.nxsp' })).toBeVisible()
     await expect.poll(() => readFile(page, 'coconut.nxsp')).not.toEqual(changed)
     expect((await projectOf(page, 'coconut.nxsp')).id).toBe((await chainOf(page)).docId)
@@ -241,7 +236,7 @@ for (const lifecycle of ['reload', 'reload gap', 'switch and reopen']) {
         await queuePicks(page, ['coconut.nxsp'])
         await page.keyboard.press('o')
         await expect(
-            notice(page).filter({ hasText: 'This file was created by a newer version' }),
+            notice(page).filter({ hasText: said(en.open.newerVersion, 'Next SEKAI Editor') }),
         ).toBeVisible()
         await edit(page, 3)
         await flushed(page)

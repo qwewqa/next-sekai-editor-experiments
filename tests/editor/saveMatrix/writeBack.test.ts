@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import en from '../../../src/i18n/en/index.json' with { type: 'json' }
 import { bytesOf, createWorld, flow, settle } from './world'
 
 // A write-back whose record cannot be read used to end with nothing shown: the check
@@ -18,7 +19,7 @@ test('a write-back whose record cannot be read says so; the next press meets the
     await settle()
     const shown = w.dialogs.filter((dialog) => dialog.kind === 'error')
     assert.equal(shown.length, 1)
-    assert.match(String(shown[0]?.args[0]), /^Not saved\. The editor could not access/)
+    assert.equal(shown[0]?.args[0], en.save.storageUnavailable)
     assert.equal(w.writes.length, 0, 'nothing is written')
     assert.equal(w.errors.length, 0, 'the Save does not end in a throw')
 

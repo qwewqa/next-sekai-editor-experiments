@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { appVersion } from '../../scripts/version.mjs'
 import { readNxsp } from '../../src/local/nxsp'
+import { en, said } from '../browser/messages'
 import { variants } from '../browser/previewAssetsPackages'
 import { queuePicks } from '../browser/saveFlows'
 import { prefix } from '../samples/driver'
@@ -526,7 +527,7 @@ export const stepA9 = async (a: A, tab: Tab) => {
     const crafted = await craftedCopy(products.bytes('step6.nxsp'))
     await writeOpfs(tab.page, copyName, crafted)
     await tab.open(copyName)
-    await expect(tab.notice('This file was created by a newer version')).toBeVisible()
+    await expect(tab.notice(said(en.open.newerVersion, 'Next SEKAI Editor'))).toBeVisible()
     await expect
         .poll(
             async () =>

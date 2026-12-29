@@ -1,15 +1,11 @@
 import { expect, test, type Page } from '@playwright/test'
-import { readFileSync } from 'node:fs'
-import type english from '../../src/i18n/en/index.json'
 import { isMac, openEditor } from './editorFixture'
+import { en as messages } from './messages'
 import { REPOSITORY } from './sourceRepository'
 
 // Help: the order of its sections by pointer, and the lines and shortcuts that depend on the
 // settings.
 
-const messages = JSON.parse(
-    readFileSync(new URL('../../src/i18n/en/index.json', import.meta.url), 'utf8'),
-) as typeof english
 const { modal } = messages.help
 
 const sectionTitles = Object.values(messages.help.sections)
@@ -55,7 +51,6 @@ const pointerKeys = [
     'modal.generateSlideNotesTool.generate',
     'modal.adding.add',
     'modal.adding.edit',
-    'modal.adding.modifiers',
     'modal.noteTool.quickEdit',
     'modal.slideTool.connect',
     'slideTool.quickEditPanel',
@@ -65,8 +60,16 @@ const pointerKeys = [
     'stages.current',
     'preview.drag',
     'minimap.overview',
+    'timing.tap',
     'timing.edit',
 ] as const
+
+const shortcutLines = [
+    modal.adding.modifiers,
+    modal.selectTool.modifiers,
+    modal.brushTool.shift,
+    messages.help.timing.shortcuts,
+]
 
 const lineText = (path: string) =>
     path
@@ -90,14 +93,6 @@ const linesOutside = (dialog: ReturnType<Page['locator']>, skipped: string[]) =>
             skipped,
         )
 
-// Both input modes have a Tap button and audible clicks.
-const gestureText = (line: string) => {
-    const timing = messages.help.timing
-    if (line === timing.tap) return line.replace(messages.commands.timing.tap, '')
-    if (line === timing.detect || line === timing.scaleBpm) return line.replace(/\bclicks?\b/g, '')
-    return line
-}
-
 const heading = (dialog: ReturnType<Page['locator']>, title: string) =>
     dialog.getByRole('heading', { level: 3, name: new RegExp(`^${title}( |,|$)`) })
 
@@ -112,12 +107,12 @@ test.describe('with a fine pointer', () => {
             'toolbarPanels',
             'touch',
         ])
-        for (const key of pointerKeys) {
-            await expect(dialog).toContainText(lineText(`${key}Click`))
-            await expect(dialog).not.toContainText(lineText(key))
-        }
         const lines = await linesOutside(dialog, ['touch'])
-        expect(lines.filter((line) => /\btap/i.test(gestureText(line)))).toEqual([])
+        for (const key of pointerKeys) {
+            expect(lines).toContain(lineText(`${key}Click`))
+            expect(lines).not.toContain(lineText(key))
+        }
+        for (const line of shortcutLines) expect(lines).toContain(line)
     })
 
     test('Help follows the mouse and touch settings', async ({ page }) => {
@@ -192,15 +187,14 @@ test.describe('with a coarse pointer', () => {
             'keyboard',
         ])
         expect(await sectionHeadings(dialog)).toEqual([...sectionTitles, aboutTitle])
+        const lines = await linesOutside(dialog, ['mouse', 'keyboard'])
         for (const key of pointerKeys) {
-            await expect(dialog).toContainText(lineText(key))
-            await expect(dialog).not.toContainText(lineText(`${key}Click`))
+            expect(lines).toContain(lineText(key))
+            expect(lines).not.toContain(lineText(`${key}Click`))
         }
-        const lines = await linesOutside(dialog, ['mouse'])
-        expect(lines.filter((line) => /\bclick/i.test(gestureText(line)))).toEqual([])
+        for (const line of shortcutLines) expect(lines).not.toContain(line)
         await expect(heading(dialog, messages.commands.note.title.default)).toBeVisible()
         await expect(dialog.locator('h3 kbd')).toHaveCount(0)
-        await expect(dialog).toContainText('Tap a Timeline step')
 
         await test.step('turn off long press for a panel tab', async () => {
             await expect(dialog).toContainText(messages.help.toolbarPanels.panelTab)

@@ -131,7 +131,7 @@ test('a picked file refusing to open fails the export, with Always Download and 
     await expect.poll(() => videoPhase(page), { timeout: videoExportTimeout }).toBe('failed')
     await expect(dialog.locator('[data-export-download]')).toHaveCount(0)
     // The name given in the picker. The page cannot read the file, so nothing says it is empty.
-    await expect(dialog).toContainText('The browser did not allow writing to renamed.webm.')
+    await expect(dialog).toContainText('Write access denied for renamed.webm.')
     await expect(dialog).not.toContainText('The file is now empty.')
     await expect(dialog.locator('[data-export-always-download]')).toBeVisible()
 })

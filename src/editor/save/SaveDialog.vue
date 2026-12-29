@@ -4,18 +4,13 @@ import type { SaveSizeEstimate } from '../../local/save/estimate'
 import { i18n } from '../../i18n'
 import BaseModal from '../../modals/BaseModal.vue'
 import { inlineName } from '../../utils/inlineName'
-import { interpolate } from '../../utils/interpolate'
-import { formatCount, formatSize } from '../../utils/size'
+import { interpolateRaw } from '../../utils/interpolate'
+import { formatSize } from '../../utils/size'
 import { nameProblem, showsAtOnce } from '../commands/exportLevel/fileName'
-import { exportUsed } from '../file/flags'
 import type { SaveDialogInput, SaveDialogResult } from './dialogs'
-import ExportLine from './ExportLine.vue'
 import { totalOf } from './total'
 
-// The Save dialog: the first Save, Save As… and Recent Sessions' Save…. File Name,
-// History and BGM with their sizes and disabled states, the total, and
-// the notes that apply (the Export line leads the body until this browser has exported).
-// It names the file only: the session's Name is Level Info's.
+// File Name sets the project filename. The session name comes from Level Info.
 const props = defineProps<{ input: SaveDialogInput }>()
 
 const emit = defineEmits<{ close: [result: SaveDialogResult] }>()
@@ -48,12 +43,11 @@ const problemText = computed(() => {
     const shown = shownProblem.value
     if (!shown) return ''
     const messages = i18n.value.name
-    if (shown.reason === 'invalidChar') return interpolate(() => messages.invalidChar, shown.char)()
-    if (shown.reason === 'reserved') return interpolate(() => messages.reserved, shown.name)()
+    if (shown.reason === 'invalidChar') return interpolateRaw(messages.invalidChar, shown.char)
+    if (shown.reason === 'reserved') return interpolateRaw(messages.reserved, shown.name)
     return messages[shown.reason]
 })
 
-// --- The rows. A disabled row never changes its option: it answers as it was given.
 const history = ref(props.input.history.kind === 'available' && props.input.history.ticked)
 const bgm = ref(props.input.bgm.kind === 'held' && props.input.bgm.ticked)
 const historyRow = computed(() => props.input.history)
@@ -62,9 +56,6 @@ const historyDisabled = computed(
     () => historyRow.value.kind !== 'available' || historyRow.value.locked,
 )
 const bgmDisabled = computed(() => bgmRow.value.kind !== 'held')
-const showDefaults = computed(
-    () => props.input.kind !== 'saveToFile' && (!historyDisabled.value || !bgmDisabled.value),
-)
 
 // --- The size preview: never blocking; a cached estimate shows at once and is refreshed.
 const estimate = ref<SaveSizeEstimate | undefined>(props.input.estimate.cached)
@@ -82,21 +73,16 @@ onMounted(async () => {
 // The steps come with the estimate: until it has them the row shows no number, never "0 steps".
 const historyDetail = computed(() => {
     if (historyRow.value.kind === 'insecure' || !estimate.value) return ''
-    return interpolate(
-        () => i18n.value.save.historySize,
-        formatCount(estimate.value.steps),
+    return interpolateRaw(
+        i18n.value.save.historySize,
+        estimate.value.steps,
         formatSize(estimate.value.history),
-    )()
+    )
 })
 // The BGM's size is on the label's line, as History's is; the file name is the second line.
 const bgmSizeText = computed(() => {
     const bytes = estimate.value?.bgm
     return bgmRow.value.kind === 'held' && bytes !== undefined ? formatSize(bytes) : ''
-})
-const bgmDetail = computed(() => {
-    const row = bgmRow.value
-    if (row.kind === 'notLoaded') return i18n.value.save.bgmNotLoaded
-    return row.kind === 'held' ? inlineName(row.name) : ''
 })
 
 // The total follows the ticks at once, with no new estimate.
@@ -108,32 +94,27 @@ const total = computed(() => {
 const totalText = computed(() =>
     total.value === undefined
         ? i18n.value.save.sizePending
-        : interpolate(() => i18n.value.save.sizeTotal, formatSize(total.value))(),
+        : interpolateRaw(i18n.value.save.sizeTotal, formatSize(total.value)),
 )
 
-const keptText = (name: string) =>
-    interpolate(() => i18n.value.save.keptOptions, inlineName(name))()
-
-// --- The Export line: emphasised and first in the body until this browser has exported, then the
-// small line in the notes. File Name's description names the situation lines and the emphasised
-// line, so a screen reader reads them on arriving in the field, where focus starts.
-const showExport = computed(() => props.input.kind !== 'saveToFile')
-const emphasised = computed(() => showExport.value && !exportUsed.value)
-const described = computed(() => {
-    const named = [
-        ...props.input.lines.map((_, i) => `${ids}-line-${i}`),
-        emphasised.value ? `${ids}-export` : '',
-        shownProblem.value ? `${ids}-problem` : '',
-    ].filter(Boolean)
-    return named.length ? named.join(' ') : undefined
+const historyReason = computed(() => {
+    const row = historyRow.value
+    if (row.kind === 'insecure') return i18n.value.save.noHistoryHere
+    return row.keptIn ? interpolateRaw(i18n.value.save.keptOptions, inlineName(row.keptIn)) : ''
 })
-const hasNotes = computed(
-    () =>
-        (showExport.value && !emphasised.value) || !!props.input.storageLine || props.input.peeking,
-)
+
+const bgmName = computed(() => (bgmRow.value.kind === 'held' ? inlineName(bgmRow.value.name) : ''))
+const rowDescription = (row: string, size: string, detail: string) =>
+    [size && `${ids}-${row}-size`, detail && `${ids}-${row}`].filter(Boolean).join(' ') || undefined
+
+const described = computed(() => {
+    const idsForName = props.input.lines.map((_, i) => `${ids}-line-${i}`)
+    if (shownProblem.value) idsForName.push(`${ids}-problem`)
+    return idsForName.join(' ') || undefined
+})
 
 const title = computed(() =>
-    props.input.kind === 'saveAs' ? i18n.value.save.titleAs : i18n.value.save.title,
+    props.input.kind === 'saveAs' ? i18n.value.save.titleAs : i18n.value.commands.save.title,
 )
 
 const submit = () => {
@@ -160,7 +141,7 @@ onBeforeUnmount(() => {
     clearTimeout(pause)
 })
 
-const buttonClass = 'btn h-9 min-w-24 max-w-full truncate rounded-full px-4'
+const buttonClass = 'btn h-9 min-w-24 max-w-full truncate rounded-full px-3'
 const rowClass = 'row-select relative flex min-h-10 items-start gap-3 rounded-xl px-3 py-2'
 const boxClass =
     'pointer-events-none relative mt-0.5 size-4 shrink-0 rounded-sm border-2 border-fg after:absolute after:inset-0.5 after:scale-0 after:rounded-[1px] after:bg-fg after:transition-transform peer-checked:after:scale-100 peer-disabled:opacity-50'
@@ -169,27 +150,21 @@ const boxClass =
 <template>
     <BaseModal :title="title" @close="cancel">
         <form
+            :id="ids"
             novalidate
             class="flex flex-col gap-4"
             data-save-dialog
             @submit.prevent="submit"
-            @modalcancel="cancel"
         >
             <p v-for="(line, i) in input.lines" :id="`${ids}-line-${i}`" :key="i" data-save-line>
                 {{ line() }}
             </p>
-            <ExportLine
-                v-if="emphasised"
-                :id="`${ids}-export`"
-                emphasis
-                @export="emit('close', { action: 'export' })"
-            />
 
             <div class="flex flex-col gap-1">
                 <!-- Label and field share a row while the field keeps about 12rem. -->
                 <label class="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <span class="shrink-0">{{ i18n.save.fileName }}</span>
-                    <span class="flex min-w-48 flex-1 items-center gap-1.5">
+                    <span class="flex min-w-[min(12rem,100%)] flex-1 items-center gap-1.5">
                         <input
                             ref="field"
                             v-model="value"
@@ -219,12 +194,8 @@ const boxClass =
                 </p>
             </div>
 
-            <fieldset
-                class="flex flex-col"
-                :aria-describedby="showDefaults ? `${ids}-defaults` : undefined"
-                data-save-include
-            >
-                <legend class="mb-1 px-3 text-fg/80">{{ i18n.save.include }}</legend>
+            <fieldset class="-mx-3 flex min-w-0 flex-col">
+                <legend class="sr-only">{{ i18n.save.include }}</legend>
                 <label :class="rowClass" data-save-row="history">
                     <input
                         v-model="history"
@@ -232,30 +203,26 @@ const boxClass =
                         class="peer absolute inset-0 size-full opacity-0"
                         :disabled="historyDisabled"
                         :aria-labelledby="`${ids}-history-label`"
-                        :aria-describedby="`${ids}-history`"
+                        :aria-describedby="rowDescription('history', historyDetail, historyReason)"
                     />
                     <span :class="boxClass" aria-hidden="true" />
                     <span class="pointer-events-none flex min-w-0 flex-1 flex-col">
-                        <span class="flex flex-wrap justify-between gap-x-3">
+                        <span class="flex flex-wrap justify-between gap-x-3 gap-y-0.5">
                             <span :id="`${ids}-history-label`">{{ i18n.save.history }}</span>
-                            <span v-if="historyDetail" class="text-fg/80" data-save-size>{{
-                                historyDetail
-                            }}</span>
+                            <span
+                                v-if="historyDetail"
+                                :id="`${ids}-history-size`"
+                                class="text-fg/80"
+                                data-save-size
+                                >{{ historyDetail }}</span
+                            >
                         </span>
                         <span
+                            v-if="historyReason"
                             :id="`${ids}-history`"
-                            class="flex flex-col text-sm wrap-anywhere text-fg/80"
+                            class="text-sm wrap-anywhere text-fg/80"
+                            >{{ historyReason }}</span
                         >
-                            <span v-if="historyRow.kind === 'insecure'">{{
-                                i18n.save.noHistoryHere
-                            }}</span>
-                            <template v-else>
-                                <span>{{ i18n.save.historyNote }}</span>
-                                <span v-if="historyRow.keptIn" data-save-kept>{{
-                                    keptText(historyRow.keptIn)
-                                }}</span>
-                            </template>
-                        </span>
                     </span>
                 </label>
                 <label v-if="bgmRow.kind !== 'none'" :class="rowClass" data-save-row="bgm">
@@ -265,50 +232,62 @@ const boxClass =
                         class="peer absolute inset-0 size-full opacity-0"
                         :disabled="bgmDisabled"
                         :aria-labelledby="`${ids}-bgm-label`"
-                        :aria-describedby="`${ids}-bgm`"
+                        :aria-describedby="rowDescription('bgm', bgmSizeText, bgmName)"
                     />
                     <span :class="boxClass" aria-hidden="true" />
                     <span class="pointer-events-none flex min-w-0 flex-1 flex-col">
-                        <span class="flex flex-wrap justify-between gap-x-3">
-                            <span :id="`${ids}-bgm-label`">{{ i18n.save.bgm }}</span>
-                            <span v-if="bgmSizeText" class="text-fg/80" data-save-size>{{
-                                bgmSizeText
+                        <span class="flex flex-wrap justify-between gap-x-3 gap-y-0.5">
+                            <span :id="`${ids}-bgm-label`">{{
+                                bgmRow.kind === 'notLoaded' ? i18n.save.bgmNotLoaded : i18n.save.bgm
                             }}</span>
+                            <span
+                                v-if="bgmSizeText"
+                                :id="`${ids}-bgm-size`"
+                                class="text-fg/80"
+                                data-save-size
+                                >{{ bgmSizeText }}</span
+                            >
                         </span>
-                        <span :id="`${ids}-bgm`" class="flex flex-col text-sm text-fg/80">
-                            <span v-if="bgmDetail" class="break-all" data-save-name-line>{{
-                                bgmDetail
-                            }}</span>
-                        </span>
+                        <span
+                            v-if="bgmName"
+                            :id="`${ids}-bgm`"
+                            class="text-sm break-all text-fg/80"
+                            data-save-name-line
+                            >{{ bgmName }}</span
+                        >
                     </span>
                 </label>
-                <p v-if="showDefaults" :id="`${ids}-defaults`" class="mt-1 px-3 text-sm text-fg/80">
-                    {{ i18n.save.laterSaves }}
-                </p>
             </fieldset>
 
-            <p v-if="!failed" class="px-3 font-medium" aria-live="polite" data-save-total>
-                {{ totalText }}
-            </p>
-
-            <div v-if="hasNotes" class="flex flex-col gap-1 text-sm">
-                <ExportLine
-                    v-if="showExport && !emphasised"
-                    @export="emit('close', { action: 'export' })"
-                />
-                <p v-if="input.storageLine" class="text-fg/80" data-save-storage-line>
-                    {{ input.storageLine() }}
-                </p>
-                <p v-if="input.peeking" class="text-fg/80" data-save-peeking>
-                    {{ i18n.peek.savesCurrent }}
+            <div
+                v-if="input.kind !== 'saveToFile' || !failed"
+                class="flex flex-wrap items-center justify-end gap-x-3 gap-y-1"
+            >
+                <button
+                    v-if="input.kind !== 'saveToFile'"
+                    type="button"
+                    class="focus-out mr-auto min-h-9 rounded-xs text-left text-sm underline underline-offset-4"
+                    data-save-export
+                    @click="emit('close', { action: 'export' })"
+                >
+                    {{ i18n.commands.exportLevel.title }}
+                </button>
+                <p v-if="!failed" class="font-medium" aria-live="polite" data-save-total>
+                    {{ totalText }}
                 </p>
             </div>
 
-            <div class="flex justify-end gap-2">
+            <p v-if="input.peeking" class="text-sm text-fg/80" data-save-peeking>
+                {{ i18n.peek.savesCurrent }}
+            </p>
+        </form>
+        <template #footer>
+            <div class="flex w-full flex-wrap items-center justify-end gap-2">
                 <button type="button" class="btn-secondary" :class="buttonClass" @click="cancel">
                     {{ i18n.modals.confirm.cancel }}
                 </button>
                 <button
+                    :form="ids"
                     type="submit"
                     class="btn-primary"
                     :class="buttonClass"
@@ -317,6 +296,6 @@ const boxClass =
                     {{ i18n.commands.save.title }}
                 </button>
             </div>
-        </form>
+        </template>
     </BaseModal>
 </template>

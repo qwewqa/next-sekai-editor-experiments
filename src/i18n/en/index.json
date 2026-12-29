@@ -256,13 +256,13 @@
             "importedChcy": "Imported Chart Cyanvas level",
             "importedUsc": "Imported USC chart",
             "importedSus": "Imported SUS chart",
-            "unsupported": "Unsupported file. Open a project file, a Sonolus package, level data, a Chart Cyanvas level, or a USC or SUS chart.",
+            "unsupported": "Unsupported file format.",
             "tooLarge": "This file is too large to open.",
             "invalidLevel": "Invalid level: {0}.",
             "invalidChart": "Invalid chart: {0}.",
             "revision": {
-                "older": "This level was made for an older engine revision and now uses the current one. Check that it still looks and plays as expected.",
-                "newer": "This level was made for a newer engine revision than this editor supports. Some parts may not display or save correctly."
+                "older": "Updated from an older engine revision. The level may look or play differently.",
+                "newer": "Made for a newer engine revision. Some parts may not display or save correctly."
             },
             "refusals": {
                 "dynamicStages": "it uses dynamic stages but does not enable them",
@@ -287,7 +287,7 @@
                 "meter": "invalid meter",
                 "missingMeter": "no meter for measure {0}"
             },
-            "unsupportedParts": "This level has parts that this version of the editor does not support. They were left out."
+            "unsupportedParts": "Unsupported parts of the level were omitted."
         },
         "paste": {
             "title": "Paste",
@@ -428,20 +428,16 @@
         },
         "zooms": {
             "zoomXIn": {
-                "title": "Zoom In X",
-                "zoomed": "Zoomed in horizontally by 10%"
+                "title": "Zoom In X"
             },
             "zoomXOut": {
-                "title": "Zoom Out X",
-                "zoomed": "Zoomed out horizontally by 10%"
+                "title": "Zoom Out X"
             },
             "zoomYIn": {
-                "title": "Zoom In Y",
-                "zoomed": "Zoomed in vertically by 10%"
+                "title": "Zoom In Y"
             },
             "zoomYOut": {
-                "title": "Zoom Out Y",
-                "zoomed": "Zoomed out vertically by 10%"
+                "title": "Zoom Out Y"
             }
         },
         "bpm": {
@@ -627,7 +623,6 @@
         },
         "timing": {
             "title": "Timing Editor",
-            "noBgm": "Load BGM first to edit its timing.",
             "detect": "Detect",
             "loading": "Loading…",
             "preparing": "Preparing…",
@@ -636,7 +631,7 @@
             "analyzeFailed": "Could not analyze this audio.",
             "tryAgain": "Try Again",
             "apply": "Apply",
-            "chartChanged": "Timing changes were not applied because the chart changed while the Timing Editor was open.",
+            "chartChanged": "The chart changed. Timing was not applied.",
             "discardTitle": "Discard Timing Changes?",
             "discard": "Discard",
             "play": "Play",
@@ -653,8 +648,7 @@
             "sectionCount": "Section {0}/{1}",
             "sectionHeading": "Section {0}",
             "sections": "Sections",
-            "existingSections": "Existing Sections",
-            "time": "Beat Time",
+            "time": "Time",
             "offsetShort": "Offset",
             "offsetMs": "Offset\u00a0(ms)",
             "meter": "Meter",
@@ -678,7 +672,7 @@
             "sectionHalf": "0.5× BPM",
             "sectionDouble": "2× BPM",
             "scaleAllBpms": "All BPMs × {0}",
-            "scaleLimitHint": "Unavailable because a BPM or beat would be out of range.",
+            "scaleLimitHint": "BPM or beat out of range.",
             "startBar": "Start Bar",
             "barStart": "Bar Start",
             "alignBar": "Align Bar",
@@ -687,27 +681,22 @@
             "loopSection": "Loop Section",
             "zoomToSection": "Zoom to Section",
             "showWholeSong": "Show Whole Song",
-            "fitAction": "Fit…",
+            "fitAction": "Fit",
             "fitUnchanged": "No change",
-            "useFit": "Use Fit",
-            "tempoWarning": "Check for half or double tempo.",
-            "offsetWarning": "Check where the first beat falls.",
-            "fitDownbeatWarning": "Check the first beat of each bar.",
-            "fitClicksMatched": "{0}/{1} clicks match detected beats",
-            "fitBeatsMatched": "Clicks match {0}/{1} detected beats",
+            "fitDownbeatWarning": "Barlines do not match detected downbeats",
+            "fitClicksMatched": "{0}/{1} clicks matched",
+            "fitBeatsMatched": "{0}/{1} detected beats matched",
             "fitFewMatches": "Only {0} beat matched|Only {0} beats matched",
-            "fitOffBeat": "This marker is too far from the estimated beat. Drag it with Snap set to Detected Beats, or enter the BPM.",
-            "fitNoPeaks": "Not enough beats detected in this section. Enter the BPM or use Tap.",
+            "fitOffBeat": "Marker too far from the estimated beat.",
             "suggestions": "Suggestions",
             "previousSuggestion": "Previous Suggestion",
             "nextSuggestion": "Next Suggestion",
             "cancelPreview": "Cancel Preview",
-            "detectNoPeaks": "Not enough beats detected. Enter a BPM or use Tap.",
-            "fitChanged": "Audio analysis finished. Choose Fit again.",
-            "noSuggestions": "No timing changes suggested.",
-            "suggestionsReady": "{0} suggestion available.|{0} suggestions available.",
+            "noPeaks": "Not enough beats detected.",
+            "fitChanged": "Choose Fit again.",
+            "noSuggestions": "No suggestions",
+            "suggestionsReady": "{0} suggestion|{0} suggestions",
             "replaceAll": "Replace All Timing",
-            "replaceTimingHint": "Uses the detected offset, BPMs and meters even if you dismissed suggestions.",
             "useSuggestion": "Use",
             "dismissSuggestion": "Dismiss",
             "dismissSuggestions": "Dismiss Suggestions",
@@ -720,31 +709,21 @@
             "invalidBeat": "Enter a valid beat.",
             "invalidBpm": "Enter a BPM from 1 to {0}.",
             "invalidMeter": "Enter a meter above 0, up to {0}.",
-            "alreadyBarStart": "This position is on or near a barline. Align Bar moves the barline. Starting a bar nearby requires Snap to be off.",
+            "alreadyBarStart": "Too close to a barline.",
             "sectionTooClose": "Too close to another section start.",
-            "cannotEditPrevious": "This section must stay after the previous one.",
-            "cannotEditNext": "This section must stay before the next one.",
+            "cannotEditPrevious": "Must stay after the previous section.",
+            "cannotEditNext": "Must stay before the next section.",
             "playbackStopped": "Playback stopped.",
             "noteShiftWarning": "{0} note · {1}|{0} notes · {1}",
             "objectShiftWarning": "{0} object · {1}|{0} objects · {1}",
             "tapStart": "Tap again…",
             "tapStatus": "{0} taps · {1} BPM",
-            "weakSectionWarning": "The beat is unclear in this section.",
-            "fallbackWarning": "The beat is unclear.",
-            "laterShiftTime": "{0} later section {1} ms|{0} later sections {1} ms",
-            "laterShiftBeats": "{0} later section, beat shift {1}|{0} later sections, beat shift {1}",
-            "shortSectionsAdded": "{0} short section to align beats|{0} short sections to align beats",
+            "laterSections": "{0} later section|{0} later sections",
+            "beatShift": "{0} beat|{0} beats",
+            "shortSectionsAdded": "+{0} short section|+{0} short sections",
             "shiftEarlier": "{0} ms earlier",
             "shiftLater": "{0} ms later",
-            "shiftBoth": "{0} ms earlier to {1} ms later",
-            "laterStay": "Later sections do not move",
-            "hintOffset": "Dragging the first marker, editing Offset or using the millisecond buttons shifts the whole chart.",
-            "hintSection": "Dragging the marker changes Beat. Beat Time and the millisecond buttons adjust the previous BPM.",
-            "hintBetween": "Dragging the marker changes Beat. Beat Time and the millisecond buttons adjust the BPM on both sides.",
-            "hintDetected": "Ticks below the spectrum show detected beats. Select one or press J or K to move the playhead.",
-            "hintStriped": "Check striped passages by ear. At a tempo change, choose Add, then Fit.",
-            "hintBarline": "Drag the barline’s handle to change the BPM.",
-            "errorDetailsHint": "Show details."
+            "shiftBoth": "{0} ms earlier to {1} ms later"
         }
     },
     "help": {
@@ -789,7 +768,7 @@
                 "shift": "Hold Shift to apply the brush to whole slides."
             },
             "pasteTool": {
-                "paste": "Tap or drag to place the copied objects. Hold Shift to flip them horizontally.",
+                "paste": "Tap or drag to place the copied objects.",
                 "pasteClick": "Click or drag to place the copied objects. Hold Shift to flip them horizontally."
             },
             "noteTool": {
@@ -813,8 +792,7 @@
                 "editClick": "With the same tool, click a selected object to edit its properties.",
                 "move": "With the same tool, drag an object to move only that object.",
                 "resize": "Drag the edge of a note, camera event or stage mask event to resize it.",
-                "modifiers": "Hold Ctrl (Cmd on macOS) and tap an object to add it to or remove it from the selection. Hold Shift and tap a note to select its whole slide.",
-                "modifiersClick": "Hold Ctrl (Cmd on macOS) and click an object to add it to or remove it from the selection. Hold Shift and click a note to select its whole slide."
+                "modifiers": "Hold Ctrl (Cmd on macOS) and click an object to add it to or remove it from the selection. Hold Shift and click a note to select its whole slide."
             },
             "bpmTool": {
                 "first": "The chart always starts with a BPM change. Dragging it adds a copy where you drop it.",
@@ -871,7 +849,7 @@
             "contents": "Exports a video of the preview for the whole chart or part of it, with optional BGM and sound effects."
         },
         "utilities": {
-            "editors": "Opens Cover Editor to make a cover from an image, Preview Editor to make preview audio from part of the BGM, or Timing Editor to align BPM changes and offset with the BGM.",
+            "editors": "Opens Cover Editor, Preview Editor or Timing Editor.",
             "levelInfo": "Cover Editor and Preview Editor export to a file. To set the level’s cover or preview audio, use Level Info."
         },
         "play": {
@@ -935,22 +913,21 @@
             "fillSelection": "Drag a box over two or more notes of a slide to fill only the part between them."
         },
         "timing": {
-            "open": "Adjusts the BGM offset, BPM and meter against the waveform and spectrum. Changes update the chart only when you choose Apply. To open Timing Editor, select the metronome in the status bar or choose Confirm and Edit Timing in BGM.",
-            "detect": "Detect estimates timing for the whole song, including tempo changes. Selecting a suggestion previews the grid and clicks before you choose Use. Cancel leaves the preview and keeps the suggestion. Dismiss (×) removes it. To use the full detected timing, including dismissed suggestions, choose More Actions › Replace All Timing. Striped passages mark an unclear beat. Detect and Fit can add a short section to keep new markers on whole beats and align the grid with the audio.",
-            "fit": "Add starts a section at the playhead. Fit previews a BPM for one section from the selected marker and can align the offset or marker to a beat. At an unmarked tempo change, choose Add, enter an approximate BPM and meter if known, then choose Fit. You can play from the marker or slightly earlier to hear the change before choosing Use Fit.",
-            "scaleBpm": "With two clicks per beat, choose More Actions › 0.5× BPM. With one click every two beats, choose 2× BPM.",
-            "tap": "Press Tap or T on each beat to set the selected section’s BPM. During playback, the first press selects the playing section.",
-            "edit": "Tap a marker, then drag its label or handle. The first marker shifts the chart, and a later marker moves its section to another beat. Tap a barline, then drag its handle to change BPM.",
-            "editClick": "Drag the first marker to shift the chart, or a later marker to move its section to another beat. Drag a barline to change BPM. Hold Alt (Option on macOS) to drag without snapping. Right-click the waveform for more actions.",
+            "open": "Aligns the beat grid with the BGM.",
+            "detect": "Detect estimates timing for the whole song. Stripes mark uncertain passages. Replace All Timing includes dismissed suggestions.",
+            "fit": "Fit estimates one section’s BPM. At a tempo change, choose Add, then Fit.",
+            "tap": "Press Tap on each beat to set the BPM. During playback, the first press selects the current section.",
+            "tapClick": "Press Tap or T on each beat to set the BPM. During playback, the first press selects the current section.",
+            "edit": "Tap a marker or barline to show its handle. Drag it to change Offset on the first marker, the beat on later ones or BPM on a barline.",
+            "editClick": "Drag the first marker to change Offset, a later marker to change its beat or a barline to change BPM. Hold Alt (Option on macOS) to drag without snapping. Right-click the waveform for more actions.",
             "waveformMenu": "Long-press the waveform for more actions.",
-            "lockLater": "When you edit a section or use Fit, Lock Later Sections keeps later markers on the same beats (Beats) or at the same audio times (Times). Editing Offset always shifts the whole chart. Detect suggestions keep later markers at their audio times even with Beats. Notes and events always stay on their beats, so their playback times can change.",
-            "beatTime": "Dragging a later marker keeps both tempos. Beat Time and the millisecond buttons keep a later marker on its beat and adjust the previous BPM. With Times, the selected section’s BPM also adjusts when a later section follows. The comma and period keys do the same in 1 ms steps, or 10 ms with Shift. On the first marker, those buttons and keys adjust Offset.",
-            "alignWholeBeat": "To move an off-beat section marker to the nearest whole beat without changing its time, choose More Actions › Align to Whole Beat. The previous BPM changes and the selected section keeps its BPM. Lock Later Sections still applies. To limit the BPM change to the last beat or bar, add a section before the target beat first.",
-            "alignBar": "To move the nearest barline to the playhead, choose More Actions › Align Bar. The section keeps its BPM, while the offset or previous BPM adjusts.",
-            "startBar": "To move the bar accent, choose More Actions › Start Bar at the new downbeat. Without notes or events, Start Bar near the beginning can shift the offset. To keep the offset, choose Add.",
-            "meter": "Each section marker starts a bar. BPM is beats per minute. Meter is the number of beats per bar and accepts decimal values such as 3.5.",
-            "ticks": "After Detect or Fit, ticks below the spectrum mark detected beats, with taller ticks on downbeats. While paused, select a tick or press J or K to use that beat for Add or Start Bar.",
-            "snap": "Grid snap aligns Add, Start Bar and later markers to the grid. To snap edits to detected beats after Detect or Fit, choose Snap Options › Detected Beats."
+            "lockLater": "Lock Later Sections preserves beat positions or audio times. Notes and events keep their beats.",
+            "time": "Editing Time or nudging a later marker keeps its beat and adjusts the previous BPM. With Times locked, both BPMs can change.",
+            "alignWholeBeat": "Align to Whole Beat keeps the marker’s time.",
+            "bars": "Align Bar moves the nearest barline to the playhead. Start Bar sets a new downbeat there.",
+            "meter": "Meter sets the beats per bar and accepts decimals such as 3.5.",
+            "snap": "After Detect or Fit, choose Snap Options › Detected Beats to snap to the ticks below the spectrum. Taller ticks mark downbeats.",
+            "shortcuts": "J and K move between detected beats. Comma and period nudge the marker by 1 ms, or 10 ms with Shift."
         },
         "bpm": {
             "tempo": "Adds BPM changes to set the chart’s tempo."
@@ -1274,7 +1251,7 @@
             "filePicker": {
                 "intro": "Whether saves and exports are written to files you choose or downloaded.",
                 "choices": {
-                    "auto": "Writes to chosen files. Downloads files in some browsers.",
+                    "auto": "Currently downloads files.",
                     "enabled": "Writes to chosen files.",
                     "disabled": "Downloads files."
                 }
@@ -1635,8 +1612,6 @@
         "safari": "Safari deletes stored work after 7 days without a visit. Save to keep your work."
     },
     "player": {
-        "started": "Started playing",
-        "stopped": "Stopped playing",
         "startFailed": "Could not start playback. Try again.",
         "changed": "Changed playback speed to {0}×"
     },
@@ -2506,7 +2481,6 @@
             "target": "New objects are added to {0}",
             "rename": "Rename",
             "solo": "Show Only This",
-            "soloHint": "Alt+click to show only this",
             "select": "Select Objects",
             "selected": "Selected {0} object|Selected {0} objects",
             "moveSelection": "Move Selection Here",
@@ -2729,7 +2703,7 @@
         "fileName": "File Name",
         "chooseAnother": "Choose Another…",
         "tryAgain": "Try Again",
-        "denied": "The browser did not allow writing to {0}.",
+        "denied": "Write access denied for {0}.",
         "notFound": "“{0}” could not be found.",
         "downloadStarted": "Download started: {0} · {1}",
         "preparing": "Preparing {0}… {1}",
@@ -2740,30 +2714,24 @@
         "changedWhileWriting": "“{0}” changed while it was being written.",
         "downloadFailed": "“{0}” could not be downloaded.",
         "notLocal": "“{0}” is not available on this device yet.",
-        "noSpace": "There is not enough space to write {0}.",
+        "noSpace": "Not enough space to write {0}.",
         "writeFailed": "“{0}” could not be written.",
         "fileNowEmpty": "The file is now empty.",
-        "openedContentGone": "The contents of {0} have changed.",
-        "title": "Save Project File",
+        "openedContentGone": "“{0}” has changed.",
         "titleAs": "Save As",
         "history": "History",
         "bgm": "BGM",
         "placeholder": "Untitled",
-        "exportHint": "For Sonolus, use Export Level Data…",
-        "exportHintFirst": "Project files (.nxsp) are only for this editor. To create level data you can upload to a Sonolus server, use Export Level Data…",
-        "exportHintNames": "Level data files may have no extension or end in .nsld or .json.gz.",
         "readOnly": "“{0}” cannot be written to.",
         "notKept": "Not saved. “{0}” could not be read in full.",
-        "notKeptFull": "Not saved. Browser storage is full. Delete sessions in Settings › Local Data, then save again.",
+        "notKeptFull": "Not saved. Browser storage is full. Delete sessions in Settings › Local Data.",
         "saved": "Saved to {0}",
         "savedWithoutBgmLarge": "Saved to {0} without its BGM",
         "savedWithoutCoverLarge": "Saved to {0} without its cover",
         "savedWithoutPreviewLarge": "Saved to {0} without its preview audio",
         "savedWithoutMediaLarge": "Saved to {0} without its media",
-        "someStepsNotKept": "Saved to {0}. Some earlier Timeline steps were not kept.",
-        "someStepsNotKeptLine": "Some earlier Timeline steps were not kept.",
-        "someStepsMayNotBeIncluded": "Saved to {0}. Some earlier Timeline steps may not be included.",
-        "someStepsMayNotBeIncludedLine": "Some earlier Timeline steps may not be included.",
+        "someStepsNotKept": "Some earlier Timeline steps were omitted.",
+        "someStepsMayNotBeIncluded": "Some earlier Timeline steps may not be included.",
         "committedState": "This session is open in another tab. The file contains its last stored version.",
         "noChanges": "No changes since {0} was downloaded",
         "noChangesSaved": "No changes since {0} was saved",
@@ -2776,11 +2744,9 @@
         "fileType": "Next SEKAI project file",
         "unavailable": "Not saved. Use Export Level Data.",
         "sessionUnavailable": "This session could not be saved.",
-        "storageUnavailable": "Not saved. The editor could not access this browser’s storage. Try again, or use Save As.",
-        "include": "Include",
+        "storageUnavailable": "Not saved. Browser storage unavailable. Try again or use Save As.",
+        "include": "Include in This Save",
         "historySize": "{0} step · {1}|{0} steps · {1}",
-        "historyNote": "Anyone with the file can view its history.",
-        "laterSaves": "Later saves and Download Again include all available items by default.",
         "bgmNotLoaded": "BGM not loaded",
         "keptOptions": "Already in {0}",
         "noHistoryHere": "History requires a secure connection.",
@@ -2797,7 +2763,7 @@
         "noDamage": "No damage found.",
         "scopeBoth": "Checked {0} and the history stored in this browser.",
         "scopeStored": "Checked the history stored in this browser.",
-        "fileDamaged": "“{0}” is damaged. Saving will create a separate file.",
+        "fileDamaged": "“{0}” is damaged.",
         "repaired": "Repaired {0} Timeline step.|Repaired {0} Timeline steps.",
         "storedDamaged": "{0} Timeline step stored in this browser is damaged.|{0} Timeline steps stored in this browser are damaged.",
         "mediaDamaged": "The {0} stored in this browser was damaged."
@@ -2807,7 +2773,6 @@
         "check": "Check",
         "tagsPlaceholder": "Separated by commas",
         "editCover": "Edit in Cover Editor",
-        "emptyPreview": "No preview clip. For the full song, use Open.",
         "makePreview": "Make from BGM…",
         "notLoaded": "not loaded",
         "discard": "Discard Changes to Level Info?"
@@ -2858,26 +2823,20 @@
         "notSharedImage": "Could not share the image"
     },
     "conflict": {
-        "exportTitle": "“{0}” Changed",
-        "exportBody": "“{0}” has changed since your last export.",
-        "exportBodyOpened": "“{0}” has changed since you opened it here.",
         "replace": "Replace",
         "title": "“{0}” Changed",
-        "body": "“{0}” has changed since you opened or saved it here.",
         "saved": "{0}, {1} · {2}.",
         "savedNoNotes": "{0}, {1}.",
         "otherProject": "A different project file, “{0}”.",
         "otherProjectUnnamed": "A different project file.",
-        "notDescendant": "The version saved on {0} is not based on your version.",
+        "older": "Earlier version saved on {0}.",
         "separate": "Save as a Separate File…",
-        "openOther": "Open the Other Version",
-        "openOtherNote": "Your changes stay in Recent Sessions.",
-        "replaceNote": "The version on disk will be kept in Recent Sessions.",
+        "openOther": "Open Other Version",
         "keptName": "{0} (replaced {1})",
         "replaceNewer": "This file was created by a newer version of {0}.",
         "replaceDamaged": "This file is damaged.",
-        "replaceHoldsEarlier": "It contains earlier Timeline steps that are no longer stored in this browser.",
-        "replaceMayHoldEarlier": "It may contain earlier Timeline steps that are no longer stored in this browser.",
+        "replaceHoldsEarlier": "This file contains earlier Timeline steps not stored here.",
+        "replaceMayHoldEarlier": "Could not check earlier Timeline steps.",
         "keepEditing": "Keep Editing"
     },
     "name": {
@@ -2891,7 +2850,7 @@
         "useOpenFile": "To open a file, use Open.",
         "sameFileElsewhere": "“{0}” is open in another tab or window, so this is a separate copy.",
         "separateCopyOf": "Opened a separate copy of “{0}”.",
-        "storageUnavailable": "The editor could not access this browser’s storage. Try again.",
+        "storageUnavailable": "Could not access browser storage.",
         "chooseAudio": "Choose Audio…",
         "bgmMayBeTooLong": "The BGM was not loaded. Audio files can be up to {0} minutes long.",
         "bgmTooLong": "The BGM is longer than {0} minutes and was not loaded.",
@@ -2934,11 +2893,11 @@
     "prompt": {
         "title": "Changes Not Stored",
         "newTitle": "Start a New Chart?",
-        "newMessage": "“{0}” has changes that are not saved to a project file. You can reopen it from Recent Sessions.",
-        "newMessageUntitled": "The session from {0} has changes that are not saved to a project file. You can reopen it from Recent Sessions.",
+        "newMessage": "“{0}” has unsaved changes.",
+        "newMessageUntitled": "The session from {0} has unsaved changes.",
         "newChart": "New Chart",
         "leaveTitle": "Save Before Leaving?",
-        "notStored": "If you leave now, you may lose recent changes or need to choose files again.",
+        "notStored": "Recent changes may be lost.",
         "save": "Save",
         "leaveAnyway": "Leave Anyway"
     },
@@ -2956,34 +2915,33 @@
         "severalProjects": "This ZIP contains several project files. Unzip it and open them one by one.",
         "damagedUnopened": "This file is damaged and could not be opened.",
         "damaged": "This file is damaged. It was opened without its history.",
-        "historyUnreadable": "This file’s history could not be read. Saving will create a separate file.",
-        "newerVersion": "This file was created by a newer version of {0}. Saving will create a separate file.",
-        "newerRefused": "This file was created by a newer version of {0} and cannot be opened.",
-        "newerPatch": "This file was created by a newer version of {0}. Some content may not be shown.",
-        "mediaBad": "This file’s {0} could not be read. Saving will create a separate file.",
+        "historyUnreadable": "This file’s history could not be read.",
+        "newerVersion": "Some content is unsupported in this version of {0}.",
+        "newerRefused": "This file requires a newer version of {0}.",
+        "newerPatch": "Some content may require a newer version of {0}.",
+        "mediaBad": "This file’s {0} could not be read.",
         "media": {
             "bgm": "BGM",
             "cover": "cover",
             "preview": "preview audio"
         },
-        "newerMajor": "File Created by a Newer Version of {0}",
-        "newerMajorNote": "Only the level can be opened from this file.",
-        "openLevel": "Open the Level",
+        "newerMajor": "Newer File Format",
+        "openLevel": "Open Level Only",
         "newerValues": {
             "title": "“{0}” Uses Newer Features",
-            "body": "This level uses values that this version of the editor does not support. Opening a separate copy replaces those values with defaults.",
+            "body": "The copy will use defaults for unsupported values.",
             "openCopy": "Open a Copy"
         },
         "large": {
             "title": "“{0}” Is Very Large",
-            "body": "This file is {0}. Opening it may take a long time and use a lot of this browser’s storage.",
+            "body": "Opening this file ({0}) may be slow and use a lot of browser storage.",
             "open": "Open Anyway"
         },
-        "unsavedChanges": "Opened {0}. You have unsaved changes to it from {1}.",
-        "unsavedEarlier": "You have unsaved changes to an earlier version of {0} ({1}). They are in Recent Sessions.",
-        "olderVersion": "This is an older version of {0}. A newer one from {1} is in Recent Sessions.",
+        "unsavedChanges": "Unsaved changes to {0} ({1}) are in Recent Sessions.",
+        "unsavedEarlier": "Unsaved changes to an earlier version of {0} ({1}) are in Recent Sessions.",
+        "olderVersion": "A newer version of {0} ({1}) is in Recent Sessions.",
         "restoreIt": "Restore Session",
-        "damagedHistory": "The history in {0} is damaged. Saving will create a separate file.",
+        "damagedHistory": "The history in {0} is damaged.",
         "package": {
             "open": "Open",
             "import": "Import",
@@ -2995,7 +2953,7 @@
         }
     },
     "file": {
-        "replaced": "“{0}” was replaced. Saving will create a separate file.",
+        "replaced": "“{0}” was replaced.",
         "downloaded": "{0} · downloaded {1}",
         "opened": "{0} · opened {1}"
     },
@@ -3003,7 +2961,7 @@
         "fileMissing": "File missing",
         "changedOnDisk": "Changed on disk",
         "newerOnDisk": "Newer on disk",
-        "changedOnDiskName": "“{0}” has changed on disk since you opened or saved it here.",
+        "changedOnDiskName": "“{0}” changed on disk.",
         "newerOnDiskName": "A newer version of {0} is on disk.",
         "notStored": "Not stored"
     },

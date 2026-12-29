@@ -18,8 +18,6 @@ type TransportDependencies = {
     focus: (time: number) => void
     activate: () => void
     queueFlush: () => void
-    onPlay: () => void
-    onStop: () => void
     onStartFailed: () => void
     onSpeedChange: (speed: number) => void
 }
@@ -34,8 +32,6 @@ export const createTransport = ({
     focus,
     activate,
     queueFlush,
-    onPlay,
-    onStop,
     onStartFailed,
     onSpeedChange,
 }: TransportDependencies) => {
@@ -81,21 +77,14 @@ export const createTransport = ({
         followScroll = undefined
     }
 
-    const endPlayback = () => {
+    const stop = (shouldReturn = false) => {
         // Inactivity can stop a paused transport before its queued audition flushes.
         pendingAudition = undefined
         const current = playback.value
         if (!current) return
         audio.stop()
         playback.value = undefined
-        return current
-    }
-
-    const stop = (shouldReturn = false) => {
-        const current = endPlayback()
-        if (!current) return
         if (shouldReturn) focus(current.returnTime)
-        onStop()
     }
 
     // At once, so the next press plays rather than pauses.
@@ -161,7 +150,6 @@ export const createTransport = ({
             fail(current)
         })
         playback.value = current
-        onPlay()
     }
 
     const step = (milliseconds: number) => {
@@ -216,7 +204,7 @@ export const createTransport = ({
         pause,
         stop,
         reset: () => {
-            endPlayback()
+            stop()
             endScrub()
             cancelFollow()
         },

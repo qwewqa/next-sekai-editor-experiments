@@ -5,6 +5,7 @@ import { fresh } from '../local/nxsp/chain'
 import { damagedFile } from '../local/open/files'
 import { closePage, waitForStartup } from './editorFixture'
 import { openHistory, row } from './historyJourney'
+import { en, said } from './messages'
 import {
     chainOf,
     edit,
@@ -87,10 +88,9 @@ test('damage the import finds while a Save waits: the session unlinks, and Save 
     ).toBeVisible()
     await releaseImport(page)
     const saveAs = saveDialog(page, 'Save As')
-    await expect(saveAs).toContainText(
-        'The history in coconut.nxsp is damaged. Saving will create a separate file.',
-        { timeout: 15_000 },
-    )
+    await expect(saveAs).toContainText(said(en.open.damagedHistory, 'coconut.nxsp'), {
+        timeout: 15_000,
+    })
     await expect(saveAs.getByRole('textbox')).toHaveValue(/\(2\)$/)
     // The opened file is untouched.
     const bytes = await page.evaluate(async () => {

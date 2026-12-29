@@ -9,7 +9,6 @@ import {
     useTemplateRef,
     watch,
 } from 'vue'
-import { bgm } from '../../../history/live'
 import { i18n } from '../../../i18n'
 import { showModal } from '../../../modals'
 import BaseModal from '../../../modals/BaseModal.vue'
@@ -151,8 +150,6 @@ const coverLine = computed(() =>
 const preview = useMedia(() => draft.preview)
 const previewLine = computed(() => {
     const ref = draft.preview
-    if (!ref && !props.readOnly && !bgm.value.meta && !bgm.value.buffer)
-        return i18n.value.levelInfo.emptyPreview
     if (!ref) return i18n.value.modals.form.notSet
     const name = inlineName(ref.filename) || i18n.value.historyChanges.fields.previewAudio
     return preview.status.value === 'absent' ? `${name} · ${i18n.value.levelInfo.notLoaded}` : name

@@ -62,6 +62,7 @@ import { revokedOf } from '../../save/watch'
 import { notifyLeft } from '../../switch'
 import { withSwitchRequest, type SwitchRequest } from '../../switchRequest'
 import { chooseAudioAction } from '../bgm/chooseAudio'
+import { confirmNewerValues } from './index'
 import { endOpen } from './report'
 
 // Open File… on a `.nxsp`: read and checked in the storage worker, its level
@@ -399,8 +400,7 @@ const openWithNotices = async (
     // A newer major version: only the level can be opened.
     if (opened.report.some(({ reason }) => reason === 'newer-version')) {
         const choice = await showChoice({
-            title: interpolate(() => i18n.value.open.newerMajor, PRODUCT_NAME),
-            message: () => i18n.value.open.newerMajorNote,
+            title: () => i18n.value.open.newerMajor,
             choices: [{ value: true, label: () => i18n.value.open.openLevel, default: true }],
         })
         if (!choice || !request.isCurrent()) {
@@ -423,15 +423,8 @@ const openWithNotices = async (
     }
     const { levelData, chart, report } = parsed
 
-    // Values this build doesn't know: nothing opens before the user confirms.
     if (report.hasUnknownValue) {
-        const choice = await showChoice({
-            title: interpolate(() => i18n.value.open.newerValues.title, inlineName(file.name)),
-            message: () => i18n.value.open.newerValues.body,
-            choices: [
-                { value: true, label: () => i18n.value.open.newerValues.openCopy, default: true },
-            ],
-        })
+        const choice = await confirmNewerValues(file.name)
         if (!choice || !request.isCurrent()) {
             cancel()
             return

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Removed the hints below the Timing Editor waveform. Stripes mark uncertain passages without a warning for the whole section.
+- Without BGM, the Timing Editor opens a smaller dialog with Choose Audio.
+- Timing markers and suggestions show the meter only when it changes.
+- Screen readers announce the selected section’s BPM after Detect sets the timing.
+- Shortened Help and removed keyboard shortcuts from touch instructions.
+- Simplified Open, Save, Save As and file conflict dialogs.
+- Fixed a duplicate warning when opening files with unsupported values.
+- Removed Play, Stop and zoom notices.
+
 ## 0.8.0 (2026-12-29)
 
 - New charts start at Beat 1 and show Open Audio or Chart. The status bar has a Timing Editor button, showing the current BPM in wider windows.

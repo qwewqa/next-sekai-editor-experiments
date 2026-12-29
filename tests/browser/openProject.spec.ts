@@ -160,6 +160,7 @@ const imported = (page: Page) =>
         })
         .toBe(0)
 
+const unsavedChanges = (name: string) => `Unsaved changes to ${name}`
 const notice = (page: Page) => page.locator('.notification, .notification-pill')
 
 test(
@@ -249,8 +250,7 @@ test('a file with an unknown entry opens as a separate copy with a new docId and
     await openFile(page, 'coconut.nxsp')
     await expect(
         notice(page).filter({
-            hasText:
-                'This file was created by a newer version of Next SEKAI Editor. Saving will create a separate file.',
+            hasText: said(en.open.newerVersion, 'Next SEKAI Editor'),
         }),
     ).toBeVisible()
     await expect(notice(page).locator('svg[data-severity]')).toHaveAttribute(
@@ -298,17 +298,8 @@ test('a level with a value this build does not know asks first; Cancel opens not
     await openFile(page, 'coconut.nxsp')
     await expect(dialog).toHaveCount(1)
     await confirmWhenReady(dialog.getByRole('button', { name: 'Open a Copy' }), dialog)
-    await expect(
-        notice(page).filter({
-            hasText: 'This file was created by a newer version of Next SEKAI Editor.',
-        }),
-    ).toBeVisible()
-    await expect(notice(page).locator('svg[data-severity]')).toHaveAttribute(
-        'data-severity',
-        'warning',
-    )
+    await expect.poll(async () => (await sessionOf(page)).sessionId).not.toBe(before.sessionId)
     const session = await sessionOf(page)
-    expect(session.sessionId).not.toBe(before.sessionId)
     expect(session.file).toBeUndefined()
     expect(session.copyOf).toEqual({ name: 'coconut.nxsp', bound: true })
 })
@@ -359,7 +350,7 @@ test('damage found by the import unlinks the session: a new docId, no binding, t
     await openFile(page, 'coconut.nxsp')
     await expect(
         notice(page).filter({
-            hasText: 'The history in coconut.nxsp is damaged. Saving will create a separate file.',
+            hasText: said(en.open.damagedHistory, 'coconut.nxsp'),
         }),
     ).toBeVisible()
     await expect(notice(page).locator('svg[data-severity]')).toHaveAttribute(
@@ -420,7 +411,7 @@ test('damage the import finds before the open is shown still gets its card', asy
     await openFile(page, 'coconut.nxsp')
     await expect(
         notice(page).filter({
-            hasText: 'The history in coconut.nxsp is damaged. Saving will create a separate file.',
+            hasText: said(en.open.damagedHistory, 'coconut.nxsp'),
         }),
     ).toBeVisible()
     expect((await sessionOf(page)).copyOf).toEqual({ name: 'coconut.nxsp', bound: true })
@@ -515,7 +506,7 @@ test('damage a resumed import finds waits under the agreement dialog, and its ca
     await page.evaluate(() => (window as unknown as { releaseFile: () => void }).releaseFile())
     await imported(page)
     const damaged = page.locator('.notification-pill').filter({
-        hasText: 'The history in coconut.nxsp is damaged. Saving will create a separate file.',
+        hasText: said(en.open.damagedHistory, 'coconut.nxsp'),
     })
     await expect(damaged).toBeAttached()
     await expect(dialog).toBeVisible()
@@ -748,7 +739,7 @@ test('opening the same file again: Reopen after editing, Restore after New in be
     await openFile(page, 'coconut.nxsp')
     await expect(
         notice(page).filter({
-            hasText: 'Opened coconut.nxsp. You have unsaved changes to it from',
+            hasText: unsavedChanges('coconut.nxsp'),
         }),
     ).toBeVisible()
     await expect(notice(page).locator('svg[data-severity]')).toHaveAttribute(
@@ -873,7 +864,7 @@ test('opening a file whose session a dead tab left a journal for: Restore applie
     await openFile(other, 'coconut.nxsp')
     await expect(
         notice(other).filter({
-            hasText: 'Opened coconut.nxsp. You have unsaved changes to it from',
+            hasText: unsavedChanges('coconut.nxsp'),
         }),
     ).toBeVisible()
     await other.getByRole('button', { name: 'Restore Session' }).click()
@@ -898,12 +889,9 @@ test('a newer major version asks first, then opens only the level, unbound', asy
     await writeFile(page, 'coconut.nxsp', bytes)
     const before = await sessionOf(page)
     await openFile(page, 'coconut.nxsp')
-    const dialog = page
-        .getByRole('dialog')
-        .filter({ hasText: 'Only the level can be opened from this file.' })
-    await expect(dialog).toContainText('File Created by a Newer Version of Next SEKAI Editor')
-    await expect(dialog.getByRole('button', { name: 'Open the Level' })).toBeFocused()
-    await confirmWhenReady(dialog.getByRole('button', { name: 'Open the Level' }), dialog)
+    const dialog = page.getByRole('dialog', { name: en.open.newerMajor })
+    await expect(dialog.getByRole('button', { name: en.open.openLevel })).toBeFocused()
+    await confirmWhenReady(dialog.getByRole('button', { name: en.open.openLevel }), dialog)
     await expect.poll(async () => (await sessionOf(page)).sessionId).not.toBe(before.sessionId)
     const session = await sessionOf(page)
     expect(session.file).toBeUndefined()
@@ -928,13 +916,10 @@ test('a newer major version whose level is refused is an error card', async ({ p
     })
     await writeFile(page, 'coconut.nxsp', bytes)
     await openFile(page, 'coconut.nxsp')
-    const dialog = page
-        .getByRole('dialog')
-        .filter({ hasText: 'Only the level can be opened from this file.' })
-    await confirmWhenReady(dialog.getByRole('button', { name: 'Open the Level' }), dialog)
+    const dialog = page.getByRole('dialog', { name: en.open.newerMajor })
+    await confirmWhenReady(dialog.getByRole('button', { name: en.open.openLevel }), dialog)
     const card = notice(page).filter({
-        hasText:
-            'This file was created by a newer version of Next SEKAI Editor and cannot be opened.',
+        hasText: said(en.open.newerRefused, 'Next SEKAI Editor'),
     })
     await expect(card).toBeVisible()
     await expect(card.locator('svg[data-severity]')).toHaveAttribute('data-severity', 'error')
@@ -1067,8 +1052,7 @@ test('any other ZIP is still "not a project file"', async ({ page }) => {
 // A newer `patch` is a line of its own on a whole open: beside what else the
 // open has to say, and given way only to an earlier session's unsaved-changes notice.
 
-const PATCH_LINE =
-    'This file was created by a newer version of Next SEKAI Editor. Some content may not be shown.'
+const PATCH_LINE = said(en.open.newerPatch, 'Next SEKAI Editor')
 
 const patchBytes = async (change?: (items: Item[]) => Item[] | void) => {
     const file = await crafted((items) => {
@@ -1141,7 +1125,7 @@ test("a newer patch gives way to an earlier session's unsaved-changes notice, wh
     await openFile(page, 'coconut.nxsp')
     await expect(
         notice(page).filter({
-            hasText: 'Opened coconut.nxsp. You have unsaved changes to it from',
+            hasText: unsavedChanges('coconut.nxsp'),
         }),
     ).toBeVisible()
     await expect(page.getByRole('button', { name: 'Restore Session' })).toBeVisible()
@@ -1331,7 +1315,7 @@ test('a refused BGM is a row of the open card, which keeps Restore Session for e
     await expect(notice(page).filter({ hasText: 'New level' })).toBeVisible()
     await openFile(page, 'long.nxsp')
     const card = notice(page).filter({
-        hasText: said(en.open.unsavedChanges, 'long.nxsp', '').split(' from')[0],
+        hasText: unsavedChanges('long.nxsp'),
     })
     await expect(card).toBeVisible()
     await expect(card).toContainText(REFUSED)
@@ -1339,9 +1323,7 @@ test('a refused BGM is a row of the open card, which keeps Restore Session for e
     await expect(card.getByRole('button', { name: en.notice.chooseAudio })).toBeVisible()
     // A screen reader hears the earlier-work text and the refusal row.
     const region = page.locator('[data-notice-region]')
-    await expect(region).toContainText(
-        said(en.open.unsavedChanges, 'long.nxsp', '').split(' from')[0]!,
-    )
+    await expect(region).toContainText(unsavedChanges('long.nxsp'))
     await expect(region).toContainText(REFUSED)
 })
 

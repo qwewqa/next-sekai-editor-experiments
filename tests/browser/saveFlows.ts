@@ -1,6 +1,7 @@
 import { expect, type Page } from '@playwright/test'
 import type { FilePickerChoice } from '../../src/platform/filePicker'
 import { installTestPlatform, waitForStartup } from './editorFixture'
+import { en } from './messages'
 
 // Helpers for the Save core's specs: a stored page under the platform override,
 // edits through the history, OPFS files the override's pickers return, and storage rows.
@@ -258,8 +259,8 @@ export const chainOf = async (page: Page) => {
 export const notice = (page: Page) => page.locator('.notification, .notification-pill')
 
 /** The open Save dialog, by its title. */
-export const saveDialog = (page: Page, title = 'Save Project File') =>
-    page.getByRole('dialog').filter({ hasText: title })
+export const saveDialog = (page: Page, title = en.commands.save.title) =>
+    page.getByRole('dialog', { name: title, exact: true })
 
 /** Fills the Save dialog's File Name and presses Save. */
 export const submitSave = async (page: Page, name?: string, title?: string) => {

@@ -19,7 +19,6 @@ const props = defineProps<{
     warningId: string
     errorDetail?: string
     liveAnnouncement: string
-    sideWidthPx?: number
 }>()
 
 const emit = defineEmits<{
@@ -49,62 +48,23 @@ watch(
     },
 )
 
-const primary = computed(() => {
-    const { leftStatus: left, rightStatus: right } = props
-    if (props.form === 'two') return left
-    if (right?.kind === 'fieldError') return right
-    // Keep actions reachable on phones when notes or events move.
-    if (
-        left?.kind === 'suggestions' ||
-        left?.actionLabel ||
-        left?.kind === 'tapping' ||
-        left?.kind === 'feedback'
-    )
-        return left
-    return right ?? left
-})
+const primary = computed(() => props.leftStatus ?? props.rightStatus)
+const secondary = computed(() => props.leftStatus && props.rightStatus)
 
-const shareLine = computed(
-    () =>
-        props.form !== 'two' &&
-        primary.value?.kind === 'suggestions' &&
-        props.rightStatus?.kind === 'timingShift',
-)
-
-// WebKit counts the grouped values as a single line when clamping a flex row.
 const previewing = computed(
     () => primary.value?.kind === 'fitPreview' || primary.value?.kind === 'suggestionPreview',
-)
-const stackShift = computed(
-    () =>
-        props.form !== 'two' &&
-        primary.value !== props.rightStatus &&
-        !shareLine.value &&
-        props.rightStatus?.kind === 'timingShift',
 )
 const grouped = computed(() => previewing.value || primary.value?.message.includes(' · '))
 
 const activeFieldError = computed(() =>
     props.rightStatus?.kind === 'fieldError' ? props.rightStatus.message : '',
 )
-
-const waitBarValue = computed(() =>
-    props.leftStatus?.kind === 'analyzing' ? props.leftStatus.progressPercent : undefined,
-)
-
-const gridStyle = computed(() => {
-    if (shareLine.value) return { gridTemplateColumns: 'minmax(0, 2fr) minmax(0, 3fr)' }
-    if (props.form === 'two' && props.sideWidthPx) {
-        return { gridTemplateColumns: `minmax(0, 1fr) 1px ${props.sideWidthPx}px` }
-    }
-    return undefined
-})
 </script>
 
 <template>
     <div
         ref="statusEl"
-        class="relative shrink-0 overflow-hidden border-t border-fg/15 bg-modal text-xs text-fg/80"
+        class="@container relative shrink-0 bg-modal text-xs text-fg/80"
         data-timing-status-line
     >
         <div
@@ -112,146 +72,139 @@ const gridStyle = computed(() => {
             class="pointer-events-none absolute inset-x-0 top-0 h-0.75 overflow-hidden"
             data-timing-detect-progress
         >
-            <WaitBar :value="waitBarValue" :labelledby="statusLabelId" />
+            <WaitBar :value="primary.progressPercent" :labelledby="statusLabelId" />
         </div>
 
-        <div class="grid size-full items-center" :style="gridStyle">
-            <div class="flex size-full min-w-0 items-center justify-between gap-2 px-1.5 py-0.5">
-                <div class="flex min-w-0 flex-1 items-center gap-1">
-                    <SeverityIcon
-                        v-if="primary?.severity"
-                        :severity="primary.severity"
-                        class="size-3.5 shrink-0"
+        <div
+            v-if="primary"
+            class="flex min-h-9 flex-wrap items-center gap-x-2 gap-y-1 border-t border-fg/15 px-1.5 py-1"
+        >
+            <div
+                class="flex min-w-0 items-center gap-1"
+                :class="secondary && primary.kind === 'suggestions' ? 'max-w-[45%]' : 'flex-1'"
+            >
+                <SeverityIcon
+                    v-if="primary.severity"
+                    :severity="primary.severity"
+                    class="size-3.5 shrink-0"
+                />
+                <button
+                    v-if="primary.kind === 'analysisError' && errorDetail"
+                    ref="detailTrigger"
+                    v-focus-rescue="dialogRoot"
+                    type="button"
+                    class="ghost focus-edge flex min-h-7 min-w-0 items-center gap-1 rounded-full px-1.5 text-left text-fg"
+                    aria-haspopup="dialog"
+                    :aria-expanded="detailOpen"
+                    :title="i18n.preview.errorDetails"
+                    data-timing-detect-error
+                    @click="emit('togglePopup', 'detail', $event)"
+                >
+                    <span class="leading-tight text-balance">{{ primary.message }}</span>
+                    <ChevronIcon direction="right" class="size-2.5 shrink-0" />
+                </button>
+                <button
+                    v-else-if="primary.kind === 'suggestions'"
+                    v-focus-rescue="dialogRoot"
+                    type="button"
+                    class="ghost focus-edge flex min-h-7 min-w-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-left text-fg"
+                    :aria-haspopup="form === 'two' ? undefined : 'dialog'"
+                    :aria-expanded="form === 'two' ? undefined : sectionsOpen"
+                    @mousedown.prevent
+                    @click="emit('reviewSuggestions', $event)"
+                >
+                    <span class="leading-tight text-balance">{{ primary.message }}</span>
+                    <ChevronIcon direction="right" class="size-2.5 shrink-0" />
+                </button>
+                <span
+                    v-else
+                    :id="
+                        primary.kind === 'fieldError'
+                            ? errorId
+                            : primary.kind === 'timingShift'
+                              ? warningId
+                              : statusLabelId
+                    "
+                    class="min-w-0 flex-1 leading-tight text-balance tabular-nums"
+                    :class="
+                        primary.kind === 'fieldError'
+                            ? 'text-danger'
+                            : grouped || primary.kind === 'analysisError'
+                              ? 'text-fg'
+                              : 'text-fg/80'
+                    "
+                    :data-timing-error="primary.kind === 'fieldError' ? '' : undefined"
+                    :data-timing-warning="primary.kind === 'timingShift' ? '' : undefined"
+                    :data-timing-detect-error="primary.kind === 'analysisError' ? '' : undefined"
+                    :data-timing-tap-status="primary.kind === 'tapping' ? '' : undefined"
+                    :data-timing-suggestion-preview="
+                        primary.kind === 'suggestionPreview' ? '' : undefined
+                    "
+                    :data-timing-feedback="primary.kind === 'feedback' ? '' : undefined"
+                    :data-timing-fit-summary="primary.kind === 'fitPreview' ? '' : undefined"
+                >
+                    <SeparatedText
+                        :text="grouped ? primary.message.split(' · ') : primary.message"
                     />
-                    <button
-                        v-if="primary?.kind === 'analysisError' && errorDetail"
-                        ref="detailTrigger"
-                        type="button"
-                        class="ghost focus-edge flex min-h-7 min-w-0 items-center gap-1 rounded-full px-1.5 text-left text-fg"
-                        aria-haspopup="dialog"
-                        :aria-expanded="detailOpen"
-                        :aria-description="i18n.commands.timing.errorDetailsHint"
-                        :title="i18n.preview.errorDetails"
-                        data-timing-detect-error
-                        @click="emit('togglePopup', 'detail', $event)"
-                    >
-                        <span class="line-clamp-2 leading-tight text-balance">{{
-                            primary.message
-                        }}</span>
-                        <ChevronIcon direction="right" class="size-2.5 shrink-0" />
-                    </button>
-                    <button
-                        v-else-if="primary?.kind === 'suggestions'"
-                        v-focus-rescue="dialogRoot"
-                        type="button"
-                        class="ghost focus-edge flex min-h-7 min-w-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-left text-fg"
-                        :aria-haspopup="form === 'two' ? undefined : 'dialog'"
-                        :aria-expanded="form === 'two' ? undefined : sectionsOpen"
-                        @mousedown.prevent
-                        @click="emit('reviewSuggestions', $event)"
-                    >
-                        <span class="leading-tight text-balance">{{ primary.message }}</span>
-                        <ChevronIcon direction="right" class="size-2.5 shrink-0" />
-                    </button>
-                    <span
-                        v-else
-                        :id="
-                            primary?.kind === 'fieldError'
-                                ? errorId
-                                : primary?.kind === 'timingShift'
-                                  ? warningId
-                                  : statusLabelId
-                        "
-                        class="min-w-0 flex-1 leading-tight text-balance tabular-nums"
-                        :class="[
-                            !grouped && primary?.kind !== 'feedback' && 'line-clamp-2',
-                            primary?.kind === 'fieldError'
-                                ? 'text-danger'
-                                : grouped || primary?.kind === 'analysisError'
-                                  ? 'text-fg'
-                                  : 'text-fg/80',
-                        ]"
-                        :data-timing-error="primary?.kind === 'fieldError' ? '' : undefined"
-                        :data-timing-warning="primary?.kind === 'timingShift' ? '' : undefined"
-                        :data-timing-detect-error="
-                            primary?.kind === 'analysisError' ? '' : undefined
-                        "
-                        :data-timing-tap-status="primary?.kind === 'tapping' ? '' : undefined"
-                        :data-timing-suggestion-preview="
-                            primary?.kind === 'suggestionPreview' ? '' : undefined
-                        "
-                        :data-timing-feedback="primary?.kind === 'feedback' ? '' : undefined"
-                        :data-timing-fit-summary="primary?.kind === 'fitPreview' ? '' : undefined"
-                    >
-                        <SeparatedText
-                            v-if="primary"
-                            :text="grouped ? primary.message.split(' · ') : primary.message"
-                        />
-                    </span>
-                </div>
-
-                <button
-                    v-if="previewing"
-                    v-focus-rescue="dialogRoot"
-                    type="button"
-                    class="btn btn-secondary focus-out relative h-6.5 shrink-0 rounded-full px-1.5 text-xs before:absolute before:-inset-x-1 before:-inset-y-1.5"
-                    :title="i18n.commands.timing.cancelPreview"
-                    :aria-describedby="statusLabelId"
-                    data-timing-cancel-preview
-                    @mousedown.prevent
-                    @click="emit('cancelPreview')"
-                >
-                    {{ i18n.modals.confirm.cancel }}
-                </button>
-                <button
-                    v-if="primary?.actionLabel"
-                    v-focus-rescue="dialogRoot"
-                    type="button"
-                    :class="previewing ? 'btn-primary' : 'btn-secondary'"
-                    class="btn focus-out relative h-6.5 shrink-0 rounded-full px-1.5 text-xs before:absolute before:-inset-x-1 before:-inset-y-1.5"
-                    :aria-describedby="previewing ? previewDescription : undefined"
-                    :data-timing-detect-cancel="primary.kind === 'analyzing' ? '' : undefined"
-                    :data-timing-try-again="primary.kind === 'analysisError' ? '' : undefined"
-                    :data-timing-use-fit="primary.kind === 'fitPreview' ? '' : undefined"
-                    @mousedown.prevent
-                    @click="emit('action', primary.kind)"
-                >
-                    {{ primary.actionLabel }}
-                </button>
+                </span>
             </div>
 
-            <div v-if="form === 'two'" class="h-full w-px bg-fg/15" aria-hidden="true" />
-
             <div
-                v-if="form === 'two' || shareLine || stackShift"
-                class="flex h-full min-w-0 items-center"
+                v-if="secondary"
+                class="flex min-w-0 items-center gap-1.5"
                 :class="
-                    shareLine
-                        ? 'gap-1.5 pr-1.5'
-                        : stackShift
-                          ? 'gap-1 border-t border-fg/15 px-1.5 py-1'
-                          : 'gap-1.5 px-3'
+                    primary.kind === 'suggestions'
+                        ? 'flex-1'
+                        : 'order-last basis-full @[38rem]:order-none @[38rem]:max-w-[42%] @[38rem]:basis-auto'
                 "
             >
                 <SeverityIcon
-                    v-if="rightStatus?.severity"
-                    :severity="rightStatus.severity"
+                    v-if="secondary.severity"
+                    :severity="secondary.severity"
                     class="size-3.5 shrink-0"
                 />
                 <span
-                    :id="rightStatus?.kind === 'fieldError' ? errorId : warningId"
+                    :id="secondary.kind === 'fieldError' ? errorId : warningId"
                     class="min-w-0 leading-tight text-balance tabular-nums"
-                    :class="rightStatus?.kind === 'fieldError' ? 'text-danger' : 'text-fg/80'"
-                    :data-timing-error="rightStatus?.kind === 'fieldError' ? '' : undefined"
-                    :data-timing-warning="rightStatus?.kind === 'timingShift' ? '' : undefined"
+                    :class="secondary.kind === 'fieldError' ? 'text-danger' : 'text-fg/80'"
+                    :data-timing-error="secondary.kind === 'fieldError' ? '' : undefined"
+                    :data-timing-warning="secondary.kind === 'timingShift' ? '' : undefined"
                 >
                     <SeparatedText
-                        v-if="rightStatus?.kind === 'timingShift'"
-                        :text="rightStatus.message.split(' · ')"
+                        v-if="secondary.kind === 'timingShift'"
+                        :text="secondary.message.split(' · ')"
                     />
-                    <template v-else>{{ rightStatus?.message }}</template>
+                    <template v-else>{{ secondary.message }}</template>
                 </span>
             </div>
+            <button
+                v-if="previewing"
+                v-focus-rescue="dialogRoot"
+                type="button"
+                class="btn btn-secondary focus-out relative h-6.5 shrink-0 rounded-full px-1.5 text-xs before:absolute before:-inset-x-1 before:-inset-y-1.5"
+                :title="i18n.commands.timing.cancelPreview"
+                :aria-describedby="statusLabelId"
+                data-timing-cancel-preview
+                @mousedown.prevent
+                @click="emit('cancelPreview')"
+            >
+                {{ i18n.modals.confirm.cancel }}
+            </button>
+            <button
+                v-if="primary.actionLabel"
+                v-focus-rescue="dialogRoot"
+                type="button"
+                :class="previewing ? 'btn-primary' : 'btn-secondary'"
+                class="btn focus-out relative h-6.5 shrink-0 rounded-full px-1.5 text-xs before:absolute before:-inset-x-1 before:-inset-y-1.5"
+                :aria-describedby="previewing ? previewDescription : undefined"
+                :data-timing-detect-cancel="primary.kind === 'analyzing' ? '' : undefined"
+                :data-timing-try-again="primary.kind === 'analysisError' ? '' : undefined"
+                :data-timing-use-fit="primary.kind === 'fitPreview' ? '' : undefined"
+                @mousedown.prevent
+                @click="emit('action', primary.kind)"
+            >
+                {{ primary.actionLabel }}
+            </button>
         </div>
 
         <!-- Permanently mounted live regions so screen readers announce updates reliably -->

@@ -54,12 +54,6 @@ const transport = createTransport({
         updateViewLastActive()
     },
     queueFlush: () => auditionVersion.value++,
-    onPlay: () => {
-        notify(() => i18n.value.player.started)
-    },
-    onStop: () => {
-        notify(() => i18n.value.player.stopped)
-    },
     onStartFailed: () => {
         notify(() => i18n.value.player.startFailed)
     },

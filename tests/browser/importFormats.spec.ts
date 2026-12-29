@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { readFileSync, truncateSync, writeFileSync } from 'node:fs'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { LEVEL_FILE_MAX_BYTES } from '../../src/levelData/fileLimit'
+import { confirmWhenReady } from './confirmWhenReady'
 import { waitForStartup } from './editorFixture'
 import { en } from './messages'
 
@@ -161,8 +162,7 @@ test('USC and SUS charts import with their own messages', async ({ page }) => {
     expect((await notes(page)).notes).toBe(2)
 })
 
-const unsupported =
-    'Unsupported file. Open a project file, a Sonolus package, level data, a Chart Cyanvas level, or a USC or SUS chart.'
+const unsupported = en.commands.open.unsupported
 
 const expectRefusal = async (page: Page, message: string) => {
     const dialog = page.getByRole('dialog')
@@ -173,7 +173,7 @@ const expectRefusal = async (page: Page, message: string) => {
     await expect(dialog).toHaveCount(0)
 }
 
-test('unsupported files explain what can be opened', async ({ page }) => {
+test('unsupported files show a format error', async ({ page }) => {
     await open(page, 'notes.txt', Buffer.from('not a chart'))
     await expectRefusal(page, unsupported)
     for (const content of [
@@ -310,22 +310,30 @@ const levelWithValue = async (page: Page) => {
     }
 }
 
-test('level data with a value its format refuses names it, and is refused', async ({ page }) => {
-    // Each reload starts blank, not the session it continues (the test hook).
+test('Open refuses invalid beats but accepts unknown choices after one confirmation', async ({
+    page,
+}) => {
     await page.addInitScript(() => localStorage.setItem('nse.test.startBlank', 'true'))
     const withValue = await levelWithValue(page)
-    for (const [name, value, message] of [
-        // A value of a choice field this build doesn't know asks first.
-        ['connectorEase', 99, '“level-data” Uses Newer Features'],
-        ['#BEAT', -1, 'Invalid level: invalid value for #BEAT'],
-    ] as const) {
-        await page.reload()
-        await expect(page.locator('canvas.editor-chart')).toBeVisible()
-        await open(page, 'level-data', withValue(name, value))
-        await expect(page.getByRole('dialog')).toContainText(message)
-        await expect(page.getByRole('dialog')).not.toContainText('Unsupported')
-        expect(await notes(page)).toEqual({ notes: 0, offset: 0 })
-    }
+    await page.reload()
+    await open(page, 'level-data', withValue('#BEAT', -1))
+    await expectRefusal(page, 'Invalid level: invalid value for #BEAT')
+
+    await open(page, 'level-data', withValue('connectorEase', 99))
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toContainText(en.open.newerValues.body)
+    expect(await notes(page)).toEqual({ notes: 0, offset: 0 })
+    await confirmWhenReady(
+        dialog.getByRole('button', { name: en.open.newerValues.openCopy }),
+        dialog,
+    )
+    await expect(
+        page
+            .locator('.notification, .notification-pill')
+            .filter({ hasText: en.commands.open.opened }),
+    ).toBeVisible()
+    await expect(dialog).toHaveCount(0)
+    expect((await notes(page)).notes).toBe(1)
 })
 
 test('refusals read in the chosen language', async ({ page }) => {

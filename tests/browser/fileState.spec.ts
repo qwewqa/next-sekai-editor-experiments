@@ -1,6 +1,6 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
 import { confirmWhenReady } from './confirmWhenReady'
-import { en } from './messages'
+import { en, said } from './messages'
 import { prompts } from './saveFlows'
 
 // The file state: the label's "•" and title, the one chip slot and
@@ -660,13 +660,9 @@ test.describe('the chip', () => {
         await expect(label(page)).toContainText('changed on disk')
         await chip(page).click()
         const dialog = page.getByRole('dialog', { name: '“coconut.nxsp” Changed' })
-        await expect(dialog).toContainText(
-            '“coconut.nxsp” has changed since you opened or saved it here.',
-        )
         // Keep Editing is the safe default, in Cancel's place.
         await expect(dialog.getByRole('button', { name: 'Keep Editing' })).toBeFocused()
-        await expect(dialog.getByRole('button', { name: 'Open the Other Version' })).toBeVisible()
-        await expect(dialog.getByText('Your changes stay in Recent Sessions.')).toBeVisible()
+        await expect(dialog.getByRole('button', { name: en.conflict.openOther })).toBeVisible()
         await confirmWhenReady(dialog.getByRole('button', { name: 'Keep Editing' }), dialog)
 
         await finding(page, 'missing')
@@ -718,7 +714,7 @@ test.describe('the chip', () => {
             await expect(chipShown(page)).toHaveCount(0)
             expect((await chip(page).boundingBox())!.width).toBe(24)
             await expect(chip(page)).toHaveAccessibleName(
-                '“coconut.nxsp” has changed on disk since you opened or saved it here.',
+                said(en.state.changedOnDiskName, 'coconut.nxsp'),
             )
             const box = (await chip(page).boundingBox())!
             const bar = (await page.locator('.status-chip').first().boundingBox())!
@@ -812,9 +808,7 @@ test.describe('single-line disclosures', () => {
         await chip(page).click()
         const dialog = page.getByRole('dialog', { name: 'Changes Not Stored' })
         await expect(dialog).toContainText('Changes are not being stored in this browser.')
-        await expect(dialog).toContainText(
-            '“coconut.nxsp” has changed on disk since you opened or saved it here.',
-        )
+        await expect(dialog).toContainText(said(en.state.changedOnDiskName, 'coconut.nxsp'))
         await expect(dialog).not.toContainText(en.prompt.notStored)
         await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toHaveCount(1)
         await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeFocused()

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { executePlan, planNxsp } from '../../src/local/nxsp'
 import { fresh } from '../local/nxsp/chain'
+import { confirmWhenReady } from './confirmWhenReady'
 import { waitForStartup } from './editorFixture'
 import {
     chainOf,
@@ -151,7 +152,7 @@ test('a touched file (the same bytes, a new time) is appended to with no dialog'
     await savedOnce(page)
     const bytes = (await readFile(page, 'coconut.nxsp'))!
     const disk = (await chainOf(page)).file as { disk: { lastModified: number } }
-    await page.waitForTimeout(20)
+    await page.waitForFunction((previous) => Date.now() > previous, disk.disk.lastModified)
     await writeFile(page, 'coconut.nxsp', bytes)
     await edit(page, 2)
     await pressSave(page)
@@ -173,12 +174,10 @@ test('no changes since the Save: the check runs, and nothing is written', async 
     expect(await readFile(page, 'coconut.nxsp')).toEqual(bytes)
 })
 
-test('the file deleted gives the not-found dialog; Save As… keeps the docId and suggests (2)', async ({
-    page,
-}) => {
+test('Save As after a file was deleted keeps the docId and suggests (2)', async ({ page }) => {
     await start(page)
     await savedOnce(page)
-    // An Export target, which Save As… from here keeps.
+    // This recovery path also preserves the Export destination.
     await queuePicks(page, ['LevelData'])
     await page.keyboard.press('Shift+P')
     await expect(page.getByRole('dialog').filter({ hasText: 'Export Level Data' })).toBeVisible()
@@ -191,10 +190,9 @@ test('the file deleted gives the not-found dialog; Save As… keeps the docId an
     await pressSave(page)
     const dialog = choice(page)
     await expect(dialog).toContainText('“coconut.nxsp” could not be found.')
-    // No hint to pick the moved file: a save picker would empty it.
+    // Selecting a moved file in the save picker would empty it.
     await expect(dialog).not.toContainText('moved')
-    await page.waitForTimeout(350)
-    await dialog.getByRole('button', { name: 'Save As…' }).click()
+    await confirmWhenReady(dialog.getByRole('button', { name: 'Save As…' }), dialog)
     const saveAs = saveDialog(page, 'Save As')
     await expect(saveAs.getByRole('textbox')).toHaveValue('coconut (2)')
     await submitSave(page, undefined, 'Save As')
@@ -216,8 +214,7 @@ test("the Export link in the not-found dialog's Save As… opens Export Level Da
     await pressSave(page)
     const dialog = choice(page)
     await expect(dialog).toContainText('“coconut.nxsp” could not be found.')
-    await page.waitForTimeout(350)
-    await dialog.getByRole('button', { name: 'Save As…' }).click()
+    await confirmWhenReady(dialog.getByRole('button', { name: 'Save As…' }), dialog)
     const saveAs = saveDialog(page, 'Save As')
     await saveAs.getByRole('button', { name: 'Export Level Data…' }).click()
     await expect(saveAs).toHaveCount(0)
@@ -367,14 +364,11 @@ test("after a reload, the bound file's handle is read on the first edit, ahead o
     await expect.poll(reads).toBeGreaterThan(0)
 })
 
-test('a Save whose handle read fails over the real client downloads nothing and keeps the binding; the next press writes in place', async ({
-    page,
-}) => {
+test('a failed handle read preserves the file binding for the next Save', async ({ page }) => {
     await start(page)
     await savedOnce(page)
     await page.reload()
     await waitForStartup(page)
-    // The worker stops answering `readHandle` (the page's call to it rejects), as after a restart.
     await page.evaluate(() => {
         const worker = window.nseStorageTest!.worker
         const flags = window as unknown as { failHandleReads?: boolean }
@@ -393,15 +387,13 @@ test('a Save whose handle read fails over the real client downloads nothing and 
     await edit(page, 2)
     await pressSave(page)
     await expect(
-        notice(page).filter({
-            hasText:
-                'Not saved. The editor could not access this browser’s storage. Try again, or use Save As.',
-        }),
+        notice(page)
+            .filter({ hasText: /browser storage/i })
+            .filter({ hasText: /Save As/ }),
     ).toBeVisible()
     expect(downloads).toEqual([])
     expect(await readFile(page, 'coconut.nxsp')).toEqual(before)
     expect((await chainOf(page)).file).toMatchObject({ name: 'coconut.nxsp', event: 'saved' })
-    // The next press reads again, finds the handle and writes in place.
     await page.evaluate(() => {
         ;(window as unknown as { failHandleReads?: boolean }).failHandleReads = false
     })
@@ -412,14 +404,11 @@ test('a Save whose handle read fails over the real client downloads nothing and 
     expect(await pickerCalls(page)).toHaveLength(1)
 })
 
-test('Save As… still saves while every covered storage read fails, as the Not saved line says', async ({
-    page,
-}) => {
+test('Save As writes a new file when browser storage reads fail', async ({ page }) => {
     await start(page)
     await savedOnce(page)
     await page.reload()
     await waitForStartup(page)
-    // The gate's reads all reject, as when the storage worker answers nothing it is asked to read.
     await page.evaluate(() => {
         const covered = new Set([
             'readHandle',
@@ -445,7 +434,11 @@ test('Save As… still saves while every covered storage read fails, as the Not 
     })
     await edit(page, 2)
     await pressSave(page)
-    await expect(notice(page).filter({ hasText: 'Try again, or use Save As.' })).toBeVisible()
+    await expect(
+        notice(page)
+            .filter({ hasText: /browser storage/i })
+            .filter({ hasText: /Save As/ }),
+    ).toBeVisible()
     await page.evaluate(async () => {
         const { commands } = await import('/src/editor/commands/index.ts')
         const { runCommand } = await import('/src/editor/commands/runCommand.ts')

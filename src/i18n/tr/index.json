@@ -256,13 +256,13 @@
       "importedChcy": "Chart Cyanvas seviyesi içe aktarıldı",
       "importedUsc": "USC çizelgesi içe aktarıldı",
       "importedSus": "SUS çizelgesi içe aktarıldı",
-      "unsupported": "Desteklenmeyen dosya. Proje dosyası, Sonolus paketi, seviye verisi, Chart Cyanvas seviyesi ya da USC veya SUS çizelgesi açın.",
+      "unsupported": "Desteklenmeyen dosya biçimi.",
       "tooLarge": "Bu dosya açılamayacak kadar büyük.",
       "invalidLevel": "Geçersiz seviye: {0}.",
       "invalidChart": "Geçersiz çizelge: {0}.",
       "revision": {
-        "older": "Bu seviye daha eski bir motor revizyonu için yapılmış ve artık güncel revizyonu kullanıyor. Hâlâ beklendiği gibi göründüğünü ve oynandığını kontrol edin.",
-        "newer": "Bu seviye, bu editörün desteklediğinden daha yeni bir motor revizyonu için yapılmış. Bazı kısımlar doğru görüntülenmeyebilir veya kaydedilmeyebilir."
+        "older": "Eski bir motor revizyonundan güncellendi. Seviyenin görünümü veya oynanışı değişebilir.",
+        "newer": "Daha yeni bir motor revizyonu için yapılmış. Bazı kısımlar doğru görüntülenmeyebilir veya kaydedilmeyebilir."
       },
       "refusals": {
         "dynamicStages": "seviye dinamik sahneleri kullanıyor ancak etkinleştirmiyor",
@@ -287,7 +287,7 @@
         "meter": "geçersiz ölçü",
         "missingMeter": "{0}. ölçünün ölçü değeri yok"
       },
-      "unsupportedParts": "Bu seviyede, editörün bu sürümünün desteklemediği kısımlar var. Bu kısımlar dahil edilmedi."
+      "unsupportedParts": "Seviyenin desteklenmeyen kısımları atlandı."
     },
     "paste": {
       "title": "Yapıştır",
@@ -428,20 +428,16 @@
     },
     "zooms": {
       "zoomXIn": {
-        "title": "X Ekseninde Yakınlaştır",
-        "zoomed": "X ekseninde %10 yakınlaştırıldı"
+        "title": "X Ekseninde Yakınlaştır"
       },
       "zoomXOut": {
-        "title": "X Ekseninde Uzaklaştır",
-        "zoomed": "X ekseninde %10 uzaklaştırıldı"
+        "title": "X Ekseninde Uzaklaştır"
       },
       "zoomYIn": {
-        "title": "Y Ekseninde Yakınlaştır",
-        "zoomed": "Y ekseninde %10 yakınlaştırıldı"
+        "title": "Y Ekseninde Yakınlaştır"
       },
       "zoomYOut": {
-        "title": "Y Ekseninde Uzaklaştır",
-        "zoomed": "Y ekseninde %10 uzaklaştırıldı"
+        "title": "Y Ekseninde Uzaklaştır"
       }
     },
     "bpm": {
@@ -627,7 +623,6 @@
     },
     "timing": {
       "title": "Zamanlama Editörü",
-      "noBgm": "Zamanlamayı düzenlemek için önce bir arka plan müziği yükleyin.",
       "detect": "Algıla",
       "loading": "Yükleniyor…",
       "preparing": "Hazırlanıyor…",
@@ -636,15 +631,15 @@
       "analyzeFailed": "Bu ses analiz edilemedi.",
       "tryAgain": "Tekrar Dene",
       "apply": "Uygula",
-      "chartChanged": "Zamanlama Editörü açıkken çizelge değiştiği için zamanlama değişiklikleri uygulanmadı.",
-      "discardTitle": "Zamanlama Değişiklikleri Silinsin mi?",
-      "discard": "Sil",
+      "chartChanged": "Çizelge değişti. Zamanlama uygulanmadı.",
+      "discardTitle": "Zamanlama Değişikliklerinden Vazgeçilsin mi?",
+      "discard": "Vazgeç",
       "play": "Oynat",
       "pause": "Duraklat",
       "clicks": "Tıklar",
       "loop": "Döngü",
       "speed": "Hız",
-      "snap": "{0}a Hizala",
+      "snap": "Hizalama: {0}",
       "tap": "Vur",
       "addSection": "Ekle",
       "deleteSection": "Sil",
@@ -653,8 +648,7 @@
       "sectionCount": "Bölüm {0}/{1}",
       "sectionHeading": "Bölüm {0}",
       "sections": "Bölümler",
-      "existingSections": "Mevcut Bölümler",
-      "time": "Vuruş Zamanı",
+      "time": "Zaman",
       "offsetShort": "Kayma",
       "offsetMs": "Kayma (ms)",
       "meter": "Ölçü",
@@ -678,36 +672,31 @@
       "sectionHalf": "0,5× BPM",
       "sectionDouble": "2× BPM",
       "scaleAllBpms": "Tüm BPM’ler × {0}",
-      "scaleLimitHint": "BPM veya vuruş sınırları aşacağı için kullanılamaz.",
+      "scaleLimitHint": "BPM veya vuruş sınır dışında.",
       "startBar": "Ölçü Başlat",
       "barStart": "Ölçü Başı",
       "alignBar": "Ölçüyü Hizala",
       "alignWholeBeat": "Tam Vuruşa Hizala",
-      "setOffset": "Zaman Kayması Olarak Ayarla",
+      "setOffset": "Kayma Olarak Ayarla",
       "loopSection": "Bölümü Döngüye Al",
       "zoomToSection": "Bölüme Yakınlaştır",
       "showWholeSong": "Tüm Şarkıyı Göster",
-      "fitAction": "Uyarla…",
+      "fitAction": "Uyarla",
       "fitUnchanged": "Değişiklik yok",
-      "useFit": "Kullan",
-      "tempoWarning": "Temponun yarı veya iki kat hızda olup olmadığını kontrol edin.",
-      "offsetWarning": "İlk vuruşun yerini kontrol edin.",
-      "fitDownbeatWarning": "Her ölçünün ilk vuruşunu kontrol edin.",
-      "fitClicksMatched": "{0}/{1} tık algılanan vuruşlarla eşleşti",
-      "fitBeatsMatched": "Algılanan {0}/{1} vuruş tıklarla eşleşti",
+      "fitDownbeatWarning": "Ölçü çizgileri algılanan ilk vuruşlarla eşleşmiyor",
+      "fitClicksMatched": "{0}/{1} tık vuruşlarla eşleşti",
+      "fitBeatsMatched": "Algılanan {0}/{1} vuruş eşleşti",
       "fitFewMatches": "Yalnızca {0} vuruş eşleşti",
-      "fitOffBeat": "Bu işaret tahmini vuruştan çok uzak. Algılanan Vuruşlar hizalamasıyla sürükleyin veya BPM girin.",
-      "fitNoPeaks": "Bu bölümde yeterli vuruş algılanmadı. BPM girin veya Vur’u kullanın.",
+      "fitOffBeat": "İşaret tahmini vuruştan çok uzak.",
       "suggestions": "Öneriler",
       "previousSuggestion": "Önceki Öneri",
       "nextSuggestion": "Sonraki Öneri",
       "cancelPreview": "Önizlemeyi İptal Et",
-      "detectNoPeaks": "Yeterli vuruş algılanmadı. BPM girin veya Vur’u kullanın.",
-      "fitChanged": "Ses analizi tamamlandı. Uyarla’yı yeniden seçin.",
-      "noSuggestions": "Zamanlama için değişiklik önerisi yok.",
-      "suggestionsReady": "{0} öneri var.",
+      "noPeaks": "Yeterli vuruş algılanmadı.",
+      "fitChanged": "Uyarla’yı yeniden seçin.",
+      "noSuggestions": "Öneri yok",
+      "suggestionsReady": "{0} öneri",
       "replaceAll": "Tüm Zamanlamayı Değiştir",
-      "replaceTimingHint": "Önerileri gizlemiş olsanız bile algılanan zaman kayması, BPM ve ölçüleri kullanır.",
       "useSuggestion": "Kullan",
       "dismissSuggestion": "Gizle",
       "dismissSuggestions": "Önerileri Gizle",
@@ -715,12 +704,12 @@
       "overviewLabel": "Şarkıya genel bakış",
       "zoomIn": "Yakınlaştır",
       "zoomOut": "Uzaklaştır",
-      "invalidOffset": "Geçerli bir zaman kayması girin.",
+      "invalidOffset": "Geçerli bir kayma girin.",
       "invalidTime": "Geçerli bir zaman girin.",
       "invalidBeat": "Geçerli bir vuruş girin.",
       "invalidBpm": "1 ile {0} arasında bir BPM girin.",
       "invalidMeter": "Ölçü 0 değerinden büyük ve en fazla {0} olmalıdır.",
-      "alreadyBarStart": "Bu konum bir ölçü çizgisinde veya yakınında. Ölçüyü Hizala çizgiyi taşır. Hemen yanında ölçü başlatmak için hizalamanın kapalı olması gerekir.",
+      "alreadyBarStart": "Ölçü çizgisinde veya yakınında.",
       "sectionTooClose": "Başka bir bölümün başlangıcına çok yakın.",
       "cannotEditPrevious": "Önceki bölümden sonra kalmalıdır.",
       "cannotEditNext": "Sonraki bölümden önce kalmalıdır.",
@@ -729,22 +718,12 @@
       "objectShiftWarning": "{0} nesne · {1}",
       "tapStart": "Tekrar vurun…",
       "tapStatus": "{0} kez vuruldu · {1} BPM",
-      "weakSectionWarning": "Bu bölümde ritim belirgin değil.",
-      "fallbackWarning": "Ritim belirgin değil.",
-      "laterShiftTime": "Sonraki {0} bölüm {1} ms",
-      "laterShiftBeats": "Sonraki {0} bölüm {1} vuruş",
-      "shortSectionsAdded": "Vuruşları hizalamak için {0} kısa bölüm",
+      "laterSections": "Sonraki {0} bölüm",
+      "beatShift": "{0} vuruş",
+      "shortSectionsAdded": "+{0} kısa bölüm",
       "shiftEarlier": "{0} ms erken",
       "shiftLater": "{0} ms geç",
-      "shiftBoth": "{0} ms erken ile {1} ms geç arası",
-      "laterStay": "Sonraki bölümler sabit",
-      "hintOffset": "İlk işareti sürüklemek, Kayma’yı düzenlemek veya milisaniye düğmelerini kullanmak tüm çizelgeyi kaydırır.",
-      "hintSection": "İşareti sürüklemek Vuruş’u değiştirir. Vuruş Zamanı ve milisaniye düğmeleri önceki BPM’i ayarlar.",
-      "hintBetween": "İşareti sürüklemek Vuruş’u değiştirir. Vuruş Zamanı ve milisaniye düğmeleri her iki yandaki BPM’i ayarlar.",
-      "hintDetected": "Spektrum altındaki çizgiler algılanan vuruşları gösterir. Seçerek veya J ya da K ile oraya gidin.",
-      "hintStriped": "Taralı kısımları dinleyin. Tempo değişirse Ekle’yi, sonra Uyarla’yı seçin.",
-      "hintBarline": "BPM’i değiştirmek için ölçü çizgisinin tutamacını sürükleyin.",
-      "errorDetailsHint": "Ayrıntıları göster."
+      "shiftBoth": "{0} ms erken ile {1} ms geç arası"
     }
   },
   "help": {
@@ -789,7 +768,7 @@
         "shift": "Fırçayı kaydırmaların tamamına uygulamak için Shift tuşunu basılı tutun."
       },
       "pasteTool": {
-        "paste": "Kopyalanan nesneleri yerleştirmek için dokunun veya sürükleyin. Yatay çevirmek için Shift tuşunu basılı tutun.",
+        "paste": "Kopyalanan nesneleri yerleştirmek için dokunun veya sürükleyin.",
         "pasteClick": "Kopyalanan nesneleri yerleştirmek için tıklayın veya sürükleyin. Yatay çevirmek için Shift tuşunu basılı tutun."
       },
       "noteTool": {
@@ -813,8 +792,7 @@
         "editClick": "Aynı araçta, özelliklerini düzenlemek için seçili bir nesneye tıklayın.",
         "move": "Aynı araçta bir nesneyi sürükleyerek yalnızca o nesneyi taşıyın.",
         "resize": "Boyutunu değiştirmek için bir notanın, kamera olayının veya sahne maskesi olayının kenarını sürükleyin.",
-        "modifiers": "Bir nesneyi seçime eklemek veya seçimden çıkarmak için Ctrl (macOS’ta Cmd) tuşunu basılı tutarak nesneye dokunun. Bir notanın ait olduğu kaydırmanın tamamını seçmek için Shift tuşunu basılı tutarak notaya dokunun.",
-        "modifiersClick": "Bir nesneyi seçime eklemek veya seçimden çıkarmak için Ctrl (macOS’ta Cmd) tuşunu basılı tutarak nesneye tıklayın. Bir notanın ait olduğu kaydırmanın tamamını seçmek için Shift tuşunu basılı tutarak notaya tıklayın."
+        "modifiers": "Bir nesneyi seçime eklemek veya seçimden çıkarmak için Ctrl (macOS’ta Cmd) tuşunu basılı tutarak nesneye tıklayın. Bir notanın ait olduğu kaydırmanın tamamını seçmek için Shift tuşunu basılı tutarak notaya tıklayın."
       },
       "bpmTool": {
         "first": "Çizelge her zaman bir BPM değişikliğiyle başlar. Bunu sürüklediğinizde bıraktığınız yere bir kopyası eklenir.",
@@ -871,7 +849,7 @@
       "contents": "Çizelgenin tamamının veya bir kısmının önizlemesini video olarak dışa aktarır. Arka plan müziği ve ses efektleri de eklenebilir."
     },
     "utilities": {
-      "editors": "Bir görselden kapak oluşturmak için Kapak Editörü’nü, arka plan müziğinin bir bölümünden önizleme sesi oluşturmak için Önizleme Editörü’nü veya BPM değişiklikleri ile zaman kaymasını arka plan müziğine hizalamak için Zamanlama Editörü’nü açar.",
+      "editors": "Kapak Editörü’nü, Önizleme Editörü’nü veya Zamanlama Editörü’nü açar.",
       "levelInfo": "Kapak Editörü ve Önizleme Editörü dosyaya dışa aktarır. Seviyenin kapağını veya önizleme sesini ayarlamak için Seviye Bilgileri’ni kullanın."
     },
     "play": {
@@ -935,22 +913,21 @@
       "fillSelection": "Yalnızca aralarındaki kısmı doldurmak için aynı kaydırmanın iki veya daha fazla notasını sürükleyerek bir çerçeve içine alın."
     },
     "timing": {
-      "open": "Dalga formu ve spektruma göre zaman kaymasını, BPM’i ve ölçüyü ayarlar. Değişiklikler yalnızca Uygula’yı seçtiğinizde çizelgeye işlenir. Zamanlama Editörü’nü açmak için durum çubuğundaki metronomu veya Arka Plan Müziği’nde Onayla ve Zamanlamayı Düzenle’yi seçin.",
-      "detect": "Algıla, tempo değişimleri dahil tüm şarkının zamanlamasını tahmin eder. Bir öneri seçmek, Kullan’ı seçmeden önce ızgarayı ve tıkları önizlemenizi sağlar. İptal Et, öneriyi koruyarak önizlemeden çıkar. Gizle (×) öneriyi kaldırır. Gizlenen öneriler dahil algılanan tüm zamanlamayı kullanmak için Diğer İşlemler › Tüm Zamanlamayı Değiştir’i seçin. Taralı kısımlar ritmin belirgin olmadığını gösterir. Algıla ve Uyarla, yeni işaretleri tam vuruşlarda tutmak ve ızgarayı sese hizalamak için kısa bir bölüm ekleyebilir.",
-      "fit": "Ekle, oynatma konumunda yeni bölüm başlatır. Uyarla, seçili işaretten itibaren bir bölümün BPM’ini önizler ve zaman kaymasını veya işareti bir vuruşa hizalayabilir. İşaretlenmemiş bir tempo değişiminde Ekle’yi seçin, biliyorsanız yaklaşık BPM ve ölçüyü girin, ardından Uyarla’yı seçin. Önizlemeyi işaretten veya biraz daha öncesinden oynatarak değişimi dinleyebilir, ardından Kullan’ı seçebilirsiniz.",
-      "scaleBpm": "Vuruş başına iki tık duyuluyorsa Diğer İşlemler › 0,5× BPM’i seçin. İki vuruşta bir tık duyuluyorsa 2× BPM’i seçin.",
-      "tap": "Seçili bölümün BPM’ini ayarlamak için her vuruşta Vur’a veya T tuşuna basın. Oynatma sırasında ilk basış çalan bölümü seçer.",
-      "edit": "Bir işarete dokunup etiketini veya tutamacını sürükleyin. İlk işaret çizelgeyi kaydırır, sonraki bir işaret bölümünü başka bir vuruşa taşır. BPM’i değiştirmek için ölçü çizgisine dokunup tutamacını sürükleyin.",
-      "editClick": "Çizelgeyi kaydırmak için ilk işareti, bölümünü başka bir vuruşa taşımak için sonraki bir işareti sürükleyin. BPM’i değiştirmek için ölçü çizgisini sürükleyin. Hizalama olmadan sürüklemek için Alt (macOS’ta Option) tuşunu basılı tutun. Diğer işlemler için dalga formuna sağ tıklayın.",
+      "open": "Vuruş ızgarasını arka plan müziğine hizalar.",
+      "detect": "Algıla, tüm şarkının zamanlamasını tahmin eder. Belirsiz kısımlar taralıdır. Tüm Zamanlamayı Değiştir, gizlenen önerileri de kapsar.",
+      "fit": "Uyarla, tek bir bölümün BPM’ini tahmin eder. Temponun değiştiği yerde önce Ekle’yi, ardından Uyarla’yı seçin.",
+      "tap": "BPM’i ayarlamak için her vuruşta Vur’a basın. Oynatma sırasında ilk basış çalan bölümü seçer.",
+      "tapClick": "BPM’i ayarlamak için her vuruşta Vur’a veya T tuşuna basın. Oynatma sırasında ilk basış çalan bölümü seçer.",
+      "edit": "Bir işarete dokunup tutamacını sürükleyin. İlk işarette Kayma, sonraki işaretlerde bölümün başlangıç vuruşu değişir. BPM’i değiştirmek için ölçü çizgisine dokunup tutamacını sürükleyin.",
+      "editClick": "Kayma’yı değiştirmek için ilk işareti, bölümün başlangıç vuruşunu değiştirmek için sonraki işaretlerden birini sürükleyin. BPM’i değiştirmek için ölçü çizgisini sürükleyin. Hizalama olmadan sürüklemek için Alt (macOS’ta Option) tuşunu basılı tutun. Diğer işlemler için dalga formuna sağ tıklayın.",
       "waveformMenu": "Diğer işlemler için dalga formuna uzun basın.",
-      "lockLater": "Bir bölümü düzenlerken veya Uyarla’yı kullanırken Sonrakileri Kilitle, sonraki işaretleri Vuruş ile aynı vuruşlarda, Zaman ile sesteki aynı yerlerde tutar. Kayma’yı düzenlemek her zaman tüm çizelgeyi kaydırır. Algıla önerileri, Vuruş seçiliyken de sonraki işaretleri sesteki yerlerinde tutar. Notalar ve olaylar her zaman kendi vuruşlarında kalır, dolayısıyla oynatma zamanları değişebilir.",
-      "beatTime": "Sonraki bir işareti sürüklemek iki tempoyu da korur. Vuruş Zamanı ve milisaniye düğmeleri sonraki bir işareti kendi vuruşunda tutar ve önceki BPM’i ayarlar. Zaman seçiliyken ardından başka bir bölüm geliyorsa seçili bölümün BPM’i de ayarlanır. Virgül ve nokta tuşları da aynı şekilde 1 ms, Shift ile 10 ms aralıklarla ayarlar. İlk işarette bu düğmeler ve tuşlar Kayma’yı ayarlar.",
-      "alignWholeBeat": "Tam vuruşta olmayan bir bölüm işaretini zamanını değiştirmeden en yakın tam vuruşa taşımak için Diğer İşlemler › Tam Vuruşa Hizala’yı seçin. Bölüm kendi BPM’ini korur, önceki BPM ayarlanır ve sonraki bölümler Sonrakileri Kilitle ayarına uyar. Bu BPM değişikliğini son vuruş veya son ölçüyle sınırlamak için hedef vuruştan önce bir bölüm ekleyin.",
-      "alignBar": "En yakın ölçü çizgisini oynatma konumuna taşımak için Diğer İşlemler › Ölçüyü Hizala’yı seçin. Bölüm kendi BPM’ini korurken zaman kayması veya önceki BPM ayarlanır.",
-      "startBar": "Ölçü vurgusunu taşımak için yeni ilk vuruşta Diğer İşlemler › Ölçü Başlat’ı seçin. Nota veya olay yoksa başlangıç yakınında Ölçü Başlat zaman kaymasını değiştirebilir. Zaman kaymasını korumak için Ekle’yi seçin.",
-      "meter": "Her bölüm işaretinde yeni bir ölçü başlar. BPM dakikadaki vuruş sayısını, Ölçü ise ölçü başına vuruş sayısını gösterir. Ölçü, 3,5 gibi ondalıklı değerleri de kabul eder.",
-      "ticks": "Algıla veya Uyarla’dan sonra spektrum altındaki çizgiler algılanan vuruşları gösterir, ölçü başlarında daha uzundur. Duraklatılmışken bir çizgi seçerek veya J ya da K’ye basarak o vuruşu Ekle veya Ölçü Başlat için kullanabilirsiniz.",
-      "snap": "Izgara hizalaması Ekle, Ölçü Başlat ve sonraki işaretleri ızgaraya hizalar. Algıla veya Uyarla’dan sonra algılanan vuruşlara hizalamak için Hizalama Seçenekleri › Algılanan Vuruşlar’ı seçin."
+      "lockLater": "Sonrakileri Kilitle ile işaretlerin vuruşlarını veya sesteki yerlerini koruyabilirsiniz. Notalar ve olaylar kendi vuruşlarında kalır.",
+      "time": "İkinci işaretten itibaren Zaman’ı düzenlediğinizde veya milisaniye düğmelerini kullandığınızda işaretin vuruşu korunur ve önceki BPM değişir. Kilit Zaman’a ayarlıysa her iki BPM de değişebilir.",
+      "alignWholeBeat": "Tam Vuruşa Hizala, işaretin zamanını korur.",
+      "bars": "Ölçüyü Hizala, en yakın ölçü çizgisini oynatma konumuna taşır. Ölçü Başlat, bu konumu ölçünün ilk vuruşu yapar.",
+      "meter": "Ölçü, ölçü başına vuruş sayısıdır. 3,5 gibi ondalıklı değerler de girebilirsiniz.",
+      "snap": "Algıla veya Uyarla’dan sonra spektrumun altındaki çizgilere hizalamak için Hizalama Seçenekleri › Algılanan Vuruşlar’ı seçin. Uzun çizgiler ölçü başlarını gösterir.",
+      "shortcuts": "J ve K ile algılanan vuruşlar arasında geçiş yapın. Virgül ve nokta tuşları işareti 1 ms, Shift ile 10 ms kaydırır."
     },
     "bpm": {
       "tempo": "Çizelgenin temposunu belirlemek için BPM değişiklikleri ekler."
@@ -1274,7 +1251,7 @@
       "filePicker": {
         "intro": "Kaydedilen ve dışa aktarılan dosyaların seçtiğiniz dosyalara yazılması ya da indirilmesi.",
         "choices": {
-          "auto": "Seçilen dosyalara yazar. Bazı tarayıcılarda dosyaları indirir.",
+          "auto": "Şu anda dosyaları indirir.",
           "enabled": "Seçilen dosyalara yazar.",
           "disabled": "Dosyaları indirir."
         }
@@ -1635,8 +1612,6 @@
     "safari": "Safari, 7 gün ziyaret edilmezse saklanan çalışmayı siler. Çalışmanızı korumak için kaydedin."
   },
   "player": {
-    "started": "Oynatmaya başlandı",
-    "stopped": "Oynatma durduruldu",
     "startFailed": "Oynatma başlatılamadı. Tekrar deneyin.",
     "changed": "Oynatma hızı {0}× olarak değiştirildi"
   },
@@ -2506,7 +2481,6 @@
       "target": "Yeni nesneler {0} öğesine eklenir",
       "rename": "Yeniden Adlandır",
       "solo": "Yalnızca Bunu Göster",
-      "soloHint": "Yalnızca bunu göstermek için Alt+tıklayın",
       "select": "Nesneleri Seç",
       "selected": "{0} nesne seçildi",
       "moveSelection": "Seçimi Buraya Taşı",
@@ -2729,7 +2703,7 @@
     "fileName": "Dosya Adı",
     "chooseAnother": "Başka Birini Seç…",
     "tryAgain": "Tekrar Dene",
-    "denied": "Tarayıcı {0} dosyasına yazmaya izin vermedi.",
+    "denied": "“{0}” dosyasına yazma izni yok.",
     "notFound": "“{0}” bulunamadı.",
     "downloadStarted": "İndirme başlatıldı: {0} · {1}",
     "preparing": "{0} hazırlanıyor… {1}",
@@ -2743,27 +2717,21 @@
     "noSpace": "{0} dosyasını yazmak için yeterli alan yok.",
     "writeFailed": "“{0}” yazılamadı.",
     "fileNowEmpty": "Dosya artık boş.",
-    "openedContentGone": "“{0}” içeriği değişti.",
-    "title": "Proje Dosyasını Kaydet",
+    "openedContentGone": "“{0}” değişti.",
     "titleAs": "Farklı Kaydet",
     "history": "Geçmiş",
     "bgm": "Arka Plan Müziği",
     "placeholder": "Adsız",
-    "exportHint": "Sonolus için Seviye Verisini Dışa Aktar… komutunu kullanın.",
-    "exportHintFirst": "Proje dosyaları (.nxsp) yalnızca bu editörde kullanılır. Sonolus sunucusuna yüklenecek seviye verisini oluşturmak için Seviye Verisini Dışa Aktar… komutunu kullanın.",
-    "exportHintNames": "Seviye verisi dosyaları uzantısız olabilir veya .nsld ya da .json.gz ile bitebilir.",
     "readOnly": "“{0}” dosyasına yazılamıyor.",
     "notKept": "Kaydedilmedi. “{0}” tamamen okunamadı.",
-    "notKeptFull": "Kaydedilmedi. Tarayıcının depolama alanı dolu. Ayarlar › Yerel Veriler’den oturumları silin, ardından yeniden kaydedin.",
+    "notKeptFull": "Kaydedilmedi. Tarayıcı depolama alanı dolu. Ayarlar › Yerel Veriler’den oturumları silin.",
     "saved": "{0} dosyasına kaydedildi",
     "savedWithoutBgmLarge": "{0} dosyasına arka plan müziği olmadan kaydedildi",
     "savedWithoutCoverLarge": "{0} dosyasına kapak olmadan kaydedildi",
     "savedWithoutPreviewLarge": "{0} dosyasına önizleme sesi olmadan kaydedildi",
     "savedWithoutMediaLarge": "{0} dosyasına medya olmadan kaydedildi",
-    "someStepsNotKept": "{0} dosyasına kaydedildi. Zaman Çizgisi’ndeki bazı önceki adımlar korunmadı.",
-    "someStepsNotKeptLine": "Zaman Çizgisi’ndeki bazı önceki adımlar korunmadı.",
-    "someStepsMayNotBeIncluded": "{0} dosyasına kaydedildi. Zaman Çizgisi’ndeki bazı önceki adımlar dahil edilmemiş olabilir.",
-    "someStepsMayNotBeIncludedLine": "Zaman Çizgisi’ndeki bazı önceki adımlar dahil edilmemiş olabilir.",
+    "someStepsNotKept": "Zaman Çizgisi’ndeki bazı önceki adımlar dahil edilmedi.",
+    "someStepsMayNotBeIncluded": "Zaman Çizgisi’ndeki bazı önceki adımlar dahil edilmemiş olabilir.",
     "committedState": "Dosya, başka bir sekmede açık olan oturumun en son saklanan sürümünü içeriyor.",
     "noChanges": "{0} indirildiğinden beri değişiklik yok",
     "noChangesSaved": "{0} kaydedildiğinden beri değişiklik yok",
@@ -2776,11 +2744,9 @@
     "fileType": "Next SEKAI proje dosyası",
     "unavailable": "Kaydedilmedi. Seviye Verisini Dışa Aktar komutunu kullanın.",
     "sessionUnavailable": "Bu oturum kaydedilemedi.",
-    "storageUnavailable": "Kaydedilmedi. Editör bu tarayıcının depolama alanına erişemedi. Tekrar deneyin veya Farklı Kaydet komutunu kullanın.",
-    "include": "Dahil Edilecekler",
+    "storageUnavailable": "Kaydedilmedi. Tarayıcı depolama alanına erişilemiyor. Tekrar deneyin veya Farklı Kaydet’i kullanın.",
+    "include": "Bu Kayda Dahil Et",
     "historySize": "{0} adım · {1}",
-    "historyNote": "Dosyaya sahip herkes dosyanın geçmişini görebilir.",
-    "laterSaves": "Sonraki kaydetmelerde ve Tekrar İndir’de kullanılabilir tüm öğeler varsayılan olarak dahil edilir.",
     "bgmNotLoaded": "Arka plan müziği yüklenmedi",
     "keptOptions": "Zaten {0} içinde",
     "noHistoryHere": "Geçmiş için güvenli bir bağlantı gerekir.",
@@ -2797,7 +2763,7 @@
     "noDamage": "Hasar bulunamadı.",
     "scopeBoth": "“{0}” ile bu tarayıcıda saklanan geçmiş denetlendi.",
     "scopeStored": "Bu tarayıcıda saklanan geçmiş denetlendi.",
-    "fileDamaged": "“{0}” hasarlı. Kaydettiğinizde ayrı bir dosya oluşturulacak.",
+    "fileDamaged": "“{0}” hasarlı.",
     "repaired": "{0} Zaman Çizgisi adımı onarıldı.",
     "storedDamaged": "Bu tarayıcıda saklanan {0} Zaman Çizgisi adımı hasarlı.",
     "mediaDamaged": "Bu tarayıcıda saklanan seviyenin {0} hasarlıydı."
@@ -2807,7 +2773,6 @@
     "check": "Denetle",
     "tagsPlaceholder": "Virgülle ayrılmış",
     "editCover": "Kapak Editörü’nde Düzenle",
-    "emptyPreview": "Önizleme yok. Şarkının tamamı için Aç’ı kullanın.",
     "makePreview": "Arka Plan Müziğinden Oluştur…",
     "notLoaded": "yüklenmedi",
     "discard": "Seviye Bilgileri Değişiklikleri Silinsin mi?"
@@ -2858,26 +2823,20 @@
     "notSharedImage": "Görsel paylaşılamadı"
   },
   "conflict": {
-    "exportTitle": "“{0}” Değişti",
-    "exportBody": "“{0}”, son dışa aktarmanızdan bu yana değişti.",
-    "exportBodyOpened": "“{0}”, burada açtığınızdan bu yana değişti.",
     "replace": "Üzerine Yaz",
     "title": "“{0}” Değişti",
-    "body": "“{0}”, burada açtığınızdan veya kaydettiğinizden bu yana değişti.",
     "saved": "{0}, {1} · {2}.",
     "savedNoNotes": "{0}, {1}.",
     "otherProject": "Farklı bir proje dosyası: “{0}”.",
     "otherProjectUnnamed": "Farklı bir proje dosyası.",
-    "notDescendant": "{0} tarihinde kaydedilen sürüm, sizin sürümünüzü temel almıyor.",
+    "older": "{0} tarihinde kaydedilen eski sürüm.",
     "separate": "Ayrı Dosya Olarak Kaydet…",
     "openOther": "Diğer Sürümü Aç",
-    "openOtherNote": "Değişiklikleriniz Son Oturumlar’da kalır.",
-    "replaceNote": "Diskteki sürüm Son Oturumlar’da saklanır.",
     "keptName": "{0} ({1} değiştirildi)",
     "replaceNewer": "Bu dosya daha yeni bir {0} sürümüyle oluşturuldu.",
     "replaceDamaged": "Bu dosya hasarlı.",
-    "replaceHoldsEarlier": "Artık bu tarayıcıda saklanmayan önceki Zaman Çizgisi adımlarını içeriyor.",
-    "replaceMayHoldEarlier": "Artık bu tarayıcıda saklanmayan önceki Zaman Çizgisi adımlarını içeriyor olabilir.",
+    "replaceHoldsEarlier": "Bu dosyada Zaman Çizgisi’nin burada saklanmayan önceki adımları var.",
+    "replaceMayHoldEarlier": "Zaman Çizgisi’ndeki önceki adımlar kontrol edilemedi.",
     "keepEditing": "Düzenlemeye Devam Et"
   },
   "name": {
@@ -2891,7 +2850,7 @@
     "useOpenFile": "Bir dosya açmak için Aç komutunu kullanın.",
     "sameFileElsewhere": "“{0}” başka bir sekmede veya pencerede açık, bu yüzden bu ayrı bir kopya.",
     "separateCopyOf": "“{0}” için ayrı bir kopya açıldı.",
-    "storageUnavailable": "Editör bu tarayıcının depolama alanına erişemedi. Tekrar deneyin.",
+    "storageUnavailable": "Tarayıcı depolama alanına erişilemiyor.",
     "chooseAudio": "Ses Seç…",
     "bgmMayBeTooLong": "Arka plan müziği yüklenmedi. Ses dosyaları en fazla {0} dakika uzunluğunda olabilir.",
     "bgmTooLong": "Arka plan müziği {0} dakikadan uzun olduğu için yüklenmedi.",
@@ -2934,11 +2893,11 @@
   "prompt": {
     "title": "Değişiklikler Saklanmıyor",
     "newTitle": "Yeni Bir Çizelge Başlatılsın mı?",
-    "newMessage": "“{0}” oturumunda bir proje dosyasına kaydedilmemiş değişiklikler var. Bu oturumu Son Oturumlar’dan yeniden açabilirsiniz.",
-    "newMessageUntitled": "{0} tarihli oturumda bir proje dosyasına kaydedilmemiş değişiklikler var. Bu oturumu Son Oturumlar’dan yeniden açabilirsiniz.",
+    "newMessage": "“{0}” oturumunda kaydedilmemiş değişiklikler var.",
+    "newMessageUntitled": "{0} tarihli oturumda kaydedilmemiş değişiklikler var.",
     "newChart": "Yeni Çizelge",
     "leaveTitle": "Ayrılmadan Önce Kaydedilsin mi?",
-    "notStored": "Şimdi ayrılırsanız son değişikliklerinizi kaybedebilir veya dosyaları yeniden seçmek zorunda kalabilirsiniz.",
+    "notStored": "Son değişiklikler kaybolabilir.",
     "save": "Kaydet",
     "leaveAnyway": "Yine de Ayrıl"
   },
@@ -2956,34 +2915,33 @@
     "severalProjects": "Bu ZIP birden fazla proje dosyası içeriyor. Arşivden çıkarıp tek tek açın.",
     "damagedUnopened": "Bu dosya hasarlı ve açılamadı.",
     "damaged": "Bu dosya hasarlı. Geçmişi olmadan açıldı.",
-    "historyUnreadable": "Bu dosyanın geçmişi okunamadı. Kaydettiğinizde ayrı bir dosya oluşturulacak.",
-    "newerVersion": "Bu dosya daha yeni bir {0} sürümüyle oluşturuldu. Kaydettiğinizde ayrı bir dosya oluşturulacak.",
-    "newerRefused": "Bu dosya daha yeni bir {0} sürümüyle oluşturuldu ve açılamıyor.",
-    "newerPatch": "Bu dosya daha yeni bir {0} sürümüyle oluşturuldu. Bazı içerikler gösterilmeyebilir.",
-    "mediaBad": "Bu dosyanın {0} okunamadı. Kaydettiğinizde ayrı bir dosya oluşturulacak.",
+    "historyUnreadable": "Bu dosyanın geçmişi okunamadı.",
+    "newerVersion": "Bazı içerikler bu {0} sürümünde desteklenmiyor.",
+    "newerRefused": "Bu dosya için daha yeni bir {0} sürümü gerekiyor.",
+    "newerPatch": "Bazı içerikler için daha yeni bir {0} sürümü gerekebilir.",
+    "mediaBad": "Bu dosyanın {0} okunamadı.",
     "media": {
       "bgm": "arka plan müziği",
       "cover": "kapak görseli",
       "preview": "önizleme sesi"
     },
-    "newerMajor": "Daha Yeni Bir {0} Sürümüyle Oluşturulmuş Dosya",
-    "newerMajorNote": "Bu dosyadan yalnızca seviye açılabilir.",
-    "openLevel": "Seviyeyi Aç",
+    "newerMajor": "Daha Yeni Dosya Biçimi",
+    "openLevel": "Yalnızca Seviyeyi Aç",
     "newerValues": {
       "title": "“{0}” Daha Yeni Özellikler Kullanıyor",
-      "body": "Bu seviye, editörün bu sürümünün desteklemediği değerler kullanıyor. Ayrı bir kopya açıldığında bu değerler varsayılanlarla değiştirilir.",
+      "body": "Kopyada desteklenmeyen değerler yerine varsayılanlar kullanılır.",
       "openCopy": "Kopya Aç"
     },
     "large": {
       "title": "“{0}” Çok Büyük",
-      "body": "Bu dosyanın boyutu {0}. Açılması uzun sürebilir ve bu tarayıcının depolama alanında çok yer kaplayabilir.",
+      "body": "Bu dosyayı ({0}) açmak uzun sürebilir ve tarayıcıda çok yer kaplayabilir.",
       "open": "Yine de Aç"
     },
-    "unsavedChanges": "{0} açıldı. Bu dosyada kaydedilmemiş değişiklikleriniz var ({1}).",
+    "unsavedChanges": "{0} dosyasındaki kaydedilmemiş değişiklikler ({1}) Son Oturumlar’da.",
     "unsavedEarlier": "{0} dosyasının önceki bir sürümündeki kaydedilmemiş değişiklikler ({1}) Son Oturumlar’da.",
-    "olderVersion": "Bu, {0} dosyasının eski bir sürümü. Daha yeni bir sürüm ({1}) Son Oturumlar’da.",
+    "olderVersion": "{0} dosyasının daha yeni bir sürümü ({1}) Son Oturumlar’da.",
     "restoreIt": "Oturumu Geri Yükle",
-    "damagedHistory": "{0} dosyasının geçmişi hasarlı. Kaydettiğinizde ayrı bir dosya oluşturulacak.",
+    "damagedHistory": "{0} dosyasının geçmişi hasarlı.",
     "package": {
       "open": "Aç",
       "import": "İçe Aktar",
@@ -2995,7 +2953,7 @@
     }
   },
   "file": {
-    "replaced": "“{0}” dosyasının üzerine yazıldı. Kaydettiğinizde ayrı bir dosya oluşturulacak.",
+    "replaced": "“{0}” dosyasının üzerine yazıldı.",
     "downloaded": "{0} · {1} indirildi",
     "opened": "{0} · {1} açıldı"
   },
@@ -3003,7 +2961,7 @@
     "fileMissing": "Dosya yok",
     "changedOnDisk": "Diskte değişti",
     "newerOnDisk": "Diskte daha yeni",
-    "changedOnDiskName": "“{0}”, burada açtığınızdan veya kaydettiğinizden bu yana diskte değişti.",
+    "changedOnDiskName": "“{0}” dosyası diskte değişti.",
     "newerOnDiskName": "Diskte “{0}” için daha yeni bir sürüm var.",
     "notStored": "Saklanmıyor"
   },

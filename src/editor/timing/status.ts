@@ -16,12 +16,7 @@ import type { TimingDraft, TimingPreview, TimingShift, TimingStatusState } from 
 
 // A preview can insert or replace a short section. Compare the remaining
 // markers by identity, even when their indices change.
-export const formatLaterImpact = (
-    before: TimingDraft,
-    after: TimingDraft,
-    index: number,
-    stationary = '',
-) => {
+export const formatLaterImpact = (before: TimingDraft, after: TimingDraft, index: number) => {
     if (index + 1 >= after.anchors.length) return ''
     const original = new Map(before.anchors.map((a) => [a.id, a]))
     let count = 0
@@ -45,20 +40,21 @@ export const formatLaterImpact = (
     }
     if (!count) return ''
     const t = i18n.value.commands.timing
-    const signed = (delta: number, scale: number) => {
-        const magnitude = Math.round(Math.abs(delta) * scale) / scale
-        if (!magnitude) return '0'
-        return (delta > 0 ? '+' : '−') + formatDecimal(magnitude)
+    const later = interpolateRaw(t.laterSections, count)
+    const sign = (delta: number) => (delta > 0 ? '+' : delta < 0 ? '−' : '')
+    if (Math.abs(ms) >= 0.05) {
+        const value = formatDecimal(Math.round(Math.abs(ms) * 10) / 10)
+        return `${later} · ${sign(ms)}${value}\u00a0ms`
     }
-    if (Math.abs(ms) >= 0.05) return interpolateRaw(t.laterShiftTime, count, signed(ms, 10))
-    if (Math.max(Math.abs(min), Math.abs(max)) < 0.005) return stationary
-    const first = signed(min, 100)
-    const last = signed(max, 100)
-    return interpolateRaw(t.laterShiftBeats, count, first === last ? first : first + '…' + last)
+    const round = (beats: number) => (Math.sign(beats) * Math.round(Math.abs(beats) * 100)) / 100
+    const first = round(min)
+    const last = round(max)
+    if (!first && !last) return ''
+    if (first === last)
+        return `${later} · ${sign(first)}${interpolateRaw(t.beatShift, Math.abs(first))}`
+    const signed = (n: number) => sign(n) + formatDecimal(Math.abs(n))
+    return `${later} · ${interpolateRaw(t.beatShift, signed(first) + '…' + signed(last))}`
 }
-
-export const suggestionCount = (count: number) =>
-    interpolateRaw(i18n.value.commands.timing.suggestionsReady, count)
 
 export const shiftStatus = (summary: TimingShift): TimingStatusState | null => {
     const { affectedCount, minShiftMs, maxShiftMs } = summary
@@ -92,21 +88,9 @@ export const previewStatus = (
     preview: TimingPreview,
     draft: TimingDraft,
     hasContent: boolean,
-    weak: boolean,
 ): TimingStatusState => {
     const t = i18n.value.commands.timing
     const defaultTempo = preview.sectionIndex === 0 && hasDefaultTempo(draft, hasContent)
-    const largeChange = (bpm: number, from?: number) =>
-        from !== undefined && !defaultTempo && Math.max(from, bpm) / Math.min(from, bpm) >= 1.8
-    const deltaMs = (preview.previewDraft.offset - draft.offset) * 1000
-    const shifted = (bpm: number) =>
-        (draft.offset !== 0 || hasContent) && Math.abs(deltaMs) >= 30000 / bpm
-    const changeWarning = (bpm: number, from?: number) => {
-        if (weak) return t.weakSectionWarning
-        if (largeChange(bpm, from)) return t.tempoWarning
-        if (shifted(bpm)) return t.offsetWarning
-        return ''
-    }
     const beforeOffset = formatOffsetMs(draft.offset)
     const afterOffset = formatOffsetMs(preview.previewDraft.offset)
     const offsetChange =
@@ -123,7 +107,8 @@ export const previewStatus = (
         const { bpm, meter, updatesSectionIndex } = preview.suggestion
         const previous =
             updatesSectionIndex === undefined ? undefined : draft.anchors[updatesSectionIndex]?.bpm
-        const parts = [previewBpm(bpm, previous), formatTimingMeter(meter, t.meterShort)]
+        const parts = [previewBpm(bpm, previous)]
+        if (preview.suggestion.meterChanged) parts.push(formatTimingMeter(meter, t.meterShort))
         if (preview.sectionIndex === 0) {
             if (offsetChange) parts.push(offsetChange)
         } else {
@@ -134,12 +119,9 @@ export const previewStatus = (
         }
         if (alignment) parts.push(alignment)
         if (laterText) parts.push(laterText)
-        const warning = changeWarning(bpm, previous)
-        if (warning) parts.push(warning)
         return {
             kind: 'suggestionPreview',
             message: parts.join(' · '),
-            severity: warning ? 'warning' : undefined,
             actionLabel: t.useSuggestion,
         }
     }
@@ -148,7 +130,11 @@ export const previewStatus = (
     const id = preview.previewDraft.anchors[sectionIndex]?.id
     const original = draft.anchors.findIndex((a) => a.id === id)
     const previous = draft.anchors[original]?.bpm ?? fittedBpm
-    const parts = [previewBpm(fittedBpm, defaultTempo && draft.offset === 0 ? undefined : previous)]
+    const parts = [
+        unchanged
+            ? t.fitUnchanged
+            : previewBpm(fittedBpm, defaultTempo && draft.offset === 0 ? undefined : previous),
+    ]
     if (offsetChange) parts.push(offsetChange)
     if (sectionIndex && !unchanged) {
         const from = getAnchorTimesS(draft)[original]
@@ -156,21 +142,20 @@ export const previewStatus = (
         if (from !== undefined && to !== undefined && formatTime(from) !== formatTime(to))
             parts.push(`${formatTime(from)} → ${formatTime(to)}`)
     }
-    if (unchanged) parts.push(t.fitUnchanged)
-    else if (alignment) parts.push(alignment)
+    if (alignment) parts.push(alignment)
     if (laterText) parts.push(laterText)
 
     // At half or double tempo, every matched click can be exact.
     const total = Math.max(clickCount, peakCount)
     const sparse = matchedBeats < total * MIN_FIT_COVERAGE
-    let warning = changeWarning(fittedBpm, previous)
+    let warning = ''
     if (sparse) {
         const text = clickCount >= peakCount ? t.fitClicksMatched : t.fitBeatsMatched
         warning = interpolateRaw(text, matchedBeats, total)
     } else if (preview.downbeatMismatch) {
         warning = t.fitDownbeatWarning
     } else if (total === 0) {
-        warning = t.weakSectionWarning
+        warning = t.noPeaks
     }
     if (warning) parts.push(warning)
     else if (!unchanged && matchedBeats < 4)
@@ -179,6 +164,6 @@ export const previewStatus = (
         kind: unchanged ? 'feedback' : 'fitPreview',
         message: parts.join(' · '),
         severity: warning ? 'warning' : undefined,
-        actionLabel: unchanged ? undefined : t.useFit,
+        actionLabel: unchanged ? undefined : t.useSuggestion,
     }
 }

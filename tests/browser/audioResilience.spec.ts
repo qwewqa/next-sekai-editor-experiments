@@ -835,7 +835,6 @@ test('a Play pressed right after a failed start, before the next frame, plays', 
     })
     expect(retried).toEqual({ playing: true, contexts: 2 })
     await expect.poll(() => cursor(page)).toBeGreaterThan(0.3)
-    await expect(notice(page, 'Stopped playing')).toHaveCount(0)
 })
 
 test('a context replaced while it decodes audio is closed only once the decode settles', async ({

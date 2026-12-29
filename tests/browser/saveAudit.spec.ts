@@ -14,11 +14,6 @@ import {
     submitSave,
 } from './saveFlows'
 
-// The Save flow's values were checked against what the dialogs say (audit AUD-A): the storage line,
-// the BGM row after a reload, the name of the file the picker returned, "Already in" on the
-// History row, the cached estimate, and "Preparing…" at once for a large download on a touch
-// device. Each asserts the text the user reads, never the input the flow built.
-
 type Row = Record<string, unknown>
 
 /** A BGM the session holds: its bytes captured as a picked file's are, pushed as an edit. */
@@ -60,56 +55,6 @@ const totalBytes = async (dialog: ReturnType<typeof saveDialog>) => {
     const [, amount, unit] = /about ([\d.,]+)\s(kB|MB)/.exec((await total.textContent()) ?? '')!
     return Number(amount!.replaceAll(',', '')) * (unit === 'MB' ? 1_000_000 : 1000)
 }
-
-test.describe('the storage line', () => {
-    for (const [label, override, line] of [
-        [
-            'Safari',
-            { os: 'macos', engine: 'webkit' },
-            'Safari deletes stored work after 7 days without a visit.',
-        ],
-        [
-            'an iPhone or iPad',
-            { os: 'ios', engine: 'webkit' },
-            'This browser deletes stored work after 7 days without a visit.',
-        ],
-    ] as const) {
-        test(`${label}: the first Save shows its first sentence, and only the first`, async ({
-            page,
-        }) => {
-            await start(page, { fileSystemAccess: false, override })
-            await edit(page, 1)
-            await pressSave(page)
-            const dialog = saveDialog(page)
-            const storage = dialog.locator('[data-save-storage-line]')
-            await expect(storage).toHaveText(line)
-            const downloading = page.waitForEvent('download')
-            await submitSave(page, 'coconut')
-            await downloading
-            await edit(page, 2)
-            await pressSave(page)
-            await expect(notice(page).filter({ hasText: 'Download started' })).toBeVisible()
-            await edit(page, 3)
-            await page.evaluate(async () => {
-                const { commands } = await import('/src/editor/commands/index.ts')
-                const { runCommand } = await import('/src/editor/commands/runCommand.ts')
-                void runCommand(commands.saveAs, 'button')
-            })
-            await expect(saveDialog(page, 'Save As')).toBeVisible()
-            await expect(
-                saveDialog(page, 'Save As').locator('[data-save-storage-line]'),
-            ).toHaveCount(0)
-        })
-    }
-
-    test('other browsers show no storage line', async ({ page }) => {
-        await start(page, { fileSystemAccess: false, override: { os: 'linux', engine: 'firefox' } })
-        await edit(page, 1)
-        await pressSave(page)
-        await expect(saveDialog(page)).toBeVisible()
-        await expect(saveDialog(page).locator('[data-save-storage-line]')).toHaveCount(0)
-    })
-})
 
 test('after a reload the BGM row, its size and the total match what the Save writes', async ({
     page,
@@ -446,9 +391,7 @@ test.describe('a large download on a touch device', () => {
     })
 })
 
-test('our own file gone back to an older revision says it does not continue ours', async ({
-    page,
-}) => {
+test('a restored backup is identified as an earlier version', async ({ page }) => {
     const { executePlan, planNxsp } = await import('../../src/local/nxsp')
     const { fresh } = await import('../local/nxsp/chain')
     const { writeFile } = await import('./saveFlows')
@@ -479,7 +422,7 @@ test('our own file gone back to an older revision says it does not continue ours
     await pressSave(page)
     const dialog = page.getByRole('dialog')
     await expect(dialog).toContainText('“coconut.nxsp” Changed')
-    await expect(dialog).toContainText(/The version saved on .+ is not based on your version\./)
+    await expect(dialog).toContainText(/Earlier version saved on .+\./)
     await expect(dialog).not.toContainText('Saved in the web editor')
 })
 

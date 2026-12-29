@@ -1039,9 +1039,10 @@ export const actions = {
             if (state.rep === 0 && !state.bound) {
                 // The first Save names the file.
                 await page.keyboard.press('p')
-                const d = page.getByRole('dialog').filter({ hasText: /Save Project File|Download/ })
-                await d.waitFor({ timeout: 30_000 })
-                state.first = d
+                state.firstSave = page.locator(
+                    'dialog[open]:has([data-save-dialog]) button[type="submit"]',
+                )
+                await state.firstSave.waitFor({ timeout: 30_000 })
             }
         },
         spec: () => ({
@@ -1054,10 +1055,9 @@ export const actions = {
             timeout: 600_000,
         }),
         input: async (page, cdp, cell, state) => {
-            if (state.first) {
-                const button = state.first.getByRole('button', { name: /^(Save|Download)$/ }).last()
-                await click(cdp, await centre(button))
-                state.first = undefined
+            if (state.firstSave) {
+                await click(cdp, await centre(state.firstSave))
+                state.firstSave = undefined
                 state.bound = true
             } else await page.keyboard.press('p')
         },

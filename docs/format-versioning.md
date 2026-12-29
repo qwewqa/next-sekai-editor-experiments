@@ -21,8 +21,8 @@ The NXSP reader accepts plain `level.json` files written by test deployment `20f
 | Number | Value | Where it is written | What it guards | What an older reader does |
 | --- | --- | --- | --- | --- |
 | `project.json` `version` (major) | 1 | every `.nxsp` | The container and `project.json`'s layout. | Reads the level payload only when exactly one known payload is present (`newer-version`; [nxsp-format.md](nxsp-format.md) §4.1); a confirmation appears first, then the level opens as a separate copy. |
-| `project.json` `minor` | 0 | every `.nxsp` | The reader generation. Rises for a change an older reader would **misread**, or could not read the history of: a merge revision (more than one parent), the manifest `version`, a new entry `kind`. | Opens partial and **leaves the history unread** (`newer-minor`); the open says "Made by a newer version…". |
-| `project.json` `patch` | 0 | every `.nxsp` | The additive generation. Rises for content an older reader can leave out without misreading what remains: a new ZIP entry kind, a `parts` key, an `x` carrier a build starts to write. Absent reads as 0. | Opens **normally** (bound, if nothing else is unknown) and **keeps the history**; shows one line, "Made by a newer version of {0}. Some content may not be shown." (`newer-patch`). |
+| `project.json` `minor` | 0 | every `.nxsp` | The reader generation. Rises for a change an older reader would **misread**, or could not read the history of: a merge revision (more than one parent), the manifest `version`, a new entry `kind`. | Opens a separate copy with a warning about unsupported content and **leaves the history unread** (`newer-minor`). |
+| `project.json` `patch` | 0 | every `.nxsp` | The additive generation. Rises for content an older reader can leave out without misreading what remains: a new ZIP entry kind, a `parts` key, an `x` carrier a build starts to write. Absent reads as 0. | Opens **normally** (bound, if nothing else is unknown) and **keeps the history**. A notice warns that some content may require a newer version (`newer-patch`). |
 | `project.json` `levelVersion` | 1 | every `.nxsp` | The level-data model: an archetype, field or choice value an older parser would drop or replace. | Partial open (`newer-level`); the level parser reports the rest. A parser refusal reads as the newer-version refusal. |
 | engine `revision` (`LATEST_REVISION`) | 2 | level data | What an engine field means. | A warning (`getRevisionWarning`), or a partial open when it is above `LATEST_REVISION`. |
 | manifest `version` | 1 | `history/manifest.json` | The manifest's and a segment's layout. | Above the current value: `newer-history`, history not read, the level opens. Any other value that is not the current one (0, a non-integer): damaged (`history-unreadable`). |
@@ -43,7 +43,7 @@ The constants are in `src/local/nxsp/version.ts`, `src/local/records/version.ts`
 An older reader can meet new content in two ways. A file that **only adds something ignorable** should open as it always did, with its history. A file that **changes what existing content means** must not be trusted. `patch` marks the first and `minor` the second. With `minor` alone, every new ZIP entry or `parts` key would cost every older reader the whole history.
 
 - New content that an older reader reports as unknown (a ZIP entry it does not name, a `parts` key) still makes **that** open partial and unbound (`unknown-entry`, `unknown-key`), whatever the `patch`. `patch` gives the shorter line and a whole open only when nothing else is unknown. That is the case for content a reader ignores by rule (`x`, `cache/`, `extra` keys).
-- A partial open never says "newer version" twice. A newer `patch` adds its line only when no other reason gives one.
+- The notice for a newer `patch` appears only on a full open. A newer major version or unknown choice values require confirmation before opening, with no further notice for the same reason.
 
 A partial open stays unbound, so Save shows the Save dialog, then writes to a picked file or downloads it. The picker suggests a separate file. Choosing the original replaces it with only the content this build supports, once the user confirms the OS's replace prompt.
 
@@ -63,7 +63,7 @@ What a later build may add without changing an older reader's behavior, and what
 | `revision`, `summary` | `project.json` | Unknown keys inside are ignored; every write replaces both. | A derived value carries the `revisionId` it was computed for. |
 | `patch` | `project.json` | See §2. | Raise it for additive content (§4). |
 
-Not extension points, on purpose: an unknown ZIP entry or `parts` key (partial open), an unknown `editor` key (level-adjacent content: partial open), an unknown entry kind (`newer-history`, the whole history unread), a key in an entry, step or manifest outside `x` (`unknown-key`: history unread, "Made by a newer version…"), and strict operation codecs.
+Not extension points, on purpose: an unknown ZIP entry or `parts` key (partial open), an unknown `editor` key (level-adjacent content: partial open), an unknown entry kind (`newer-history`, the whole history unread), a key in an entry, step or manifest outside `x` (`unknown-key`, history unread), and strict operation codecs.
 
 ## 4. Checklist: changing a format
 

@@ -258,6 +258,7 @@ const identicalToEnglish: Record<string, string[]> = {
     'commands.timing.sectionHeading': ['fr'],
     'commands.timing.sections': ['fr'],
     'commands.timing.suggestions': ['fr'],
+    'commands.timing.suggestionsReady': ['fr'],
     'commands.timing.volumeMixer': ['fr'],
     'commands.toggleVolume.type.bgm': bgm,
     'commands.visibilities.toggle.types.bpm': shared,

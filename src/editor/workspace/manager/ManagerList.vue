@@ -1930,12 +1930,6 @@ const entryProps = (id: T, name: string) => ({
             : i18n.value.workspace.manager.show,
         name,
     ),
-    eyeTitle: `${label(
-        scope.value.isShown(id)
-            ? i18n.value.workspace.manager.hide
-            : i18n.value.workspace.manager.show,
-        name,
-    )}\n${i18n.value.workspace.manager.soloHint}`,
     meta: formatCount(counts.value.get(id) ?? 0),
     metaTitle: label(i18n.value.workspace.manager.objects, formatCount(counts.value.get(id) ?? 0)),
     actions: inlineActions.value,
@@ -2133,11 +2127,6 @@ const folderEyeLabel = (item: FolderItem) =>
                                 "
                                 :muted="item.members.length > 0 && !shownMembers(item).length"
                                 :eye-label="folderEyeLabel(item)"
-                                :eye-title="
-                                    item.members.length
-                                        ? `${folderEyeLabel(item)}\n${i18n.workspace.manager.soloHint}`
-                                        : folderEyeLabel(item)
-                                "
                                 :eye-disabled="!canToggleFolder(item)"
                                 :meta="formatCount(folderCount(item))"
                                 :meta-title="

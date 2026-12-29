@@ -417,7 +417,9 @@ test('the loop handle takes drags in its lane and a suggestion takes taps in the
         edge: 'start',
         timeS: 2,
     })
-    const suggestions: TimingSuggestion[] = [{ id: 'sug-1', timeS: 3, bpm: 140, meter: 4 }]
+    const suggestions: TimingSuggestion[] = [
+        { id: 'sug-1', timeS: 3, bpm: 140, meter: 4, meterChanged: false },
+    ]
     const tap = { ...mouseDrag, mode: 'tap', xPx: 315, yPx: layout.rulerTop + 26 } as const
     // Two pixels between pills. The marker's touch area overlaps the suggestion.
     const close = { offset: 0, anchors: [first, { ...second, beat: 6.7 }] }
@@ -610,14 +612,16 @@ test('preview labels, grid and note ticks agree across a tempo change', () => {
             snapDivision: 4,
             selection: { kind: 'flag', anchorId: 'a0' },
             hoveredTarget: { kind: 'barline', sectionIndex: 0, beat: 4, timeS: 2.5 },
-            suggestions: [{ id: 'sug-1', timeS: 1.9, bpm: 145.0001, meter: 4 }],
+            suggestions: [
+                { id: 'sug-1', timeS: 1.9, bpm: 145.0001, meter: 4, meterChanged: false },
+            ],
             noteBeats,
             beatPeakTimes: new Float64Array([0.5, 1.0, 1.5, 2.0, 2.5]),
             barPeakTimes: new Float64Array([0.5, 2.5]),
             previewing: true,
             contextGuideTimeS: 2.0,
             readout: {
-                lines: ['Beat 5', '00:02.500 · +5.0 ms', 'Later sections stay'],
+                lines: ['Beat 5', '00:02.500 · +5.0 ms'],
                 xPx: 200,
                 yPx: 140,
             },
@@ -631,10 +635,11 @@ test('preview labels, grid and note ticks agree across a tempo change', () => {
         assert.ok(tl.dashed.has(palette.fitPreviewBarLine), 'preview barlines')
         assert.ok(tl.labels.has('Décalage · 120.4998 BPM'))
         assert.ok(tl.labels.has('160 · 3.5\u00a0temps'))
-        for (const text of ['145.0001', 'Beat 5', 'Later sections stay']) {
+        for (const text of ['145.0001', 'Beat 5']) {
             assert.ok(tl.labels.has(text), text)
         }
         assert.equal(tl.centers(palette.detectedBeatTick).length, 5)
+        assert.ok(tl.strokes.has(palette.weakRegionHatch), theme)
 
         const ov = makeMockCanvasContext()
         const box = overviewBox(640, 4, viewport)
@@ -642,6 +647,7 @@ test('preview labels, grid and note ticks agree across a tempo change', () => {
         renderOverview(ov.ctx, { ...common, box, widthPx: 640, heightPx: 32 })
         assert.deepEqual(ov.centers(palette.loopFill), [240], 'loop from 0.5 to 2.5 seconds')
         assert.ok(ov.strokes.has(palette.overviewViewportStroke), theme)
+        assert.ok(ov.strokes.has(palette.weakRegionHatch), theme)
     }
 })
 

@@ -40,7 +40,6 @@ export {
     formatTimingMeter,
     generateDraftPreviewBeats,
     getAnchorTimesS,
-    getSectionEndTimeS,
     hasNotesOrEvents,
     importChartToTimingDraft,
     isTimingDraftEqual,
@@ -56,12 +55,10 @@ export {
 } from './math'
 export {
     SUGGESTION_MATCH_BPM_REL_TOL,
-    WEAK_REGION_THRESHOLD,
     buildTimingSuggestions,
     canAutoReplaceDraftOnDetect,
     checkFitWithModel,
     hasDefaultTempo,
-    isSectionInWeakRegion,
     mapDetectedTiming,
     previewFitSectionWithModel,
     useTimingSuggestion,

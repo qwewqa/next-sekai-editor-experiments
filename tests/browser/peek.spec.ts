@@ -335,7 +335,7 @@ test('Save from the unstored-changes prompt in a peek saves the live chart, and 
         notStoredPrompt(page).getByRole('button', { name: 'Save' }),
         notStoredPrompt(page),
     )
-    const dialog = page.getByRole('dialog', { name: 'Save Project File' })
+    const dialog = page.getByRole('dialog', { name: en.commands.save.title, exact: true })
     await expect(dialog).toBeVisible()
     const download = page.waitForEvent('download')
     await dialog.getByRole('button', { name: 'Save', exact: true }).click()

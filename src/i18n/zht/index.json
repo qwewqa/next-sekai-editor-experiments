@@ -256,13 +256,13 @@
       "importedChcy": "已匯入 Chart Cyanvas 關卡",
       "importedUsc": "已匯入 USC 譜面",
       "importedSus": "已匯入 SUS 譜面",
-      "unsupported": "不支援的檔案。請開啟專案檔案、Sonolus 套件、關卡資料、Chart Cyanvas 關卡，或 USC、SUS 譜面。",
+      "unsupported": "不支援此檔案格式。",
       "tooLarge": "此檔案過大，無法開啟。",
       "invalidLevel": "無效的關卡：{0}。",
       "invalidChart": "無效的譜面：{0}。",
       "revision": {
-        "older": "此關卡是為較舊的引擎修訂版製作的，現在使用目前的修訂版。請檢查其顯示和遊玩效果是否仍符合預期。",
-        "newer": "此關卡是為較新的引擎修訂版製作的，此編輯器尚不支援。部分內容可能無法正確顯示或儲存。"
+        "older": "已更新至目前的引擎修訂版。關卡的顯示或遊玩效果可能有所不同。",
+        "newer": "此關卡適用於較新的引擎修訂版。部分內容可能無法正確顯示或儲存。"
       },
       "refusals": {
         "dynamicStages": "使用了動態舞台，但未將其啟用",
@@ -287,7 +287,7 @@
         "meter": "每小節拍數無效",
         "missingMeter": "第 {0} 小節沒有每小節拍數"
       },
-      "unsupportedParts": "此關卡包含此版本編輯器不支援的部分。這些部分已被省略。"
+      "unsupportedParts": "已略過關卡中不支援的部分。"
     },
     "paste": {
       "title": "貼上",
@@ -428,20 +428,16 @@
     },
     "zooms": {
       "zoomXIn": {
-        "title": "放大 X 軸",
-        "zoomed": "已橫向放大 10%"
+        "title": "放大 X 軸"
       },
       "zoomXOut": {
-        "title": "縮小 X 軸",
-        "zoomed": "已橫向縮小 10%"
+        "title": "縮小 X 軸"
       },
       "zoomYIn": {
-        "title": "放大 Y 軸",
-        "zoomed": "已縱向放大 10%"
+        "title": "放大 Y 軸"
       },
       "zoomYOut": {
-        "title": "縮小 Y 軸",
-        "zoomed": "已縱向縮小 10%"
+        "title": "縮小 Y 軸"
       }
     },
     "bpm": {
@@ -627,7 +623,6 @@
     },
     "timing": {
       "title": "節拍編輯器",
-      "noBgm": "請先載入 BGM 再編輯節拍。",
       "detect": "偵測",
       "loading": "正在載入…",
       "preparing": "正在準備…",
@@ -636,7 +631,7 @@
       "analyzeFailed": "無法分析此音訊。",
       "tryAgain": "重試",
       "apply": "套用",
-      "chartChanged": "節拍編輯器開啟期間譜面已被變更，因此未套用節拍變更。",
+      "chartChanged": "譜面已修改，未套用新的節拍。",
       "discardTitle": "要捨棄節拍變更嗎？",
       "discard": "捨棄",
       "play": "播放",
@@ -653,8 +648,7 @@
       "sectionCount": "段落 {0}/{1}",
       "sectionHeading": "段落 {0}",
       "sections": "段落",
-      "existingSections": "現有段落",
-      "time": "拍點時間",
+      "time": "時間",
       "offsetShort": "偏移",
       "offsetMs": "偏移（毫秒）",
       "meter": "每小節拍數",
@@ -678,7 +672,7 @@
       "sectionHalf": "0.5× BPM",
       "sectionDouble": "2× BPM",
       "scaleAllBpms": "全曲 BPM × {0}",
-      "scaleLimitHint": "BPM 或拍數將超出限制，因此無法使用。",
+      "scaleLimitHint": "BPM 或拍數將超出限制。",
       "startBar": "從此開始小節",
       "barStart": "小節起點",
       "alignBar": "對齊小節線",
@@ -687,27 +681,22 @@
       "loopSection": "循環此段落",
       "zoomToSection": "縮放至此段落",
       "showWholeSong": "顯示全曲",
-      "fitAction": "擬合…",
+      "fitAction": "匹配",
       "fitUnchanged": "無變更",
-      "useFit": "使用擬合",
-      "tempoWarning": "請確認 BPM 是否為實際值的一半或兩倍。",
-      "offsetWarning": "請確認第一拍的位置。",
-      "fitDownbeatWarning": "請確認每小節的第一拍。",
-      "fitClicksMatched": "{0}/{1} 個節拍音與偵測到的節拍對齊",
-      "fitBeatsMatched": "偵測到的 {1} 個節拍中有 {0} 個與節拍音對齊",
+      "fitDownbeatWarning": "小節線與偵測到的第一拍不一致",
+      "fitClicksMatched": "已對齊 {0}/{1} 個節拍音",
+      "fitBeatsMatched": "已對齊 {0}/{1} 個偵測到的節拍",
       "fitFewMatches": "僅 {0} 拍對齊",
-      "fitOffBeat": "此標記離估算的拍點太遠。請將吸附設為「偵測到的節拍」後拖曳標記，或輸入 BPM。",
-      "fitNoPeaks": "此段落偵測到的節拍不足。請輸入 BPM 或使用「打拍」。",
+      "fitOffBeat": "標記離估算的拍點太遠。",
       "suggestions": "建議",
       "previousSuggestion": "上一則建議",
       "nextSuggestion": "下一則建議",
       "cancelPreview": "取消預覽",
-      "detectNoPeaks": "偵測到的節拍不足。請輸入 BPM 或使用「打拍」。",
-      "fitChanged": "音訊分析已完成。請再次選取「擬合」。",
-      "noSuggestions": "沒有節拍調整建議。",
-      "suggestionsReady": "有 {0} 則建議可用。",
+      "noPeaks": "偵測到的節拍不足。",
+      "fitChanged": "請再次選取「匹配」。",
+      "noSuggestions": "沒有建議",
+      "suggestionsReady": "{0} 則建議",
       "replaceAll": "取代全部節拍",
-      "replaceTimingHint": "即使已忽略建議，仍會使用偵測到的偏移、BPM 與每小節拍數。",
       "useSuggestion": "使用",
       "dismissSuggestion": "忽略",
       "dismissSuggestions": "忽略建議",
@@ -720,7 +709,7 @@
       "invalidBeat": "請輸入有效的拍數。",
       "invalidBpm": "請輸入 1 到 {0} 之間的 BPM。",
       "invalidMeter": "每小節拍數必須大於 0 且不超過 {0}。",
-      "alreadyBarStart": "此位置在小節線上或附近。「對齊小節線」可移動小節線。若要在附近開始小節，需先關閉吸附。",
+      "alreadyBarStart": "在小節線上或附近。",
       "sectionTooClose": "離其他段落的起點太近。",
       "cannotEditPrevious": "必須位於上一段落之後。",
       "cannotEditNext": "必須位於下一段落之前。",
@@ -729,22 +718,12 @@
       "objectShiftWarning": "{0} 個物件 · {1}",
       "tapStart": "請繼續打拍…",
       "tapStatus": "已打拍 {0} 次 · {1} BPM",
-      "weakSectionWarning": "此段落的節拍不明顯。",
-      "fallbackWarning": "節拍不明顯。",
-      "laterShiftTime": "後續 {0} 個段落 {1} ms",
-      "laterShiftBeats": "後續 {0} 個段落 {1} 拍",
-      "shortSectionsAdded": "{0} 個用於對齊節拍的短段落",
+      "laterSections": "後續 {0} 個段落",
+      "beatShift": "{0} 拍",
+      "shortSectionsAdded": "+{0} 個短段落",
       "shiftEarlier": "提前 {0} ms",
       "shiftLater": "延後 {0} ms",
-      "shiftBoth": "提前 {0} ms 至延後 {1} ms",
-      "laterStay": "後續段落保持不動",
-      "hintOffset": "拖曳第一個標記、修改「偏移」或使用毫秒按鈕可移動整張譜面。",
-      "hintSection": "拖曳標記可變更「節拍」。「拍點時間」與毫秒按鈕會調整上一段的 BPM。",
-      "hintBetween": "拖曳標記可變更「節拍」。「拍點時間」與毫秒按鈕會調整前後兩段的 BPM。",
-      "hintDetected": "頻譜下方的短線表示偵測到的節拍。選取短線或按 J 或 K 鍵可將播放頭移至該拍。",
-      "hintStriped": "請試聽有斜線的部分。在變速處選取「新增」，再選取「擬合」。",
-      "hintBarline": "拖曳小節線上的把手可調整 BPM。",
-      "errorDetailsHint": "查看詳情。"
+      "shiftBoth": "提前 {0} ms 至延後 {1} ms"
     }
   },
   "help": {
@@ -789,7 +768,7 @@
         "shift": "按住 Shift 可將筆刷套用至整條滑條。"
       },
       "pasteTool": {
-        "paste": "點選或拖曳可放置已複製的物件。按住 Shift 可將其水平翻轉。",
+        "paste": "點選或拖曳可放置已複製的物件。",
         "pasteClick": "按一下或拖曳可放置已複製的物件。按住 Shift 可將其水平翻轉。"
       },
       "noteTool": {
@@ -813,8 +792,7 @@
         "editClick": "使用同一工具時，按一下已選取的物件即可編輯其屬性。",
         "move": "使用同一工具時，拖曳物件只會移動該物件。",
         "resize": "拖曳音符、攝影機事件或舞台遮罩事件的邊緣即可調整大小。",
-        "modifiers": "按住 Ctrl（macOS 上為 Cmd）並點選物件，可將物件加入選取範圍或從中移除。按住 Shift 並點選音符，可選取其所屬的整條滑條。",
-        "modifiersClick": "按住 Ctrl（macOS 上為 Cmd）並按一下物件，可將物件加入選取範圍或從中移除。按住 Shift 並按一下音符，可選取其所屬的整條滑條。"
+        "modifiers": "按住 Ctrl（macOS 上為 Cmd）並按一下物件，可將物件加入選取範圍或從中移除。按住 Shift 並按一下音符，可選取其所屬的整條滑條。"
       },
       "bpmTool": {
         "first": "譜面一開始一定有一個 BPM 變化。拖曳它會在放開的位置新增一個副本。",
@@ -871,7 +849,7 @@
       "contents": "將整個譜面或部分譜面的預覽匯出為影片，可包含 BGM 和音效。"
     },
     "utilities": {
-      "editors": "開啟「封面編輯器」以用圖片製作封面，開啟「預覽編輯器」以用 BGM 的片段製作預覽音訊，或開啟「節拍編輯器」以將 BPM 變化與偏移對齊 BGM。",
+      "editors": "開啟「封面編輯器」、「預覽編輯器」或「節拍編輯器」。",
       "levelInfo": "「封面編輯器」和「預覽編輯器」都會匯出為檔案。要設定關卡的封面或預覽音訊，請使用「關卡資訊」。"
     },
     "play": {
@@ -935,22 +913,21 @@
       "fillSelection": "拖曳框選同一條滑條中的至少兩個音符，只在它們之間生成音符。"
     },
     "timing": {
-      "open": "對照波形與頻譜調整 BGM 偏移、BPM 與每小節拍數。選取「套用」後，變更才會更新至譜面。若要開啟節拍編輯器，請選取狀態列中的節拍器圖示，或在「BGM」中選取「確認並編輯節拍」。",
-      "detect": "「偵測」會估算全曲的節拍，包含變速。選取建議即可預覽網格與節拍音，確認後再選取「使用」。「取消」會結束預覽並保留建議，「忽略」（×）會將其移除。若要使用偵測到的全部節拍（包含已忽略的建議），請選取「更多操作 › 取代全部節拍」。有斜線的部分表示節拍不明顯。「偵測」與「擬合」可能會新增一個短段落，使新標記落在整數拍上，並讓網格與音訊對齊。",
-      "fit": "「新增」在播放頭處開始新段落。「擬合」從所選標記開始預覽該段落的 BPM，並可能將偏移或標記對齊至拍點。在未標記的變速處，請選取「新增」，若已知大致 BPM 與每小節拍數可先輸入，再選取「擬合」。可從標記處或稍早位置播放以試聽變化，再選取「使用擬合」。",
-      "scaleBpm": "每拍有兩聲節拍音時，請選取「更多操作 › 0.5× BPM」。每兩拍有一聲時，請選取「2× BPM」。",
-      "tap": "每拍按一次「打拍」或 T 鍵，可設定所選段落的 BPM。播放時，第一次按下會選取正在播放的段落。",
-      "edit": "點選標記後拖曳標籤或把手。第一個標記移動整張譜面，後續標記將其段落移至其他拍位。點選小節線後拖曳把手可調整 BPM。",
-      "editClick": "拖曳第一個標記可移動整張譜面，拖曳後續標記可將其段落移至其他拍位。拖曳小節線可調整 BPM。按住 Alt（macOS 上為 Option）拖曳時不吸附。以右鍵按一下波形可檢視更多操作。",
+      "open": "將節拍網格與 BGM 對齊。",
+      "detect": "「偵測」會估算全曲的節拍。斜線標出節拍不確定的部分。「取代全部節拍」也會套用已忽略的建議。",
+      "fit": "「匹配」會估算一個段落的 BPM。在變速處先選取「新增」，再選取「匹配」。",
+      "tap": "每拍按一次「打拍」可設定 BPM。播放時，第一次按下會選取正在播放的段落。",
+      "tapClick": "每拍按一次「打拍」或 T 鍵可設定 BPM。播放時，第一次按下會選取正在播放的段落。",
+      "edit": "點選標記後拖曳把手，可調整第一個標記的偏移或後續段落的起始拍位。點選小節線後拖曳把手可調整 BPM。",
+      "editClick": "拖曳第一個標記可調整偏移，拖曳後續標記可調整段落的起始拍位。拖曳小節線可調整 BPM。按住 Alt（macOS 上為 Option）拖曳時不吸附。以右鍵按一下波形可檢視更多操作。",
       "waveformMenu": "長按波形可檢視更多操作。",
-      "lockLater": "在編輯段落或使用「擬合」時，將「鎖定後續段落」設為「拍位」會固定後續標記的拍位，設為「時間」會固定其音訊位置。修改「偏移」始終會移動整張譜面。即使設為「拍位」，「偵測」建議也會維持後續標記的音訊位置。音符與事件始終維持原有拍位，因此其播放時間可能變動。",
-      "beatTime": "拖曳後續標記時，前後兩段的 BPM 不變。修改「拍點時間」或使用毫秒按鈕，會維持後續標記所在拍位並調整上一段 BPM。選取「時間」且後方還有段落時，所選段落的 BPM 也會相應調整。逗號鍵與句號鍵也有相同效果，每次調整 1 ms，按住 Shift 鍵為 10 ms。在第一個標記上，這些按鈕與按鍵會調整「偏移」。",
-      "alignWholeBeat": "若要在不變更時間的情況下將非整數拍的段落標記移至最近的整數拍，請選取「更多操作 › 對齊至整數拍」。該段 BPM 維持不變，上一段 BPM 會調整，後續段落依「鎖定後續段落」的設定處理。若要將此 BPM 變動限制在最後一拍或最後一小節內，請先在目標拍之前新增一個段落。",
-      "alignBar": "若要將最近的小節線移至播放頭處，請選取「更多操作 › 對齊小節線」。該段 BPM 維持不變，偏移或上一段 BPM 會相應調整。",
-      "startBar": "若要移動小節重音，請在新的第一拍選取「更多操作 › 從此開始小節」。沒有音符與事件時，在開頭附近使用「從此開始小節」可能會變更偏移。若要保留偏移，請選取「新增」。",
-      "meter": "每個段落標記都是新小節的起點。BPM 表示每分鐘拍數，「每小節拍數」支援 3.5 等小數。",
-      "ticks": "「偵測」或「擬合」後，頻譜下方的短線表示偵測到的節拍，小節第一拍的短線更長。暫停時，選取短線或按 J、K 鍵即可將該拍用於「新增」或「從此開始小節」。",
-      "snap": "網格吸附會將「新增」、「從此開始小節」與後續標記對齊至網格。在「偵測」或「擬合」後，若要改為吸附至偵測到的節拍，請選取「吸附選項 › 偵測到的節拍」。"
+      "lockLater": "「鎖定後續段落」可固定標記的拍位或音訊位置。音符與事件的拍位不變。",
+      "time": "從第二個標記起，變更「時間」或使用毫秒按鈕會維持標記的拍位並調整上一段的 BPM。依時間鎖定時，前後兩段的 BPM 都可能變動。",
+      "alignWholeBeat": "「對齊至整數拍」會保留標記的時間。",
+      "bars": "「對齊小節線」將最近的小節線移至播放頭處。「從此開始小節」將播放頭所在位置設為小節的第一拍。",
+      "meter": "「每小節拍數」接受 3.5 等小數。",
+      "snap": "「偵測」或「匹配」後，選取「吸附選項 › 偵測到的節拍」即可吸附至頻譜下方的刻度。長刻度表示小節的第一拍。",
+      "shortcuts": "按 J 或 K 鍵可在偵測到的節拍間移動。按逗號鍵或句號鍵可將標記移動 1 ms，同時按住 Shift 則移動 10 ms。"
     },
     "bpm": {
       "tempo": "新增 BPM 變化以設定譜面的速度。"
@@ -1274,7 +1251,7 @@
       "filePicker": {
         "intro": "儲存和匯出時，是寫入您選擇的檔案還是下載。",
         "choices": {
-          "auto": "寫入所選檔案。在部分瀏覽器中下載檔案。",
+          "auto": "目前下載檔案。",
           "enabled": "寫入所選檔案。",
           "disabled": "下載檔案。"
         }
@@ -1635,8 +1612,6 @@
     "safari": "Safari 會在 7 天未造訪後刪除已存放的內容。請儲存以保留內容。"
   },
   "player": {
-    "started": "已開始播放",
-    "stopped": "已停止播放",
     "startFailed": "無法開始播放。請重試。",
     "changed": "已將播放速度變更為 {0}×"
   },
@@ -2506,7 +2481,6 @@
       "target": "新物件將加入 {0}",
       "rename": "重新命名",
       "solo": "僅顯示此項",
-      "soloHint": "按住 Alt 點選可僅顯示此項",
       "select": "選取物件",
       "selected": "已選取 {0} 個物件",
       "moveSelection": "將所選移至此處",
@@ -2729,7 +2703,7 @@
     "fileName": "檔案名稱",
     "chooseAnother": "選擇其他檔案…",
     "tryAgain": "重試",
-    "denied": "瀏覽器不允許寫入 {0}。",
+    "denied": "沒有寫入 {0} 的權限。",
     "notFound": "找不到「{0}」。",
     "downloadStarted": "已開始下載：{0} · {1}",
     "preparing": "正在準備 {0}… {1}",
@@ -2743,27 +2717,21 @@
     "noSpace": "空間不足，無法寫入 {0}。",
     "writeFailed": "無法寫入「{0}」。",
     "fileNowEmpty": "檔案已被清空。",
-    "openedContentGone": "「{0}」的內容已變更。",
-    "title": "儲存專案檔案",
+    "openedContentGone": "「{0}」已變更。",
     "titleAs": "另存新檔",
     "history": "歷史記錄",
     "bgm": "BGM",
     "placeholder": "未命名",
-    "exportHint": "如需 Sonolus 關卡資料，請使用「匯出關卡資料…」。",
-    "exportHintFirst": ".nxsp 專案檔案僅供本編輯器使用。若要產生上傳至 Sonolus 伺服器的關卡資料，請使用「匯出關卡資料…」。",
-    "exportHintNames": "關卡資料檔案可能沒有副檔名，或以 .nsld 或 .json.gz 結尾。",
     "readOnly": "無法寫入「{0}」。",
     "notKept": "未儲存。無法完整讀取「{0}」。",
-    "notKeptFull": "未儲存。瀏覽器儲存空間已滿。請在「設定 › 本機資料」中刪除工作階段，然後重新儲存。",
+    "notKeptFull": "未儲存。瀏覽器儲存空間已滿。請在「設定 › 本機資料」中刪除工作階段。",
     "saved": "已儲存到 {0}",
     "savedWithoutBgmLarge": "已儲存到 {0}，未包含 BGM",
     "savedWithoutCoverLarge": "已儲存到 {0}，未包含封面",
     "savedWithoutPreviewLarge": "已儲存到 {0}，未包含預覽音訊",
     "savedWithoutMediaLarge": "已儲存到 {0}，未包含媒體",
-    "someStepsNotKept": "已儲存到 {0}。時間軸中部分較早的步驟未保留。",
-    "someStepsNotKeptLine": "時間軸中部分較早的步驟未保留。",
-    "someStepsMayNotBeIncluded": "已儲存到 {0}。可能未包含時間軸中部分較早的步驟。",
-    "someStepsMayNotBeIncludedLine": "可能未包含時間軸中部分較早的步驟。",
+    "someStepsNotKept": "未包含時間軸中部分較早的步驟。",
+    "someStepsMayNotBeIncluded": "可能未包含時間軸中部分較早的步驟。",
     "committedState": "該檔案包含在另一個分頁中開啟之工作階段最後存放的版本。",
     "noChanges": "自下載 {0} 以來沒有變更",
     "noChangesSaved": "自儲存 {0} 以來沒有變更",
@@ -2776,11 +2744,9 @@
     "fileType": "Next SEKAI 專案檔案",
     "unavailable": "未儲存。請使用「匯出關卡資料」。",
     "sessionUnavailable": "無法儲存此工作階段。",
-    "storageUnavailable": "未儲存。編輯器無法存取此瀏覽器的儲存空間。請重試，或使用「另存新檔」。",
-    "include": "包含",
+    "storageUnavailable": "未儲存。無法存取瀏覽器儲存空間。請重試或選取「另存新檔」。",
+    "include": "本次儲存包含",
     "historySize": "{0} 步 · {1}",
-    "historyNote": "擁有該檔案的人可以查看其中的歷史記錄。",
-    "laterSaves": "後續儲存與「再次下載」預設包含所有可用項目。",
     "bgmNotLoaded": "BGM 未載入",
     "keptOptions": "已在 {0} 中",
     "noHistoryHere": "包含歷史記錄需要安全連線。",
@@ -2797,7 +2763,7 @@
     "noDamage": "未發現損毀。",
     "scopeBoth": "已檢查「{0}」和此瀏覽器中存放的歷史記錄。",
     "scopeStored": "已檢查此瀏覽器中存放的歷史記錄。",
-    "fileDamaged": "「{0}」已損毀。儲存時會建立獨立的檔案。",
+    "fileDamaged": "「{0}」已損毀。",
     "repaired": "已修復 {0} 個時間軸步驟。",
     "storedDamaged": "此瀏覽器中存放的 {0} 個時間軸步驟已損毀。",
     "mediaDamaged": "此瀏覽器中存放的{0}已損毀。"
@@ -2807,7 +2773,6 @@
     "check": "檢查",
     "tagsPlaceholder": "以逗號分隔",
     "editCover": "在封面編輯器中編輯",
-    "emptyPreview": "尚無預覽音訊。如需載入完整歌曲，請使用「開啟」。",
     "makePreview": "從 BGM 產生…",
     "notLoaded": "未載入",
     "discard": "要捨棄對關卡資訊的變更嗎？"
@@ -2858,26 +2823,20 @@
     "notSharedImage": "無法分享圖片"
   },
   "conflict": {
-    "exportTitle": "「{0}」已變更",
-    "exportBody": "「{0}」在上次匯出後已變更。",
-    "exportBodyOpened": "「{0}」在此處開啟後已變更。",
     "replace": "取代",
     "title": "「{0}」已變更",
-    "body": "「{0}」在此處開啟或儲存後已變更。",
     "saved": "{0}，{1} · {2}。",
     "savedNoNotes": "{0}，{1}。",
     "otherProject": "另一個專案檔案「{0}」。",
     "otherProjectUnnamed": "另一個專案檔案。",
-    "notDescendant": "{0} 儲存的版本並非基於您的版本。",
+    "older": "{0} 儲存的較早版本。",
     "separate": "另存為獨立檔案…",
     "openOther": "開啟另一個版本",
-    "openOtherNote": "您的變更會保留在「最近工作階段」中。",
-    "replaceNote": "磁碟上的版本將保留在「最近工作階段」中。",
     "keptName": "{0}（{1} 被取代）",
     "replaceNewer": "此檔案由較新版本的 {0} 建立。",
     "replaceDamaged": "此檔案已損毀。",
-    "replaceHoldsEarlier": "此檔案包含此瀏覽器中已不再存放的較早時間軸步驟。",
-    "replaceMayHoldEarlier": "此檔案可能包含此瀏覽器中已不再存放的較早時間軸步驟。",
+    "replaceHoldsEarlier": "此檔案中有部分較早的時間軸步驟未存放在瀏覽器中。",
+    "replaceMayHoldEarlier": "無法檢查較早的時間軸步驟。",
     "keepEditing": "繼續編輯"
   },
   "name": {
@@ -2891,7 +2850,7 @@
     "useOpenFile": "要開啟檔案，請使用「開啟」。",
     "sameFileElsewhere": "「{0}」已在另一個分頁或視窗中開啟，因此這是獨立的副本。",
     "separateCopyOf": "已開啟「{0}」的獨立副本。",
-    "storageUnavailable": "編輯器無法存取此瀏覽器的儲存空間。請重試。",
+    "storageUnavailable": "無法存取瀏覽器儲存空間。",
     "chooseAudio": "選擇音訊…",
     "bgmMayBeTooLong": "BGM 未載入。音訊長度不能超過 {0} 分鐘。",
     "bgmTooLong": "BGM 的長度超過 {0} 分鐘，未載入。",
@@ -2934,11 +2893,11 @@
   "prompt": {
     "title": "變更未存放",
     "newTitle": "要建立新譜面嗎？",
-    "newMessage": "「{0}」有尚未儲存到專案檔案的變更。您可以從「最近工作階段」重新開啟此工作階段。",
-    "newMessageUntitled": "{0} 的工作階段有尚未儲存到專案檔案的變更。您可以從「最近工作階段」重新開啟此工作階段。",
+    "newMessage": "「{0}」有未儲存的變更。",
+    "newMessageUntitled": "{0} 的工作階段有未儲存的變更。",
     "newChart": "建立新譜面",
     "leaveTitle": "離開前要儲存嗎？",
-    "notStored": "現在離開可能會遺失最近的變更，或需要重新選擇檔案。",
+    "notStored": "最近的變更可能會遺失。",
     "save": "儲存",
     "leaveAnyway": "仍然離開"
   },
@@ -2956,34 +2915,33 @@
     "severalProjects": "此 ZIP 包含多個專案檔案。請解壓縮後逐一開啟。",
     "damagedUnopened": "此檔案已損毀，無法開啟。",
     "damaged": "此檔案已損毀。已在不含歷史記錄的情況下開啟。",
-    "historyUnreadable": "無法讀取此檔案的歷史記錄。儲存時會建立獨立的檔案。",
-    "newerVersion": "此檔案由較新版本的 {0} 建立。儲存時會建立獨立的檔案。",
-    "newerRefused": "此檔案由較新版本的 {0} 建立，無法開啟。",
-    "newerPatch": "此檔案由較新版本的 {0} 建立。部分內容可能無法顯示。",
-    "mediaBad": "無法讀取此檔案的{0}。儲存時會建立獨立的檔案。",
+    "historyUnreadable": "無法讀取此檔案的歷史記錄。",
+    "newerVersion": "此版本的 {0} 不支援部分內容。",
+    "newerRefused": "需要較新版本的 {0} 才能開啟此檔案。",
+    "newerPatch": "部分內容可能需要較新版本的 {0}。",
+    "mediaBad": "無法讀取此檔案的{0}。",
     "media": {
       "bgm": "BGM",
       "cover": "封面",
       "preview": "預覽音訊"
     },
-    "newerMajor": "由較新版本的 {0} 建立的檔案",
-    "newerMajorNote": "只能開啟此檔案中的關卡。",
-    "openLevel": "開啟關卡",
+    "newerMajor": "較新的檔案格式",
+    "openLevel": "僅開啟關卡",
     "newerValues": {
       "title": "「{0}」使用了較新的功能",
-      "body": "此關卡使用了此版本編輯器不支援的值。開啟獨立的副本時，這些值會改為預設值。",
+      "body": "副本中不支援的值將改為預設值。",
       "openCopy": "開啟副本"
     },
     "large": {
       "title": "「{0}」的檔案大小非常大",
-      "body": "此檔案的大小為 {0}。開啟它可能需要很長時間，並占用此瀏覽器的大量儲存空間。",
+      "body": "開啟此檔案（{0}）可能耗時較長，並占用大量瀏覽器儲存空間。",
       "open": "仍然開啟"
     },
-    "unsavedChanges": "已開啟 {0}。您在 {1} 對此檔案所做的變更尚未儲存。",
+    "unsavedChanges": "對 {0} 的未儲存變更（{1}）在「最近工作階段」中。",
     "unsavedEarlier": "對 {0} 早期版本的未儲存變更（{1}）在「最近工作階段」中。",
-    "olderVersion": "這是 {0} 的舊版本。{1} 的較新版本在「最近工作階段」中。",
+    "olderVersion": "「最近工作階段」中有 {0} 的較新版本（{1}）。",
     "restoreIt": "還原工作階段",
-    "damagedHistory": "「{0}」的歷史記錄已損毀。儲存時會建立獨立的檔案。",
+    "damagedHistory": "「{0}」的歷史記錄已損毀。",
     "package": {
       "open": "開啟",
       "import": "匯入",
@@ -2995,7 +2953,7 @@
     }
   },
   "file": {
-    "replaced": "「{0}」已被取代。儲存時會建立獨立的檔案。",
+    "replaced": "「{0}」已被取代。",
     "downloaded": "{0} · {1} 已下載",
     "opened": "{0} · {1} 已開啟"
   },
@@ -3003,7 +2961,7 @@
     "fileMissing": "檔案遺失",
     "changedOnDisk": "磁碟上已變更",
     "newerOnDisk": "磁碟上有較新版本",
-    "changedOnDiskName": "「{0}」在此處開啟或儲存後，已在磁碟上變更。",
+    "changedOnDiskName": "磁碟上的「{0}」已變更。",
     "newerOnDiskName": "磁碟上有「{0}」的較新版本。",
     "notStored": "未存放"
   },

@@ -3,6 +3,7 @@ import en from '../../src/i18n/en/index.json' with { type: 'json' }
 import { confirmNew, confirmWhenReady, newDialog } from './confirmWhenReady'
 import { closePage, seedLongRpcTimeout } from './editorFixture'
 import legacyColors from './fixtures/legacy-colors.json' with { type: 'json' }
+import { saveDialog } from './saveFlows'
 
 // The load notices in the start-up pill with their actions, the status bar label and the page
 // title, the Reopen notice, the in-app not-stored prompt, and the recovered-work rows in
@@ -1118,15 +1119,16 @@ test.describe('New with unsaved changes', () => {
 
     test('New stops playback and skips confirmation on a fresh level', async ({ page }) => {
         await visit(page)
+        const isPlaying = () =>
+            page.evaluate(async () => (await import('/src/player.ts')).isPlaying.value)
         await page.evaluate(async () => {
             const { view } = await import('/src/editor/view.ts')
             view.time = view.cursorTime = 20
         })
-        await page.keyboard.press('n')
-        await expect(page.locator('.notification')).toHaveText('New level')
         await page.keyboard.press('Space')
-        await expect(page.locator('.notification')).toHaveText(en.player.started)
+        await expect.poll(isPlaying).toBe(true)
         await page.keyboard.press('n')
+        await expect.poll(isPlaying).toBe(false)
         await expect(page.locator('.notification')).toHaveText('New level')
         await expect(page.getByRole('button', { name: 'Open Audio or Chart…' })).toBeVisible()
         await expect(unsaved(page)).toHaveCount(0)
@@ -1141,7 +1143,7 @@ test.describe('New with unsaved changes', () => {
         await edit(page, 990)
         const download = page.waitForEvent('download')
         const saving = run(page, 'save')
-        const save = page.getByRole('dialog').filter({ hasText: 'Save Project File' })
+        const save = saveDialog(page)
         await save.getByRole('button', { name: 'Save', exact: true }).click()
         await download
         await saving
@@ -1299,7 +1301,7 @@ test.describe('the not-stored prompt', () => {
         const download = page.waitForEvent('download')
         await confirmWhenReady(prompt(page).getByRole('button', { name: 'Save' }), prompt(page))
         // An unbound session's Save asks for its file first.
-        const save = page.getByRole('dialog').filter({ hasText: 'Save Project File' })
+        const save = saveDialog(page)
         await save.getByRole('button', { name: 'Save', exact: true }).click()
         await download
         await going
@@ -1316,7 +1318,7 @@ test.describe('the not-stored prompt', () => {
         const going = run(page, 'reset')
         const download = page.waitForEvent('download')
         await confirmWhenReady(prompt(page).getByRole('button', { name: 'Save' }), prompt(page))
-        const save = page.getByRole('dialog').filter({ hasText: 'Save Project File' })
+        const save = saveDialog(page)
         await save.getByRole('button', { name: 'Save', exact: true }).click()
         await download
         await going

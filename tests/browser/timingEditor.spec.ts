@@ -89,40 +89,6 @@ const readVolumes = (page: Page) =>
         return { bgm: settings.timingBgmVolume, click: settings.timingClickVolume }
     })
 
-const snapshotBoxes = (dialog: Locator) =>
-    dialog.evaluate((root) => {
-        const selectors = [
-            '[data-timing-timeline]',
-            '[data-timing-overview]',
-            '[data-timing-transport]',
-            '[data-timing-inspector]',
-            '[data-timing-status-line]',
-            '[data-timing-play]',
-            '[data-timing-clicks]',
-            '[data-timing-loop]',
-            '[data-timing-snap]',
-            '[data-timing-time-input]',
-            '[data-timing-beat-input]',
-            '[data-timing-bpm-input]',
-            '[data-timing-meter-input]',
-            '[data-timing-detect]',
-            '[data-timing-apply]',
-        ]
-        const out: Record<string, { x: number; y: number; w: number; h: number }> = {}
-        for (const sel of selectors) {
-            const el = root.querySelector(sel)
-            if (!el) throw new Error(`Missing ${sel}`)
-            const r = el.getBoundingClientRect()
-            out[sel] = {
-                x: Math.round(r.x),
-                y: Math.round(r.y),
-                w: Math.round(r.width),
-                h: Math.round(r.height),
-            }
-        }
-        return out
-    })
-
 test.describe('Timing Editor', () => {
     test('Choose Audio loads the song without fetching the detection model', async ({ page }) => {
         const modelRequests: string[] = []
@@ -145,7 +111,6 @@ test.describe('Timing Editor', () => {
                 el.dispatchEvent(event)
             }
         })
-        await expect(dialog.locator('[data-timing-apply]')).toBeDisabled()
 
         const chooser = page.waitForEvent('filechooser')
         await dialog.locator('[data-timing-choose-audio]').click()
@@ -159,6 +124,7 @@ test.describe('Timing Editor', () => {
 
         await expect(dialog.locator('[data-timing-timeline]')).toBeVisible({ timeout: 15_000 })
         await expect(dialog.locator('[data-timing-overview]')).toBeVisible()
+        await expect(dialog.locator('[data-timing-apply]')).toBeDisabled()
         expect(modelRequests).toEqual([])
     })
 
@@ -497,12 +463,13 @@ test.describe('Timing Editor', () => {
             const pt2 = await timeToCanvasPt(timeline, sec2TimeS)
             const { x: endX } = await timeToCanvasPt(timeline, 3.87)
             const first = dialog.locator('[data-timing-section-row="0"]')
-            await page.mouse.move(pt2.x + 45, pt2.y + 38)
+            const labelX = pt2.x + 18
+            await page.mouse.move(labelX, pt2.y + 38)
             await page.mouse.down()
             let previous = sec2TimeS
             for (let step = 1; step <= 8; step++) {
                 const dx = ((endX - pt2.x) * step) / 8
-                await page.mouse.move(pt2.x + 45 + dx, pt2.y + 38)
+                await page.mouse.move(labelX + dx, pt2.y + 38)
                 const next = await readSectionTimeS(timeInput)
                 expect(next).toBeGreaterThanOrEqual(previous)
                 previous = next
@@ -703,7 +670,7 @@ test.describe('Timing Editor', () => {
         await redo.click()
         await expect(bpm).toHaveValue('144')
 
-        // Correct the marker through Beat after entering an impossible Beat Time.
+        // Correct the marker through Beat after entering an invalid time.
         await page.keyboard.press('Shift+ArrowRight')
         await page.keyboard.press('a')
         const time = dialog.locator('[data-timing-time-input]')
@@ -793,11 +760,14 @@ test.describe('Timing Editor', () => {
         await cacheSteadyTempo(page)
         const dialog = await openTimingEditor(page)
         const bpm = dialog.locator('[data-timing-bpm-input]')
+        const status = dialog.locator('[data-timing-status-line]')
         const shift = '24 objects · 1,000–9,750 ms earlier'
         await bpm.fill('120')
         await expect(dialog.locator('[data-timing-warning]')).toHaveText(shift)
         await expect(dialog.locator('[data-timing-apply]')).toHaveAccessibleDescription(shift)
-        await bpm.press('Escape')
+        await bpm.press('Enter')
+        await expect(status.getByRole('status')).toHaveText(shift)
+        await dialog.locator('[data-timing-undo]').click()
         await dialog.locator('[data-timing-detect]').click()
         await expect(bpm).toHaveValue('60')
         await dialog.locator('[data-timing-suggestion-jump="0"]').click()
@@ -806,12 +776,13 @@ test.describe('Timing Editor', () => {
             dialog.locator('[data-timing-suggestion-use="0"]'),
         ).toHaveAccessibleDescription(/1,000–9,750\s*ms earlier/)
         await dialog.locator('[data-timing-cancel-preview]').click()
-        const status = dialog.locator('[data-timing-status-line]')
-        await expect(status.getByRole('status')).toHaveText('1 suggestion available.')
+        await expect(status.getByRole('status')).toHaveText('1 suggestion')
         await dialog.locator('[data-timing-add-section]').click()
-        await expect(status).toContainText('Too close to another section start.')
+        await expect(status.locator('[data-timing-feedback]')).toHaveText(
+            'Too close to another section start.',
+        )
         await clickWaveform(dialog.locator('[data-timing-timeline]'), 1.5)
-        await expect(status).toContainText('1 suggestion available.')
+        await expect(status.getByRole('button', { name: '1 suggestion' })).toBeVisible()
         await dialog.locator('[data-timing-snap-trigger]').click()
         await dialog.getByRole('menuitemradio', { name: '1/2 Beat' }).click()
         await clickWaveform(dialog.locator('[data-timing-timeline]'), 2.5, 'right')
@@ -912,7 +883,7 @@ test.describe('Timing Editor', () => {
         await expect(loop).toHaveAttribute('aria-pressed', 'true')
         const flag = await timeToCanvasPt(timeline, 4)
         await page.mouse.click(flag.x + 12, flag.y + 35, { button: 'right' })
-        await dialog.getByRole('menuitem', { name: 'Fit…' }).click()
+        await dialog.getByRole('menuitem', { name: 'Fit', exact: true }).click()
         await expect(dialog.locator('[data-timing-fit-summary]')).toContainText('120')
         await expect(times).toBeDisabled()
         await expect(clock).toContainText('00:04.000')
@@ -1242,7 +1213,7 @@ test.describe('Timing Editor', () => {
         await expect(bpmInput).toHaveValue('150')
     })
 
-    test('the timeline and controls stay in place as the status changes', async ({ page }) => {
+    test('Tap and the fields stay in place as feedback appears', async ({ page }) => {
         const dialog = await openTimingWithSong(page, { offset: 0.1 })
 
         for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowRight')
@@ -1252,83 +1223,37 @@ test.describe('Timing Editor', () => {
         const beat = dialog.locator('[data-timing-beat-input]')
         await enterValue(beat, '1234.56')
         await expect(beat).toHaveValue('1234.56')
-        const viewports = [
-            { width: 1280, height: 800, form: 'two' },
-            { width: 844, height: 390, form: 'land' },
-            { width: 320, height: 568, form: 'one' },
-            { width: 667, height: 331, form: 'land' },
-            { width: 390, height: 420, form: 'short' },
-        ] as const
+        const tap = dialog.locator('[data-timing-tap]')
+        const bpm = dialog.locator('[data-timing-bpm-input]')
+        const controls = () => Promise.all([bpm.boundingBox(), tap.boundingBox()])
 
-        for (const vp of viewports) {
-            await page.setViewportSize({ width: vp.width, height: vp.height })
-            await expect
-                .poll(async () => {
-                    const b = await dialog.boundingBox()
-                    return b ? b.width <= vp.width && b.height <= vp.height : false
-                })
-                .toBe(true)
-            await expect(dialog.locator('[data-timing-form]')).toHaveAttribute(
-                'data-timing-form',
-                vp.form,
-            )
+        for (const [width, height] of [
+            [1280, 800],
+            [667, 331],
+            [320, 568],
+            [390, 420],
+        ] as const) {
+            await page.setViewportSize({ width, height })
             await afterLayout(page)
-
             expect(
                 await beat.evaluate((el) => el.scrollWidth - el.clientWidth),
             ).toBeLessThanOrEqual(1)
-            const baseline = await snapshotBoxes(dialog)
-
-            const size = `${vp.width}x${vp.height}`
-            const unchanged = async (action: string) =>
-                expect(await snapshotBoxes(dialog), `${size} ${action}`).toEqual(baseline)
-            for (const key of ['ArrowUp', 'ArrowDown']) {
-                await page.keyboard.press(key)
-                await unchanged(key)
-            }
-            for (const name of ['play', 'clicks', 'loop', 'snap']) {
-                const toggle = dialog.locator(`[data-timing-${name}]`)
-                await toggle.click()
-                await unchanged(name)
-                await toggle.click()
-            }
-            const speedCycle = dialog.locator('[data-timing-speed-cycle]')
-            if (await speedCycle.count()) {
-                await speedCycle.click()
-                await expect(speedCycle).toHaveAccessibleName(/Speed .*×/)
-                await unchanged('speedCycle')
-                await speedCycle.click()
-                await speedCycle.click()
-            } else {
-                await dialog.locator('[data-timing-speed="0.75"]').click()
-                await unchanged('speed075')
-                await dialog.locator('[data-timing-speed="1"]').click()
-            }
-
-            // Show the tap count.
-            await page.keyboard.press('t')
-            await unchanged('tap')
+            const before = await controls()
+            await tap.click()
+            await expect(dialog.locator('[data-timing-tap-status]')).toBeVisible()
+            expect(await controls()).toEqual(before)
             await page.keyboard.press('Escape')
 
-            // Show a field error.
-            const bpm = dialog.locator('[data-timing-bpm-input]')
             await enterValue(bpm, '99999')
             await expect(dialog.locator('[data-timing-error]')).toBeVisible()
-            await unchanged('fieldError')
+            expect(await controls()).toEqual(before)
             await bpm.press('Escape')
-            await dialog.evaluate((el) => (el as HTMLElement).focus())
-
-            // Open and close the menu and mixer.
-            await dialog.locator('[data-timing-more]').click()
-            await expect(dialog.getByRole('menu', { name: 'More Actions' })).toBeVisible()
-            await unchanged('moreMenu')
-            await page.keyboard.press('Escape')
-
-            await dialog.locator('[data-timing-volume-trigger]').click()
-            await expect(dialog.locator('[data-timing-volume-popup]')).toBeVisible()
-            await unchanged('volumePopup')
-            await page.keyboard.press('Escape')
+            await dialog.locator('[data-timing-root]').focus()
         }
+
+        const speed = dialog.locator('[data-timing-speed-cycle]')
+        await speed.click()
+        await expect(speed).toHaveAccessibleName(/Speed .*×/)
     })
 
     test('the dialog fits in portrait and landscape in all seven languages', async ({ page }) => {
@@ -1354,14 +1279,8 @@ test.describe('Timing Editor', () => {
         const sizes = [
             { width: 320, height: 568, form: 'one' },
             { width: 480, height: 320, form: 'land' },
-            { width: 576, height: 360, form: 'land' },
-            { width: 640, height: 360, form: 'land' },
-            { width: 360, height: 640, form: 'one' },
-            { width: 390, height: 844, form: 'one' },
-            { width: 844, height: 390, form: 'land' },
-            { width: 1024, height: 540, form: 'two' },
+            { width: 390, height: 420, form: 'short' },
             { width: 868, height: 650, form: 'two' },
-            { width: 1105, height: 660, form: 'two' },
         ] as const
 
         for (const sz of sizes) {

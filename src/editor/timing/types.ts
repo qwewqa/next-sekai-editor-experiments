@@ -67,6 +67,7 @@ export type TimingSuggestion = {
     readonly timeS: number
     readonly bpm: number
     readonly meter: number
+    readonly meterChanged: boolean
     /** Set when this suggestion updates an existing section instead of inserting a new one. */
     readonly updatesSectionIndex?: number
 }
@@ -124,9 +125,7 @@ export type TimingStatusKind =
     | 'suggestionPreview'
     | 'suggestions'
     | 'timingShift'
-    | 'weakRegion'
     | 'feedback'
-    | 'hint'
 
 export type TimingStatusState = {
     readonly kind: TimingStatusKind

@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { installEditorFixture, modKey, openEditor, useKeyboardPlatform } from './editorFixture'
 import { confirmReset } from './resetConfirm'
+import { saveDialog } from './saveFlows'
 
 // Alt binds a chord on Linux. Option types a character on Apple keyboards.
 const altChord = test.extend({
@@ -280,9 +281,7 @@ test.describe('chords', () => {
         await logDefaults(page)
         await setTool(page, 'select')
         await page.keyboard.press('Control+s')
-        await expect(
-            page.getByRole('dialog').filter({ hasText: 'Save Project File' }),
-        ).toBeVisible()
+        await expect(saveDialog(page)).toBeVisible()
         expect(await toolName(page)).toBe('select')
         expect(await lastDefault(page)).toBe(true)
         await page.keyboard.press('Escape')
@@ -682,9 +681,7 @@ test.describe('dock', () => {
         await control(page, 'Size').click()
         await logDefaults(page)
         await page.keyboard.press('Control+s')
-        await expect(
-            page.getByRole('dialog').filter({ hasText: 'Save Project File' }),
-        ).toBeVisible()
+        await expect(saveDialog(page)).toBeVisible()
         expect(await lastDefault(page)).toBe(true)
     })
 
@@ -724,9 +721,6 @@ test.describe('Save from the preview', () => {
             page.locator('.preview-controls').getByText('Note Speed', { exact: true }),
         ).toBeVisible()
     })
-
-    const saveDialog = (page: Page) =>
-        page.getByRole('dialog').filter({ hasText: 'Save Project File' })
 
     // A key a component stops never reaches the window's bubble listeners, so the
     // test dispatches it on the focused element and reads whether the page cancelled it.

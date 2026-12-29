@@ -1,6 +1,7 @@
 import { expect, type Page } from '@playwright/test'
 import { executePlan, planNxsp } from '../../src/local/nxsp'
 import { fresh } from '../local/nxsp/chain'
+import { en } from './messages'
 import {
     chainOf,
     edit,
@@ -110,7 +111,7 @@ test('the warm-up loads the History code before first use, and opening History f
 
 test.describe('code that loads inside a Save', () => {
     // Save's own code loads; the code that keeps or opens the file on disk does not.
-    for (const choice of ['Replace', 'Open the Other Version'])
+    for (const choice of [en.conflict.replace, en.conflict.openOther])
         test(`${choice} says so when the project code does not load`, async ({ page }) => {
             await page.route('**/src/editor/commands/open/project.ts*', (route) => route.abort())
             await start(page)

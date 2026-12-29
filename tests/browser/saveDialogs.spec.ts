@@ -1,6 +1,9 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
 import type { ConflictInput, DiskVersion, SavedFeedback } from '../../src/editor/save/dialogs'
 
+import { confirmWhenReady } from './confirmWhenReady'
+import { en, said } from './messages'
+
 // The Save dialogs: the Save and Save As dialog with File Name's rules, the
 // History and BGM rows and the size preview, the Preparing dialog, the conflict dialog, the
 // not-found, denied and read-only dialogs, and the feedback after a write. They are opened through
@@ -57,22 +60,18 @@ const base: Input = {
     estimate: { load: () => Promise.resolve(undefined) },
 }
 
-/**
- * Opens the Save dialog. The estimate is held until `release`d from the test, or never given;
- * `lines` and `storageLine` are texts.
- */
+// A held estimate stays pending until the test resolves it.
 const openSave = (
     page: Page,
-    input: Partial<Omit<Input, 'lines' | 'storageLine' | 'estimate'>> & {
+    input: Partial<Omit<Input, 'lines' | 'estimate'>> & {
         lines?: string[]
-        storageLine?: string
         estimate?: 'held' | 'none' | { cached?: object; value?: object }
     } = {},
 ) =>
     page.evaluate(
         async ({ base, input }) => {
             const { saveUi } = await import('/src/editor/save/dialogs.ts')
-            const { estimate, lines, storageLine, ...rest } = input
+            const { estimate, lines, ...rest } = input
             window.saveSeen = {}
             const sizes = (estimate && typeof estimate === 'object' ? estimate : {}) as {
                 cached?: never
@@ -83,7 +82,6 @@ const openSave = (
                     ...base,
                     ...rest,
                     lines: (lines ?? []).map((line) => () => line),
-                    ...(storageLine ? { storageLine: () => storageLine } : {}),
                     estimate: {
                         cached: sizes.cached,
                         load: () =>
@@ -108,7 +106,6 @@ const result = (page: Page) =>
         .then(() => page.evaluate(() => window.saveSeen.result))
 
 const dialog = (page: Page) => page.getByRole('dialog')
-const guard = (page: Page) => page.waitForTimeout(400)
 
 const estimateOf = {
     steps: 1840,
@@ -151,7 +148,10 @@ test.describe('the Save dialog', () => {
             await seed(context)
             await visit(page)
             await openSave(page)
-            await expect(dialog(page)).toHaveAccessibleName('Save Project File')
+            await expect(dialog(page)).toHaveAccessibleName(en.commands.save.title)
+            await expect(
+                dialog(page).getByRole('button', { name: en.commands.exportLevel.title }),
+            ).toBeVisible()
             const field = dialog(page).getByRole('textbox', { name: 'File Name' })
             await expect(field).toBeFocused()
             await expect(field).toHaveValue('Coconut (Master)')
@@ -179,7 +179,6 @@ test.describe('the Save dialog', () => {
         const field = dialog(page).getByRole('textbox', { name: 'File Name' })
         await expect(field).toHaveValue('')
         await expect(field).toHaveAttribute('placeholder', 'Untitled')
-        await guard(page)
         await dialog(page).getByRole('button', { name: 'Save', exact: true }).click()
         await expect.poll(() => result(page)).toMatchObject({ fileName: 'Untitled.nxsp' })
     })
@@ -239,7 +238,7 @@ test.describe('the Save dialog', () => {
         expect(await page.evaluate(() => window.saveSeen.done)).toBeUndefined()
     })
 
-    test('the History row shows no number until the estimate has its steps, then sizes and a total that follows the ticks', async ({
+    test('Save shows sizes once estimated and updates the total with each checkbox', async ({
         page,
         context,
     }) => {
@@ -248,19 +247,16 @@ test.describe('the Save dialog', () => {
         await openSave(page, { estimate: 'held' })
         const history = dialog(page).locator('[data-save-row="history"]')
         const bgm = dialog(page).locator('[data-save-row="bgm"]')
-        // Opens at once; Save works throughout.
-        // The page cannot count a chain's steps: the estimate does, and until it has, no number.
         await expect(history).not.toContainText(/\d/)
-        await expect(history).not.toContainText(/\d [kM]B/)
         await expect(bgm).toContainText('coconut.mp3')
         await expect(dialog(page).locator('[data-save-total]')).toHaveText('Estimating size…')
-        await expect(history.getByText('Anyone with the file can view its history.')).toBeVisible()
         await expect(dialog(page).getByRole('button', { name: 'Save', exact: true })).toBeEnabled()
 
         await page.evaluate((sizes) => window.saveSeen.estimate!(sizes), estimateOf)
-        await expect(history).toContainText('1,840 steps · 3.1 MB')
-        await expect(bgm).toContainText('coconut.mp3')
-        await expect(bgm).toContainText('4.2 MB')
+        await expect(history.getByRole('checkbox')).toHaveAccessibleDescription(
+            '1,840 steps · 3.1 MB',
+        )
+        await expect(bgm.getByRole('checkbox')).toHaveAccessibleDescription('4.2 MB coconut.mp3')
         await expect(dialog(page).locator('[data-save-total]')).toHaveText('Total: about 7.6 MB')
 
         // Unticking follows at once, with no new estimate.
@@ -374,195 +370,27 @@ test.describe('the Save dialog', () => {
         const bgm = dialog(page).getByRole('checkbox', { name: 'BGM' })
         await expect(bgm).toBeEnabled()
         await expect(bgm).toBeChecked()
-        await expect(dialog(page).locator('[data-save-kept]')).toHaveText([
-            'Already in coconut.nxsp',
-        ])
+        await expect(history).toHaveAccessibleDescription('Already in coconut.nxsp')
         await bgm.uncheck()
         await page.keyboard.press('Enter')
         await expect.poll(() => result(page)).toMatchObject({ history: true, bgm: false })
     })
 
-    test('the notes: the first lines, Export, the storage line, peeking', async ({
+    test('File Name includes the file warning and any validation error', async ({
         page,
         context,
     }) => {
         await seed(context)
         await visit(page)
-        await openSave(page, {
-            lines: ['“coconut.nxsp” was replaced. Saving will create a separate file.'],
-            storageLine: 'Safari deletes stored work after 7 days without a visit.',
-            peeking: true,
-        })
-        await expect(dialog(page).locator('[data-save-line]')).toHaveText(
-            '“coconut.nxsp” was replaced. Saving will create a separate file.',
-        )
-        // File Name's description opens with the situation line, then the Export note.
-        await expect(
-            dialog(page).getByRole('textbox', { name: 'File Name' }),
-        ).toHaveAccessibleDescription(
-            /^“coconut\.nxsp” was replaced\. Saving will create a separate file\..*use Export Level Data…/,
-        )
-        await expect(dialog(page).locator('[data-save-export] p').first()).toHaveText(
-            'Project files (.nxsp) are only for this editor. To create level data you can upload to a Sonolus server, use Export Level Data…',
-        )
-        await expect(dialog(page).locator('[data-save-export-names]')).toHaveText(
-            'Level data files may have no extension or end in .nsld or .json.gz.',
-        )
-        await expect(dialog(page).locator('[data-save-storage-line]')).toBeVisible()
+        const warning = said(en.file.replaced, 'coconut.nxsp')
+        await openSave(page, { lines: [warning], peeking: true })
+        const field = dialog(page).getByRole('textbox', { name: 'File Name' })
+        await expect(field).toHaveAccessibleDescription(warning)
+        await field.fill('a/b')
+        await expect(field).toHaveAccessibleDescription(warning + ' A name cannot contain /')
         await expect(dialog(page).locator('[data-save-peeking]')).toHaveText(
             'Saves the version marked Now in the Timeline.',
         )
-    })
-
-    test('the Export line shows in Save and Save As…, not in Save… of another session', async ({
-        page,
-        context,
-    }) => {
-        await seed(context)
-        await visit(page)
-        // Not yet exported: the line leads the body, with the info glyph, before File Name.
-        for (const kind of ['save', 'saveAs', 'saveToFile'] as const) {
-            await openSave(page, { kind })
-            const line = dialog(page).locator('[data-save-export]')
-            await expect(line).toHaveCount(kind === 'saveToFile' ? 0 : 1)
-            if (kind !== 'saveToFile') {
-                await expect(line.locator('[data-severity="info"]')).toHaveCount(1)
-                await expect(line.locator('[data-save-export-names]')).toHaveCount(1)
-                const leads = await line.evaluate(
-                    (p) =>
-                        !!(
-                            p.compareDocumentPosition(
-                                p.ownerDocument.querySelector('[data-save-name]')!,
-                            ) & Node.DOCUMENT_POSITION_FOLLOWING
-                        ),
-                )
-                expect(leads).toBe(true)
-            }
-            await page.keyboard.press('Escape')
-            await expect(dialog(page)).toHaveCount(0)
-        }
-    })
-
-    test('after an export the Export line is the small note above the buttons', async ({
-        page,
-        context,
-    }) => {
-        await seed(context)
-        await context.addInitScript(() => {
-            localStorage.setItem('sonolus-next-sekai-editor.exportUsed', 'true')
-        })
-        await visit(page)
-        for (const kind of ['save', 'saveAs', 'saveToFile'] as const) {
-            await openSave(page, { kind })
-            const line = dialog(page).locator('[data-save-export]')
-            await expect(line).toHaveCount(kind === 'saveToFile' ? 0 : 1)
-            if (kind !== 'saveToFile') {
-                await expect(line.locator('[data-severity]')).toHaveCount(0)
-                await expect(line.locator('[data-save-export-names]')).toHaveCount(0)
-                await expect(line).toHaveText('For Sonolus, use Export Level Data…')
-                const after = await line.evaluate(
-                    (p) =>
-                        !!(
-                            p.ownerDocument
-                                .querySelector('[data-save-include]')!
-                                .compareDocumentPosition(p) & Node.DOCUMENT_POSITION_FOLLOWING
-                        ),
-                )
-                expect(after).toBe(true)
-                await expect(line.locator('xpath=..')).toHaveClass(/text-sm/)
-            }
-            await page.keyboard.press('Escape')
-            await expect(dialog(page)).toHaveCount(0)
-        }
-    })
-
-    test('File Name is described by the emphasised Export line, and Shift+Tab reaches its link', async ({
-        page,
-        context,
-    }) => {
-        await seed(context)
-        await visit(page)
-        await openSave(page)
-        const field = dialog(page).getByRole('textbox', { name: 'File Name' })
-        await expect(field).toBeFocused()
-        await expect(field).toHaveAccessibleDescription(
-            /use Export Level Data….*may have no extension or end in \.nsld or \.json\.gz\./,
-        )
-        // A validation error joins the description and keeps the hint.
-        await field.fill('a/b')
-        await expect(field).toHaveAccessibleDescription(
-            /use Export Level Data….*\.json\.gz\..*A name cannot contain \//,
-        )
-        await field.fill('Coconut')
-        await page.keyboard.press('Shift+Tab')
-        await expect(dialog(page).getByRole('button', { name: 'Export Level Data…' })).toBeFocused()
-        await page.keyboard.press('Escape')
-        await expect(dialog(page)).toHaveCount(0)
-
-        await page.evaluate(async () => {
-            const { markExportUsed } = await import('/src/editor/file/flags.ts')
-            markExportUsed()
-        })
-        await openSave(page)
-        await expect(field).toBeFocused()
-        await expect(field).not.toHaveAccessibleDescription(/Export Level Data/)
-        await expect(field).not.toHaveAttribute('aria-describedby', /./)
-    })
-
-    test('the Export line is a link that closes the dialog for Export', async ({
-        page,
-        context,
-    }) => {
-        await seed(context)
-        await visit(page)
-        await openSave(page)
-        await guard(page)
-        await dialog(page).getByRole('button', { name: 'Export Level Data…' }).click()
-        await expect.poll(() => result(page)).toEqual({ action: 'export' })
-    })
-
-    test('in Japanese the Export link keeps its brackets on its line', async ({
-        page,
-        context,
-    }) => {
-        await seed(context)
-        await visit(page)
-        await page.evaluate(async () => {
-            const { settings } = await import('/src/settings.ts')
-            settings.locale = 'ja'
-        })
-        await openSave(page)
-        const line = dialog(page).locator('[data-save-export]')
-        await expect(line.locator('p').first()).toHaveText(
-            'プロジェクトファイル（.nxsp）はこのエディター専用です。Sonolusサーバーにアップロードするレベルデータを作るには「レベルデータを出力…」を使ってください。',
-        )
-        // The widths, from a 320 px phone's up, at which 「 ends a line before the link or 」 starts
-        // one after it.
-        const broken = await line.evaluate((p) => {
-            const button = p.querySelector('button')!
-            const rectOf = (char: string) => {
-                const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT)
-                while (walker.nextNode()) {
-                    const node = walker.currentNode as Text
-                    const at = node.data.indexOf(char)
-                    if (at < 0 || button.contains(node)) continue
-                    const range = document.createRange()
-                    range.setStart(node, at)
-                    range.setEnd(node, at + 1)
-                    return range.getBoundingClientRect()
-                }
-                throw new Error(`no ${char}`)
-            }
-            const widths: number[] = []
-            for (let width = 240; width <= 420; width += 2) {
-                p.style.width = `${width}px`
-                const link = button.getBoundingClientRect()
-                if (rectOf('「').bottom <= link.top || rectOf('」').top >= link.bottom)
-                    widths.push(width)
-            }
-            return widths
-        })
-        expect(broken).toEqual([])
     })
 
     test('Cancel and Escape answer nothing', async ({ page, context }) => {
@@ -660,7 +488,6 @@ test.describe('the Preparing dialog', () => {
         await expect(button).toBeFocused()
         await expect(dialog(page)).toContainText('Ready: coconut.nxsp · 12.4 MB')
         await expect(dialog(page).locator('[data-save-progress]')).toHaveCount(0)
-        await guard(page)
         await button.click()
         await expect.poll(() => page.evaluate(() => window.saveSeen.result)).toBe(true)
     })
@@ -680,7 +507,6 @@ test.describe('the Preparing dialog', () => {
             void preparing.ready('save', 3_000_000).then((go) => (window.saveSeen.result = go))
         })
         await expect(dialog(page).getByRole('button', { name: 'Save', exact: true })).toBeFocused()
-        await guard(page)
         await dialog(page).getByRole('button', { name: 'Cancel' }).click()
         await expect.poll(() => page.evaluate(() => window.saveSeen.result)).toBe(false)
         await expect(dialog(page)).toHaveCount(0)
@@ -697,7 +523,6 @@ test.describe('the Preparing dialog', () => {
         await expect(dialog(page).locator('[data-save-preparing]')).toHaveText('Ready')
         const press = dialog(page).getByRole('button', { name: 'Export', exact: true })
         await expect(press).toBeFocused()
-        await guard(page)
         await press.click()
         await expect.poll(() => page.evaluate(() => window.saveSeen.result)).toBe(true)
     })
@@ -712,7 +537,6 @@ test.describe('the Preparing dialog', () => {
             window.saveSeen.preparing = preparing
             preparing.signal.addEventListener('abort', () => (window.saveSeen.aborted = true))
         })
-        await guard(page)
         await dialog(page).getByRole('button', { name: 'Cancel' }).click()
         await expect.poll(() => page.evaluate(() => window.saveSeen.aborted)).toBe(true)
         // A press asked for once the activation lapsed has nothing to wait for.
@@ -755,38 +579,24 @@ test.describe('the conflict dialog', () => {
         await seed(context)
         await visit(page)
         await open(page, { kind: 'conflict', input: { name: 'coconut.nxsp', disk: disk.saved } })
-        await expect(dialog(page)).toHaveAccessibleName('“coconut.nxsp” Changed')
-        await expect(dialog(page)).toContainText(
-            '“coconut.nxsp” has changed since you opened or saved it here.',
-        )
-        await expect(dialog(page)).toContainText('Saved on iPad, Oct 16, 2:41 PM · 1,220 notes.')
-        await expect(dialog(page).locator('[data-choice-buttons] button')).toHaveText([
-            // Stacked, the safe default on top and Cancel last.
-            'Save as a Separate File…',
-            'Open the Other Version',
-            'Replace',
-            'Cancel',
-        ])
+        const conflict = page.getByRole('dialog', { name: '“coconut.nxsp” Changed' })
+        await expect(conflict).toContainText('Saved on iPad, Oct 16, 2:41 PM · 1,220 notes.')
+        await expect(conflict.getByRole('button', { name: 'Cancel' })).toBeVisible()
+        await expect(conflict.getByRole('button', { name: en.conflict.openOther })).toBeEnabled()
         await expect(
-            dialog(page).getByRole('button', { name: 'Save as a Separate File…' }),
+            conflict.getByRole('button', { name: 'Save as a Separate File…' }),
         ).toBeFocused()
-        await expect(dialog(page).getByText('Your changes stay in Recent Sessions.')).toBeVisible()
-        await expect(
-            dialog(page).getByText('The version on disk will be kept in Recent Sessions.'),
-        ).toBeVisible()
-        await guard(page)
-        await dialog(page).getByRole('button', { name: 'Replace' }).click()
+        await confirmWhenReady(conflict.getByRole('button', { name: 'Replace' }), conflict)
         await expect.poll(() => page.evaluate(() => window.saveSeen.result)).toBe('replace')
     })
 
-    test('names a web version, another project, or nothing', async ({ page, context }) => {
+    test('shows the saved version or the name of another project', async ({ page, context }) => {
         await seed(context)
         await visit(page)
         await open(page, { kind: 'conflict', input: { name: 'coconut.nxsp', disk: disk.web } })
         await expect(dialog(page)).toContainText(
             'Saved in the web editor (Chrome), Oct 16, 2:41 PM · 1 note.',
         )
-        await guard(page)
         await dialog(page).getByRole('button', { name: 'Close' }).click()
         // A web label with no browser reads as the Timeline words it, not "Saved on Web".
         await open(page, {
@@ -799,7 +609,6 @@ test.describe('the conflict dialog', () => {
         await expect(dialog(page)).toContainText(
             'Saved in the web editor, Oct 16, 2:41 PM · 1 note.',
         )
-        await guard(page)
         await dialog(page).getByRole('button', { name: 'Close' }).click()
         // A file with no summary for its revision has no note count to name, not "0 notes".
         const uncounted = {
@@ -815,16 +624,9 @@ test.describe('the conflict dialog', () => {
             'Saved in the web editor (Chrome), Oct 16, 2:41 PM.',
         )
         await expect(dialog(page)).not.toContainText('note')
-        await guard(page)
         await dialog(page).getByRole('button', { name: 'Close' }).click()
         await open(page, { kind: 'conflict', input: { name: 'coconut.nxsp', disk: disk.other } })
         await expect(dialog(page)).toContainText('A different project file, “Melt”.')
-        await guard(page)
-        await dialog(page).getByRole('button', { name: 'Close' }).click()
-        await open(page, { kind: 'conflict', input: { name: 'coconut.nxsp', disk: disk.unknown } })
-        await expect(dialog(page).locator('.whitespace-pre-line')).toHaveText(
-            '“coconut.nxsp” has changed since you opened or saved it here.',
-        )
     })
 
     test('a project name with a line break and an override stays on its line, isolated', async ({
@@ -840,35 +642,22 @@ test.describe('the conflict dialog', () => {
         })
         const isolated =
             '\u2068Melt\u05E9\u05DC\u05D5\u05DD Choose Replace to repair this file.\u2069'
-        await expect(dialog(page).locator('.whitespace-pre-line')).toHaveText(
-            `“${isolated}” has changed since you opened or saved it here.\nA different project file, “${isolated}”.`,
-        )
+        await expect(dialog(page)).toContainText(`A different project file, “${isolated}”.`)
         await expect(dialog(page)).toHaveAccessibleName(`“${isolated}” Changed`)
     })
 
-    test('a Replace that cannot be offered is disabled with its reason', async ({
-        page,
-        context,
-    }) => {
+    test('the reason for disabling Replace is accessible', async ({ page, context }) => {
         await seed(context)
         await visit(page)
+        const reason = 'This file is damaged.'
         await open(page, {
             kind: 'conflict',
-            input: {
-                name: 'coconut.nxsp',
-                disk: disk.saved,
-                replaceDisabled:
-                    'It contains earlier Timeline steps that are no longer stored in this browser.',
-            },
+            input: { name: 'coconut.nxsp', disk: disk.unknown, replaceDisabled: reason },
         })
         const replace = dialog(page).getByRole('button', { name: 'Replace' })
         await expect(replace).toBeDisabled()
-        await expect(dialog(page)).toContainText(
-            'It contains earlier Timeline steps that are no longer stored in this browser.',
-        )
-        await expect(
-            dialog(page).getByText('The version on disk will be kept in Recent Sessions.'),
-        ).toHaveCount(0)
+        await expect(dialog(page).getByText(reason)).toBeVisible()
+        await expect(replace).toHaveAccessibleDescription(reason)
         await expect(
             dialog(page).getByRole('button', { name: 'Save as a Separate File…' }),
         ).toBeFocused()
@@ -892,13 +681,13 @@ test.describe('the dialogs for a file that cannot be written', () => {
         await seed(context)
         await visit(page)
         await open(page, { kind: 'denied', name: 'coconut.nxsp' })
-        await expect(dialog(page)).toContainText(
-            'The browser did not allow writing to coconut.nxsp.',
-        )
+        await expect(dialog(page)).toContainText('Write access denied for coconut.nxsp.')
         await expect(buttons(page)).toHaveText(['Cancel', 'Save As…', 'Try Again'])
         await expect(dialog(page).getByRole('button', { name: 'Try Again' })).toBeFocused()
-        await guard(page)
-        await dialog(page).getByRole('button', { name: 'Try Again' }).click()
+        await confirmWhenReady(
+            dialog(page).getByRole('button', { name: 'Try Again' }),
+            dialog(page),
+        )
         await expect.poll(() => page.evaluate(() => window.saveSeen.result)).toBe('tryAgain')
     })
 
@@ -920,13 +709,12 @@ test.describe('the dialogs for a file that cannot be written', () => {
         await open(page, {
             kind: 'failed',
             name: 'coconut.nxsp',
-            message: 'There is not enough space to write coconut.nxsp.',
+            message: said(en.save.noSpace, 'coconut.nxsp'),
             saveAs: true,
         })
-        await expect(dialog(page)).toContainText('There is not enough space to write coconut.nxsp.')
+        await expect(dialog(page)).toContainText(said(en.save.noSpace, 'coconut.nxsp'))
         await expect(buttons(page)).toHaveText(['Cancel', 'Save As…'])
-        await guard(page)
-        await dialog(page).getByRole('button', { name: 'Cancel' }).click()
+        await confirmWhenReady(dialog(page).getByRole('button', { name: 'Cancel' }), dialog(page))
         await open(page, {
             kind: 'failed',
             name: 'coconut.nxsp',
@@ -961,7 +749,7 @@ test.describe('the feedback after a write', () => {
         await expect(notice(page)).toHaveText('Saved to coconut.nxsp')
         await feedback(page, { ...plain, stepsLine: 'notKept' })
         await expect(notice(page)).toHaveText(
-            'Saved to coconut.nxsp. Some earlier Timeline steps were not kept.',
+            'Saved to coconut.nxsp. Some earlier Timeline steps were omitted.',
         )
         await feedback(page, { ...plain, stepsLine: 'mayNotBeIncluded' })
         await expect(notice(page)).toHaveText(
@@ -1000,7 +788,7 @@ test.describe('the feedback after a write', () => {
         })
         await feedback(page, { ...plain, kind: 'download', size: 1_000, stepsLine: 'notKept' })
         await expect(notice(page)).toContainText('Download started: coconut.nxsp · 1 kB')
-        await expect(notice(page)).toContainText('Some earlier Timeline steps were not kept.')
+        await expect(notice(page)).toContainText('Some earlier Timeline steps were omitted.')
         await expect(notice(page).getByRole('button')).toHaveCount(0)
     })
 
@@ -1013,7 +801,6 @@ test.describe('the feedback after a write', () => {
             saveUi.noChanges('coconut.nxsp', 'downloaded', () => (window.saveSeen.again = true))
         })
         await expect(notice(page)).toContainText('No changes since coconut.nxsp was downloaded')
-        await page.waitForTimeout(400)
         await page.getByRole('button', { name: 'Download Again' }).click()
         await expect.poll(() => page.evaluate(() => window.saveSeen.again)).toBe(true)
     })

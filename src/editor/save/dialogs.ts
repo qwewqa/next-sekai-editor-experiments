@@ -9,7 +9,7 @@ import { showModal } from '../../modals'
 import { showChoice, type Choice } from '../../modals/choice'
 import { PRODUCT_NAME } from '../../product'
 import { inlineName } from '../../utils/inlineName'
-import { interpolate } from '../../utils/interpolate'
+import { interpolate, interpolateRaw } from '../../utils/interpolate'
 import { formatCount } from '../../utils/size'
 import { formatSize, formatTime } from '../commands/exportLevel/format'
 import { alwaysDownloadChoice, failureMessage } from '../commands/exportLevel/ui'
@@ -31,7 +31,7 @@ export type HistoryRow =
     /** An insecure origin: "History cannot be included on this connection." */
     | { kind: 'insecure' }
 
-/** The BGM row: disabled with no size for "No BGM" and "BGM not loaded". */
+/** Hide the row without a BGM and disable it until the audio is loaded. */
 export type BgmRow =
     | { kind: 'none' }
     | { kind: 'notLoaded' }
@@ -51,8 +51,6 @@ export type SaveDialogInput = {
     lines: (() => string)[]
     history: HistoryRow
     bgm: BgmRow
-    /** Safari, iPhone and iPad, the first Save: the storage line's first sentence. */
-    storageLine?: () => string
     peeking: boolean
     /**
      * The size preview: a cached estimate shows at once; `load` refreshes it (never blocking). An
@@ -68,7 +66,6 @@ export type SaveDialogInput = {
 export type SaveDialogResult =
     /** `fileName` ends in `.nxsp`, a valid name; an empty field gives `<placeholder>.nxsp`. */
     | { action: 'save'; fileName: string; history: boolean; bgm: boolean }
-    /** The Export line's link: this dialog closes and Export's opens. */
     | { action: 'export' }
     | undefined
 
@@ -111,8 +108,8 @@ export type DiskVersion =
     /** A file of another project; `name` when its `project.json` has one. */
     | { kind: 'otherProject'; name?: string }
     /** Our project's file that went back: its revision is one of ours, from before our base. */
-    | { kind: 'notDescendant'; savedAt: number }
-    /** A file whose `project.json` doesn't read: only the title and body show. */
+    | { kind: 'older'; savedAt: number }
+    /** The file's project.json could not be read. */
     | { kind: 'unknown' }
 
 export type ConflictInput = {
@@ -129,10 +126,7 @@ export type SavedFeedback = {
     kind: 'saved' | 'download'
     name: string
     size: number
-    /**
-     * The second line when the write doesn't carry its base's `completeFrom`: "were not
-     * kept" for steps known missing, "may not be included" otherwise.
-     */
+    /** Whether earlier Timeline steps are missing or could not be verified. */
     stepsLine: 'none' | 'notKept' | 'mayNotBeIncluded'
     /**
      * Media held but left out for the 1 GB media cap, in BGM, cover, preview order: the "without"
@@ -207,8 +201,8 @@ const describe = (disk: DiskVersion) => {
             return disk.name === undefined
                 ? conflict.otherProjectUnnamed
                 : interpolate(() => conflict.otherProject, inlineName(disk.name))()
-        case 'notDescendant':
-            return interpolate(() => conflict.notDescendant, formatDate(disk.savedAt))()
+        case 'older':
+            return interpolate(() => conflict.older, formatDate(disk.savedAt))()
         case 'unknown':
             return ''
     }
@@ -230,37 +224,17 @@ const withoutKey = (feedback: SavedFeedback) => {
 const simple = (feedback: SavedFeedback) =>
     feedback.stepsLine === 'none' && feedback.tooLarge.length === 0
 
-/** The feedback's text: the first line, then the steps line (`stepsLine`) where it applies. */
 export const savedText = (feedback: SavedFeedback) => {
     const { save } = i18n.value
-    const line =
-        feedback.stepsLine === 'notKept'
-            ? save.someStepsNotKeptLine
-            : save.someStepsMayNotBeIncludedLine
-    const withLine = (first: string) =>
-        feedback.stepsLine === 'none' ? first : `${first}\n${line}`
-    if (feedback.kind === 'download') {
-        const first = interpolate(
-            () => save.downloadStarted,
-            inlineName(feedback.name),
-            () => formatSize(feedback.size),
-        )()
-        return withLine(first)
-    }
-    const without = withoutKey(feedback)
-    if (without) {
-        const first = interpolate(() => without, inlineName(feedback.name))()
-        return withLine(first)
-    }
-    if (feedback.stepsLine !== 'none')
-        return interpolate(
-            () =>
-                feedback.stepsLine === 'notKept'
-                    ? save.someStepsNotKept
-                    : save.someStepsMayNotBeIncluded,
-            inlineName(feedback.name),
-        )()
-    return interpolate(() => save.saved, inlineName(feedback.name))()
+    const name = inlineName(feedback.name)
+    const first =
+        feedback.kind === 'download'
+            ? interpolateRaw(save.downloadStarted, name, formatSize(feedback.size))
+            : interpolateRaw(withoutKey(feedback) ?? save.saved, name)
+    if (feedback.stepsLine === 'none') return first
+    const steps =
+        feedback.stepsLine === 'notKept' ? save.someStepsNotKept : save.someStepsMayNotBeIncluded
+    return interpolateRaw(i18n.value.modals.form.sentenceJoin, first, steps)
 }
 
 /** The defaults: the editor's choice dialogs and notices. */
@@ -303,28 +277,16 @@ export const defaultSaveUi: SaveUi = {
     conflict: (input) =>
         showChoice<ConflictChoice>({
             title: interpolate(() => i18n.value.conflict.title, inlineName(input.name)),
-            message: () =>
-                [
-                    interpolate(() => i18n.value.conflict.body, inlineName(input.name))(),
-                    describe(input.disk),
-                ]
-                    .filter(Boolean)
-                    .join('\n'),
-            // Cancel, Replace (danger), Open the Other Version, then Save as a Separate File…,
-            // focused. A Replace that cannot be offered stays, with its reason under it.
+            message: input.disk.kind === 'unknown' ? undefined : () => describe(input.disk),
             choices: [
                 {
                     value: 'replace',
                     label: () => i18n.value.conflict.replace,
-                    description: input.replaceDisabled ?? (() => i18n.value.conflict.replaceNote),
+                    description: input.replaceDisabled,
                     danger: true,
-                    ...(input.replaceDisabled ? { disabled: true } : {}),
+                    disabled: !!input.replaceDisabled,
                 },
-                {
-                    value: 'openOther',
-                    label: () => i18n.value.conflict.openOther,
-                    description: () => i18n.value.conflict.openOtherNote,
-                },
+                { value: 'openOther', label: () => i18n.value.conflict.openOther },
                 { value: 'separate', label: () => i18n.value.conflict.separate, default: true },
             ],
         }),

@@ -4,6 +4,7 @@ import { inspectNxsp } from '../../src/local/nxsp/inspect'
 import { distinctRootChunks } from '../../src/local/nxsp/manifest'
 import { fresh } from '../local/nxsp/chain'
 import { distinctFile } from '../local/open/files'
+import { en, said } from './messages'
 import {
     chainOf,
     edit,
@@ -207,9 +208,7 @@ test('a chunk damaged in the file after it was opened: damaged, unlinked, the fi
     const before = await readFile(page, 'coconut.nxsp')
     await runCheck(page)
     const dialog = checkDialog(page)
-    await expect(dialog).toContainText(
-        '“coconut.nxsp” is damaged. Saving will create a separate file.',
-    )
+    await expect(dialog).toContainText(said(en.check.fileDamaged, 'coconut.nxsp'))
     await expect(dialog).toContainText(
         'Checked coconut.nxsp and the history stored in this browser.',
     )

@@ -6,7 +6,7 @@ import { isCoarsePointer } from '../workspace'
 
 /** A line of an entry: one text, or a tap and a click form chosen by the primary pointer. */
 export type HelpLine = {
-    /** A line that follows a setting is not shown while the setting is off. */
+    /** Hide the line when its setting or input method doesn't apply. */
     shown?: () => boolean
 } & ({ text: () => string } | { tap: () => string; click: () => string })
 
@@ -30,6 +30,7 @@ export type HelpSectionDef = {
 }
 
 const secondaryIsContextMenu = () => settings.mouseSecondaryTool === 'selectContextMenu'
+const showShortcuts = () => !isCoarsePointer.value
 
 // Touch has a panel tab menu only through the long press, and a mouse always has the right button.
 const panelTabShown = () => !isCoarsePointer.value || settings.touchLongPressContextMenu
@@ -107,10 +108,7 @@ export const helpSections = [
                     },
                     { text: () => i18n.value.help.modal.adding.move },
                     { text: () => i18n.value.help.modal.adding.resize },
-                    {
-                        tap: () => i18n.value.help.modal.adding.modifiers,
-                        click: () => i18n.value.help.modal.adding.modifiersClick,
-                    },
+                    { text: () => i18n.value.help.modal.adding.modifiers, shown: showShortcuts },
                 ],
             },
             {
@@ -246,7 +244,10 @@ export const helpSections = [
                     { text: () => i18n.value.help.modal.selectTool.selectMultiple },
                     { text: () => i18n.value.help.modal.selectTool.move },
                     { text: () => i18n.value.help.selectTool.resizeSelection },
-                    { text: () => i18n.value.help.modal.selectTool.modifiers },
+                    {
+                        text: () => i18n.value.help.modal.selectTool.modifiers,
+                        shown: showShortcuts,
+                    },
                 ],
             },
             {
@@ -278,7 +279,7 @@ export const helpSections = [
                         tap: () => i18n.value.help.modal.brushTool.brush,
                         click: () => i18n.value.help.modal.brushTool.brushClick,
                     },
-                    { text: () => i18n.value.help.modal.brushTool.shift },
+                    { text: () => i18n.value.help.modal.brushTool.shift, shown: showShortcuts },
                 ],
             },
         ],
@@ -391,8 +392,10 @@ export const helpSections = [
                     { text: () => i18n.value.help.timing.open },
                     { text: () => i18n.value.help.timing.detect },
                     { text: () => i18n.value.help.timing.fit },
-                    { text: () => i18n.value.help.timing.scaleBpm },
-                    { text: () => i18n.value.help.timing.tap },
+                    {
+                        tap: () => i18n.value.help.timing.tap,
+                        click: () => i18n.value.help.timing.tapClick,
+                    },
                     {
                         tap: () => i18n.value.help.timing.edit,
                         click: () => i18n.value.help.timing.editClick,
@@ -402,13 +405,12 @@ export const helpSections = [
                         shown: () => isCoarsePointer.value && settings.touchLongPressContextMenu,
                     },
                     { text: () => i18n.value.help.timing.lockLater },
-                    { text: () => i18n.value.help.timing.beatTime },
+                    { text: () => i18n.value.help.timing.time },
                     { text: () => i18n.value.help.timing.alignWholeBeat },
-                    { text: () => i18n.value.help.timing.alignBar },
-                    { text: () => i18n.value.help.timing.startBar },
+                    { text: () => i18n.value.help.timing.bars },
                     { text: () => i18n.value.help.timing.meter },
-                    { text: () => i18n.value.help.timing.ticks },
                     { text: () => i18n.value.help.timing.snap },
+                    { text: () => i18n.value.help.timing.shortcuts, shown: showShortcuts },
                 ],
             },
             {

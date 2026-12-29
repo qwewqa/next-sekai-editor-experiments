@@ -39,7 +39,6 @@ const { clearExportMemory, exportMemory, setExportPersister, setExportTargetRead
     await import('../../../src/editor/commands/exportLevel/memory')
 const exportPick = await import('../../../src/editor/commands/exportLevel/targetLock')
 const { startImport, importsRunning } = await import('../../../src/local/open/importLoop')
-const { markFirstSaveDone } = await import('../../../src/editor/file/flags')
 const { useRealDoor } = await import('./door')
 
 export { activation, exportMemory, exportPick, flow }
@@ -658,7 +657,6 @@ const createWorld = async (setup: Setup = {}) => {
         sessionId: ownSession.id,
         docId: ownSession.docId,
     }
-    markFirstSaveDone()
     resetStates({ isDirty: true, step: initialStep(), state: chartState([[]]) })
 
     // Initial files and records.

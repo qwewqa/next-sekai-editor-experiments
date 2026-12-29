@@ -51,7 +51,7 @@ test('after a reload with history missing from storage: Save As writes a new doc
     await submitSave(page, undefined, 'Save As')
     await expect(notice(page).filter({ hasText: 'Saved to coconut.nxsp' })).toBeVisible()
     await expect(
-        notice(page).filter({ hasText: 'Some earlier Timeline steps were not kept.' }),
+        notice(page).filter({ hasText: 'Some earlier Timeline steps were omitted.' }),
     ).toBeVisible()
     expect((await pickerCalls(page)).map((call) => call.picker)).toEqual(['save'])
     const after = await projectOf(page, 'coconut.nxsp')

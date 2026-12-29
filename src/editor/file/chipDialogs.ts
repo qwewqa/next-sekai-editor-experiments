@@ -131,17 +131,9 @@ export const openChipDialog = async () => {
             // Keep Editing is the safe default, in Cancel's place.
             const choice = await showChoice<'open'>({
                 title: () => interpolateRaw(i18n.value.conflict.title, inlineName(file.name)),
-                message: () =>
-                    lines(interpolateRaw(i18n.value.conflict.body, inlineName(file.name)), rest),
                 cancelIsDefault: true,
                 cancelLabel: () => i18n.value.conflict.keepEditing,
-                choices: [
-                    {
-                        value: 'open',
-                        label: () => i18n.value.conflict.openOther,
-                        description: () => i18n.value.conflict.openOtherNote,
-                    },
-                ],
+                choices: [{ value: 'open', label: () => i18n.value.conflict.openOther }],
             })
             if (choice === 'open') fileActions.openOtherVersion?.()
             return

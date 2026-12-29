@@ -217,18 +217,6 @@ export const getAnchorTimesS = (draft: TimingDraft): number[] => {
     return times
 }
 
-export const getSectionEndTimeS = (
-    draft: TimingDraft,
-    sectionIndex: number,
-    durationS: number,
-): number => {
-    const times = getAnchorTimesS(draft)
-    const nextTime = times[sectionIndex + 1]
-    if (nextTime !== undefined) return nextTime
-    const startTime = times[sectionIndex] ?? draft.offset
-    return Math.max(startTime, Number.isFinite(durationS) && durationS > 0 ? durationS : 0)
-}
-
 export const findSectionIndexAtAudioS = (
     draft: TimingDraft,
     audioS: number,

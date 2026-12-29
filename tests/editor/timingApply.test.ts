@@ -135,7 +135,7 @@ test('Apply leaves untouched BPM stacks and the selection in place', () => {
     assert.deepEqual(changed.nextState.selectedEntities, [])
 })
 
-test('reversing a nudge or Beat Time edit leaves a BPM stack intact', () => {
+test('reversing a nudge or Time edit leaves a BPM stack intact', () => {
     const tx = createTransaction(baseState())
     const [earlier] = addBpm(tx, { beat: 4, bpm: 180, meter: 3 })
     addBpm(tx, { beat: 4, bpm: 150, meter: 4 })

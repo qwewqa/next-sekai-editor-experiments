@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import en from '../../../src/i18n/en/index.json' with { type: 'json' }
 import { createWorld, flow, settle } from './world'
 
 // V-P5: a Save whose bound file's handle read fails is not a Save without a handle. Taken for
@@ -24,7 +25,7 @@ const run = async (failures: number) => {
     }
 }
 
-test('V-P5 (control): a Save with the handle read answering writes back in place', async () => {
+test('V-P5 (control): a Save with a readable handle writes back in place', async () => {
     const r = await run(0)
     assert.equal(r.downloads, 0)
     assert.ok(r.w.writes.length > 0, 'written back')
@@ -38,10 +39,10 @@ test('V-P5: a Save whose handle read fails downloads nothing, rebinds nothing an
     assert.equal(r.after, r.before, 'the binding is as it was (not a download binding)')
     assert.ok(r.w.handleRows.has('chain-own:file'), 'the stored handle stays')
     assert.equal(r.errors.length, 1)
-    assert.match(String(r.errors[0]?.args[0]), /^Not saved\. The editor could not access/)
+    assert.equal(r.errors[0]?.args[0], en.save.storageUnavailable)
 })
 
-test('V-P5: the next press reads again, and a handle read that answers writes back', async () => {
+test('V-P5: a second Save retries the read and writes back', async () => {
     const w = await createWorld({ own: 'bound', held: false })
     w.behaviour.set('readHandle', (n) => (n === 1 ? 'throw' : undefined))
     await flow.save()
@@ -53,14 +54,14 @@ test('V-P5: the next press reads again, and a handle read that answers writes ba
     assert.ok(w.writes.length > 0, 'the second press wrote the file back')
 })
 
-test('Open the Other Version: a handle read that fails says so, and is not the file being unreadable', async () => {
+test('Open Other Version distinguishes a handle error from an unreadable file', async () => {
     const w = await createWorld({ own: 'bound', held: false })
     w.behaviour.set('readHandle', () => 'throw')
     await flow.openOtherVersion()
     await settle()
     const errors = w.dialogs.filter((dialog) => dialog.kind === 'error')
     assert.equal(errors.length, 1)
-    assert.match(String(errors[0]?.args[0]), /^The editor could not access this browser’s storage/)
+    assert.equal(errors[0]?.args[0], en.notice.storageUnavailable)
 })
 
 // Recent Sessions' Save…: a session read that fails is a storage failure, not a
@@ -82,10 +83,10 @@ test("Recent Sessions' Save…: a session read that fails says the storage is no
     const says = await saveToFileSays(() =>
         Promise.reject(new Error('The storage worker restarted')),
     )
-    assert.match(says, /^The editor could not access this browser’s storage\. Try again\.$/)
+    assert.equal(says, en.notice.storageUnavailable)
 })
 
 test("Recent Sessions' Save…: a session that is gone keeps its own line (control)", async () => {
     const says = await saveToFileSays(() => Promise.resolve({ kind: 'missing' }))
-    assert.doesNotMatch(says, /could not access this browser’s storage/)
+    assert.equal(says, en.save.sessionUnavailable)
 })

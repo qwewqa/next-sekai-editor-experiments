@@ -1,7 +1,9 @@
 import { expect, test, type Download, type Page } from '@playwright/test'
 import type { PlatformOverride } from '../../src/platform/detect'
+import { confirmKeyWhenReady, confirmWhenReady } from './confirmWhenReady'
 import { installCanvasCounters, installEditorFixture, installTestPlatform } from './editorFixture'
-import { projectOf, refusingPicker } from './saveFlows'
+import { en } from './messages'
+import { projectOf, refusingPicker, saveDialog } from './saveFlows'
 
 // Export Level Data…: Chromium's pickers run on OPFS handles through the
 // platform override; download browsers are simulated with fileSystemAccess: false.
@@ -160,56 +162,6 @@ test(
     },
 )
 
-/** Opens the Save dialog, which stays open, and says if its Export line leads the body. */
-const saveLineLeads = (page: Page) =>
-    page.evaluate(async () => {
-        const { saveUi } = await import('/src/editor/save/dialogs.ts')
-        void saveUi.saveDialog({
-            kind: 'save',
-            name: 'Coconut',
-            placeholder: 'Untitled',
-            lines: [],
-            history: { kind: 'available', ticked: true, locked: false },
-            bgm: { kind: 'none' },
-            peeking: false,
-            estimate: { load: () => Promise.resolve(undefined) },
-        })
-        let line: Element | null = null
-        for (let i = 0; i < 50 && !line; i++) {
-            line = document.querySelector('[data-save-export]')
-            if (!line) await new Promise((resolve) => setTimeout(resolve, 20))
-        }
-        const leads = !!line?.querySelector('[data-severity="info"]')
-        return leads
-    })
-
-test("a finished Export makes the next Save dialog's line plain; a cancelled one does not", async ({
-    page,
-}) => {
-    await start(page, opfs)
-    const flag = () =>
-        page.evaluate(() => localStorage.getItem('sonolus-next-sekai-editor.exportUsed'))
-    expect(await saveLineLeads(page)).toBe(true)
-    await page.keyboard.press('Escape')
-    await expect(dialog(page)).toHaveCount(0)
-
-    await openExport(page)
-    await dialog(page).getByRole('button', { name: 'Cancel', exact: true }).click()
-    await expect(dialog(page)).toHaveCount(0)
-    expect(await flag()).toBeNull()
-    expect(await saveLineLeads(page)).toBe(true)
-    await page.keyboard.press('Escape')
-    await expect(dialog(page)).toHaveCount(0)
-
-    await openExport(page)
-    await page.keyboard.press('Enter')
-    await expect(notice(page)).toHaveText('Exported to LevelData.nsld')
-    expect(await flag()).toBe('true')
-    expect(await saveLineLeads(page)).toBe(false)
-    await page.keyboard.press('Escape')
-    await expect(dialog(page)).toHaveCount(0)
-})
-
 test("Export suggests the displayed name: the title before the BGM's", async ({ page }) => {
     await start(page, opfs)
     await page.evaluate(() => {
@@ -305,31 +257,15 @@ test("a changed target meets the conflict dialog's Export form; Replace keeps no
     await page.keyboard.press('Enter')
     const conflict = dialog(page)
     await expect(conflict).toHaveAccessibleName('“LevelData” Changed')
-    await expect(conflict).toContainText('“LevelData” has changed since you opened it here.')
     await expect(conflict).toContainText(/[\d.]+\skB.* · /)
-    const buttons = conflict.locator('[data-choice-buttons] button')
-    await expect(buttons).toHaveText(['Cancel', 'Replace', 'Choose Another…'])
+    await expect(conflict.getByRole('button', { name: 'Cancel' })).toBeVisible()
     await expect(conflict.getByRole('button', { name: 'Choose Another…' })).toBeFocused()
     expect(await readFile(page, 'LevelData')).toBe(3)
 
-    await page.waitForTimeout(350)
-    await conflict.getByRole('button', { name: 'Replace' }).click()
+    await confirmWhenReady(conflict.getByRole('button', { name: 'Replace' }), conflict)
     await expect(notice(page)).toHaveText('Exported to LevelData')
     expect(await readFile(page, 'LevelData')).toBe(0)
     expect(await opfsNames(page)).toEqual(['LevelData'])
-
-    // After an export, a change is "since your last export".
-    await writeFile(page, 'LevelData', { bgmOffset: 4 })
-    await openExport(page)
-    await expect(dialog(page).locator('[data-export-target-name]')).toHaveText(
-        'LevelData (your last export)',
-    )
-    await page.keyboard.press('Enter')
-    await expect(dialog(page)).toContainText('“LevelData” has changed since your last export.')
-    await page.waitForTimeout(350)
-    await dialog(page).getByRole('button', { name: 'Cancel' }).click()
-    await expect(dialog(page)).toHaveCount(0)
-    expect(await readFile(page, 'LevelData')).toBe(4)
 })
 
 test('Choose Another… in the conflict dialog exports to the picked file', async ({ page }) => {
@@ -341,8 +277,7 @@ test('Choose Another… in the conflict dialog exports to the picked file', asyn
     await page.keyboard.press('Enter')
     await expect(dialog(page)).toHaveAccessibleName('“LevelData” Changed')
     await queuePicks(page, ['Copy.nsld'])
-    await page.waitForTimeout(350)
-    await page.keyboard.press('Enter')
+    await confirmKeyWhenReady(page, 'Enter', dialog(page))
     await expect(notice(page)).toHaveText('Exported to Copy.nsld')
     expect(await readFile(page, 'LevelData')).toBe(3)
     expect(await readFile(page, 'Copy.nsld')).toBe(0)
@@ -361,9 +296,7 @@ test("Export refuses to write over a .nxsp in its target's place", async ({ page
         'Choose Another…',
     ])
     await expect(dialog(page).getByRole('button', { name: 'Choose Another…' })).toBeFocused()
-    await page.waitForTimeout(350)
-    await page.keyboard.press('Escape')
-    await expect(dialog(page)).toHaveCount(0)
+    await confirmKeyWhenReady(page, 'Escape', dialog(page))
     expect(await readFile(page, 'LevelData')).toBe('zip')
 })
 
@@ -373,9 +306,7 @@ const openPartial = async (page: Page, name: string) => {
     await queuePicks(page, [name])
     await page.keyboard.press('o')
     // The dialog follows the open, in place of its notice.
-    await expect(dialog(page)).toContainText(
-        'This level has parts that this version of the editor does not support. They were left out.',
-    )
+    await expect(dialog(page)).toContainText(en.commands.open.unsupportedParts)
     await dialog(page).getByRole('button', { name: 'OK' }).click()
     await expect(dialog(page)).toHaveCount(0)
 }
@@ -435,7 +366,7 @@ test('Export writes level data to a picked partial source; Save writes a project
 
 /** Presses Save in the Save dialog p opens on an unbound session. */
 const saveProjectFile = async (page: Page) => {
-    const save = dialog(page).filter({ hasText: 'Save Project File' })
+    const save = saveDialog(page)
     await expect(save).toBeVisible()
     await save.getByRole('button', { name: 'Save', exact: true }).click()
 }
@@ -479,7 +410,6 @@ test('Escape after a pick is accepted lets the write finish, then closes', async
     await expect.poll(async () => (await writes(page)).held).toBe(true)
 
     await page.keyboard.press('Escape')
-    await page.waitForTimeout(100)
     await expect(dialog(page)).toHaveAccessibleName('Export Level Data')
     await page.evaluate(() => (window as unknown as { writes: Writes }).writes.release?.())
     await expect(notice(page)).toHaveText('Exported to Coconut.nsld')
@@ -769,7 +699,7 @@ test('Shift+P exports; p with Caps Lock still saves', async ({ page }) => {
     await start(page, opfs)
     // Caps Lock reports an uppercase key without Shift.
     await page.keyboard.press('P')
-    await expect(dialog(page).filter({ hasText: 'Save Project File' })).toBeVisible()
+    await expect(saveDialog(page)).toBeVisible()
     expect(await pickerCalls(page)).toEqual([])
 })
 
@@ -902,7 +832,7 @@ test('Export Level Data onto the project writes level data and unbinds it', asyn
     })
     expect(binding).toBeUndefined()
     await page.keyboard.press('p')
-    await expect(dialog(page)).toContainText('Save Project File')
+    await expect(saveDialog(page)).toBeVisible()
 })
 
 // A browser that refuses reading, or reading and writing, the file its save picker returned
@@ -933,9 +863,7 @@ for (const write of ['create', 'write', 'close'] as const)
         page.on('download', (download) => downloads.push(download))
         await openExport(page)
         await page.keyboard.press('Enter')
-        await expect(dialog(page)).toContainText(
-            'The browser did not allow writing to LevelData.nsld.',
-        )
+        await expect(dialog(page)).toContainText('Write access denied for LevelData.nsld.')
         await expect(dialog(page)).not.toContainText('The file is now empty.')
         await page.keyboard.press('Escape')
         await expect(dialog(page)).toHaveCount(0)

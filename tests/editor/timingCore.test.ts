@@ -33,7 +33,6 @@ import {
     getCachedTimingModel,
     hasCachedTimingModel,
     importChartToTimingDraft,
-    isSectionInWeakRegion,
     mapDetectedTiming,
     MIN_SECTION_BEAT_GAP,
     nudgeSectionByMs,
@@ -230,7 +229,7 @@ test('a draft needs a valid tempo at beat zero and cannot exceed the last beat',
     assert.equal(validateTimingDraft(singleSection(0, 0.5)), 'invalidBpm')
 })
 
-test('nudges and Beat Time keep the beat in both modes', () => {
+test('nudges and Time keep the beat in both modes', () => {
     const base = makeReferenceDraft()
     const times = getAnchorTimesS(base)
     assertClose(times[1]!, 28.628571, 1e-6)
@@ -740,6 +739,7 @@ test('a suggestion keeps the existing meter if the section has no downbeat peaks
     const tempo = buildTimingSuggestions(weakMap, drift).find((s) => s.updatesSectionIndex === 1)
     assert.equal(tempo?.bpm, 150)
     assert.equal(tempo?.meter, 3)
+    assert.equal(tempo?.meterChanged, false)
 
     // A new section can use four beats per bar even when we take it first.
     const initial = singleSection(0.1, 120, 3)
@@ -1106,17 +1106,6 @@ test('Use skips an incompatible BPM when there is no room before a locked marker
 test('Detect skips changes that would move a locked section past the last beat', () => {
     const draft = makeDraft(0.1, [0, 100], [maxBeat, 120])
     assert.deepEqual(buildTimingSuggestions(detectedChange, draft), [])
-})
-
-test('overlapping weak regions count only once', () => {
-    const regions = [
-        { start_s: 12.1, end_s: 17.1, reason: 'quiet_passage', confidence: 0.9 },
-        { start_s: 16.0, end_s: 20.0, reason: 'quiet_passage', confidence: 0.9 },
-    ] as const
-    assert.equal(isSectionInWeakRegion(twoSecDraft, 0, regions, 24), false)
-    assert.equal(isSectionInWeakRegion(twoSecDraft, 1, regions, 24), true)
-    // The regions cover 7.9 of 11.9 seconds. Counting the overlap twice would give 9 seconds.
-    assert.equal(isSectionInWeakRegion(twoSecDraft, 1, regions, 24, 0.7), false)
 })
 
 test('Add stops at the next section, but moving it extends the previous grid', () => {

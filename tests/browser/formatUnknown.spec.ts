@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { crafted, jsonOf, levelOf, setJson, setLevel, type Loose } from '../local/nxsp/craft'
+import { en, said } from './messages'
 import {
     chainOf,
     edit,
@@ -35,7 +36,7 @@ for (const where of ['entity', 'data', 'value and ref'])
         await queuePicks(page, ['coconut.nxsp'])
         await page.keyboard.press('o')
         await expect(
-            notice(page).filter({ hasText: 'This file was created by a newer version' }),
+            notice(page).filter({ hasText: said(en.open.newerVersion, 'Next SEKAI Editor') }),
         ).toBeVisible()
         const chain = await chainOf(page)
         expect(chain.file).toBeUndefined()
@@ -60,8 +61,7 @@ test("a newer patch alone opens bound with its history, says so once, and saving
     await queuePicks(page, ['coconut.nxsp'])
     await page.keyboard.press('o')
     const line = notice(page).filter({
-        hasText:
-            'This file was created by a newer version of Next SEKAI Editor. Some content may not be shown.',
+        hasText: said(en.open.newerPatch, 'Next SEKAI Editor'),
     })
     await expect(line).toHaveCount(1)
     // Bound to its file, as a whole open is, and its History kept (the file's own chronology).
@@ -72,9 +72,8 @@ test("a newer patch alone opens bound with its history, says so once, and saving
     await flushed(page)
     const { entries } = await rows(page, ['entries'])
     expect(entries!.length).toBeGreaterThan(1)
-    // The open's line is the only one: not a partial open's "Saving will create a separate file".
     await expect(
-        notice(page).filter({ hasText: 'Saving will create a separate file' }),
+        notice(page).filter({ hasText: said(en.open.newerVersion, 'Next SEKAI Editor') }),
     ).toHaveCount(0)
     // Saving writes the file again, with the patch this build writes.
     await edit(page, 3)
@@ -95,11 +94,11 @@ test("a newer patch beside another unknown thing is one line, the partial open's
     await queuePicks(page, ['coconut.nxsp'])
     await page.keyboard.press('o')
     await expect(
-        notice(page).filter({ hasText: 'This file was created by a newer version' }),
+        notice(page).filter({ hasText: said(en.open.newerVersion, 'Next SEKAI Editor') }),
     ).toHaveCount(1)
     await expect(
-        notice(page).filter({ hasText: 'Saving will create a separate file' }),
-    ).toBeVisible()
+        notice(page).filter({ hasText: said(en.open.newerPatch, 'Next SEKAI Editor') }),
+    ).toHaveCount(0)
     const chain = await chainOf(page)
     expect(chain.file).toBeUndefined()
 })
@@ -136,8 +135,7 @@ test('a newer-patch file that holds newer content: a bound Save keeps what it ca
     // Whole: the line, no partial open's, bound.
     await expect(
         notice(page).filter({
-            hasText:
-                'This file was created by a newer version of Next SEKAI Editor. Some content may not be shown.',
+            hasText: said(en.open.newerPatch, 'Next SEKAI Editor'),
         }),
     ).toHaveCount(1)
     expect((await chainOf(page)).file).toBeDefined()

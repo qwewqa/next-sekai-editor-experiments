@@ -112,11 +112,7 @@ export const carryStatusOf = (cut: ChainCut): CarryStatus => {
 }
 
 export type ReplaceDecision = {
-    /**
-     * Replace is disabled: `missing` when the chain holds fewer of the base's rows ("It holds earlier
-     * Timeline steps that are no longer stored in this browser."), `unproven` when it can't show it
-     * holds them ("It may hold …").
-     */
+    /** Replace is disabled when earlier rows are missing or cannot be verified. */
     holdsBase: false | 'missing' | 'unproven'
     relation: Relation
 }

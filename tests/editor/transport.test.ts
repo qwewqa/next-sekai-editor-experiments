@@ -23,7 +23,7 @@ const fixture = (t: TestContext) => {
     const auditions: number[] = []
     let stopped = 0
     let active = 0
-    const notifications: (string | number)[] = []
+    const notifications: ('failed' | number)[] = []
     const flushVersion = ref(0)
     const transport = createTransport({
         audio: {
@@ -48,8 +48,6 @@ const fixture = (t: TestContext) => {
         },
         activate: () => active++,
         queueFlush: () => flushVersion.value++,
-        onPlay: () => notifications.push('play'),
-        onStop: () => notifications.push('stop'),
         onStartFailed: () => notifications.push('failed'),
         onSpeedChange: (speed) => notifications.push(speed),
     })
@@ -216,7 +214,7 @@ test('a failed start shows Play at once, so the next press plays, before any fra
     clock.audio = undefined
     failures.at(-1)!()
     assert.equal(transport.isPlaying, false)
-    assert.deepEqual(notifications, ['play', 'failed'])
+    assert.deepEqual(notifications, ['failed'])
     transport.play(view.cursorTime)
     assert.equal(transport.isPlaying, true)
     assert.equal(starts.length, 2)
@@ -224,7 +222,7 @@ test('a failed start shows Play at once, so the next press plays, before any fra
     // A late call from the earlier start leaves the newer playback alone.
     failures[0]!()
     assert.equal(transport.isPlaying, true)
-    assert.deepEqual(notifications, ['play', 'failed', 'play'])
+    assert.deepEqual(notifications, ['failed'])
 })
 
 test('stop returns to the original play position after speed changes', async (t) => {
@@ -236,7 +234,7 @@ test('stop returns to the original play position after speed changes', async (t)
     transport.stop(true)
     await nextTick()
     assert.equal(view.cursorTime, 3)
-    assert.deepEqual(notifications, ['play', 1.5, 'stop'])
+    assert.deepEqual(notifications, [1.5])
 })
 
 test('a scrub stops playback, drops queued and new clips through its end, and later requests play', async (t) => {

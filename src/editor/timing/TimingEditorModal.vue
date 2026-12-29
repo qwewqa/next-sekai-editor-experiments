@@ -16,7 +16,7 @@ import PopupPanel from '../../components/PopupPanel.vue'
 import { vFocusRescue } from '../../directives/focusRescue'
 import { liveState } from '../../history'
 import { i18n } from '../../i18n'
-import { showModal } from '../../modals'
+import { showModal, useModal } from '../../modals'
 import BaseModal from '../../modals/BaseModal.vue'
 import { showChoice } from '../../modals/choice'
 import InfoModal from '../../modals/InfoModal.vue'
@@ -64,7 +64,6 @@ import {
     importChartToTimingDraft,
     mapDetectedTiming,
     type DetectedTiming,
-    isSectionInWeakRegion,
     isTimingDraftEqual,
     MAX_TIMING_BPM,
     MIN_LOOP_DURATION_S,
@@ -84,13 +83,7 @@ import {
     validateTimingDraft,
     type TapTempoResult,
 } from './core'
-import {
-    formatLaterImpact,
-    shiftStatus,
-    previewBpm,
-    previewStatus,
-    suggestionCount,
-} from './status'
+import { formatLaterImpact, shiftStatus, previewBpm, previewStatus } from './status'
 import TimingInspector from './TimingInspector.vue'
 import TimingLockButton from './TimingLockButton.vue'
 import TimingSectionsSheet from './TimingSectionsSheet.vue'
@@ -143,13 +136,13 @@ const inspectorRef = useTemplateRef<{
     revertPendingField(): boolean
     readonly pendingEdit?: { field: InspectorField; value: number | null }
     readonly validationMessage: string | null
-    readonly editingTime: boolean
 }>('inspectorRef')
 const moreTrigger = useTemplateRef<HTMLButtonElement>('moreTrigger')
 const sectionsTrigger = useTemplateRef<HTMLButtonElement>('sectionsTrigger')
 const contextAnchor = useTemplateRef<HTMLDivElement>('contextAnchor')
 
 // Audio and notes
+const modal = useModal()
 const liveBgm = computed(() => liveState.value.bgm)
 const bgmBuffer = computed(() => liveBgm.value.buffer)
 const bgmDecodePending = ref(false)
@@ -157,6 +150,7 @@ let bgmDecodeCheckSeq = 0
 watch(
     () => [liveBgm.value.meta?.hash, liveBgm.value.meta?.size, !!liveBgm.value.buffer] as const,
     ([hash, size, hasBuffer]) => {
+        if (modal) modal.size = hasBuffer ? 'large' : undefined
         const seq = ++bgmDecodeCheckSeq
         if (hasBuffer || !hash || knownRefusal()) {
             bgmDecodePending.value = false
@@ -298,7 +292,13 @@ watch(timingPreview, updateShiftNow)
 
 const hasUncommittedInput = computed(() => !!inspectorRef.value?.pendingEdit)
 const fieldErrorMessage = computed(() => inspectorRef.value?.validationMessage)
-const lastFeedback = shallowRef<TimingStatusState | null>(null)
+const lastFeedback = shallowRef<
+    TimingStatusState | { kind: 'announcement'; message: string } | null
+>(null)
+
+watch(hasUncommittedInput, (editing) => {
+    if (editing) lastFeedback.value = null
+})
 
 const showFeedback = (message: string) => {
     detectError.value = undefined
@@ -420,22 +420,8 @@ const suggestions = computed(() =>
         : [],
 )
 
-const withHint = (text: string, hint: string) =>
-    text.endsWith('。') ? text + hint : `${text} ${hint}`
-
 const canReplaceAll = computed(
     () => detectedTiming.value && !isTimingDraftEqual(draft.value, detectedTiming.value.draft),
-)
-
-const weakRegions = computed(() => cachedModel.value?.result.weak_regions ?? [])
-
-const selectedSectionInWeakRegion = computed(() =>
-    isSectionInWeakRegion(
-        previewDraft.value,
-        previewIndex.value,
-        weakRegions.value,
-        durationS.value,
-    ),
 )
 
 const detectErrorMessage = computed(() =>
@@ -449,25 +435,9 @@ const replaceWithDetected = (next: TimingDraft) => {
     const timeS = followStart ? clampTime(next.offset) : playheadS.value
     commitDraft(next, { kind: 'flag', anchorId: anchorIdAt(next, timeS) })
     if (followStart) jumpToTime(next.offset)
-    if (cachedModel.value?.beatPeakTimes.length && !selectedSectionInWeakRegion.value) {
-        const t = i18n.value.commands.timing
-        lastFeedback.value = {
-            kind: 'hint',
-            message: weakRegions.value.length ? t.hintStriped : t.hintDetected,
-        }
-    }
+    const section = next.anchors[selectedIndex.value]
+    if (section) lastFeedback.value = { kind: 'announcement', message: previewBpm(section.bpm) }
 }
-
-const previewMessage = computed(() =>
-    timingPreview.value
-        ? previewStatus(
-              timingPreview.value,
-              draft.value,
-              hasContent.value,
-              selectedSectionInWeakRegion.value,
-          )
-        : null,
-)
 
 const applyModelDetectResult = (model: CachedTimingModel, unchanged: boolean) => {
     const t = i18n.value.commands.timing
@@ -484,9 +454,7 @@ const applyModelDetectResult = (model: CachedTimingModel, unchanged: boolean) =>
     ) {
         replaceWithDetected(detected.draft)
     } else if (!suggestions.value.length) {
-        showFeedback(
-            weakRegions.value.length ? withHint(t.noSuggestions, t.hintStriped) : t.noSuggestions,
-        )
+        showFeedback(t.noSuggestions)
     }
 }
 
@@ -511,7 +479,7 @@ const runDetect = async (forFitOnly = false) => {
         reason === 'short_audio' ||
         (reason === 'few_beats' && model.beatPeakTimes.length < 2)
     ) {
-        showFeedback(forFitOnly ? t.fitNoPeaks : t.detectNoPeaks)
+        showFeedback(t.noPeaks)
         return
     }
     const unchanged =
@@ -541,7 +509,7 @@ const triggerFitPreview = (model: CachedTimingModel) => {
     if (!preview.ok) {
         clearPreview()
         const t = i18n.value.commands.timing
-        if (preview.reason === 'noPeaks') showFeedback(t.fitNoPeaks)
+        if (preview.reason === 'noPeaks') showFeedback(t.noPeaks)
         else if (preview.reason === 'offBeat') showFeedback(t.fitOffBeat)
         else showFeedback(failureReasonText(preview.reason))
         return
@@ -553,12 +521,7 @@ const showFit = (preview: ActiveFitPreview) => {
     // With no edits to audition, keep the fields and markers available.
     if (isTimingDraftEqual(preview.previewDraft, draft.value)) {
         clearPreview()
-        lastFeedback.value = previewStatus(
-            preview,
-            draft.value,
-            hasContent.value,
-            selectedSectionInWeakRegion.value,
-        )
+        lastFeedback.value = previewStatus(preview, draft.value, hasContent.value)
         return
     }
     const index = preview.sectionIndex
@@ -1058,6 +1021,7 @@ const onTap = (event: UIEvent) => {
     })
 
     if (res.isNewSession) {
+        lastFeedback.value = null
         // A gap can start a new session before the timer fires.
         if (hasHeldEdit.value) commitDraftInternal(draft.value)
         if (position) {
@@ -1128,7 +1092,7 @@ const commitBeforeCanvasInteract = (): TimingDraft | null => {
     return previewDraft.value
 }
 
-// Beat Time can change a BPM outside the inspector, or both sides of a marker.
+// Editing Time can change the BPM on either side of the marker.
 const reportTimeEdit = (before: TimingDraft) => {
     const index = selectedIndex.value
     const after = draft.value.anchors
@@ -1514,7 +1478,6 @@ const moreMenuItems = computed((): ManagerMenuItem[] => {
                       key: 'whole-replace-all',
                       group: t.wholeSong,
                       label: t.replaceAll,
-                      description: t.replaceTimingHint,
                   },
               ]
             : []),
@@ -1615,21 +1578,15 @@ const onContextMenuSelect = (key: string) => {
 
 // Status line
 const rightStatus = computed<TimingStatusState | null>(() => {
-    if (fieldErrorMessage.value) {
-        return { kind: 'fieldError', message: fieldErrorMessage.value }
-    }
-    if (draftErrorMessage.value) {
-        return { kind: 'fieldError', message: draftErrorMessage.value }
-    }
-    return shiftStatus(timingShift.value)
+    const message = fieldErrorMessage.value ?? draftErrorMessage.value
+    return message ? { kind: 'fieldError', message } : shiftStatus(timingShift.value)
 })
 
-const timeHint = computed(() => {
-    const t = i18n.value.commands.timing
-    if (selectedIndex.value === 0) return t.hintOffset
-    const pinned = lockLater.value && selectedIndex.value + 1 < draft.value.anchors.length
-    return pinned ? t.hintBetween : t.hintSection
-})
+const nudgeTarget = computed(() =>
+    selectedIndex.value === 0
+        ? i18n.value.commands.timing.offsetShort
+        : i18n.value.commands.timing.time,
+)
 
 const shiftId = computed(() => (rightStatus.value?.kind === 'timingShift' ? warningId : undefined))
 
@@ -1669,42 +1626,28 @@ const leftStatus = computed<TimingStatusState | null>(() => {
                 : t.tapStart
         return { kind: 'tapping', message: msg }
     }
-    if (previewMessage.value) return previewMessage.value
-    if (inspectorRef.value?.editingTime) return { kind: 'feedback', message: timeHint.value }
-    if (lastFeedback.value) return lastFeedback.value
-    if (suggestions.value.length) {
-        const fallback = detectedTiming.value?.result.fallback
-        const count = suggestionCount(suggestions.value.length)
-        return {
-            kind: 'suggestions',
-            message: fallback ? withHint(count, t.fallbackWarning) : count,
-            severity: fallback ? 'warning' : undefined,
-        }
+    if (timingPreview.value)
+        return previewStatus(timingPreview.value, draft.value, hasContent.value)
+    if (lastFeedback.value)
+        return lastFeedback.value.kind === 'announcement' ? null : lastFeedback.value
+    if (!suggestions.value.length) return null
+    return {
+        kind: 'suggestions',
+        message: interpolateRaw(t.suggestionsReady, suggestions.value.length),
     }
-    if (selectedSectionInWeakRegion.value) {
-        return { kind: 'weakRegion', message: t.weakSectionWarning, severity: 'warning' }
-    }
-    if (selection.value.kind === 'barline') return { kind: 'hint', message: t.hintBarline }
-    return { kind: 'hint', message: timeHint.value }
 })
 
-// Keep the announcement in sync when a preview closes. Repeated taps and
-// drags have their own readouts and would interrupt each other here.
+// Announce committed changes, not every tap, keystroke or drag update.
 const liveAnnouncement = computed(() => {
     const status = leftStatus.value
-    if (!status || status.kind === 'tapping') return ''
-    if (status.kind === 'hint' && status === lastFeedback.value) {
-        const first = draft.value.anchors[0]
-        return first ? `${formatSectionBpm(first.bpm)} BPM. ${status.message}` : status.message
-    }
-    if (status.kind !== 'hint' && status.kind !== 'feedback') return status.message
-    // The time field already has the hint as its accessible description.
-    const feedback =
-        status.kind === 'feedback' && !inspectorRef.value?.editingTime ? status.message : ''
+    if (status?.kind === 'tapping') return ''
+    if (status && status.kind !== 'feedback' && status.kind !== 'suggestions') return status.message
+    const feedback = status?.message ?? lastFeedback.value?.message ?? ''
     if (draft.value !== history.current().draft || hasUncommittedInput.value) return feedback
     const shift = rightStatus.value
-    if (shift?.kind !== 'timingShift') return feedback
-    return feedback ? `${feedback} · ${shift.message}` : shift.message
+    if (shift?.kind === 'timingShift')
+        return feedback ? `${feedback} · ${shift.message}` : shift.message
+    return feedback
 })
 
 const onStatusAction = (kind: TimingStatusState['kind']) => {
@@ -2100,10 +2043,6 @@ const onApply = async () => {
     emit('close', pending)
 }
 
-const onChooseAudio = () => {
-    void chooseAudio()
-}
-
 const canApply = computed(
     () =>
         hasChanges.value &&
@@ -2157,7 +2096,7 @@ const workspaceGridStyle = computed(() =>
 
 <template>
     <BaseModal :title="i18n.commands.timing.title" fill @close="onRequestClose">
-        <template #header>
+        <template v-if="bgmBuffer" #header>
             <div
                 class="flex min-w-0 flex-1 items-center justify-between gap-1.5 pl-0.5 min-[28rem]:pl-2"
             >
@@ -2215,7 +2154,6 @@ const workspaceGridStyle = computed(() =>
                         </svg>
                     </button>
                     <button
-                        v-if="bgmBuffer"
                         ref="moreTrigger"
                         type="button"
                         class="ghost ghost-band flex size-8 shrink-0 items-center justify-center rounded-full text-base"
@@ -2231,7 +2169,6 @@ const workspaceGridStyle = computed(() =>
                     </button>
                     <!-- Keep the Detect label during analysis to preserve the header width. -->
                     <button
-                        v-if="bgmBuffer"
                         v-focus-rescue="() => root"
                         type="button"
                         class="btn btn-secondary h-8 shrink-0 rounded-full px-3 text-sm font-normal max-[23rem]:px-2 max-[23rem]:text-xs"
@@ -2262,7 +2199,8 @@ const workspaceGridStyle = computed(() =>
             ref="root"
             v-focus-rescue="() => root"
             tabindex="-1"
-            class="flex min-h-0 flex-1 flex-col overflow-hidden outline-none"
+            class="flex flex-col outline-none"
+            :class="bgmBuffer && '[container-type:size] min-h-0 flex-1 overflow-hidden'"
             role="group"
             :aria-label="i18n.commands.timing.title"
             data-timing-root
@@ -2276,7 +2214,7 @@ const workspaceGridStyle = computed(() =>
             <div
                 v-if="!bgmBuffer"
                 v-focus-rescue="() => root"
-                class="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 p-6 text-center"
+                class="flex flex-col items-center p-6 text-center"
                 data-timing-empty
             >
                 <div v-if="isDecodingBgm" class="flex w-full max-w-sm flex-col gap-2">
@@ -2285,18 +2223,16 @@ const workspaceGridStyle = computed(() =>
                     }}</span>
                     <WaitBar :labelledby="`${ids}-decoding`" />
                 </div>
-                <template v-else>
-                    <p class="text-fg/80">{{ i18n.commands.timing.noBgm }}</p>
-                    <button
-                        type="button"
-                        class="btn btn-primary h-9 min-w-24 rounded-full px-4"
-                        data-autofocus
-                        data-timing-choose-audio
-                        @click="onChooseAudio"
-                    >
-                        {{ i18n.notice.chooseAudio }}
-                    </button>
-                </template>
+                <button
+                    v-else
+                    type="button"
+                    class="btn btn-primary h-9 min-w-24 rounded-full px-4"
+                    data-autofocus
+                    data-timing-choose-audio
+                    @click="chooseAudio()"
+                >
+                    {{ i18n.notice.chooseAudio }}
+                </button>
             </div>
 
             <!-- Active workspace: one CSS Grid across all 4 layout forms -->
@@ -2339,43 +2275,57 @@ const workspaceGridStyle = computed(() =>
                     />
                 </div>
 
-                <div
-                    class="timing-area-canvas min-h-0 min-w-0 overflow-hidden"
-                    @pointerdown="onCanvasPointerDown"
-                >
-                    <TimingTimelineCanvas
-                        ref="timelineRef"
-                        :buffer="bgmBuffer"
-                        :draft="previewDraft"
+                <div class="timing-area-canvas flex min-w-0 flex-col">
+                    <div class="min-h-0 flex-1 overflow-hidden" @pointerdown="onCanvasPointerDown">
+                        <TimingTimelineCanvas
+                            ref="timelineRef"
+                            :buffer="bgmBuffer"
+                            :draft="previewDraft"
+                            :form="form"
+                            :playhead
+                            :is-playing="isPlaying"
+                            :follow-enabled="followEnabled"
+                            :selection="timelineSelection"
+                            :loop-range="activeLoopRange"
+                            :snap="snap"
+                            :lock-later="lockLater"
+                            :model="cachedModel"
+                            :suggestions="suggestions"
+                            :note-beats="noteBeats"
+                            :previewing="!!timingPreview"
+                            :context-guide-time-s="contextMenuReq?.target.timeS"
+                            :before-interact="commitBeforeCanvasInteract"
+                            :can-follow-marker="canFollowMarker"
+                            @seek="onSeek"
+                            @track-marker="playheadPosition = clampTime($event)"
+                            @scrub-start="onScrubStart"
+                            @scrub-move="onScrubMove"
+                            @scrub-end="onScrubEnd"
+                            @select="selectDraft"
+                            @select-suggestion="onSelectSuggestion"
+                            @preview-draft="onPreviewDraft"
+                            @commit-drag="onCommitDrag"
+                            @cancel-drag="onCancelDrag"
+                            @update-loop-range="cueLoop"
+                            @add-section-at-beat="placeSection('add', $event)"
+                            @open-context-menu="onOpenCanvasContextMenu"
+                        />
+                    </div>
+                    <TimingStatusLine
+                        :detail-open="popup?.kind === 'detail'"
+                        :sections-open
                         :form="form"
-                        :playhead
-                        :is-playing="isPlaying"
-                        :follow-enabled="followEnabled"
-                        :selection="timelineSelection"
-                        :loop-range="activeLoopRange"
-                        :snap="snap"
-                        :lock-later="lockLater"
-                        :model="cachedModel"
-                        :suggestions="suggestions"
-                        :weak-regions="weakRegions"
-                        :note-beats="noteBeats"
-                        :previewing="!!timingPreview"
-                        :context-guide-time-s="contextMenuReq?.target.timeS"
-                        :before-interact="commitBeforeCanvasInteract"
-                        :can-follow-marker="canFollowMarker"
-                        @seek="onSeek"
-                        @track-marker="playheadPosition = clampTime($event)"
-                        @scrub-start="onScrubStart"
-                        @scrub-move="onScrubMove"
-                        @scrub-end="onScrubEnd"
-                        @select="selectDraft"
-                        @select-suggestion="onSelectSuggestion"
-                        @preview-draft="onPreviewDraft"
-                        @commit-drag="onCommitDrag"
-                        @cancel-drag="onCancelDrag"
-                        @update-loop-range="cueLoop"
-                        @add-section-at-beat="placeSection('add', $event)"
-                        @open-context-menu="onOpenCanvasContextMenu"
+                        :left-status="leftStatus"
+                        :right-status="rightStatus"
+                        :warning-id="warningId"
+                        :error-id="errorId"
+                        :error-detail="detectError?.detail"
+                        :live-announcement="liveAnnouncement"
+                        @action="onStatusAction"
+                        @cancel-preview="onCancelPreview"
+                        @review-suggestions="toggleSectionsPopup($event, true)"
+                        @toggle-popup="togglePopup"
+                        @close-popup="closePopup"
                     />
                 </div>
 
@@ -2513,7 +2463,7 @@ const workspaceGridStyle = computed(() =>
                             class="btn btn-secondary relative h-8 shrink-0 touch-manipulation rounded-full px-1.5 text-xs whitespace-nowrap tabular-nums before:absolute before:-inset-x-0.5 before:-inset-y-1"
                             :class="{ 'is-pressed': activeNudgeDelta === delta }"
                             :disabled="!!timingPreview"
-                            :aria-description="timeHint"
+                            :aria-description="nudgeTarget"
                             :data-timing-nudge="delta"
                             @mousedown.prevent
                             @pointerdown="onNudgePointerDown(delta, $event)"
@@ -2559,7 +2509,6 @@ const workspaceGridStyle = computed(() =>
                         :draft="previewDraft"
                         :selected-index="previewIndex"
                         :error-id="errorId"
-                        :time-hint="timeHint"
                         :apply-field="onCommitField"
                         :settle-step="settleStep"
                         :preview-step="onPreviewStep"
@@ -2582,7 +2531,7 @@ const workspaceGridStyle = computed(() =>
                             { 'is-pressed': activeNudgeDelta === delta },
                         ]"
                         :disabled="!!timingPreview"
-                        :aria-description="timeHint"
+                        :aria-description="nudgeTarget"
                         :data-timing-nudge="delta"
                         @mousedown.prevent
                         @pointerdown="onNudgePointerDown(delta, $event)"
@@ -2659,26 +2608,6 @@ const workspaceGridStyle = computed(() =>
                     class="timing-area-spacer border-l border-fg/15 bg-modal"
                     aria-hidden="true"
                 />
-
-                <div class="timing-area-status min-w-0">
-                    <TimingStatusLine
-                        :detail-open="popup?.kind === 'detail'"
-                        :sections-open
-                        :form="form"
-                        :left-status="leftStatus"
-                        :right-status="rightStatus"
-                        :warning-id="warningId"
-                        :error-id="errorId"
-                        :error-detail="detectError?.detail"
-                        :live-announcement="liveAnnouncement"
-                        :side-width-px="effectiveSideWidthPx"
-                        @action="onStatusAction"
-                        @cancel-preview="onCancelPreview"
-                        @review-suggestions="toggleSectionsPopup($event, true)"
-                        @toggle-popup="togglePopup"
-                        @close-popup="closePopup"
-                    />
-                </div>
             </div>
 
             <!-- 1x1 anchor for canvas right-click / long-press context menu -->
@@ -2743,42 +2672,32 @@ const workspaceGridStyle = computed(() =>
 </template>
 
 <style scoped>
-[data-timing-root] {
-    container-type: size;
-}
-
-/* Reserve two lines for feedback. Longer translations can take a third
-   line from the canvas without pushing the actions off the screen. */
+/* Feedback takes space from the waveform so Tap and the fields stay in place. */
 .timing-grid {
     display: grid;
 }
 
 .timing-grid-two {
     grid-template-columns: minmax(0, 1fr) 1px var(--timing-side, 272px);
-    grid-template-rows: 3rem minmax(0, 1fr) 2.5rem 6.75rem 2.25rem 2.25rem minmax(
-            2.25rem,
-            max-content
-        );
+    grid-template-rows: 3rem minmax(0, 1fr) 2.5rem 6.75rem 2.25rem 2.25rem;
     grid-template-areas:
         'transport divider list'
         'canvas    divider list'
         'canvas    divider lock'
         'canvas    divider fields'
         'canvas    divider nudges'
-        'canvas    divider actions'
-        'status    status  status';
+        'canvas    divider actions';
 }
 
 .timing-grid-land {
     grid-template-columns: minmax(0, 1fr) clamp(12.75rem, 31%, 15rem);
-    grid-template-rows: 2.25rem 5.75rem 2.125rem auto minmax(0, 1fr) minmax(2.25rem, max-content);
+    grid-template-rows: 2.25rem 5.75rem 2.125rem auto minmax(0, 1fr);
     grid-template-areas:
         'transport stepper'
         'canvas    fields'
         'canvas    nudges'
         'canvas    actions'
-        'canvas    spacer'
-        'status    status';
+        'canvas    spacer';
 }
 
 .timing-grid-land .timing-area-actions {
@@ -2787,38 +2706,27 @@ const workspaceGridStyle = computed(() =>
 
 .timing-grid-one {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) 2.5rem 2.5rem minmax(3.5rem, max-content) 2.5rem minmax(
-            2.5rem,
-            max-content
-        );
+    grid-template-rows: 1fr 2.5rem 2.5rem minmax(3.5rem, max-content) 2.5rem;
     grid-template-areas:
         'canvas'
         'transport'
         'stepper'
         'fields'
-        'actions'
-        'status';
+        'actions';
 }
 
 .timing-grid-short {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) 2.25rem 2.25rem minmax(3rem, max-content) minmax(
-            2.25rem,
-            max-content
-        );
+    grid-template-rows: minmax(9rem, 1fr) 2.25rem 2.25rem max-content;
     grid-template-areas:
         'canvas'
         'transport'
         'stepper'
-        'fields'
-        'status';
+        'fields';
 }
 
 /* Make room for the proposed values and any note shift. */
 @container (max-height: 19.5rem) {
-    .timing-grid-short:has(.timing-area-fields:disabled) {
-        grid-template-rows: minmax(0, 1fr) 2.25rem 2.25rem 0 minmax(2.25rem, max-content);
-    }
     .timing-grid-land:has(.timing-area-fields:disabled) .timing-area-actions,
     .timing-grid-short .timing-area-fields:disabled {
         display: none;
@@ -2828,16 +2736,19 @@ const workspaceGridStyle = computed(() =>
 /* Put actions beside nudges to keep the status and preview controls visible. */
 @container (max-height: 14.5rem) {
     .timing-grid-land {
-        grid-template-rows: 2.125rem minmax(5.25rem, 1fr) 2.125rem minmax(2.125rem, max-content);
+        grid-template-rows: 2.125rem minmax(5.25rem, 1fr) 2.125rem;
         grid-template-areas:
             'transport stepper'
             'canvas    fields'
-            'actions   nudges'
-            'status    status';
+            'actions   nudges';
     }
 
     .timing-grid-land:has(.timing-area-fields:disabled) .timing-area-canvas {
         grid-row-end: 4;
+    }
+    .timing-grid-land .timing-area-actions {
+        border-left-width: 0;
+        border-top-width: 1px;
     }
     .timing-grid-land .timing-area-spacer {
         display: none;
@@ -2847,13 +2758,12 @@ const workspaceGridStyle = computed(() =>
 /* Keep the focused input mounted and all four fields above the on-screen keyboard. */
 [data-keyboard] .timing-grid {
     grid-template:
-        'canvas' minmax(0, 1fr)
+        'canvas' 1fr
         'fields' minmax(3rem, max-content)
-        'status' minmax(2rem, max-content)
         / minmax(0, 1fr);
 }
 
-[data-keyboard] .timing-grid > :not(.timing-area-canvas, .timing-area-fields, .timing-area-status) {
+[data-keyboard] .timing-grid > :not(.timing-area-canvas, .timing-area-fields) {
     display: none;
 }
 
@@ -2914,9 +2824,5 @@ const workspaceGridStyle = computed(() =>
 }
 .timing-area-spacer {
     grid-area: spacer;
-}
-.timing-area-status {
-    display: grid;
-    grid-area: status;
 }
 </style>

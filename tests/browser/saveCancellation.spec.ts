@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { en, said } from './messages'
 import {
     builds,
     edit,
@@ -137,9 +138,7 @@ test('dismissing the save picker writes nothing, downloads nothing and binds not
 test('a picker failure is shown as an error, never a download', async ({ page }) => {
     await installSave(page, 'pickerFailure')
     await firstSave(page)
-    await expect(page.getByRole('dialog')).toContainText(
-        'The browser did not allow writing to coconut.nxsp.',
-    )
+    await expect(page.getByRole('dialog')).toContainText('Write access denied for coconut.nxsp.')
     expect(await page.evaluate(() => window.saveReview.downloads)).toEqual([])
     expect(await bound(page)).toBeUndefined()
 })
@@ -164,7 +163,7 @@ test('a failed first Save aborts, gives its reason with the empty file and leave
     await installSave(page, 'writeFailure')
     await firstSave(page)
     const dialog = page.getByRole('dialog')
-    await expect(dialog).toContainText('There is not enough space to write coconut.nxsp.')
+    await expect(dialog).toContainText(said(en.save.noSpace, 'coconut.nxsp'))
     await expect(dialog).toContainText('The file is now empty.')
     await expect(dialog.getByRole('button', { name: 'Save As…', exact: true })).toBeVisible()
     expect(await page.evaluate(() => window.saveReview.events)).toEqual([

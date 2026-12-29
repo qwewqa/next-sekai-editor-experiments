@@ -4,7 +4,6 @@ import { showChoice, type Choice } from '../../../modals/choice'
 import type { FileError } from '../../../platform'
 import { inlineName } from '../../../utils/inlineName'
 import { interpolate } from '../../../utils/interpolate'
-import { markExportUsed } from '../../file/flags'
 import { notify } from '../../notification'
 import { fileErrorKey } from './errorText'
 import type { ExportUi } from './flow'
@@ -36,19 +35,13 @@ const chooseAnother = {
 
 export const exportUi: ExportUi = {
     // Choose Another… is the safe default; Replace overwrites, keeping nothing.
-    conflict: (name, disk, opened) =>
+    conflict: (name, disk) =>
         showChoice({
-            title: interpolate(() => i18n.value.conflict.exportTitle, inlineName(name)),
+            title: interpolate(() => i18n.value.conflict.title, inlineName(name)),
             message: () =>
-                `${interpolate(
-                    () =>
-                        opened
-                            ? i18n.value.conflict.exportBodyOpened
-                            : i18n.value.conflict.exportBody,
-                    inlineName(name),
-                )()}\n${formatSize(disk.size)}${
-                    disk.lastModified === undefined ? '' : ` · ${formatTime(disk.lastModified)}`
-                }`,
+                disk.lastModified === undefined
+                    ? formatSize(disk.size)
+                    : `${formatSize(disk.size)} · ${formatTime(disk.lastModified)}`,
             choices: [
                 {
                     value: 'replace' as const,
@@ -96,7 +89,6 @@ export const exportUi: ExportUi = {
     },
     // Called, not referenced: history imports this module's importers at load.
     markExported: (name, delivery) => {
-        markExportUsed()
         markExported(name, delivery)
     },
     downloadReady: async ({ name, size }) => {

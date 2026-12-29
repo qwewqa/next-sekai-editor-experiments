@@ -9,8 +9,6 @@ import { createSessionDescriptor } from '../../../history/session'
 import { i18n } from '../../../i18n'
 import { LEVEL_FILE_MAX_BYTES } from '../../../levelData/fileLimit'
 import { isGzip } from '../../../levelData/gzip'
-import type { parseLevelData } from '../../../levelData/parse'
-import type { LevelDataReport } from '../../../levelData/report'
 import {
     getLevelDataRevision,
     getRevisionWarning,
@@ -42,6 +40,7 @@ import {
     RefusedFileError,
     tryImport,
     UnsupportedFileError,
+    type Parsed,
 } from './levelData'
 import OpenIcon from './OpenIcon.vue'
 import { dropOpen, endOpen, openFormat, startOpen } from './report'
@@ -201,7 +200,6 @@ const openData = async (
     handle: FileSystemFileHandle | undefined,
     request: SwitchRequest,
 ) => {
-    let sourceBuffer: ArrayBuffer | undefined
     let warning: OpenWarning | undefined
     // Values this build does not know: the level opens only after its confirm.
     let newerValues: (() => Promise<OpenWarning | undefined>) | undefined
@@ -216,7 +214,6 @@ const openData = async (
                 if (file.size > LEVEL_FILE_MAX_BYTES)
                     throw new FileTooLargeError('The file is over the limit')
                 const buffer = await file.arrayBuffer()
-                sourceBuffer = buffer
                 signal.throwIfAborted()
                 if (!request.isCurrent()) return
 
@@ -229,10 +226,8 @@ const openData = async (
                 openFormat(type)
                 const parsed = parseImported(type, data)
                 if (parsed.type === 'levelData') {
-                    const { levelData, chart, report } = parsed
-                    const apply = () =>
-                        applyLevelData(file, handle, buffer, levelData, chart, report, request)
-                    if (report.hasUnknownValue) {
+                    const apply = () => applyLevelData(file, handle, buffer, parsed, request)
+                    if (parsed.report.hasUnknownValue) {
                         newerValues = apply
                         return
                     }
@@ -258,7 +253,7 @@ const openData = async (
         const apply = newerValues
         const choice = await confirmNewerValues(file.name)
         // Cancel opens nothing and leaves the session as it was.
-        if (!choice || !sourceBuffer || !request.isCurrent()) return
+        if (!choice || !request.isCurrent()) return
         warning = await apply()
         await opened('levelData', request)
     }
@@ -282,7 +277,14 @@ export const localizedOpenError = (error: unknown) => {
 }
 
 /** What an opened level left out, or the engine revision it was made for. */
-export type OpenWarning = RevisionWarning | 'unsupportedParts'
+type ParsedLevel = Extract<Parsed, { type: 'levelData' }>
+type OpenWarning = RevisionWarning | 'unsupportedParts'
+
+// Unknown values were confirmed before opening. Warn only about other changes.
+export const levelWarning = ({ report, levelData, chart }: ParsedLevel): OpenWarning | undefined =>
+    report.entries.some(({ kind }) => kind === 'archetype' || kind === 'field')
+        ? 'unsupportedParts'
+        : getRevisionWarning(getLevelDataRevision(levelData.entities), chart)
 
 /** The "Open a Copy" choice for a level with values this build does not know. */
 export const confirmNewerValues = (name: string) =>
@@ -316,12 +318,10 @@ const applyLevelData = async (
     file: File,
     handle: FileSystemFileHandle | undefined,
     buffer: ArrayBuffer,
-    levelData: ReturnType<typeof parseLevelData>,
-    chart: Chart,
-    report: LevelDataReport,
+    parsed: ParsedLevel,
     request: SwitchRequest,
-): Promise<RevisionWarning | 'unsupportedParts' | undefined> => {
-    const revisionWarning = getRevisionWarning(getLevelDataRevision(levelData.entities), chart)
+): Promise<OpenWarning | undefined> => {
+    const { chart, offset, report } = parsed
     const complete = report.isEmpty
     const disk =
         complete && isGzip(buffer) && handle
@@ -329,7 +329,7 @@ const applyLevelData = async (
                   new File([buffer], file.name, { lastModified: file.lastModified }),
               )
             : undefined
-    if (resetImported(request, chart, levelData.bgmOffset, file)) {
+    if (resetImported(request, chart, offset, file)) {
         if (!complete) exportMemory.partial = true
         if (complete && isGzip(buffer)) {
             exportMemory.sourceName = file.name
@@ -337,7 +337,7 @@ const applyLevelData = async (
                 exportMemory.target = { name: handle.name, handle, disk, exported: false }
         }
     }
-    return complete ? revisionWarning : 'unsupportedParts'
+    return levelWarning(parsed)
 }
 
 /** After an open: stores the chain's Export fields and shows the notice. */
