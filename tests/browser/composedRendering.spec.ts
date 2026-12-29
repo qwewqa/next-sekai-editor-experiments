@@ -1,8 +1,8 @@
-import { expect, test } from '@playwright/test'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { expect, test, type Page } from '@playwright/test'
+import { readFileSync } from 'node:fs'
 import { openEditor } from './editorFixture'
 
-const settle = async (page: import('@playwright/test').Page) =>
+const settle = async (page: Page) =>
     page.evaluate(async () => {
         const { clearNotification } = await import('/src/editor/notification.ts')
         clearNotification()
@@ -12,6 +12,14 @@ const settle = async (page: import('@playwright/test').Page) =>
             requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
         )
     })
+
+// A screenshot of the chart also includes the floating toolbar.
+const chartImage = async (page: Page) => {
+    const url = await page
+        .locator('canvas.editor-chart')
+        .evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL())
+    return Buffer.from(url.split(',')[1]!, 'base64')
+}
 
 test.beforeEach(async ({ page }) => {
     await openEditor(page)
@@ -56,15 +64,14 @@ test('composed canvas shows moving stage shapes and keeps projected notes select
         view.layout = 'basic'
         view.laneDivision = 4
     })
-    const canvas = page.locator('canvas.editor-chart')
     await settle(page)
-    const basic = await canvas.screenshot()
+    const basic = await chartImage(page)
     await page.evaluate(() => {
         window.editorTest.view.layout = 'composed'
     })
     await settle(page)
     await expect.poll(() => page.evaluate(() => window.editorFrames.chart)).toBeGreaterThan(1)
-    const composed = await canvas.screenshot({ path: testInfo.outputPath('composed-stages.png') })
+    const composed = await chartImage(page)
     expect(composed.equals(basic)).toBe(false)
     // Reusing the canvas and connector cache must not leave any projected art
     // behind when returning to Basic, even on a dynamic chart.
@@ -72,19 +79,42 @@ test('composed canvas shows moving stage shapes and keeps projected notes select
         window.editorTest.view.layout = 'basic'
     })
     await settle(page)
-    const returnedBasic = await canvas.screenshot()
+    const returnedBasic = await chartImage(page)
     if (!returnedBasic.equals(basic)) {
-        writeFileSync(testInfo.outputPath('basic-before-layout.png'), basic)
-        writeFileSync(testInfo.outputPath('basic-after-layout.png'), returnedBasic)
         await testInfo.attach('basic-before-layout.png', { body: basic, contentType: 'image/png' })
         await testInfo.attach('basic-after-layout.png', {
             body: returnedBasic,
             contentType: 'image/png',
         })
+        await expectRestoredChart(page, basic, returnedBasic)
     }
-    // Rebuilding Pixi batches can round a few intersections differently: the
-    // measured fixture changes 26 pixels by at most 5 RGB levels. Keep every
-    // interior pixel and dimension exact, and bound differences at existing edges.
+    await page.evaluate(() => {
+        window.editorTest.view.layout = 'composed'
+    })
+    await settle(page)
+    const position = await page.evaluate(async () => {
+        const { createComposedLayout } = await import('/src/editor/composed.ts')
+        const note = [...window.editorTest.store.getAllEntities()].find(
+            (entity) => entity.type === 'note' && entity.beat === 5,
+        )!
+        if (note.type !== 'note') throw new Error('Expected note')
+        const { left, size } = createComposedLayout(
+            window.editorTest.history.state.value,
+        ).notePosition(note)
+        return window.editorTest.point(left + size / 2, note.beat)
+    })
+    await page.mouse.click(position.x, position.y)
+    await expect
+        .poll(() => page.evaluate(() => window.editorTest.snapshot().selected))
+        .toEqual([{ type: 'note', beat: 5, left: 0, size: 2 }])
+    await settle(page)
+    await page.screenshot({ path: testInfo.outputPath('composed-selected.png') })
+    expect(errors).toEqual([])
+})
+
+const expectRestoredChart = async (page: Page, basic: Buffer, returnedBasic: Buffer) => {
+    // Rebuilding Pixi batches can round a few intersections differently.
+    // Allow small differences only at existing edges.
     const restored = await page.evaluate(
         async ({ before, after }) => {
             const read = async (png: string) => {
@@ -141,42 +171,19 @@ test('composed canvas shows moving stage shapes and keeps projected notes select
     expect(restored.max).toBeLessThanOrEqual(5)
     expect(restored.interior).toBe(0)
     expect(restored.changed).toBeLessThanOrEqual(64)
-    await page.evaluate(() => {
-        window.editorTest.view.layout = 'composed'
-    })
-    await settle(page)
-    const position = await page.evaluate(async () => {
-        const { createComposedLayout } = await import('/src/editor/composed.ts')
-        const note = [...window.editorTest.store.getAllEntities()].find(
-            (entity) => entity.type === 'note' && entity.beat === 5,
-        )!
-        if (note.type !== 'note') throw new Error('Expected note')
-        const { left, size } = createComposedLayout(
-            window.editorTest.history.state.value,
-        ).notePosition(note)
-        return window.editorTest.point(left + size / 2, note.beat)
-    })
-    await page.mouse.click(position.x, position.y)
-    await expect
-        .poll(() => page.evaluate(() => window.editorTest.snapshot().selected))
-        .toEqual([{ type: 'note', beat: 5, left: 0, size: 2 }])
-    await settle(page)
-    await page.screenshot({ path: testInfo.outputPath('composed-selected.png') })
-    expect(errors).toEqual([])
-})
+}
 
 test('the composed preference leaves non-dynamic chart pixels unchanged', async ({ page }) => {
     await page.evaluate(() => {
         window.editorTest.view.layout = 'basic'
     })
     await settle(page)
-    const canvas = page.locator('canvas.editor-chart')
-    const basic = await canvas.screenshot()
+    const basic = await chartImage(page)
     await page.evaluate(() => {
         window.editorTest.view.layout = 'composed'
     })
     await settle(page)
-    expect((await canvas.screenshot()).equals(basic)).toBe(true)
+    expect((await chartImage(page)).equals(basic)).toBe(true)
 })
 
 test('a stationary composed stage has no horizontal slice seams at fractional DPR', async ({
