@@ -52,6 +52,7 @@ const state = shallowRef<{
     // Audio time at which bgmTime begins, including any initial preroll.
     contextTime: number
 
+    stopWatching: () => void
     sounds: ReturnType<typeof createSoundScheduler>
 }>()
 export const isPlaying = computed(() => !!state.value)
@@ -87,16 +88,10 @@ let resumeSince: number | undefined
 let contextUnlocked = context.state === 'running'
 // The clock's last reading while playing, and when it changed.
 let clockReading: { time: number; at: number } | undefined
-/** The hash of the BGM Play started without audio, while it is still decoding. */
-let awaitedBgm: string | undefined
+
 const scheduleAudio = () => {
     if (!state.value) return
-    // Audio that arrives for the BGM Play started with plays from there on.
-    const { buffer, meta } = bgm.value
-    if (awaitedBgm !== undefined && buffer && meta?.hash === awaitedBgm) {
-        awaitedBgm = undefined
-        state.value.sounds.adoptBgm(buffer)
-    }
+    state.value.sounds.syncBgm(bgm.value)
     if (!areSfxReady) return
     state.value.sounds.schedule()
 }
@@ -201,10 +196,11 @@ export const startPlayer = (
         bgmTime,
         contextTime,
 
+        stopWatching: watch([bpms, bgm, store], scheduleAudio),
         sounds: createSoundScheduler({
             context,
             source: () => ({ store: store.value, bpms: bpms.value }),
-            buffers: { sfx: sfxBuffers, bgm: bgm.value },
+            sfx: sfxBuffers,
             volumes: {
                 bgm: () => (isBgmEnabled.value ? settings.playBgmVolume : 0),
                 sfx: () => (isSfxEnabled.value ? settings.playSfxVolume : 0),
@@ -220,9 +216,6 @@ export const startPlayer = (
         if (state.value?.token === token) fail()
     })
     stopPreviewPlayer()
-
-    state.value.sounds.startBgm()
-    awaitedBgm = bgm.value.buffer ? undefined : bgm.value.meta?.hash
 
     // Queue the first window even if resume is pending; native audio starts and
     // the cursor share the same suspended clock, and stop cancels these sources.
@@ -242,12 +235,12 @@ export const startPlayer = (
 // `immediately` skips the fade, because a fade on a clock that stands still never ends.
 const stopPlayback = (immediately: boolean) => {
     displayClockState = undefined
-    awaitedBgm = undefined
     clearScheduler()
     clearTimeout(startCheck)
     startCheck = undefined
     if (!state.value) return
 
+    state.value.stopWatching()
     state.value.sounds.stop(immediately)
 
     state.value = undefined
@@ -328,7 +321,7 @@ export const startClipPlayer = (options: {
     const sounds = createSoundScheduler({
         context: started,
         source: () => options.source,
-        buffers: { sfx: sfxBuffers, bgm: options.bgm },
+        sfx: sfxBuffers,
         volumes: { bgm: () => options.volumes().bgm, sfx: () => options.volumes().sfx },
         start: { time: options.time, contextTime, speed: 1 },
     })
@@ -357,7 +350,7 @@ export const startClipPlayer = (options: {
     resumeContext(() => {
         if (!stopped) fail()
     })
-    sounds.startBgm()
+    sounds.syncBgm(options.bgm)
     if (areSfxReady) sounds.schedule()
     return {
         /** The chart time now playing, smoothed for drawing. */

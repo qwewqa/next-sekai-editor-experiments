@@ -5,8 +5,12 @@ import { registerHooks } from 'node:module'
 import test from 'node:test'
 import { queryObjects } from 'node:v8'
 import { nextTick, type ShallowRef } from 'vue'
+import type { Chart } from '../../src/chart'
 import type { State } from '../../src/state'
 import { createState } from '../../src/state'
+import { createSlideId } from '../../src/state/entities/slides'
+import { addNote } from '../../src/state/mutations/slides/note'
+import { createTransaction } from '../../src/state/transaction'
 import { soundCharts, soundClips } from '../helpers/playerSounds'
 import { goldenChart, note } from '../local/records/charts'
 
@@ -199,12 +203,9 @@ const scheduler = (context: Context, read = () => soundCharts()[2]!) =>
     createSoundScheduler({
         context: context as unknown as AudioContext,
         source: read,
-        buffers: {
-            sfx: Object.fromEntries(
-                soundClips.map((clip) => [clip, { clip } as unknown as AudioBuffer]),
-            ),
-            bgm: { offset: 0 },
-        },
+        sfx: Object.fromEntries(
+            soundClips.map((clip) => [clip, { clip } as unknown as AudioBuffer]),
+        ),
         volumes: { bgm: () => 60, sfx: () => 80 },
         start: { time: 0, contextTime: 10, speed: 1 },
     })
@@ -239,6 +240,116 @@ test('schedulers on one context own their spacing, volume and stop calls', () =>
         secondGains,
     )
     second.stop(true)
+})
+
+const atTempo = (bpm: number, slides: Chart['slides']) =>
+    createState({ ...goldenChart().chart, bpms: [{ beat: 0, bpm }], timeScales: [], slides }, 0)
+
+const starts = () => calls.filter(([method]) => method === 'start')
+const startTimes = () => starts().map(([, , time]) => time)
+
+test('changing the tempo replaces queued hits and holds before the next timer tick', async (t) => {
+    const chart = (bpm: number) => atTempo(bpm, [[note(0.5), note(1.5, { sfx: 'none' })]])
+    playbackContext.currentTime = 10
+    state.value = chart(60)
+    calls = []
+    player.startPlayer(0, 1, () => assert.fail('start failed'), 0)
+    t.after(player.stopPlayer)
+    assert.deepEqual(startTimes(), [10.5, 10.5])
+    const queued = starts().map(([, id]) => id)
+    calls = []
+    playbackContext.currentTime = 10.1
+    state.value = chart(120)
+    await nextTick()
+    const stops = calls.filter(([method]) => method === 'stop')
+    assert.deepEqual(
+        stops.filter(([, , time]) => time === null).map(([, id]) => id),
+        queued,
+    )
+    assert.deepEqual(startTimes(), [10.25, 10.25])
+    assert.ok(stops.some(([, , time]) => time === 10.75))
+
+    // Undo during the hold. Resume its sound without replaying the tap.
+    calls = []
+    playbackContext.currentTime = 10.6
+    state.value = chart(60)
+    await nextTick()
+    assert.deepEqual(startTimes(), [10.6])
+    assert.ok(calls.some(([method, , time]) => method === 'stop' && time === 11.5))
+})
+
+test('Play follows notes through History at the same tempo', async (t) => {
+    const chart = atTempo(60, [[note(0), note(2)]])
+    playbackContext.currentTime = 10
+    state.value = chart
+    calls = []
+    player.startPlayer(0, 1, () => assert.fail('start failed'), 0)
+    t.after(player.stopPlayer)
+    const hold = starts()[1]![1]
+
+    // A new tap is audible in the current window without restarting the hold.
+    calls = []
+    playbackContext.currentTime = 10.1
+    const edit = createTransaction(chart)
+    addNote(edit, createSlideId(), note(0.5))
+    const withTap = edit.commit([])
+    state.value = withTap
+    await nextTick()
+    assert.deepEqual(startTimes(), [10.5])
+    const tap = starts()[0]![1]
+
+    playbackContext.currentTime = 10.2
+    state.value = atTempo(60, [])
+    await nextTick()
+    assert.deepEqual(
+        calls.filter(([method]) => method === 'stop'),
+        [
+            ['stop', tap, null],
+            ['stop', hold, 10.2 + 0.005],
+        ],
+    )
+
+    // Back to Now resumes the loop without replaying its first hit.
+    calls = []
+    playbackContext.currentTime = 10.3
+    state.value = withTap
+    await nextTick()
+    assert.deepEqual(startTimes(), [10.5, 10.3])
+})
+
+test('Undo and Redo keep the spacing of hits that have already started', () => {
+    const chart = (bpm: number) =>
+        atTempo(
+            bpm,
+            [4, 4 + 1 / 32, 4.5, 5].map((beat) => [note(beat)]),
+        )
+    const context = new Context()
+    const edited = chart(121)
+    let current = edited
+    const sounds = scheduler(context, () => current)
+    calls = []
+    context.currentTime = 11.49
+    sounds.schedule()
+    assert.deepEqual(startTimes(), [10 + 4 * (60 / 121), 10 + 4.5 * (60 / 121)])
+    const future = starts()[1]![1]
+
+    // Beat 4 sounded 16.5 ms before its new time. Its neighbor is now far enough away.
+    calls = []
+    context.currentTime = 11.99
+    current = chart(120)
+    sounds.schedule()
+    assert.deepEqual(startTimes(), [12 + 1 / 64, 12.25, 12.5])
+    assert.deepEqual(
+        calls.filter(([method]) => method === 'stop'),
+        [['stop', future, null]],
+    )
+
+    calls = []
+    context.currentTime = 12.29
+    current = edited
+    sounds.schedule()
+    assert.deepEqual(startTimes(), [10 + 5 * (60 / 121)])
+    sounds.stop(true)
 })
 
 test('a clock that advances during planning skips past hits and resumes a spanning hold', () => {
@@ -300,9 +411,8 @@ for (const work of [
         try {
             player.startPlayer(0, 1.5, () => assert.fail('restart failed'), 0)
             assert.equal(playbackContext.currentTime, 10.03)
-            const starts = calls.filter(([method]) => method === 'start').map(([, , when]) => when)
-            assert.ok(starts.includes(10.014), 'queue the next hit at the new speed')
-            assert.ok(starts.includes(10), 'queue the hit at the restart time')
+            assert.ok(startTimes().includes(10.014), 'queue the next hit at the new speed')
+            assert.ok(startTimes().includes(10), 'queue the hit at the restart time')
         } finally {
             player.stopPlayer()
             playbackContext.state = 'suspended'
@@ -479,7 +589,7 @@ test('hold cleanup checks the clock again before extending the next voice', asyn
     for (const active of actives) active.stop()
 })
 
-test('Play pressed while the BGM still decodes starts its audio once the decode completes', (t) => {
+test('Play follows the BGM as it finishes decoding, shifts and is removed', async (t) => {
     let schedule: () => void = () => {}
     t.mock.method(globalThis, 'setInterval', (callback: () => void) => {
         schedule = callback
@@ -519,5 +629,19 @@ test('Play pressed while the BGM still decodes starts its audio once the decode 
     playbackContext.currentTime = 13
     schedule()
     assert.equal(bgmSources().length, 1)
+
+    // Undo the offset, then the song. Both edits leave the chart clock running.
+    state.value = { ...chart, bgm: { offset: 0, meta, buffer } }
+    await nextTick()
+    assert.ok(calls.some(([method, id]) => method === 'stop' && id === source[1]))
+    const replacement = bgmSources()[1]
+    assert.ok(replacement)
+    const moved = calls.find(([method, id]) => method === 'start' && id === replacement[1])
+    assert.equal(moved?.[3], player.getPlayerTime())
+    state.value = { ...chart, bgm: { offset: 0 } }
+    schedule()
+    assert.ok(calls.some(([method, id]) => method === 'stop' && id === replacement[1]))
+    assert.equal(bgmSources().length, 2)
+    assert.equal(player.isPlaying.value, true)
     player.stopPlayer()
 })

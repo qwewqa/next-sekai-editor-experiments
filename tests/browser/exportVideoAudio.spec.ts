@@ -30,11 +30,11 @@ test('a short clip matches Play sample for sample at a nonzero In', async ({ pag
         const scheduler = createSoundScheduler({
             context: context as unknown as AudioContext,
             source: () => state,
-            buffers: { sfx, bgm },
+            sfx,
             volumes: { bgm: () => 50, sfx: () => 25 },
             start: { time: 83, contextTime: 0, speed: 1 },
         })
-        scheduler.startBgm()
+        scheduler.syncBgm(bgm)
         scheduler.schedule()
         const play = await context.startRendering()
         const blocks = []

@@ -1,4 +1,5 @@
 import { ref, watch } from 'vue'
+import { onResetState } from '../history/resetHooks'
 import { i18n } from '../i18n'
 import {
     startPlayer as _startPlayer,
@@ -6,6 +7,7 @@ import {
     getPlayerDisplayTime,
     getPlayerTime,
     previewPlayer,
+    stopPreviewPlayer,
 } from '../player'
 import { settings } from '../settings'
 import { clockNow, keepClockWhile, time } from '../time'
@@ -64,6 +66,11 @@ const transport = createTransport({
     onSpeedChange: (speed) => {
         notify(interpolate(() => i18n.value.player.changed, formatDecimal(speed)))
     },
+})
+
+onResetState(() => {
+    transport.reset()
+    stopPreviewPlayer()
 })
 
 keepClockWhile(() => transport.isPlaying)

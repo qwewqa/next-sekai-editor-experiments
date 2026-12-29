@@ -81,14 +81,20 @@ export const createTransport = ({
         followScroll = undefined
     }
 
-    const stop = (shouldReturn = false) => {
+    const endPlayback = () => {
         // Inactivity can stop a paused transport before its queued audition flushes.
         pendingAudition = undefined
-        if (!playback.value) return
-        const { returnTime } = playback.value
+        const current = playback.value
+        if (!current) return
         audio.stop()
         playback.value = undefined
-        if (shouldReturn) focus(returnTime)
+        return current
+    }
+
+    const stop = (shouldReturn = false) => {
+        const current = endPlayback()
+        if (!current) return
+        if (shouldReturn) focus(current.returnTime)
         onStop()
     }
 
@@ -209,6 +215,11 @@ export const createTransport = ({
         play,
         pause,
         stop,
+        reset: () => {
+            endPlayback()
+            endScrub()
+            cancelFollow()
+        },
         step,
         beginScrub,
         scrubTo,

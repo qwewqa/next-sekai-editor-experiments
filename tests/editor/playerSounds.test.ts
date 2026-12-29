@@ -134,6 +134,23 @@ test('explicit clips, suppressed notes and unavailable clips keep their rules', 
     }
 })
 
+test('a tap at a preview step or video frame belongs only to the window starting there', () => {
+    const chart = createState(
+        { ...goldenChart().chart, bpms: [{ beat: 0, bpm: 200 }], slides: [[note(1)], [note(7)]] },
+        0,
+    )
+    const source = sourceOf(chart)
+    const hits = (from: number, to: number) =>
+        planSounds(source, chart.bpms, clips, { from, to }, { lastSfx: {} }).events
+    for (const start of [0.1 + 0.1 + 0.1, 63 / 30]) {
+        assert.deepEqual(hits(start - 0.1, start), [])
+        assert.deepEqual(hits(start, start + 0.1), [
+            { type: 'hit', clip: 'normalTap', time: start },
+        ])
+        assert.deepEqual(hits(start + 0.000001, start + 0.1), [])
+    }
+})
+
 test('spacing and equal-time order persist across windows without changing the prior state', () => {
     const chart = soundCharts()[2]!
     const source = sourceOf(chart)

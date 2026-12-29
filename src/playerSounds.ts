@@ -61,7 +61,10 @@ export function* planHits(
     window: { from: number; to: number },
     previous: SoundPlanState,
 ): Generator<Extract<SoundEvent, { type: 'hit' }>, SoundPlanState> {
-    const beats = { min: timeToBeat(bpms, window.from), max: timeToBeat(bpms, window.to) }
+    // A frame or preview step can round just past a tap. Give the tap to the
+    // window starting there by allowing the same nanosecond at both edges.
+    const boundary = (seconds: number) => timeToBeat(bpms, Math.max(0, seconds - 1e-9))
+    const beats = { min: boundary(window.from), max: boundary(window.to) }
     const lastSfx = { ...previous.lastSfx }
     const sfxDistance = 0.02
 
@@ -180,7 +183,8 @@ export function* planHits(
         const last = times.at(-1)
         if (last !== undefined) lastSfx[type] = last
 
-        for (const time of times) yield { type: 'hit', clip: type, time }
+        for (const time of times)
+            yield { type: 'hit', clip: type, time: Math.max(window.from, time) }
     }
 
     return { until: window.to, lastSfx }

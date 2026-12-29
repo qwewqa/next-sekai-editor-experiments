@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Starting a new chart or switching sessions stops playback. BGM and offset changes now take effect during playback. Hit and hold sounds also update when notes or timing change from edits, Undo, Redo or viewing earlier steps in History.
+- Fixed rare missed hit sounds.
+
 ## 0.7.0 (2026-12-25)
 
 - Added Timing Editor for setting the BGM offset, BPM changes and meters against the waveform and spectrum. Drag a section’s label to move it in beats, its line to change its time or a barline to change BPM. Later sections can move with the change or keep their audio times. If you have customized the toolbar, add Timing Editor in Settings › Toolbar.
