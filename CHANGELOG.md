@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.8.0 (2026-12-29)
+
 - New charts start at Beat 1 and show Open Audio or Chart. The status bar has a Timing Editor button, showing the current BPM in wider windows.
 - BGM shows the file name, keeps Download BGM if a replacement fails and includes Confirm and Edit Timing. Clicking outside BGM or Level Info no longer closes it during edits.
 - In Timing Editor, Detect can time blank charts automatically with room for pickups. Charts with timing, notes or events show Suggestions, with Replace All Timing in More Actions. Detect is less likely to choose double tempo when offbeats are faint. Detect and Fit place new markers on whole beats and can add a short section when needed to align beats with the audio.
