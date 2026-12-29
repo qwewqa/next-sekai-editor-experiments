@@ -47,7 +47,7 @@ Meter sets the number of beats per bar, independent of note value, and accepts p
 
 Ticks below the spectrum mark detected beats after Detect or Fit. J and K step to the previous or next tick while paused or playing. While paused, picking a tick or stepping with J or K targets that exact beat for Add and Start Bar even with Grid snap on. Seeking elsewhere or resuming playback clears that target.
 
-The waveform menu groups actions by target time. **Set Offset** uses that time, including an exact barline or detected beat. **Add** and **Start Bar** in the menu leave the playhead in place. While paused, the same actions at the playhead and double-clicking the waveform seek to the target beat.
+The waveform menu groups actions by target time. **Set Offset** uses that time, including an exact barline or detected beat. **Add** and **Start Bar** in the menu do not seek to the target beat. The playhead can still follow the selected marker if **Start Bar** moves it. While paused, the same actions at the playhead and double-clicking the waveform seek to the target beat.
 
 When paused within 1 ms of the selected marker, the playhead follows it through a nudge, drag, field edit, Undo, Redo, Fit or **Cancel** after Fit. On the first marker, Fit leaves the playhead in place as a lead-in when the proposed start is later. An active loop or a selected tick keeps its audio position. **Replace All Timing** and automatic replacement from **Detect** keep a paused cue unless it was following the offset. Each marker after the offset gets a fresh ID, even on a second use of the same Detect result.
 
