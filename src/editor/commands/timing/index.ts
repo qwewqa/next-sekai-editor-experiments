@@ -1,4 +1,5 @@
 import type { Command } from '..'
+import { timingChartTime } from '../..'
 import { isPeeking, liveState, pushState } from '../../../history'
 import { createHistoryOperation } from '../../../history/createHistoryOperation'
 import { refuseWhilePeeking } from '../../../history/peek'
@@ -28,16 +29,16 @@ export const openTimingEditor = async () => {
     if (opening) return
     opening = true
     try {
-        for (let moves = queuedMovesSettled(); moves; moves = queuedMovesSettled()) await moves
-        if (isPeeking.value) {
-            refuseWhilePeeking()
-            return
-        }
         const loaded = await loadForAction(async () => ({
             modal: (await import('../../timing/TimingEditorModal.vue')).default,
             apply: await import('./applyTiming'),
         }))
         if (!loaded) return
+        for (let moves = queuedMovesSettled(); moves; moves = queuedMovesSettled()) await moves
+        if (isPeeking.value) {
+            refuseWhilePeeking()
+            return
+        }
         const {
             modal: TimingEditorModal,
             apply: { buildTimingState, createTimingEditGuard },
@@ -45,13 +46,17 @@ export const openTimingEditor = async () => {
         stopPlayer(false)
         const guard = createTimingEditGuard()
         try {
-            const mapped = await showModal(TimingEditorModal, {}, { size: 'large', wide: true })
-            if (!mapped) return
+            const draft = await showModal(
+                TimingEditorModal,
+                { chartTime: timingChartTime.value, isChartCurrent: () => guard.isCurrent() },
+                { size: 'large', wide: true },
+            )
+            if (!draft) return
             if (!guard.isCurrent()) {
                 notify(() => i18n.value.commands.timing.chartChanged)
                 return
             }
-            const { nextState, input } = buildTimingState(liveState.value, mapped)
+            const { nextState, input } = buildTimingState(liveState.value, draft)
             const operation = createHistoryOperation(input)
             const pushed = pushState(operation, nextState)
             if (pushed) notify(() => operation.fallback.text)

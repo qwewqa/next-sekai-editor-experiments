@@ -1,4 +1,7 @@
+import { downmixToMono, finitePcm, finiteSample } from './pcm'
 import { MELS } from './windows'
+
+export { downmixToMono } from './pcm'
 
 export const TARGET_SAMPLE_RATE = 22_050
 export const N_FFT = 1024
@@ -74,46 +77,6 @@ function sinc(t: number): number {
     return Math.sin(pt) / pt
 }
 
-const finiteSample = (v: number | undefined): number =>
-    v !== undefined && Number.isFinite(v) ? v : 0
-
-/** Downmixes planar audio channels to mono in float64, matching (L + R) / 2 for stereo. */
-export function downmixToMono(channels: readonly Float32Array[]): Float32Array {
-    if (channels.length === 0) return new Float32Array(0)
-    const first = channels[0]
-    if (!first) return new Float32Array(0)
-    if (channels.length === 1) {
-        let hasNonFinite = false
-        for (const v of first) {
-            if (!Number.isFinite(v)) {
-                hasNonFinite = true
-                break
-            }
-        }
-        if (!hasNonFinite) return first
-        const clean = new Float32Array(first.length)
-        for (let i = 0; i < first.length; i++) clean[i] = finiteSample(first[i])
-        return clean
-    }
-    const len = first.length
-    const out = new Float32Array(len)
-    if (channels.length === 2) {
-        const second = channels[1]
-        if (!second) return downmixToMono([first])
-        for (let i = 0; i < len; i++) {
-            out[i] = 0.5 * (finiteSample(first[i]) + finiteSample(second[i]))
-        }
-        return out
-    }
-    const inv = 1.0 / channels.length
-    for (let i = 0; i < len; i++) {
-        let sum = 0
-        for (const ch of channels) sum += finiteSample(ch[i])
-        out[i] = sum * inv
-    }
-    return out
-}
-
 /**
  * Polyphase Kaiser-windowed sinc resampler to `outRate` (default 22,050 Hz).
  * Computes taps per polyphase branch so memory stays small even for odd sample rates.
@@ -123,17 +86,16 @@ export function kaiserSincResample(
     inRate: number,
     outRate = TARGET_SAMPLE_RATE,
     checkAborted?: () => void,
+    onProgress?: (fraction: number) => void,
 ): Float32Array {
     const nIn = input.length
     if (nIn === 0) return new Float32Array(0)
     const rateIn = Math.round(inRate)
     const rateOut = Math.round(outRate)
     if (rateIn <= 0 || rateOut <= 0) return new Float32Array(0)
-    if (rateIn === rateOut) {
-        const copy = new Float32Array(nIn)
-        for (let i = 0; i < nIn; i++) copy[i] = finiteSample(input[i])
-        return copy
-    }
+    // Each source sample contributes to many outputs. Check it once.
+    const samples = finitePcm(input)
+    if (rateIn === rateOut) return samples.slice()
 
     const g = gcd(rateOut, rateIn)
     const up = rateOut / g
@@ -185,35 +147,51 @@ export function kaiserSincResample(
     }
     const scratchTaps = new Float64Array(tapCount)
 
-    // Evaluate y[k] = sum_{j = jLo..jHi} h[j * up + phase] * x[q - j], where k * down = q * up + phase.
-    const abortCheckStride = 16_384
-    for (let k = 0; k < nOut; k++) {
-        if (checkAborted && (k & (abortCheckStride - 1)) === 0) checkAborted()
-        const km = k * down
-        const phase = km % up
-        const q = (km - phase) / up
-        let taps: Float64Array
-        if (cachedTaps) {
-            taps = cachedTaps[phase] ?? scratchTaps
-        } else {
-            computePhaseTaps(phase, scratchTaps)
-            taps = scratchTaps
+    const offset = (k: number) => Math.floor((k * down) / up) - jHi
+    const phase = (k: number) => (k * down) % up
+    let nextCheck = 0
+    for (let k = 0; k < nOut;) {
+        if (k >= nextCheck) {
+            checkAborted?.()
+            onProgress?.(k / nOut)
+            nextCheck = k + 16_384
         }
-        // Row starts at x[q - jHi] and steps +1 per tap index up to x[q - jLo].
-        const base = q - jHi
+        const base = offset(k)
+        // Four independent sums let the CPU overlap multiplies without reordering
+        // any output's additions. The scalar path also handles both padded edges.
+        if (cachedTaps && k + 3 < nOut && base >= 0 && offset(k + 3) + tapCount <= nIn) {
+            const b1 = offset(k + 1)
+            const b2 = offset(k + 2)
+            const b3 = offset(k + 3)
+            const t0 = cachedTaps[phase(k)]
+            const t1 = cachedTaps[phase(k + 1)]
+            const t2 = cachedTaps[phase(k + 2)]
+            const t3 = cachedTaps[phase(k + 3)]
+            if (!t0 || !t1 || !t2 || !t3) throw new RangeError('Missing resampling phase')
+            let a0 = 0
+            let a1 = 0
+            let a2 = 0
+            let a3 = 0
+            for (let i = 0; i < tapCount; i++) {
+                a0 += (t0[i] ?? 0) * (samples[base + i] ?? 0)
+                a1 += (t1[i] ?? 0) * (samples[b1 + i] ?? 0)
+                a2 += (t2[i] ?? 0) * (samples[b2 + i] ?? 0)
+                a3 += (t3[i] ?? 0) * (samples[b3 + i] ?? 0)
+            }
+            out[k++] = a0
+            out[k++] = a1
+            out[k++] = a2
+            out[k++] = a3
+            continue
+        }
+
+        if (!cachedTaps) computePhaseTaps(phase(k), scratchTaps)
+        const taps = cachedTaps?.[phase(k)] ?? scratchTaps
+        const lo = Math.max(0, -base)
+        const hi = Math.min(tapCount, nIn - base)
         let acc = 0
-        if (base >= 0 && base + tapCount <= nIn) {
-            for (let idx = 0; idx < tapCount; idx++) {
-                acc += (taps[idx] ?? 0) * finiteSample(input[base + idx])
-            }
-        } else {
-            const lo = Math.max(0, -base)
-            const hi = Math.min(tapCount, nIn - base)
-            for (let idx = lo; idx < hi; idx++) {
-                acc += (taps[idx] ?? 0) * finiteSample(input[base + idx])
-            }
-        }
-        out[k] = acc
+        for (let i = lo; i < hi; i++) acc += (taps[i] ?? 0) * (samples[base + i] ?? 0)
+        out[k++] = acc
     }
     return out
 }
@@ -503,7 +481,7 @@ export function computeLogMel(
         readonly checkAborted?: () => void
     },
 ): LogMelResult {
-    const mono = downmixToMono(channels)
+    const mono = channels.length === 1 && channels[0] ? channels[0] : downmixToMono(channels)
     const durationS = sampleRate > 0 ? mono.length / sampleRate : 0
     options?.checkAborted?.()
     options?.onProgress?.(0.05)
@@ -512,6 +490,7 @@ export function computeLogMel(
         sampleRate,
         TARGET_SAMPLE_RATE,
         options?.checkAborted,
+        options?.onProgress ? (f) => options.onProgress?.(0.05 + 0.4 * f) : undefined,
     )
     options?.onProgress?.(0.45)
     const mel = logMelFrom22050(resampled, {

@@ -2,9 +2,15 @@
 
 ## Unreleased
 
-- New charts start at Beat 1.
-- Clicking outside Level Info no longer closes it during edits.
+- New charts start at Beat 1 and show Open Audio or Chart. The status bar has a Timing Editor button, showing the current BPM in wider windows.
+- BGM shows the file name, keeps Download BGM if a replacement fails and includes Confirm and Edit Timing. Clicking outside BGM or Level Info no longer closes it during edits.
+- In Timing Editor, Detect can time blank charts automatically with room for pickups. Charts with timing, notes or events show Suggestions, with Replace All Timing in More Actions. Detect and Fit place new markers on whole beats and can add a short section when needed to align beats with the audio.
+- Fit estimates a section’s BPM from its opening beats and can adjust the offset or align a nearby marker. It follows Lock Later Sections and updates its preview when you switch between Times and Beats. Use on a suggestion keeps later section times. The grid, fields and clicks follow Detect and Fit previews.
+- Audio analysis runs faster, keeps playback position, leaves timing unchanged for silent audio and handles more graphics errors.
 - On some systems with software graphics, starting Detect soon after opening Timing Editor is less likely to freeze the interface or drop beat clicks.
+- Lock Later Sections offers Times (the default before placing notes or events) or Beats (the default once a chart has them). Dragging a later marker moves its beat without changing tempo. Beat Time, the millisecond buttons and the comma and period keys keep its beat and adjust BPM. Align to Whole Beat moves an off-beat marker to the nearest whole beat without changing its time. Notes and events keep their beats, with any time shifts shown in the status line.
+- Timing Editor shows meters as beats per bar (such as Meter 4 or Meter 3.5) and restarts its grid, snapping and clicks at each bar for decimal meters. Snap Options replaces Snap to Sound with Grid and Detected Beats. After Detect or Fit, selecting a tick below the spectrum or pressing J or K moves the playhead to a detected beat.
+- Improved waveform contrast, spectrum in Firefox, loops, touch controls and Help › Timing › Timing Editor.
 - Default vertical zoom scales once with window width. Dragged objects snap across short steps before barlines, and touch taps are less likely to become holds.
 - Starting a new chart or switching sessions stops playback. BGM and offset changes now take effect during playback. Hit and hold sounds also update when notes or timing change from edits, Undo, Redo or viewing earlier steps in History.
 - Save and Save As now show a note that later saves and Download Again include all available items by default.

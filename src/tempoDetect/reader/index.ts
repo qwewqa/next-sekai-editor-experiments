@@ -17,7 +17,7 @@ export {
     type CalibrationOverride,
     type ModelCalibration,
 } from './calibration'
-export { defaultTempoDetectAdjustments, mapReaderResultToChart } from './chartMapper'
+export { MAX_LEAD_PAD_S, readerTimingEvents } from './chartMapper'
 export {
     DEFAULT_READER_CONFIG,
     ReaderV2,

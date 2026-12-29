@@ -1,14 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 // Adding a BPM or time scale edits it in the visible Properties panel, else in a dialog.
 
-test.beforeEach(async ({ page }) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-})
+test.beforeEach(({ page }) => openEditor(page))
 
 const point = (page: Page, lane: number, beat: number) =>
     page.evaluate(({ lane, beat }) => window.editorTest.point(lane, beat), { lane, beat })

@@ -14,7 +14,6 @@ const prefix = 'sonolus-next-sekai-editor.'
 const seed = (context: BrowserContext, extra: Record<string, string> = {}) =>
     context.addInitScript((extra) => {
         if (location.href === 'about:blank') return
-        performance.setResourceTimingBufferSize(5000)
         if (localStorage.getItem('nse.test.storage') === null)
             localStorage.setItem('nse.test.storage', '{}')
         localStorage.setItem(
@@ -33,8 +32,7 @@ const opened = (page: Page) =>
         .poll(
             () =>
                 page.evaluate(async () => {
-                    const { startupGate } =
-                        (await import('/src/startup/gate.ts')) as typeof import('../../src/startup/gate')
+                    const { startupGate } = await import('/src/startup/gate.ts')
                     return startupGate.phase
                 }),
             { timeout: 20_000 },
@@ -49,17 +47,14 @@ const visit = async (page: Page) => {
 
 const edit = (page: Page, initialLife: number) =>
     page.evaluate(async (initialLife) => {
-        const { pushState, state } =
-            (await import('/src/history/index.ts')) as typeof import('../../src/history')
-        const { initialLife: operation } =
-            (await import('/tests/helpers/historySteps.ts')) as typeof import('../helpers/historySteps')
+        const { pushState, state } = await import('/src/history/index.ts')
+        const { initialLife: operation } = await import('/tests/helpers/historySteps.ts')
         pushState(operation(state.value.initialLife, initialLife), { ...state.value, initialLife })
     }, initialLife)
 
 const lifeOf = (page: Page) =>
     page.evaluate(async () => {
-        const { state } =
-            (await import('/src/history/index.ts')) as typeof import('../../src/history')
+        const { state } = await import('/src/history/index.ts')
         return state.value.initialLife
     })
 
@@ -100,10 +95,8 @@ const pill = (page: Page) => page.locator('.notification-pill')
 /** Runs a command by its id, as a key or the toolbar does. */
 const run = (page: Page, id: string) =>
     page.evaluate(async (id) => {
-        const { commands } =
-            (await import('/src/editor/commands/index.ts')) as typeof import('../../src/editor/commands')
-        const { runCommand } =
-            (await import('/src/editor/commands/runCommand.ts')) as typeof import('../../src/editor/commands/runCommand')
+        const { commands } = await import('/src/editor/commands/index.ts')
+        const { runCommand } = await import('/src/editor/commands/runCommand.ts')
         await runCommand(commands[id as keyof typeof commands], 'button')
     }, id)
 
@@ -127,8 +120,7 @@ const runNew = async (page: Page) => {
 
 const addEvent = (page: Page, event: object) =>
     page.evaluate(async (event) => {
-        const { addLoadEvent } =
-            (await import('/src/local/startup/events.ts')) as typeof import('../../src/local/startup/events')
+        const { addLoadEvent } = await import('/src/local/startup/events.ts')
         addLoadEvent(event as never)
     }, event)
 
@@ -265,8 +257,7 @@ test.describe('load notices in the start-up pill', () => {
             const sessionId = await page.evaluate(() => window.nseFlushTest!.flusher.session!.id)
             // The session is left behind, stored and not open anywhere.
             await page.evaluate(async () => {
-                const { resetState } =
-                    (await import('/src/history/index.ts')) as typeof import('../../src/history')
+                const { resetState } = await import('/src/history/index.ts')
                 resetState(false)
             })
             // A load notice comes at load, before any edit: a reload keeps this tab's blank session.
@@ -413,8 +404,7 @@ test.describe('load notices in the start-up pill', () => {
                     performance.now = () => now() + 15_000
                 })
             const shown = await page.evaluate(async () => {
-                const n =
-                    (await import('/src/editor/notification.ts')) as typeof import('../../src/editor/notification')
+                const n = await import('/src/editor/notification.ts')
                 const startup = n.notification.value.startup === true
                 n.addLoadNotice(() => 'Late line.', undefined, 0, 'warning')
                 return { startup, card: n.noticeCard.value !== undefined }
@@ -422,8 +412,7 @@ test.describe('load notices in the start-up pill', () => {
             expect(shown).toEqual({ startup: true, card: false })
             await expect(pill(page)).toHaveCount(0)
             await page.evaluate(async () => {
-                const { openSettings } =
-                    (await import('/src/editor/settings/openSettings.ts')) as typeof import('../../src/editor/settings/openSettings')
+                const { openSettings } = await import('/src/editor/settings/openSettings.ts')
                 void openSettings('localData')
             })
             await expect(page.locator('[data-at-load] li')).toHaveText(['Late line.'])
@@ -467,10 +456,8 @@ test.describe('load notices in the start-up pill', () => {
                 await visit(page)
                 await edit(page, 990)
                 await page.evaluate(async (startup) => {
-                    const { noticeRefused } =
-                        (await import('/src/editor/media/heldBgm.ts')) as typeof import('../../src/editor/media/heldBgm')
-                    const { TaskFailure } =
-                        (await import('/src/utils/error.ts')) as typeof import('../../src/utils/error')
+                    const { noticeRefused } = await import('/src/editor/media/heldBgm.ts')
+                    const { TaskFailure } = await import('/src/utils/error.ts')
                     noticeRefused(
                         'refused-hash',
                         new TaskFailure('audioTooLong', 'too long'),
@@ -481,7 +468,7 @@ test.describe('load notices in the start-up pill', () => {
                     await expect(pill(page)).toHaveCount(0)
                     await page.evaluate(async () => {
                         const { openSettings } =
-                            (await import('/src/editor/settings/openSettings.ts')) as typeof import('../../src/editor/settings/openSettings')
+                            await import('/src/editor/settings/openSettings.ts')
                         void openSettings('localData')
                     })
                     await expect(page.locator('[data-at-load] li')).toHaveCount(1)
@@ -524,8 +511,7 @@ test.describe('load notices in the start-up pill', () => {
             await expect(pill(page)).toBeVisible()
             // Held, so it stays while the sheet opens and closes.
             await page.evaluate(async () => {
-                const { holdNotice } =
-                    (await import('/src/editor/notification.ts')) as typeof import('../../src/editor/notification')
+                const { holdNotice } = await import('/src/editor/notification.ts')
                 holdNotice('focus', true)
             })
             const toolbar = page.locator('[data-editor-toolbar] > div')
@@ -573,8 +559,7 @@ test.describe('load notices in the start-up pill', () => {
             await addEvent(page, { kind: 'storageCleared' })
             await expect(pill(page)).toBeVisible()
             await page.evaluate(async () => {
-                const { holdNotice } =
-                    (await import('/src/editor/notification.ts')) as typeof import('../../src/editor/notification')
+                const { holdNotice } = await import('/src/editor/notification.ts')
                 holdNotice('focus', true)
             })
             const heading = pill(page).locator('.sticky p')
@@ -631,8 +616,7 @@ test.describe('load notices in the start-up pill', () => {
             await expect.poll(async () => (await parts()).width).toBeLessThan(240)
             for (const locale of ['en', 'ja', 'fr', 'tr']) {
                 await page.evaluate(async (locale) => {
-                    const { settings } =
-                        (await import('/src/settings.ts')) as typeof import('../../src/settings')
+                    const { settings } = await import('/src/settings.ts')
                     settings.locale = locale as never
                 }, locale)
                 await page.evaluate(() => new Promise(requestAnimationFrame))
@@ -726,10 +710,8 @@ test.describe('the status bar label', () => {
         )
         await expect(page).toHaveTitle(/^Untitled · .* · unsaved – Next SEKAI Editor$/)
         await page.evaluate(async () => {
-            const { pushState, state } =
-                (await import('/src/history/index.ts')) as typeof import('../../src/history')
-            const { futureInitialLife } =
-                (await import('/tests/helpers/historySteps.ts')) as typeof import('../helpers/historySteps')
+            const { pushState, state } = await import('/src/history/index.ts')
+            const { futureInitialLife } = await import('/tests/helpers/historySteps.ts')
             pushState(
                 futureInitialLife(state.value.initialLife, state.value.initialLife, 'Title'),
                 {
@@ -757,15 +739,12 @@ test.describe('the status bar label', () => {
         await expect(label(next)).toHaveText('coconut.nxsp')
         await expect(next).toHaveTitle('coconut.nxsp – Next SEKAI Editor')
         await next.evaluate(async () => {
-            const { pushState, state } =
-                (await import('/src/history/index.ts')) as typeof import('../../src/history')
-            const { futureInitialLife } =
-                (await import('/tests/helpers/historySteps.ts')) as typeof import('../helpers/historySteps')
+            const { pushState, state } = await import('/src/history/index.ts')
+            const { futureInitialLife } = await import('/tests/helpers/historySteps.ts')
             pushState(futureInitialLife(state.value.initialLife, state.value.initialLife, 'Name'), {
                 ...state.value,
             })
-            const { session } =
-                (await import('/src/history/session.ts')) as typeof import('../../src/history/session')
+            const { session } = await import('/src/history/session.ts')
             session.value = { ...session.value, name: 'Coconut (Master)' }
         })
         // The file outranks a Name: it stays the displayed name.
@@ -824,8 +803,7 @@ test.describe('the status bar label', () => {
         await expect(label(duplicate)).toHaveText(/^Untitled · .+ · separate copy$/)
         await expect(duplicate).toHaveTitle(/^Untitled · .+ · separate copy – Next SEKAI Editor$/)
         const copyOf = await duplicate.evaluate(async () => {
-            const { session } =
-                (await import('/src/history/session.ts')) as typeof import('../../src/history/session')
+            const { session } = await import('/src/history/session.ts')
             return session.value.copyOf
         })
         expect(copyOf).toMatchObject({ name: '', bound: false, at: expect.any(Number) })
@@ -996,8 +974,7 @@ test.describe('Reopen', () => {
         expect(await lifeOf(page)).toBe(1000)
         expect(
             await page.evaluate(async () => {
-                const { previousSession } =
-                    (await import('/src/local/startup/events.ts')) as typeof import('../../src/local/startup/events')
+                const { previousSession } = await import('/src/local/startup/events.ts')
                 return previousSession.value
             }),
         ).toBeUndefined()
@@ -1016,12 +993,9 @@ test.describe('Reopen', () => {
             page.locator('.notification-pill').getByRole('button', { name: /^Reopen / }),
         ).toBeVisible()
         const result = await page.evaluate(async () => {
-            const { previousSession } =
-                (await import('/src/local/startup/events.ts')) as typeof import('../../src/local/startup/events')
-            const { reopenPrevious } =
-                (await import('/src/editor/switch.ts')) as typeof import('../../src/editor/switch')
-            const { createSwitchRequest } =
-                (await import('/src/editor/switchRequest.ts')) as typeof import('../../src/editor/switchRequest')
+            const { previousSession } = await import('/src/local/startup/events.ts')
+            const { reopenPrevious } = await import('/src/editor/switch.ts')
+            const { createSwitchRequest } = await import('/src/editor/switchRequest.ts')
             const offered = previousSession.value
             // Not stored: an attempt on it would fail and clear the offer.
             previousSession.value = {
@@ -1046,8 +1020,7 @@ test.describe('Reopen', () => {
     }) => {
         await visit(page)
         await page.evaluate(async () => {
-            const { restoreCopy } =
-                (await import('/src/editor/switch.ts')) as typeof import('../../src/editor/switch')
+            const { restoreCopy } = await import('/src/editor/switch.ts')
             await restoreCopy('nothing')
         })
         await expect(
@@ -1106,8 +1079,7 @@ test.describe('New with unsaved changes', () => {
         await visit(page)
         await edit(page, 990)
         await page.evaluate(async () => {
-            const { session } =
-                (await import('/src/history/session.ts')) as typeof import('../../src/history/session')
+            const { session } = await import('/src/history/session.ts')
             session.value = { ...session.value, name: 'Coconut (Master)' }
         })
         await settled(page)
@@ -1144,12 +1116,19 @@ test.describe('New with unsaved changes', () => {
         expect(await lifeOf(next)).toBe(980)
     })
 
-    test('n on a fresh level, and right after New, does not ask', async ({ page }) => {
+    test('New stops playback and skips confirmation on a fresh level', async ({ page }) => {
         await visit(page)
+        await page.evaluate(async () => {
+            const { view } = await import('/src/editor/view.ts')
+            view.time = view.cursorTime = 20
+        })
         await page.keyboard.press('n')
         await expect(page.locator('.notification')).toHaveText('New level')
+        await page.keyboard.press('Space')
+        await expect(page.locator('.notification')).toHaveText(en.player.started)
         await page.keyboard.press('n')
         await expect(page.locator('.notification')).toHaveText('New level')
+        await expect(page.getByRole('button', { name: 'Open Audio or Chart…' })).toBeVisible()
         await expect(unsaved(page)).toHaveCount(0)
     })
 
@@ -1181,14 +1160,10 @@ test.describe('a switch right after the first edit of a visit', () => {
     /** An edit, and New started in the same turn, while the session has not been written yet. */
     const editThenNew = (page: Page) =>
         page.evaluate(async () => {
-            const { pushState, state } =
-                (await import('/src/history/index.ts')) as typeof import('../../src/history')
-            const { initialLife: operation } =
-                (await import('/tests/helpers/historySteps.ts')) as typeof import('../helpers/historySteps')
-            const { commands } =
-                (await import('/src/editor/commands/index.ts')) as typeof import('../../src/editor/commands')
-            const { runCommand } =
-                (await import('/src/editor/commands/runCommand.ts')) as typeof import('../../src/editor/commands/runCommand')
+            const { pushState, state } = await import('/src/history/index.ts')
+            const { initialLife: operation } = await import('/tests/helpers/historySteps.ts')
+            const { commands } = await import('/src/editor/commands/index.ts')
+            const { runCommand } = await import('/src/editor/commands/runCommand.ts')
             pushState(operation(state.value.initialLife, 990), {
                 ...state.value,
                 initialLife: 990,
@@ -1234,10 +1209,8 @@ test.describe('a switch right after the first edit of a visit', () => {
         })
         await visit(page)
         await page.evaluate(async () => {
-            const { pushState, state } =
-                (await import('/src/history/index.ts')) as typeof import('../../src/history')
-            const { initialLife: operation } =
-                (await import('/tests/helpers/historySteps.ts')) as typeof import('../helpers/historySteps')
+            const { pushState, state } = await import('/src/history/index.ts')
+            const { initialLife: operation } = await import('/tests/helpers/historySteps.ts')
             pushState(operation(state.value.initialLife, 990), {
                 ...state.value,
                 initialLife: 990,
@@ -1366,20 +1339,17 @@ test.describe('the not-stored prompt', () => {
             () => run(page, 'open'),
             () =>
                 page.evaluate(async () => {
-                    const { restoreCopy } =
-                        (await import('/src/editor/switch.ts')) as typeof import('../../src/editor/switch')
+                    const { restoreCopy } = await import('/src/editor/switch.ts')
                     await restoreCopy('nothing')
                 }),
             () =>
                 page.evaluate(async () => {
-                    const { previousSession } =
-                        (await import('/src/local/startup/events.ts')) as typeof import('../../src/local/startup/events')
+                    const { previousSession } = await import('/src/local/startup/events.ts')
                     previousSession.value = {
                         sessionId: 'nothing',
                         name: { name: { kind: 'name', text: 'Earlier' }, at: 0 },
                     }
-                    const { reopenPrevious } =
-                        (await import('/src/editor/switch.ts')) as typeof import('../../src/editor/switch')
+                    const { reopenPrevious } = await import('/src/editor/switch.ts')
                     await reopenPrevious()
                 }),
         ]) {
@@ -1401,8 +1371,7 @@ test.describe('Settings › Local Data', () => {
     }) => {
         await visit(page)
         await page.evaluate(async () => {
-            const { openSettings } =
-                (await import('/src/editor/settings/openSettings.ts')) as typeof import('../../src/editor/settings/openSettings')
+            const { openSettings } = await import('/src/editor/settings/openSettings.ts')
             void openSettings()
         })
         // The sections after the first screen mount in the frames after the dialog opens.
@@ -1505,8 +1474,7 @@ test.describe('Settings › Local Data', () => {
             }, slot)
             await visit(page)
             await page.evaluate(async () => {
-                const { openSettings } =
-                    (await import('/src/editor/settings/openSettings.ts')) as typeof import('../../src/editor/settings/openSettings')
+                const { openSettings } = await import('/src/editor/settings/openSettings.ts')
                 void openSettings('localData')
             })
             const row = page.locator('[data-recovery-row="autoSave"]').filter({
@@ -1531,8 +1499,7 @@ test.describe('Settings › Local Data', () => {
         test('Download hands the file over', async ({ page, context }) => {
             const later = await earlierVisit(page, context)
             await later.evaluate(async () => {
-                const { openSettings } =
-                    (await import('/src/editor/settings/openSettings.ts')) as typeof import('../../src/editor/settings/openSettings')
+                const { openSettings } = await import('/src/editor/settings/openSettings.ts')
                 void openSettings('localData')
             })
             const download = later.waitForEvent('download')
@@ -1546,14 +1513,11 @@ test.describe('Settings › Local Data', () => {
         test('a Download that fails is an error card', async ({ page, context }) => {
             const later = await earlierVisit(page, context)
             await later.evaluate(async () => {
-                const { openSettings } =
-                    (await import('/src/editor/settings/openSettings.ts')) as typeof import('../../src/editor/settings/openSettings')
+                const { openSettings } = await import('/src/editor/settings/openSettings.ts')
                 void openSettings('localData')
                 // The download fails as the platform reports a failed file operation.
-                const { platform } =
-                    (await import('/src/platform/index.ts')) as typeof import('../../src/platform')
-                const { FileError } =
-                    (await import('/src/platform/types.ts')) as typeof import('../../src/platform/types')
+                const { platform } = await import('/src/platform/index.ts')
+                const { FileError } = await import('/src/platform/types.ts')
                 platform.saveFile = () =>
                     Promise.reject(new FileError('io', 'No space', undefined, 'download'))
             })
@@ -1569,8 +1533,7 @@ test.describe('Settings › Local Data', () => {
         test("Open puts the journal's work in this tab", async ({ page, context }) => {
             const later = await earlierVisit(page, context)
             await later.evaluate(async () => {
-                const { openSettings } =
-                    (await import('/src/editor/settings/openSettings.ts')) as typeof import('../../src/editor/settings/openSettings')
+                const { openSettings } = await import('/src/editor/settings/openSettings.ts')
                 void openSettings('localData')
             })
             expect(await lifeOf(later)).toBe(1000)
@@ -1589,8 +1552,7 @@ test.describe('Settings › Local Data', () => {
         }) => {
             const later = await earlierVisit(page, context)
             await later.evaluate(async () => {
-                const { openSettings } =
-                    (await import('/src/editor/settings/openSettings.ts')) as typeof import('../../src/editor/settings/openSettings')
+                const { openSettings } = await import('/src/editor/settings/openSettings.ts')
                 void openSettings('localData')
             })
             const autoSave = later.locator('[data-recovery-row="autoSave"]')
@@ -1657,8 +1619,7 @@ test.describe('the in-app browser line', () => {
 
     const openLocalData = async (page: Page) => {
         await page.evaluate(async () => {
-            const { openSettings } =
-                (await import('/src/editor/settings/openSettings.ts')) as typeof import('../../src/editor/settings/openSettings')
+            const { openSettings } = await import('/src/editor/settings/openSettings.ts')
             void openSettings('localData')
         })
         await expect(page.locator('#settings-localData [data-settings-heading]')).toBeFocused()

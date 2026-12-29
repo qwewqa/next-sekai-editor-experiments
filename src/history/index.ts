@@ -1,5 +1,6 @@
 import { chartChanged } from '../analytics/tally'
 import type { Chart } from '../chart'
+import { defaultBpm } from '../chart/bpm'
 import { addToGroups, type Groups } from '../chart/groups'
 import { addDefaultStageToStages, type Stages } from '../chart/stages'
 import { closeElevationEditor, isElevationSideBySide } from '../editor/elevation/state'
@@ -44,13 +45,7 @@ const createDefaultChart = (): Chart => {
     return {
         initialLife: 1000,
         isDynamicStages: false,
-        bpms: [
-            {
-                beat: 0,
-                bpm: 60,
-                meter: 4,
-            },
-        ],
+        bpms: [{ ...defaultBpm }],
         groups,
         stages,
         cameraEvents: [],

@@ -22,6 +22,7 @@ import {
     extractSlidingLayerWeights,
     extractUpWeights,
 } from '../../src/tempoDetect/inference/onnxWeights'
+import { copyMono } from '../../src/tempoDetect/inference/pcm'
 import { downsampleTempoTo125Hz } from '../../src/tempoDetect/inference/protocol'
 import { WasmInferenceEngine } from '../../src/tempoDetect/inference/wasmEngine'
 import {
@@ -179,6 +180,36 @@ test('audio frontend downmixes, resamples with Kaiser-sinc, and computes Slaney 
             }),
         (err: unknown) => err instanceof TempoDetectError && err.code === 'aborted',
     )
+})
+
+test('Detect copies mono and stereo in blocks across playback and stops on cancellation', async (t) => {
+    let now = 0
+    t.mock.method(performance, 'now', () => (now += 10))
+    const length = 524_301
+    let channels = [new Float32Array(length).fill(0.5), new Float32Array(length).fill(-0.25)]
+    channels[0]![length - 1] = NaN
+    const buffer = {
+        numberOfChannels: channels.length,
+        length,
+        getChannelData: () => assert.fail('Expected a bounded read'),
+        copyFromChannel(out: Float32Array, index: number, start = 0) {
+            assert.ok(out.length < length)
+            out.set(channels[index]!.subarray(start, start + out.length))
+        },
+    }
+    const pending = copyMono(buffer, () => true)
+    // Playback can take the old views while Detect yields.
+    channels = structuredClone(channels, { transfer: channels.map((ch) => ch.buffer) })
+    const mono = await pending
+    assert.deepEqual(mono, downmixToMono(channels))
+    assert.equal(mono?.at(-1), -0.125)
+    const single = await copyMono({ ...buffer, numberOfChannels: 1 }, () => true)
+    assert.deepEqual(single, channels[0])
+
+    let active = true
+    const canceled = copyMono(buffer, () => active)
+    active = false
+    assert.equal(await canceled, undefined)
 })
 
 test('spansOf and WindowStitcher perform exact Hann-blended multi-window stitching', () => {
@@ -362,4 +393,16 @@ test('audio frontend sanitizes non-finite PCM samples to 0 without propagating N
 
     const { mel } = computeLogMel([corrupted], 44_100, { roundF16: true })
     assert.ok(mel.every(Number.isFinite))
+})
+
+test('log-mel progress advances throughout resampling', () => {
+    const progress: number[] = []
+    const pcm = new Float32Array(96_000)
+    computeLogMel([pcm], 48_000, { onProgress: (f) => progress.push(f) })
+    assert.ok(progress.some((f) => f > 0.05 && f < 0.45))
+    assert.equal(progress.at(-1), 1)
+    assert.deepEqual(
+        progress,
+        [...progress].sort((a, b) => a - b),
+    )
 })

@@ -1,12 +1,12 @@
 import { maxBeat } from '../../../chart/limits'
-import { SNAP_STEPS } from '../../../tempoDetect/reader/fit'
-import { roundHalfUp } from '../../../tempoDetect/reader/primitives'
-import type {
-    TimingAnchor,
-    TimingDraft,
-    TimingEditResult,
-    TimingHistorySnapshot,
-    TimingRoundingMode,
+import { roundBoundary } from '../../../state/integrals/bpms'
+import { addDecimal } from '../../../utils/math'
+import {
+    SNAP_DIVISIONS,
+    type TimingAnchor,
+    type TimingDraft,
+    type TimingEditResult,
+    type TimingHistorySnapshot,
 } from '../types'
 import {
     draftBeatToAudioS,
@@ -19,6 +19,7 @@ import {
     MIN_TIMING_BPM,
     normalizeOffset,
 } from './math'
+import { BEAT_MATCH_WINDOW_S } from './snap'
 
 const BEAT_EPS = 1e-9
 const TIME_EPS = 1e-12
@@ -28,113 +29,30 @@ const DEFAULT_HISTORY_LIMIT = 100
 const clampMaxBeat = (beat: number): number =>
     beat > maxBeat && beat <= maxBeat + BEAT_EPS ? maxBeat : beat
 
+// Subtracting timestamps at a drag limit can give 0.9999999999999999 BPM.
+const bpmFromSpan = (beats: number, seconds: number) => {
+    const bpm = (60 * beats) / seconds
+    const limit = Math.min(MAX_TIMING_BPM, Math.max(MIN_TIMING_BPM, bpm))
+    return Math.abs((60 * beats) / limit - seconds) <= TIME_EPS ? limit : bpm
+}
+
 export const MIN_SECTION_BEAT_GAP = 1 / 48
 export const MIN_SECTION_TIME_GAP_S = 0.001
-export const CLEAN_BPM_ROUND_TOL_S = 0.002
-export const WHOLE_BEAT_SNAP_DRAG_TOL_S = 0.002
-export const WHOLE_BEAT_SNAP_MODEL_TOL_S = 0.01
-
-const ROUND_BPM_STEPS: readonly number[] = [...SNAP_STEPS, 0.001]
 
 let nextAnchorSeq = 1
 
-const createTimingAnchorIdImpl = (): string => `anchor-u${nextAnchorSeq++}`
-export const createTimingAnchorId = createTimingAnchorIdImpl
+export const createTimingAnchorId = (): string => `anchor-u${nextAnchorSeq++}`
 
 export type TimeBounds = {
     readonly minTimeS: number
     readonly maxTimeS: number
 }
 
-/**
- * Picks the coarsest clean BPM step (`1`, `0.5`, `0.25`, `0.1`, `0.01`, `0.001`) whose
- * duration over `beats` stays within `tolS` of `spanS`, falling back to `exact`.
- */
-export const roundStretchedBpm = (
-    exact: number,
-    beats: number,
-    spanS: number,
-    tolS = CLEAN_BPM_ROUND_TOL_S,
-): number => {
-    if (!Number.isFinite(exact) || !(beats > 0) || !(spanS > 0)) return exact
-    for (const step of ROUND_BPM_STEPS) {
-        const bpm = Number((roundHalfUp(exact / step) * step).toFixed(3))
-        if (!isValidTimingBpm(bpm)) continue
-        if (Math.abs((beats * 60) / bpm - spanS) <= tolS + TIME_EPS) return bpm
-    }
-    return exact
-}
-
-/**
- * Valid audio-time bounds for dragging section `index` from a gesture-start snapshot `baseDraft`,
- * respecting `[1, 10000]` BPM limits, minimum 1 ms section separation, and `lockLaterSections`.
- * Returns `null` when unconstrained (section 0 with `lockLaterSections = false` or single section).
- */
-export const getSectionTimeBounds = (
-    baseDraft: TimingDraft,
-    index: number,
-    lockLaterSections: boolean,
-): TimeBounds | null => {
-    const anchors = baseDraft.anchors
-    const cur = anchors[index]
-    if (!cur) return null
-    const times = getAnchorTimesS(baseDraft)
-    const tStart = times[index] ?? baseDraft.offset
-
-    if (index === 0) {
-        const next = anchors[1]
-        const tNext = times[1]
-        if (!lockLaterSections || !next || tNext === undefined) return null
-        const dBeatNext = next.beat - cur.beat
-        let minTimeS = tNext - (60 * dBeatNext) / MIN_TIMING_BPM
-        let maxTimeS = Math.min(
-            tNext - MIN_SECTION_TIME_GAP_S,
-            tNext - (60 * dBeatNext) / MAX_TIMING_BPM,
-        )
-        if (minTimeS > maxTimeS) {
-            minTimeS = tStart
-            maxTimeS = tStart
-        } else {
-            minTimeS = Math.min(minTimeS, tStart)
-            maxTimeS = Math.max(maxTimeS, tStart)
-        }
-        return { minTimeS, maxTimeS }
-    }
-
-    const prev = anchors[index - 1]
-    const tPrev = times[index - 1]
-    if (!prev || tPrev === undefined) return null
-    const dBeatPrev = cur.beat - prev.beat
-
-    let minTimeS = Math.max(
-        tPrev + MIN_SECTION_TIME_GAP_S,
-        tPrev + (60 * dBeatPrev) / MAX_TIMING_BPM,
-    )
-    let maxTimeS = tPrev + (60 * dBeatPrev) / MIN_TIMING_BPM
-
-    const next = anchors[index + 1]
-    const tNext = times[index + 1]
-    if (lockLaterSections && next && tNext !== undefined) {
-        const dBeatNext = next.beat - cur.beat
-        const minFromNext = tNext - (60 * dBeatNext) / MIN_TIMING_BPM
-        const maxFromNext = Math.min(
-            tNext - MIN_SECTION_TIME_GAP_S,
-            tNext - (60 * dBeatNext) / MAX_TIMING_BPM,
-        )
-        minTimeS = Math.max(minTimeS, minFromNext)
-        maxTimeS = Math.min(maxTimeS, maxFromNext)
-    }
-
-    if (minTimeS > maxTimeS) {
-        minTimeS = tStart
-        maxTimeS = tStart
-    } else {
-        minTimeS = Math.min(minTimeS, tStart)
-        maxTimeS = Math.max(maxTimeS, tStart)
-    }
-
-    return { minTimeS, maxTimeS }
-}
+const edited = (draft: TimingDraft, selectedId: string): TimingEditResult => ({
+    ok: true,
+    draft,
+    selectedId,
+})
 
 /**
  * Valid audio-time bounds for dragging an interior barline `beat` in `sectionIndex`
@@ -168,6 +86,7 @@ export const getBarlineTimeBounds = (
         if (tNext !== undefined && last) {
             const spanS = tNext - tSec
             if (spanS > 0) {
+                maxTimeS = Math.min(maxTimeS, tNext - MIN_SECTION_TIME_GAP_S)
                 const maxAllowedNextBeat = Math.min(maxBeat, next.beat + (maxBeat - last.beat))
                 const maxBpmFromMaxBeat = (60 * (maxAllowedNextBeat - sec.beat)) / spanS
                 const minBpmFromGap = (60 * MIN_SECTION_BEAT_GAP) / spanS
@@ -194,17 +113,15 @@ export const getBarlineTimeBounds = (
 }
 
 /**
- * Edits section `index`'s audio start time while keeping every section's beat fixed.
- * - Section 0: updates offset; when `lockLaterSections` is on, re-solves section 0 BPM to hold `t_1`.
- * - Section `i > 0`: re-solves `bpm_{i-1}` (with optional clean rounding); when `lockLaterSections` is on
- *   and section `i` is interior, re-solves `bpm_i` to hold `t_{i+1}`.
+ * Changing the offset shifts the entire chart. Moving a later section in time
+ * adjusts the preceding BPM to keep its beat. With Times, also adjust the
+ * selected section's BPM to keep the following start at its original time.
  */
 export const setTime = (
     draft: TimingDraft,
     index: number,
     timeS: number,
     lockLaterSections: boolean,
-    rounding: TimingRoundingMode = 'exact',
 ): TimingEditResult => {
     const anchors = draft.anchors
     const cur = anchors[index]
@@ -212,53 +129,12 @@ export const setTime = (
         return { ok: false, reason: 'bpmRange' }
     }
 
-    const times = getAnchorTimesS(draft)
+    const times = index === 0 ? [] : getAnchorTimesS(draft)
     const curTime = times[index] ?? draft.offset
-    const laterCount = Math.max(0, anchors.length - 1 - index)
 
+    if (Math.abs(timeS - curTime) <= TIME_EPS) return edited(draft, cur.id)
     if (index === 0) {
-        const next = anchors[1]
-        const tNext = times[1]
-        if (!lockLaterSections || !next || tNext === undefined) {
-            const nextOffset = normalizeOffset(timeS)
-            return {
-                ok: true,
-                draft: { offset: nextOffset, anchors },
-                selectedId: cur.id,
-                later: {
-                    count: laterCount,
-                    deltaS: laterCount > 0 ? nextOffset - curTime : 0,
-                    deltaBeats: 0,
-                },
-            }
-        }
-
-        const dt = tNext - timeS
-        if (dt < MIN_SECTION_TIME_GAP_S - TIME_EPS) {
-            return { ok: false, reason: 'nextSection' }
-        }
-        const dBeat = next.beat - cur.beat
-        const exactBpm = (60 * dBeat) / dt
-        if (!isValidTimingBpm(exactBpm)) {
-            return { ok: false, reason: 'bpmRange' }
-        }
-        const resolvedBpm = rounding === 'clean' ? roundStretchedBpm(exactBpm, dBeat, dt) : exactBpm
-        const resolvedOffset =
-            rounding === 'clean'
-                ? normalizeOffset(tNext - (60 * dBeat) / resolvedBpm)
-                : normalizeOffset(timeS)
-        if (tNext - resolvedOffset < MIN_SECTION_TIME_GAP_S - TIME_EPS) {
-            return { ok: false, reason: 'nextSection' }
-        }
-
-        const nextAnchors = anchors.slice()
-        nextAnchors[0] = { ...cur, bpm: resolvedBpm }
-        return {
-            ok: true,
-            draft: { offset: resolvedOffset, anchors: nextAnchors },
-            selectedId: cur.id,
-            later: { count: laterCount, deltaS: 0, deltaBeats: 0 },
-        }
+        return edited({ ...draft, offset: normalizeOffset(timeS) }, cur.id)
     }
 
     const prev = anchors[index - 1]
@@ -272,18 +148,8 @@ export const setTime = (
         return { ok: false, reason: 'previousSection' }
     }
 
-    const dBeatPrev = cur.beat - prev.beat
-    const exactPrevBpm = (60 * dBeatPrev) / dtPrev
-    if (!isValidTimingBpm(exactPrevBpm)) {
-        return { ok: false, reason: 'bpmRange' }
-    }
-
-    const prevBpm =
-        rounding === 'clean' ? roundStretchedBpm(exactPrevBpm, dBeatPrev, dtPrev) : exactPrevBpm
-    const resolvedTime = rounding === 'clean' ? tPrev + (60 * dBeatPrev) / prevBpm : timeS
-    if (resolvedTime - tPrev < MIN_SECTION_TIME_GAP_S - TIME_EPS) {
-        return { ok: false, reason: 'previousSection' }
-    }
+    const prevBpm = bpmFromSpan(cur.beat - prev.beat, dtPrev)
+    if (!isValidTimingBpm(prevBpm)) return { ok: false, reason: 'bpmRange' }
 
     const nextAnchors = anchors.slice()
     nextAnchors[index - 1] = { ...prev, bpm: prevBpm }
@@ -291,259 +157,198 @@ export const setTime = (
     const next = anchors[index + 1]
     const tNext = times[index + 1]
     if (lockLaterSections && next && tNext !== undefined) {
-        const dtNext = tNext - resolvedTime
+        const dtNext = tNext - timeS
         if (dtNext < MIN_SECTION_TIME_GAP_S - TIME_EPS) {
             return { ok: false, reason: 'nextSection' }
         }
-        const curBpm = (60 * (next.beat - cur.beat)) / dtNext
+        const curBpm = bpmFromSpan(next.beat - cur.beat, dtNext)
         if (!isValidTimingBpm(curBpm)) {
             return { ok: false, reason: 'bpmRange' }
         }
         nextAnchors[index] = { ...cur, bpm: curBpm }
-        return {
-            ok: true,
-            draft: { offset: draft.offset, anchors: nextAnchors },
-            selectedId: cur.id,
-            later: { count: laterCount, deltaS: 0, deltaBeats: 0 },
-        }
     }
 
-    return {
-        ok: true,
-        draft: { offset: draft.offset, anchors: nextAnchors },
-        selectedId: cur.id,
-        later: {
-            count: laterCount,
-            deltaS: laterCount > 0 ? resolvedTime - curTime : 0,
-            deltaBeats: 0,
-        },
-    }
+    return edited({ offset: draft.offset, anchors: nextAnchors }, cur.id)
 }
 
-/**
- * Exact millisecond nudge on section `index` (always unrounded).
- */
 export const nudgeSectionByMs = (
     draft: TimingDraft,
     index: number,
     deltaMs: number,
     lockLaterSections: boolean,
 ): TimingEditResult => {
-    const cur = draft.anchors[index]
-    if (!cur || !Number.isFinite(deltaMs)) {
-        return { ok: false, reason: 'bpmRange' }
-    }
-    if (deltaMs === 0) {
-        return {
-            ok: true,
-            draft,
-            selectedId: cur.id,
-            later: {
-                count: Math.max(0, draft.anchors.length - 1 - index),
-                deltaS: 0,
-                deltaBeats: 0,
-            },
-        }
-    }
-    if (index === 0) {
-        const nextMs = Number((draft.offset * 1000 + deltaMs).toPrecision(15))
-        const targetS = Number((nextMs / 1000).toPrecision(15))
-        return setTime(draft, 0, targetS, lockLaterSections, 'exact')
-    }
-    const times = getAnchorTimesS(draft)
-    const curTime = times[index]
-    if (curTime === undefined) return { ok: false, reason: 'previousSection' }
-    return setTime(draft, index, curTime + deltaMs / 1000, lockLaterSections, 'exact')
+    const timeS = index === 0 ? draft.offset : getAnchorTimesS(draft)[index]
+    if (timeS === undefined) return { ok: false, reason: 'previousSection' }
+    return setTime(draft, index, addDecimal(timeS, deltaMs / 1000), lockLaterSections)
 }
 
-/**
- * Edits section `index`'s beat while keeping every section's BPM unchanged.
- * - `lockLaterSections = false`: later sections keep their beats and their audio times shift.
- * - `lockLaterSections = true`: later sections keep their audio times and their beats shift together.
- */
+const minSectionBeats = (bpm: number) =>
+    Math.max(MIN_SECTION_BEAT_GAP, (MIN_SECTION_TIME_GAP_S * bpm) / 60)
+
+// Apply the same displacement to each later marker. A sum like 8.2 + (4 - 4.2)
+// should land exactly on beat 8.
+const shiftLaterBeats = (draft: TimingDraft, index: number, delta: number) => {
+    const anchors = draft.anchors.slice()
+    if (delta !== 0) {
+        for (let i = index + 1; i < anchors.length; i++) {
+            const anchor = anchors[i]
+            if (anchor)
+                anchors[i] = { ...anchor, beat: roundBoundary(clampMaxBeat(anchor.beat + delta)) }
+        }
+    }
+    return anchors
+}
+
+/** Moving a section keeps both tempos. A drag stops at the first limit, a field reports it. */
 export const setBeat = (
     draft: TimingDraft,
     index: number,
     beat: number,
     lockLaterSections: boolean,
+    limit: 'reject' | 'clamp' = 'reject',
 ): TimingEditResult => {
     if (index === 0) return { ok: false, reason: 'firstSection' }
     const anchors = draft.anchors
     const cur = anchors[index]
     const prev = anchors[index - 1]
     if (!cur || !prev) return { ok: false, reason: 'previousSection' }
-    if (!Number.isFinite(beat) || beat < 0 || beat > maxBeat) {
+    if (!Number.isFinite(beat) || (limit === 'reject' && (beat < 0 || beat > maxBeat))) {
         return { ok: false, reason: 'beatRange' }
     }
-    if (beat < prev.beat + MIN_SECTION_BEAT_GAP - BEAT_EPS) {
-        return { ok: false, reason: 'previousSection' }
-    }
 
-    const times = getAnchorTimesS(draft)
-    const tPrev = times[index - 1] ?? draft.offset
-    const tCur = times[index] ?? tPrev
-    const deltaS = (60 * (beat - cur.beat)) / prev.bpm
-    const newTi = tCur + deltaS
-
-    if (newTi - tPrev < MIN_SECTION_TIME_GAP_S - TIME_EPS) {
-        return { ok: false, reason: 'previousSection' }
-    }
+    if (Math.abs(beat - cur.beat) <= BEAT_EPS) return edited(draft, cur.id)
 
     const next = anchors[index + 1]
-    const laterCount = Math.max(0, anchors.length - 1 - index)
-
-    if (!lockLaterSections || !next) {
-        if (next) {
-            if (next.beat - beat < MIN_SECTION_BEAT_GAP - BEAT_EPS) {
-                return { ok: false, reason: 'nextSection' }
-            }
-            const nextSpanS = (60 * (next.beat - beat)) / cur.bpm
-            if (nextSpanS < MIN_SECTION_TIME_GAP_S - TIME_EPS) {
-                return { ok: false, reason: 'nextSection' }
-            }
-        }
-
-        const nextAnchors = anchors.slice()
-        nextAnchors[index] = { ...cur, beat }
-        const laterDeltaS = next ? deltaS * (1 - prev.bpm / cur.bpm) : 0
-        return {
-            ok: true,
-            draft: { offset: draft.offset, anchors: nextAnchors },
-            selectedId: cur.id,
-            later: { count: laterCount, deltaS: laterDeltaS, deltaBeats: 0 },
-        }
+    const lastBeat = anchors.at(-1)?.beat ?? cur.beat
+    const locked = lockLaterSections && !!next
+    // Under Lock Later, advancing this beat by one shortens the next span
+    // by the same number of seconds, measured at the new tempo.
+    const ratio = locked ? cur.bpm / prev.bpm : 1
+    const min = prev.beat + minSectionBeats(prev.bpm)
+    const max = next
+        ? cur.beat + (next.beat - cur.beat - minSectionBeats(cur.bpm)) / ratio
+        : maxBeat
+    if (limit === 'clamp') {
+        beat = Math.max(min, Math.min(max, beat))
+        const room = maxBeat - lastBeat
+        if ((beat - cur.beat) * (1 - ratio) > room) beat = cur.beat + room / (1 - ratio)
     }
+    if (beat < min - BEAT_EPS) return { ok: false, reason: 'previousSection' }
+    if (beat > max + BEAT_EPS) return { ok: false, reason: 'nextSection' }
 
-    const tNext = times[index + 1]
-    if (tNext === undefined || tNext - newTi < MIN_SECTION_TIME_GAP_S - TIME_EPS) {
-        return { ok: false, reason: 'nextSection' }
-    }
-
-    const deltaBeats = (deltaS * (prev.bpm - cur.bpm)) / 60
-    const nextNewBeat = next.beat + deltaBeats
-    if (nextNewBeat - beat < MIN_SECTION_BEAT_GAP - BEAT_EPS) {
-        return { ok: false, reason: 'nextSection' }
-    }
-    const last = anchors[anchors.length - 1]
-    if (last && last.beat + deltaBeats > maxBeat + BEAT_EPS) {
+    const deltaS = (60 * (beat - cur.beat)) / prev.bpm
+    const deltaBeats = locked ? (deltaS * (prev.bpm - cur.bpm)) / 60 : 0
+    if (lastBeat + deltaBeats > maxBeat + BEAT_EPS) {
         return { ok: false, reason: 'beatRange' }
     }
-
-    const nextAnchors = anchors.map((anchor, j) => {
-        if (j === index) return { ...anchor, beat }
-        if (j > index) return { ...anchor, beat: clampMaxBeat(anchor.beat + deltaBeats) }
-        return anchor
-    })
-
-    return {
-        ok: true,
-        draft: { offset: draft.offset, anchors: nextAnchors },
-        selectedId: cur.id,
-        later: { count: laterCount, deltaS: 0, deltaBeats },
-    }
+    const nextAnchors = shiftLaterBeats(draft, index, deltaBeats)
+    nextAnchors[index] = { ...cur, beat }
+    return edited({ offset: draft.offset, anchors: nextAnchors }, cur.id)
 }
 
-export type SetBpmOptions = {
-    /**
-     * When `lockLaterSections` is true and the next section lands within this tolerance
-     * (in seconds) of a whole beat, snaps the next section to that whole beat and re-solves BPM.
-     */
-    readonly snapWholeBeatTolS?: number
+// Keep an exact half beat after converting between beats and seconds.
+const beatsInSpan = (seconds: number, bpm: number) => {
+    const beats = (seconds * bpm) / 60
+    const half = Math.round(beats * 2) / 2
+    return Math.abs((half * 60) / bpm - seconds) <= TIME_EPS ? half : beats
 }
 
-/**
- * Edits section `index`'s BPM while keeping its start time and start beat fixed.
- * - `lockLaterSections = false`: later sections keep their beats and their audio times follow.
- * - `lockLaterSections = true`: later sections keep their audio times and their beats shift.
- */
+// A manual BPM is exact. Times moves later markers together to keep their audio times.
 export const setBpm = (
     draft: TimingDraft,
     index: number,
     bpm: number,
     lockLaterSections: boolean,
-    options?: SetBpmOptions,
 ): TimingEditResult => {
-    const anchors = draft.anchors
+    const { anchors, offset } = draft
     const cur = anchors[index]
-    if (!cur || !isValidTimingBpm(bpm)) {
-        return { ok: false, reason: 'bpmRange' }
-    }
+    if (!cur || !isValidTimingBpm(bpm)) return { ok: false, reason: 'bpmRange' }
 
     const next = anchors[index + 1]
-    const laterCount = Math.max(0, anchors.length - 1 - index)
-
     if (!lockLaterSections || !next) {
         const nextAnchors = anchors.slice()
         nextAnchors[index] = { ...cur, bpm }
-        const laterDeltaS = next ? (next.beat - cur.beat) * (60 / bpm - 60 / cur.bpm) : 0
-        return {
-            ok: true,
-            draft: { offset: draft.offset, anchors: nextAnchors },
-            selectedId: cur.id,
-            later: { count: laterCount, deltaS: laterDeltaS, deltaBeats: 0 },
-        }
+        return edited({ offset, anchors: nextAnchors }, cur.id)
     }
 
-    const times = getAnchorTimesS(draft)
-    const tCur = times[index] ?? draft.offset
-    const tNext = times[index + 1]
-    if (tNext === undefined || tNext <= tCur) {
-        return { ok: false, reason: 'nextSection' }
-    }
+    // Scaling by 0.5 or 2 should round-trip fractional beats.
+    const beats = next.beat - cur.beat
+    const ratio = bpm / cur.bpm
+    const nextBeat =
+        ratio === 1 || ratio === 0.5 || ratio === 2
+            ? next.beat + (ratio - 1) * beats
+            : cur.beat + beatsInSpan((beats * 60) / cur.bpm, bpm)
+    return withNextBeat(draft, index, { ...cur, bpm }, nextBeat)
+}
 
-    const spanS = tNext - tCur
-    let resolvedBpm = bpm
-    let deltaBeats = (spanS * (bpm - cur.bpm)) / 60
-
-    const snapTolS = options?.snapWholeBeatTolS
-    if (snapTolS !== undefined && snapTolS > 0) {
-        const rawNextBeat = cur.beat + (spanS * bpm) / 60
-        const nearestWhole = Math.round(rawNextBeat)
-        if (nearestWhole >= cur.beat + MIN_SECTION_BEAT_GAP - BEAT_EPS && nearestWhole <= maxBeat) {
-            const errS = Math.abs(rawNextBeat - nearestWhole) * (60 / bpm)
-            if (errS <= snapTolS + TIME_EPS) {
-                const candidateBpm = (60 * (nearestWhole - cur.beat)) / spanS
-                if (isValidTimingBpm(candidateBpm)) {
-                    resolvedBpm = candidateBpm
-                    deltaBeats = nearestWhole - next.beat
-                }
-            }
-        }
-    }
-
-    if (next.beat + deltaBeats - cur.beat < MIN_SECTION_BEAT_GAP - BEAT_EPS) {
-        return { ok: false, reason: 'nextSection' }
-    }
+// Move all later sections by the same number of beats so the intervals between them stay fixed.
+const withNextBeat = (
+    draft: TimingDraft,
+    index: number,
+    cur: TimingAnchor,
+    nextBeat: number,
+): TimingEditResult => {
+    const { offset, anchors } = draft
+    const next = anchors[index + 1]
     const last = anchors[anchors.length - 1]
+    if (!next) return { ok: false, reason: 'nextSection' }
+    const deltaBeats = nextBeat - next.beat
+    if (nextBeat - cur.beat < MIN_SECTION_BEAT_GAP - BEAT_EPS) {
+        return { ok: false, reason: 'nextSection' }
+    }
     if (last && last.beat + deltaBeats > maxBeat + BEAT_EPS) {
         return { ok: false, reason: 'beatRange' }
     }
 
-    const nextAnchors = anchors.map((anchor, j) => {
-        if (j === index) return { ...anchor, bpm: resolvedBpm }
-        if (j > index) return { ...anchor, beat: clampMaxBeat(anchor.beat + deltaBeats) }
-        return anchor
-    })
+    const nextAnchors = shiftLaterBeats(draft, index + 1, deltaBeats)
+    nextAnchors[index] = cur
+    nextAnchors[index + 1] = { ...next, beat: clampMaxBeat(nextBeat) }
 
-    return {
-        ok: true,
-        draft: { offset: draft.offset, anchors: nextAnchors },
-        selectedId: cur.id,
-        later: { count: laterCount, deltaS: 0, deltaBeats },
-    }
+    return edited({ offset, anchors: nextAnchors }, cur.id)
 }
 
-/**
- * Solves `sectionIndex`'s BPM so interior barline `beat` lands at `targetTimeS`,
- * without ever inserting a new section. Applies clean BPM rounding when `rounding === 'clean'`.
- */
+/** Keep this marker's time, changing the preceding BPM by the least amount. */
+export const alignWholeBeat = (
+    draft: TimingDraft,
+    index: number,
+    lockLaterSections: boolean,
+): TimingEditResult => {
+    const prev = draft.anchors[index - 1]
+    const cur = draft.anchors[index]
+    if (!prev || !cur) return { ok: false, reason: 'firstSection' }
+    const position = roundBoundary(cur.beat * 2) / 2
+    if (Number.isInteger(position)) return edited(draft, cur.id)
+
+    const spanS = ((cur.beat - prev.beat) * 60) / prev.bpm
+    const next = draft.anchors[index + 1]
+    const last = draft.anchors.at(-1) ?? cur
+    const align = (beat: number): TimingEditResult => {
+        if (beat - prev.beat < MIN_SECTION_BEAT_GAP - BEAT_EPS)
+            return { ok: false, reason: 'previousSection' }
+        if (!lockLaterSections && next && next.beat - beat < minSectionBeats(cur.bpm) - BEAT_EPS)
+            return { ok: false, reason: 'nextSection' }
+        const delta = lockLaterSections ? beat - cur.beat : 0
+        if (last.beat + delta > maxBeat + BEAT_EPS) return { ok: false, reason: 'beatRange' }
+        const bpm = bpmFromSpan(beat - prev.beat, spanS)
+        if (!isValidTimingBpm(bpm)) return { ok: false, reason: 'bpmRange' }
+        const anchors = shiftLaterBeats(draft, index, delta)
+        anchors[index - 1] = { ...prev, bpm }
+        anchors[index] = { ...cur, beat }
+        return edited({ offset: draft.offset, anchors }, cur.id)
+    }
+    const nearest = Math.round(position)
+    const result = align(nearest)
+    // At a half beat, the lower beat is equally close if the upper one is taken.
+    return !result.ok && nearest - position === 0.5 ? align(nearest - 1) : result
+}
+
+/** Stretch the section to put the barline at the target time. */
 export const dragBarline = (
     draft: TimingDraft,
     sectionIndex: number,
     beat: number,
     targetTimeS: number,
     lockLaterSections: boolean,
-    rounding: TimingRoundingMode = 'clean',
 ): TimingEditResult => {
     const anchors = draft.anchors
     const sec = anchors[sectionIndex]
@@ -561,48 +366,24 @@ export const dragBarline = (
     const times = getAnchorTimesS(draft)
     const tSec = times[sectionIndex] ?? draft.offset
     const dt = targetTimeS - tSec
-    if (dt < MIN_SECTION_TIME_GAP_S - TIME_EPS) {
-        return { ok: false, reason: 'previousSection' }
-    }
-
     const dBeat = beat - sec.beat
-    const exactBpm = (60 * dBeat) / dt
-    if (!isValidTimingBpm(exactBpm)) {
-        return { ok: false, reason: 'bpmRange' }
+    const initialTimeS = tSec + (60 * dBeat) / sec.bpm
+    if (Math.abs(targetTimeS - initialTimeS) <= TIME_EPS) return edited(draft, sec.id)
+    if (dt < MIN_SECTION_TIME_GAP_S - TIME_EPS) return { ok: false, reason: 'previousSection' }
+
+    const tNext = times[sectionIndex + 1]
+    if (
+        lockLaterSections &&
+        tNext !== undefined &&
+        targetTimeS > initialTimeS &&
+        tNext - targetTimeS < MIN_SECTION_TIME_GAP_S - TIME_EPS
+    ) {
+        return { ok: false, reason: 'nextSection' }
     }
-
-    let finalBpm = rounding === 'clean' ? roundStretchedBpm(exactBpm, dBeat, dt) : exactBpm
-
-    if (lockLaterSections && next && rounding === 'clean') {
-        const tNext = times[sectionIndex + 1]
-        if (tNext !== undefined && tNext > tSec) {
-            const spanS = tNext - tSec
-            const rawNextBeat = sec.beat + (spanS * finalBpm) / 60
-            const nearestWhole = Math.round(rawNextBeat)
-            if (
-                nearestWhole >= sec.beat + MIN_SECTION_BEAT_GAP - BEAT_EPS &&
-                nearestWhole <= maxBeat
-            ) {
-                const wholeBpm = (60 * (nearestWhole - sec.beat)) / spanS
-                if (isValidTimingBpm(wholeBpm)) {
-                    const barlineTimeAtWhole = tSec + (dBeat * 60) / wholeBpm
-                    if (
-                        Math.abs(barlineTimeAtWhole - targetTimeS) <=
-                        WHOLE_BEAT_SNAP_DRAG_TOL_S + TIME_EPS
-                    ) {
-                        finalBpm = wholeBpm
-                    }
-                }
-            }
-        }
-    }
-
-    return setBpm(draft, sectionIndex, finalBpm, lockLaterSections)
+    return setBpm(draft, sectionIndex, bpmFromSpan(dBeat, dt), lockLaterSections)
 }
 
-/**
- * Shifts section `sectionIndex`'s start time by the gap from its nearest barline to `timeS`.
- */
+/** Move the nearest barline to the target time and keep the section's tempo. */
 export const alignBar = (
     draft: TimingDraft,
     sectionIndex: number,
@@ -616,12 +397,32 @@ export const alignBar = (
     const times = getAnchorTimesS(draft)
     const tSec = times[sectionIndex] ?? draft.offset
     const barDur = (sec.meter * 60) / sec.bpm
-    if (!(barDur > 0)) return { ok: false, reason: 'bpmRange' }
+    if (!(barDur > 0) || !Number.isFinite(barDur)) return { ok: false, reason: 'bpmRange' }
 
-    const k = Math.round((timeS - tSec) / barDur)
-    const nearestBarT = tSec + k * barDur
-    const gap = timeS - nearestBarT
-    return setTime(draft, sectionIndex, tSec + gap, lockLaterSections, 'exact')
+    const k = Math.max(0, Math.round((timeS - tSec) / barDur))
+    const bar = tSec + k * barDur
+    const next = draft.anchors[sectionIndex + 1]
+    const tNext = times[sectionIndex + 1]
+    // The last bar can end early. Count an exact multiple of the meter
+    // as the next section's start even if the times round differently.
+    const atNext =
+        next !== undefined &&
+        tNext !== undefined &&
+        (sec.beat + k * sec.meter >= next.beat - BEAT_EPS ||
+            Math.abs(tNext - timeS) < Math.abs(bar - timeS))
+    const index = atNext ? sectionIndex + 1 : sectionIndex
+    const start = atNext ? timeS : timeS - k * barDur
+    const moved = setTime(draft, index, start, false)
+    const end = times[index + 1]
+    if (!moved.ok || moved.draft === draft || !lockLaterSections || end === undefined) return moved
+    if (timeS > (atNext ? tNext : bar) && end - timeS < MIN_SECTION_TIME_GAP_S - TIME_EPS)
+        return { ok: false, reason: 'nextSection' }
+
+    // Hold the following start by changing its beat. Stretching back from
+    // a fixed end can amplify a tiny correction near the last bar.
+    const aligned = atNext ? next : sec
+    const nextBeat = aligned.beat + beatsInSpan(end - start, aligned.bpm)
+    return withNextBeat(moved.draft, index, aligned, nextBeat)
 }
 
 /** Sets typed meter on section `index` (never changes any audio timestamp). */
@@ -632,12 +433,7 @@ export const setMeter = (draft: TimingDraft, index: number, meter: number): Timi
     }
     const nextAnchors = draft.anchors.slice()
     nextAnchors[index] = { ...cur, meter }
-    return {
-        ok: true,
-        draft: { offset: draft.offset, anchors: nextAnchors },
-        selectedId: cur.id,
-        later: { count: 0, deltaS: 0, deltaBeats: 0 },
-    }
+    return edited({ offset: draft.offset, anchors: nextAnchors }, cur.id)
 }
 
 /**
@@ -645,7 +441,8 @@ export const setMeter = (draft: TimingDraft, index: number, meter: number): Timi
  * Enforces minimum beat (1/48 beat) and time (1 ms) separation from neighbors.
  */
 export const addSection = (draft: TimingDraft, beat: number): TimingEditResult => {
-    if (!Number.isFinite(beat) || beat <= 0 || beat > maxBeat) {
+    beat = roundBoundary(beat)
+    if (!Number.isFinite(beat) || beat < 0 || beat > maxBeat) {
         return { ok: false, reason: 'beatRange' }
     }
 
@@ -686,76 +483,68 @@ export const addSection = (draft: TimingDraft, beat: number): TimingEditResult =
         meter: prev.meter,
     })
 
-    return {
-        ok: true,
-        draft: { offset: draft.offset, anchors: nextAnchors },
-        selectedId: newId,
-        later: { count: 0, deltaS: 0, deltaBeats: 0 },
-    }
+    return edited({ ...draft, anchors: nextAnchors }, newId)
 }
 
-/**
- * Starts a fresh bar at `beat` without shifting any existing note's audio time:
- * - Already on a barline: returns `sameBeat`.
- * - Section 0 on a chart without notes: shifts offset by the shortest phase delta and adjusts later beats.
- * - Interior pickup section matching prior BPM and meter within its first bar: moves that section.
- * - Otherwise inserts a section copying the enclosing BPM and meter.
- */
-export const startBar = (draft: TimingDraft, beat: number, hasNotes: boolean): TimingEditResult => {
-    if (!Number.isFinite(beat) || beat < 0 || beat > maxBeat) {
-        return { ok: false, reason: 'beatRange' }
-    }
-
+// Reset the accent without changing when any notes, events or later sections play.
+export const startBar = (
+    draft: TimingDraft,
+    beat: number,
+    { hasContent, snap = true }: { hasContent: boolean; snap?: boolean },
+): TimingEditResult => {
     const anchors = draft.anchors
     const sectionIndex = findSectionIndexAtBeat(draft, beat)
     const sec = anchors[sectionIndex]
-    if (!sec) return { ok: false, reason: 'beatRange' }
+    if (!sec || !Number.isFinite(beat) || beat > maxBeat) return { ok: false, reason: 'beatRange' }
 
+    // A tick just past a barline can add a whole bar to the count and cut a loop short.
+    // Leave room for the finest subdivision, even at high tempos.
+    const tolerance = snap
+        ? Math.min(
+              (BEAT_MATCH_WINDOW_S * sec.bpm) / 60,
+              Math.min(1, sec.meter) / (2 * Math.max(...SNAP_DIVISIONS)),
+          )
+        : 0
+    if (beat < -tolerance - BEAT_EPS) return { ok: false, reason: 'beatRange' }
     const rel = beat - sec.beat
     const rem = ((rel % sec.meter) + sec.meter) % sec.meter
-    if (rem <= BEAT_EPS || sec.meter - rem <= BEAT_EPS) {
-        return { ok: false, reason: 'sameBeat' }
+    const gap = Math.min(rem, sec.meter - rem, (anchors[sectionIndex + 1]?.beat ?? Infinity) - beat)
+    if (gap <= tolerance + BEAT_EPS) {
+        return { ok: false, reason: 'alreadyBarStart' }
     }
 
-    if (sectionIndex === 0 && !hasNotes) {
-        const k = rem > sec.meter / 2 ? rem - sec.meter : rem
-        const firstLater = anchors[1]
-        const last = anchors[anchors.length - 1]
-        const firstLaterSpanS = firstLater
-            ? ((firstLater.beat - k) * 60) / sec.bpm
-            : Number.POSITIVE_INFINITY
-        const canShiftLater =
-            !firstLater ||
-            (firstLater.beat - k >= MIN_SECTION_BEAT_GAP - BEAT_EPS &&
-                firstLaterSpanS >= MIN_SECTION_TIME_GAP_S - TIME_EPS &&
-                (last?.beat ?? 0) - k <= maxBeat + BEAT_EPS)
-
-        if (canShiftLater) {
-            const nextOffset = normalizeOffset(draft.offset + (60 * k) / sec.bpm)
+    const firstPlayable = Math.max(0, (-draft.offset * sec.bpm) / 60)
+    if (sectionIndex === 0 && !hasContent && beat < firstPlayable + sec.meter - BEAT_EPS) {
+        // Keep full bars of lead-in. Move forward only through the part
+        // of a bar before the audio, so there is room for a pickup.
+        const lead = (firstPlayable + BEAT_EPS) % sec.meter
+        const shift = rem <= lead ? rem : rem - sec.meter
+        const gap = (anchors[1]?.beat ?? Infinity) - shift
+        const lastBeat = anchors.at(-1)?.beat ?? 0
+        if (gap >= minSectionBeats(sec.bpm) - BEAT_EPS && lastBeat - shift <= maxBeat + BEAT_EPS) {
+            const offset = draft.offset + (shift * 60) / sec.bpm
             const nextAnchors = anchors.map((anchor, j) =>
-                j === 0 ? anchor : { ...anchor, beat: clampMaxBeat(anchor.beat - k) },
+                j === 0 ? anchor : { ...anchor, beat: clampMaxBeat(anchor.beat - shift) },
             )
-            return {
-                ok: true,
-                draft: { offset: nextOffset, anchors: nextAnchors },
-                selectedId: sec.id,
-                later: {
-                    count: Math.max(0, anchors.length - 1),
-                    deltaS: 0,
-                    deltaBeats: anchors.length > 1 ? -k : 0,
-                },
-            }
+            return edited(
+                { offset: Math.abs(offset) <= TIME_EPS ? 0 : offset, anchors: nextAnchors },
+                sec.id,
+            )
         }
     }
 
-    if (sectionIndex > 0) {
-        const prev = anchors[sectionIndex - 1]
-        if (
-            prev &&
-            Math.abs(sec.bpm - prev.bpm) <= BEAT_EPS &&
-            Math.abs(sec.meter - prev.meter) <= BEAT_EPS &&
-            rel < sec.meter - BEAT_EPS
-        ) {
+    const prev = anchors[sectionIndex - 1]
+    if (
+        prev &&
+        Math.abs(sec.bpm - prev.bpm) <= BEAT_EPS &&
+        Math.abs(sec.meter - prev.meter) <= BEAT_EPS &&
+        rel < sec.meter - BEAT_EPS
+    ) {
+        // Reuse a marker only if the preceding grid already supplies its beats.
+        // A fractional meter restarts the pulse at each bar.
+        const step = Number.isInteger(sec.meter) ? 1 : sec.meter
+        const span = sec.beat - prev.beat
+        if (Math.abs(span - Math.round(span / step) * step) <= BEAT_EPS) {
             return setBeat(draft, sectionIndex, beat, false)
         }
     }
@@ -783,18 +572,11 @@ export const deleteSection = (
     if (!prev || !cur) return { ok: false, reason: 'previousSection' }
 
     const next = anchors[index + 1]
-    const laterCount = Math.max(0, anchors.length - 1 - index)
 
     if (!lockLaterSections || !next) {
         const nextAnchors = anchors.slice()
         nextAnchors.splice(index, 1)
-        const laterDeltaS = next ? (next.beat - cur.beat) * (60 / prev.bpm - 60 / cur.bpm) : 0
-        return {
-            ok: true,
-            draft: { offset: draft.offset, anchors: nextAnchors },
-            selectedId: prev.id,
-            later: { count: laterCount, deltaS: laterDeltaS, deltaBeats: 0 },
-        }
+        return edited({ offset: draft.offset, anchors: nextAnchors }, prev.id)
     }
 
     const times = getAnchorTimesS(draft)
@@ -822,68 +604,29 @@ export const deleteSection = (
         )
     }
 
-    return {
-        ok: true,
-        draft: { offset: draft.offset, anchors: nextAnchors },
-        selectedId: prev.id,
-        later: { count: laterCount, deltaS: 0, deltaBeats },
-    }
+    return edited({ offset: draft.offset, anchors: nextAnchors }, prev.id)
 }
 
-/**
- * Scales section `index`'s BPM by `0.5` or `2` and shifts later section beats so all
- * downstream audio timestamps stay invariant. Fractional beats are preserved.
- */
 export const scaleSection = (
     draft: TimingDraft,
     index: number,
     factor: 0.5 | 2,
-): TimingEditResult => {
-    const anchors = draft.anchors
-    const cur = anchors[index]
-    if (!cur) return { ok: false, reason: 'bpmRange' }
-
-    const nextBpm = cur.bpm * factor
-    if (!isValidTimingBpm(nextBpm)) {
-        return { ok: false, reason: 'bpmRange' }
-    }
-
-    const next = anchors[index + 1]
-    const deltaBeats = next ? (factor - 1) * (next.beat - cur.beat) : 0
-    if (next && next.beat + deltaBeats - cur.beat < MIN_SECTION_BEAT_GAP - BEAT_EPS) {
-        return { ok: false, reason: 'beatRange' }
-    }
-    const last = anchors[anchors.length - 1]
-    if (last && index < anchors.length - 1 && last.beat + deltaBeats > maxBeat + BEAT_EPS) {
-        return { ok: false, reason: 'beatRange' }
-    }
-
-    const nextAnchors = anchors.map((anchor, j) => ({
-        ...anchor,
-        beat: j > index ? clampMaxBeat(anchor.beat + deltaBeats) : anchor.beat,
-        bpm: j === index ? nextBpm : anchor.bpm,
-    }))
-
-    return {
-        ok: true,
-        draft: { offset: draft.offset, anchors: nextAnchors },
-        selectedId: cur.id,
-        later: {
-            count: Math.max(0, anchors.length - 1 - index),
-            deltaS: 0,
-            deltaBeats,
-        },
-    }
-}
+    lockLaterSections: boolean,
+): TimingEditResult =>
+    setBpm(draft, index, (draft.anchors[index]?.bpm ?? 0) * factor, lockLaterSections)
 
 /**
  * Scales every section's BPM and beat coordinate by `0.5` or `2`, keeping every
  * section at its exact original audio timestamp.
  */
-export const scaleSong = (draft: TimingDraft, factor: 0.5 | 2): TimingEditResult => {
+export const scaleSong = (
+    draft: TimingDraft,
+    factor: 0.5 | 2,
+    selectedIndex = 0,
+): TimingEditResult => {
     const anchors = draft.anchors
-    const first = anchors[0]
-    if (!first) return { ok: false, reason: 'bpmRange' }
+    const selected = anchors[selectedIndex]
+    if (!selected) return { ok: false, reason: 'bpmRange' }
 
     for (let i = 0; i < anchors.length; i++) {
         const anchor = anchors[i]
@@ -909,139 +652,71 @@ export const scaleSong = (draft: TimingDraft, factor: 0.5 | 2): TimingEditResult
         bpm: anchor.bpm * factor,
     }))
 
-    return {
-        ok: true,
-        draft: { offset: draft.offset, anchors: nextAnchors },
-        selectedId: first.id,
-        later: {
-            count: Math.max(0, anchors.length - 1),
-            deltaS: 0,
-            deltaBeats: 0,
-        },
-    }
+    return edited({ offset: draft.offset, anchors: nextAnchors }, selected.id)
 }
 
-const resolveSelectionAfterTransition = (
-    from: TimingHistorySnapshot,
-    targetDraft: TimingDraft,
-    preferredId: string,
-): string => {
-    if (targetDraft.anchors.some((a) => a.id === preferredId)) return preferredId
-    const prevAnchor = from.draft.anchors.find((a) => a.id === from.selectedId)
-    if (prevAnchor) {
-        let best = targetDraft.anchors[0]
-        for (const anchor of targetDraft.anchors) {
-            if (anchor.beat <= prevAnchor.beat + BEAT_EPS) best = anchor
-            else break
-        }
-        if (best) return best.id
-    }
-    return targetDraft.anchors[0]?.id ?? preferredId
-}
-
-export type TimingDraftHistory = {
-    readonly current: () => TimingHistorySnapshot
-    readonly canUndo: () => boolean
-    readonly canRedo: () => boolean
-    readonly commit: (draft: TimingDraft, selectedId?: string) => boolean
-    readonly replaceTop: (draft: TimingDraft, selectedId?: string) => void
-    /** Removes the top entry from the undo stack without pushing onto the redo stack (no-op at bottom). */
-    readonly dropTop: () => void
-    readonly undo: () => TimingHistorySnapshot | null
-    readonly redo: () => TimingHistorySnapshot | null
-    readonly reset: (draft: TimingDraft, selectedId?: string) => void
-    readonly size: () => number
-}
-
-/**
- * Draft-local immutable undo/redo stack (capped at `maxEntries`, default 100).
- * Supports gesture-start snapshots via `commit()` and single-step session collapsing via `replaceTop()`.
- */
+// Moving between sections does not create an edit. A step remembers both
+// selections so Undo and Redo show the section the user just changed.
 export const createTimingDraftHistory = (
-    initialDraft: TimingDraft,
-    initialSelectedId = initialDraft.anchors[0]?.id ?? 'anchor-0',
+    draft: TimingDraft,
+    selectedId = draft.anchors[0]?.id ?? 'anchor-0',
     maxEntries = DEFAULT_HISTORY_LIMIT,
-): TimingDraftHistory => {
-    const cap = Math.max(2, Math.trunc(maxEntries))
-    let entries: TimingHistorySnapshot[] = [{ draft: initialDraft, selectedId: initialSelectedId }]
+) => {
+    type Step = { before: TimingHistorySnapshot; after: TimingHistorySnapshot }
+    const steps: Step[] = []
+    const original = new Map(draft.anchors.map((anchor) => [anchor.id, anchor]))
+    const limit = Math.max(1, Math.trunc(maxEntries) - 1)
     let cursor = 0
-
-    const current = (): TimingHistorySnapshot => {
-        const snap = entries[cursor]
-        if (!snap) throw new Error('Timing history is empty')
-        return snap
-    }
+    let current = { draft, selectedId }
 
     return {
-        current,
+        current: () => current,
         canUndo: () => cursor > 0,
-        canRedo: () => cursor < entries.length - 1,
-        commit(draft: TimingDraft, selectedId?: string): boolean {
-            const cur = current()
-            if (isTimingDraftEqual(draft, cur.draft)) return false
-            const resolvedId = resolveSelectionAfterTransition(
-                cur,
-                draft,
-                selectedId ?? cur.selectedId,
-            )
-            entries = entries.slice(0, cursor + 1)
-            entries.push({ draft, selectedId: resolvedId })
-            if (entries.length > cap) {
-                entries.shift()
-            }
-            cursor = entries.length - 1
+        canRedo: () => cursor < steps.length,
+        commit(next: TimingDraft, selectedId: string, beforeId = current.selectedId) {
+            // Reversing a nudge or a Beat Time edit can leave a rounding error.
+            // Apply needs the exact original beat and BPM to keep a stack there.
+            const anchors = next.anchors.map((anchor, i, all) => {
+                const initial = original.get(anchor.id)
+                if (
+                    !initial ||
+                    initial === anchor ||
+                    Math.abs(initial.beat - anchor.beat) > BEAT_EPS ||
+                    initial.beat <= (all[i - 1]?.beat ?? -Infinity) ||
+                    initial.beat >= (all[i + 1]?.beat ?? Infinity)
+                )
+                    return anchor
+                const end = all[i + 1]
+                const beats = end ? end.beat - anchor.beat : 1
+                const drift = beats * (60 / initial.bpm - 60 / anchor.bpm)
+                if (initial.meter === anchor.meter && Math.abs(drift) <= TIME_EPS) return initial
+                return initial.beat === anchor.beat ? anchor : { ...anchor, beat: initial.beat }
+            })
+            const offset =
+                Math.abs(next.offset - draft.offset) <= TIME_EPS ? draft.offset : next.offset
+            const restored = { ...next, offset, anchors }
+            if (isTimingDraftEqual(restored, current.draft)) return false
+            steps.length = cursor
+            const before = { draft: current.draft, selectedId: beforeId }
+            current = { draft: restored, selectedId }
+            steps.push({ before, after: current })
+            if (steps.length > limit) steps.shift()
+            cursor = steps.length
             return true
         },
-        replaceTop(draft: TimingDraft, selectedId?: string): void {
-            const cur = current()
-            const resolvedId = resolveSelectionAfterTransition(
-                cur,
-                draft,
-                selectedId ?? cur.selectedId,
-            )
-            entries[cursor] = { draft, selectedId: resolvedId }
-        },
-        dropTop(): void {
-            if (cursor <= 0) return
-            entries.splice(cursor, 1)
+        undo() {
+            const step = steps[cursor - 1]
+            if (!step) return null
             cursor--
+            current = step.before
+            return current
         },
-        undo(): TimingHistorySnapshot | null {
-            if (cursor <= 0) return null
-            const from = current()
-            cursor--
-            const target = current()
-            const resolvedId = resolveSelectionAfterTransition(
-                from,
-                target.draft,
-                target.selectedId,
-            )
-            const snap: TimingHistorySnapshot = { draft: target.draft, selectedId: resolvedId }
-            entries[cursor] = snap
-            return snap
-        },
-        redo(): TimingHistorySnapshot | null {
-            if (cursor >= entries.length - 1) return null
-            const from = current()
+        redo() {
+            const step = steps[cursor]
+            if (!step) return null
             cursor++
-            const target = current()
-            const resolvedId = resolveSelectionAfterTransition(
-                from,
-                target.draft,
-                target.selectedId,
-            )
-            const snap: TimingHistorySnapshot = { draft: target.draft, selectedId: resolvedId }
-            entries[cursor] = snap
-            return snap
+            current = step.after
+            return current
         },
-        reset(draft: TimingDraft, selectedId?: string): void {
-            const resolvedId =
-                selectedId && draft.anchors.some((a) => a.id === selectedId)
-                    ? selectedId
-                    : (draft.anchors[0]?.id ?? 'anchor-0')
-            entries = [{ draft, selectedId: resolvedId }]
-            cursor = 0
-        },
-        size: () => entries.length,
     }
 }

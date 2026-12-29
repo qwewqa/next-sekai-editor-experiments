@@ -1,3 +1,5 @@
+import { copyChannelRange, pcmBlockFrames } from '../../../utils/pcm'
+
 export const PYRAMID_BASE_BUCKET = 256
 const LEVEL_FACTOR = 4
 const MAX_LEVELS = 5
@@ -36,73 +38,79 @@ export type WaveformPyramid = {
     sampleExact(startS: number, endS: number): SampleExactSlice
 }
 
-const buildBaseLevel = (
-    channels: readonly Float32Array[],
-    length: number,
-): WaveformPyramidLevel => {
-    const bucketCount = Math.ceil(length / PYRAMID_BASE_BUCKET)
+const samplePcmColumns = (
+    buffer: AudioBuffer,
+    firstSample: number,
+    samplesPerColumn: number,
+    bucketCount: number,
+    scratch: Float32Array<ArrayBuffer>[],
+): WaveformColumns => {
     const min = new Float32Array(bucketCount)
     const max = new Float32Array(bucketCount)
     const rms = new Float32Array(bucketCount)
-    if (bucketCount === 0 || channels.length === 0) {
-        return { samplesPerBucket: PYRAMID_BASE_BUCKET, bucketCount, min, max, rms }
-    }
-
-    const chCount = channels.length
-    const ch0 = channels[0]
-    const ch1 = channels[1]
+    const chCount = buffer.numberOfChannels
     const invCh = 1 / chCount
+    // Round away sub-sample error at exact boundaries. Clip both ends to the audio.
+    const boundary = (column: number) =>
+        Math.min(
+            buffer.length,
+            Math.max(0, Math.ceil(firstSample + column * samplesPerColumn - 1e-6)),
+        )
 
-    for (let b = 0; b < bucketCount; b++) {
-        const start = b * PYRAMID_BASE_BUCKET
-        const end = Math.min(length, start + PYRAMID_BASE_BUCKET)
-        let bMin = 1
-        let bMax = -1
-        let sumSq = 0
-        let count = 0
+    // The base level spans the whole song. Reuse the same storage for each block.
+    const block = Math.max(1, Math.floor(pcmBlockFrames(buffer) / samplesPerColumn))
+    for (let from = 0; from < bucketCount; from += block) {
+        const to = Math.min(bucketCount, from + block)
+        const offset = boundary(from)
+        const size = boundary(to) - offset
+        if (!size) continue
+        const channels = copyChannelRange(buffer, offset, size, scratch)
+        const [ch0, ch1] = channels
+        for (let b = from; b < to; b++) {
+            const start = boundary(b) - offset
+            const end = boundary(b + 1) - offset
+            if (end === start) continue
+            let bMin = Infinity
+            let bMax = -Infinity
+            let sumSq = 0
 
-        if (chCount === 1 && ch0) {
-            for (let i = start; i < end; i++) {
-                const raw = ch0[i] ?? 0
-                const v = Number.isFinite(raw) ? raw : 0
-                if (v < bMin) bMin = v
-                if (v > bMax) bMax = v
-                sumSq += v * v
-                count++
-            }
-        } else if (chCount === 2 && ch0 && ch1) {
-            for (let i = start; i < end; i++) {
-                const a = ch0[i] ?? 0
-                const c = ch1[i] ?? 0
-                const v = 0.5 * ((Number.isFinite(a) ? a : 0) + (Number.isFinite(c) ? c : 0))
-                if (v < bMin) bMin = v
-                if (v > bMax) bMax = v
-                sumSq += v * v
-                count++
-            }
-        } else {
-            for (let i = start; i < end; i++) {
-                let acc = 0
-                for (let ch = 0; ch < chCount; ch++) {
-                    const s = channels[ch]?.[i] ?? 0
-                    if (Number.isFinite(s)) acc += s
+            if (chCount === 1 && ch0) {
+                for (let i = start; i < end; i++) {
+                    const raw = ch0[i] ?? 0
+                    const v = Number.isFinite(raw) ? raw : 0
+                    if (v < bMin) bMin = v
+                    if (v > bMax) bMax = v
+                    sumSq += v * v
                 }
-                const v = acc * invCh
-                if (v < bMin) bMin = v
-                if (v > bMax) bMax = v
-                sumSq += v * v
-                count++
+            } else if (chCount === 2 && ch0 && ch1) {
+                for (let i = start; i < end; i++) {
+                    const a = ch0[i] ?? 0
+                    const c = ch1[i] ?? 0
+                    const v = 0.5 * ((Number.isFinite(a) ? a : 0) + (Number.isFinite(c) ? c : 0))
+                    if (v < bMin) bMin = v
+                    if (v > bMax) bMax = v
+                    sumSq += v * v
+                }
+            } else {
+                for (let i = start; i < end; i++) {
+                    let acc = 0
+                    for (let ch = 0; ch < chCount; ch++) {
+                        const s = channels[ch]?.[i] ?? 0
+                        if (Number.isFinite(s)) acc += s
+                    }
+                    const v = acc * invCh
+                    if (v < bMin) bMin = v
+                    if (v > bMax) bMax = v
+                    sumSq += v * v
+                }
             }
-        }
 
-        if (count > 0) {
             min[b] = bMin
             max[b] = bMax
-            rms[b] = Math.sqrt(sumSq / count)
+            rms[b] = Math.sqrt(sumSq / (end - start))
         }
     }
-
-    return { samplesPerBucket: PYRAMID_BASE_BUCKET, bucketCount, min, max, rms }
+    return { count: bucketCount, min, max, rms }
 }
 
 const reduceLevel = (prev: WaveformPyramidLevel): WaveformPyramidLevel => {
@@ -143,19 +151,23 @@ const reduceLevel = (prev: WaveformPyramidLevel): WaveformPyramidLevel => {
     }
 }
 
-/**
- * Builds a multi-level 256-sample min/max/RMS waveform pyramid from `AudioBuffer.getChannelData`
- * without copying the samples, plus on-demand sample-exact PCM reads below 2 samples/px.
- */
+/** Use the pyramid for wide views, then read individual samples as the user zooms in. */
 export const createWaveformPyramid = (buffer: AudioBuffer): WaveformPyramid => {
     const sampleRate = buffer.sampleRate
     const length = buffer.length
     const durationS = sampleRate > 0 ? length / sampleRate : 0
-    const channels = Array.from({ length: buffer.numberOfChannels }, (_, i) =>
-        buffer.getChannelData(i),
-    )
-
-    const levels: WaveformPyramidLevel[] = [buildBaseLevel(channels, length)]
+    const bucketCount = Math.ceil(length / PYRAMID_BASE_BUCKET)
+    const scratch: Float32Array<ArrayBuffer>[] = []
+    const base = samplePcmColumns(buffer, 0, PYRAMID_BASE_BUCKET, bucketCount, scratch)
+    const levels: WaveformPyramidLevel[] = [
+        {
+            samplesPerBucket: PYRAMID_BASE_BUCKET,
+            bucketCount,
+            min: base.min,
+            max: base.max,
+            rms: base.rms,
+        },
+    ]
     while (levels.length < MAX_LEVELS) {
         const prev = levels[levels.length - 1]
         if (!prev || prev.bucketCount <= 64) break
@@ -167,15 +179,18 @@ export const createWaveformPyramid = (buffer: AudioBuffer): WaveformPyramid => {
 
     const sampleColumns = (startS: number, endS: number, columnCount: number): WaveformColumns => {
         const count = Math.max(0, Math.floor(columnCount))
+        const startSample = startS * sampleRate
+        const samplesPerCol = ((endS - startS) * sampleRate) / count
+        // At high zoom a single base bucket can span dozens of pixels in the waveform or loupe.
+        if (samplesPerCol > 0 && samplesPerCol < PYRAMID_BASE_BUCKET) {
+            return samplePcmColumns(buffer, startSample, samplesPerCol, count, scratch)
+        }
         const outMin = new Float32Array(count)
         const outMax = new Float32Array(count)
         const outRms = new Float32Array(count)
         if (count === 0 || length === 0 || !(endS > startS) || sampleRate <= 0) {
             return { count, min: outMin, max: outMax, rms: outRms }
         }
-
-        const spanSamples = (endS - startS) * sampleRate
-        const samplesPerCol = spanSamples / count
 
         // Pick coarsest mip level whose bucket width does not exceed the column width.
         let level = levels[0]
@@ -194,8 +209,6 @@ export const createWaveformPyramid = (buffer: AudioBuffer): WaveformPyramid => {
         const levelMin = level.min
         const levelMax = level.max
         const levelRms = level.rms
-        const startSample = startS * sampleRate
-
         for (let col = 0; col < count; col++) {
             const s0 = startSample + col * samplesPerCol
             const s1 = startSample + (col + 1) * samplesPerCol
@@ -227,7 +240,7 @@ export const createWaveformPyramid = (buffer: AudioBuffer): WaveformPyramid => {
     }
 
     const sampleExact = (startS: number, endS: number): SampleExactSlice => {
-        if (length === 0 || channels.length === 0 || sampleRate <= 0 || !(endS > startS)) {
+        if (length === 0 || buffer.numberOfChannels === 0 || sampleRate <= 0 || !(endS > startS)) {
             return { startSample: 0, sampleRate, samples: new Float32Array(0) }
         }
         const first = Math.max(0, Math.floor(startS * sampleRate) - 1)
@@ -236,34 +249,18 @@ export const createWaveformPyramid = (buffer: AudioBuffer): WaveformPyramid => {
             return { startSample: first, sampleRate, samples: new Float32Array(0) }
         }
         const count = last - first + 1
-        const out = new Float32Array(count)
-        const chCount = channels.length
-        const ch0 = channels[0]
-        const ch1 = channels[1]
-
-        if (chCount === 1 && ch0) {
-            for (let i = 0; i < count; i++) {
-                const v = ch0[first + i] ?? 0
-                out[i] = Number.isFinite(v) ? v : 0
+        const channels = copyChannelRange(buffer, first, count, scratch)
+        const samples = new Float32Array(count)
+        const scale = 1 / channels.length
+        for (let i = 0; i < count; i++) {
+            let sum = 0
+            for (const channel of channels) {
+                const v = channel[i] ?? 0
+                if (Number.isFinite(v)) sum += v
             }
-        } else if (chCount === 2 && ch0 && ch1) {
-            for (let i = 0; i < count; i++) {
-                const a = ch0[first + i] ?? 0
-                const b = ch1[first + i] ?? 0
-                out[i] = 0.5 * ((Number.isFinite(a) ? a : 0) + (Number.isFinite(b) ? b : 0))
-            }
-        } else {
-            const inv = 1 / chCount
-            for (let i = 0; i < count; i++) {
-                let acc = 0
-                for (let ch = 0; ch < chCount; ch++) {
-                    const s = channels[ch]?.[first + i] ?? 0
-                    if (Number.isFinite(s)) acc += s
-                }
-                out[i] = acc * inv
-            }
+            samples[i] = sum * scale
         }
-        return { startSample: first, sampleRate, samples: out }
+        return { startSample: first, sampleRate, samples }
     }
 
     return {

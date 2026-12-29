@@ -17,7 +17,6 @@ export {
     TOUCH_GRIP_HALF_HEIGHT_PX,
     TOUCH_HIT_RADIUS_PX,
     TOUCH_LOOP_HANDLE_HEIGHT_PX,
-    TOUCH_READOUT_OFFSET_Y_PX,
     WAVEFORM_RATIO,
     collectDrawnLines,
     computeAnchorTimes,
@@ -31,6 +30,7 @@ export {
     hitTestTimeline,
     layoutLabels,
     layoutSuggestionLabels,
+    overviewBox,
     resolveSelectedBarline,
     timeToX,
     xToTime,
@@ -82,7 +82,6 @@ export {
     syncCanvasBackingSize,
     type TimelineReadout,
     type TimelineRenderState,
-    type TimelineSnapIndicator,
 } from './renderer'
 export {
     SCALOGRAM_BIN_COUNT,

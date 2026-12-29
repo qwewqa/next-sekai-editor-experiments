@@ -1,7 +1,7 @@
 import type { ReaderV2WeakRegion } from '../../../tempoDetect/types'
 import type { Theme } from '../../../themes'
-import type { TimingDraft, TimingLoopRange, TimingViewport } from '../types'
-import { computeAnchorTimes, MIN_OVERVIEW_BOX_WIDTH_PX } from './hitTest'
+import type { TimingDraft, TimingLoopRange } from '../types'
+import { computeAnchorTimes } from './hitTest'
 import { getTimingCanvasPalette } from './palette'
 import type { WaveformPyramid } from './pyramid'
 
@@ -12,17 +12,12 @@ export type OverviewRenderState = {
     readonly theme: Theme
     readonly durationS: number
     readonly draft: TimingDraft
-    readonly viewport: TimingViewport
-    readonly playheadS: number
+    readonly box: { readonly left: number; readonly width: number }
     readonly pyramid?: WaveformPyramid
     readonly weakRegions?: readonly ReaderV2WeakRegion[]
     readonly loopRange?: TimingLoopRange | null
 }
 
-/**
- * Renders the 32-36 px full-song overview strip: energy silhouette, diagonal-hatched
- * weak regions, active loop range, BPM boundary ticks, playhead, and draggable viewport box.
- */
 export const renderOverview = (ctx: CanvasRenderingContext2D, state: OverviewRenderState): void => {
     const {
         widthPx,
@@ -31,8 +26,7 @@ export const renderOverview = (ctx: CanvasRenderingContext2D, state: OverviewRen
         theme,
         durationS,
         draft,
-        viewport,
-        playheadS,
+        box,
         pyramid,
         weakRegions,
         loopRange,
@@ -55,8 +49,6 @@ export const renderOverview = (ctx: CanvasRenderingContext2D, state: OverviewRen
         const midY = heightPx * 0.5
         const halfH = Math.max(1, heightPx * 0.42)
 
-        ctx.save()
-        ctx.globalAlpha = 0.55
         ctx.fillStyle = palette.waveformPeak
         for (let x = 0; x < data.count; x++) {
             const peak = Math.max(Math.abs(data.min[x] ?? 0), Math.abs(data.max[x] ?? 0))
@@ -64,7 +56,13 @@ export const renderOverview = (ctx: CanvasRenderingContext2D, state: OverviewRen
             const h = Math.max(1, peak * 2 * halfH)
             ctx.fillRect(x, midY - h * 0.5, 1, h)
         }
-        ctx.restore()
+        ctx.fillStyle = palette.waveformRms
+        for (let x = 0; x < data.count; x++) {
+            const rms = data.rms[x] ?? 0
+            if (rms <= 1e-4) continue
+            const h = Math.max(1, rms * 2 * halfH)
+            ctx.fillRect(x, midY - h * 0.5, 1, h)
+        }
     }
 
     // Weak regions use diagonal hatching so they do not depend on color alone.
@@ -115,33 +113,16 @@ export const renderOverview = (ctx: CanvasRenderingContext2D, state: OverviewRen
     }
 
     if (durationS > 0) {
-        const px = Math.round(Math.max(0, Math.min(widthPx, toX(playheadS))))
-        ctx.fillStyle = palette.halo
-        ctx.fillRect(px - 1.5, 0, 3, heightPx)
-        ctx.fillStyle = palette.playhead
-        ctx.fillRect(px - 0.5, 0, 1.5, heightPx)
-    }
-
-    if (durationS > 0 && viewport.pxPerSecond > 0) {
-        const viewSpanS = viewport.widthPx / viewport.pxPerSecond
-        const rawLeft = toX(viewport.startS)
-        const rawWidth = (viewSpanS / safeDur) * widthPx
-        const boxWidth = Math.min(widthPx, Math.max(MIN_OVERVIEW_BOX_WIDTH_PX, rawWidth))
-        const boxLeft = Math.max(
-            0,
-            Math.min(widthPx - boxWidth, rawLeft - (boxWidth - rawWidth) / 2),
-        )
-
         ctx.fillStyle = palette.overviewViewportFill
-        ctx.fillRect(boxLeft, 1, boxWidth, heightPx - 2)
+        ctx.fillRect(box.left, 1, box.width, heightPx - 2)
 
         ctx.strokeStyle = palette.halo
         ctx.lineWidth = 3
-        ctx.strokeRect(boxLeft + 1, 1.5, Math.max(1, boxWidth - 2), Math.max(1, heightPx - 3))
+        ctx.strokeRect(box.left + 1, 1.5, Math.max(1, box.width - 2), Math.max(1, heightPx - 3))
 
         ctx.strokeStyle = palette.overviewViewportStroke
         ctx.lineWidth = 1.5
-        ctx.strokeRect(boxLeft + 1, 1.5, Math.max(1, boxWidth - 2), Math.max(1, heightPx - 3))
+        ctx.strokeRect(box.left + 1, 1.5, Math.max(1, box.width - 2), Math.max(1, heightPx - 3))
     }
 
     ctx.restore()

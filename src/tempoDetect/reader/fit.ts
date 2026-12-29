@@ -112,68 +112,55 @@ export function robustLine(
     return [origin, period, sigma]
 }
 
+// Peak times are sorted, so all candidates for a beat are adjacent. Keep the closest
+// one and prefer the earlier peak when the distances tie at the reader's precision.
+function selectPeaks(
+    pt: Float64Array,
+    origin: number,
+    period: number,
+    indices: Int32Array,
+): number {
+    if (!(period > 0)) return 0
+    let count = 0
+    let lastBeat = Number.NaN
+    let bestDistance = 0
+    for (let i = 0; i < pt.length; i++) {
+        const x = ((pt[i] ?? 0) - origin) / period
+        const beat = roundHalfUp(x)
+        const distance = Math.abs(x - beat)
+        if (!(distance <= KEEP_TOL)) continue
+        const rounded = roundHalfUp(distance / TIE_EPS)
+        if (beat !== lastBeat) {
+            lastBeat = beat
+            count++
+        } else if (rounded >= bestDistance) {
+            continue
+        }
+        indices[count - 1] = i
+        bestDistance = rounded
+    }
+    return count
+}
+
 export function kept(
     pt: Float64Array,
     pw: Float64Array,
     origin: number,
     period: number,
 ): KeptPeaks {
-    const n = pt.length
-    if (n === 0 || !(period > 0.0)) {
-        return { ks: new Int32Array(0), ts: new Float64Array(0), ws: new Float64Array(0) }
+    const indices = new Int32Array(pt.length)
+    const count = selectPeaks(pt, origin, period, indices)
+    const ks = new Int32Array(count)
+    const ts = new Float64Array(count)
+    const ws = new Float64Array(count)
+    for (let i = 0; i < count; i++) {
+        const j = indices[i] ?? 0
+        const t = pt[j] ?? 0
+        ks[i] = roundHalfUp((t - origin) / period)
+        ts[i] = t
+        ws[i] = pw[j] ?? 0
     }
-    const selIdx: number[] = []
-    const selK: number[] = []
-    const selDQ: number[] = []
-    for (let i = 0; i < n; i++) {
-        const x = ((pt[i] ?? 0) - origin) / period
-        const k = Math.floor(x + 0.5)
-        const d = Math.abs(x - k)
-        if (d <= KEEP_TOL) {
-            selIdx.push(i)
-            selK.push(k)
-            selDQ.push(Math.floor(d / TIE_EPS + 0.5))
-        }
-    }
-    const m = selIdx.length
-    if (m === 0) {
-        return { ks: new Int32Array(0), ts: new Float64Array(0), ws: new Float64Array(0) }
-    }
-    const order = Array.from({ length: m }, (_, i) => i)
-    order.sort((a, b) => {
-        const ka = selK[a] ?? 0
-        const kb = selK[b] ?? 0
-        if (ka !== kb) return ka - kb
-        const da = selDQ[a] ?? 0
-        const db = selDQ[b] ?? 0
-        if (da !== db) return da - db
-        return (selIdx[a] ?? 0) - (selIdx[b] ?? 0)
-    })
-
-    const keptEntries: { readonly idx: number; readonly k: number }[] = []
-    let prevK = Number.NaN
-    for (let i = 0; i < m; i++) {
-        const o = order[i] ?? 0
-        const k = selK[o] ?? 0
-        if (i === 0 || k !== prevK) {
-            keptEntries.push({ idx: selIdx[o] ?? 0, k })
-            prevK = k
-        }
-    }
-    keptEntries.sort((a, b) => a.idx - b.idx)
-
-    const outLen = keptEntries.length
-    const ksOut = new Int32Array(outLen)
-    const tsOut = new Float64Array(outLen)
-    const wsOut = new Float64Array(outLen)
-    for (let i = 0; i < outLen; i++) {
-        const entry = keptEntries[i]
-        if (!entry) continue
-        ksOut[i] = entry.k
-        tsOut[i] = pt[entry.idx] ?? 0
-        wsOut[i] = pw[entry.idx] ?? 0
-    }
-    return { ks: ksOut, ts: tsOut, ws: wsOut }
+    return { ks, ts, ws }
 }
 
 export function finishLine(
@@ -221,24 +208,28 @@ export function finishLine(
     }
 }
 
+function seedOrigin(pt: Float64Array, pw: Float64Array, period: number): number {
+    const indices = new Int32Array(pt.length)
+    let bestO = pt[0] ?? 0
+    let bestW = -1.0
+    for (let i = 0; i < Math.min(16, pt.length); i++) {
+        const origin = pt[i] ?? 0
+        const count = selectPeaks(pt, origin, period, indices)
+        let weight = 0
+        for (let j = 0; j < count; j++) weight += pw[indices[j] ?? 0] ?? 0
+        if (weight > bestW + TIE_EPS) {
+            bestW = weight
+            bestO = origin
+        }
+    }
+    return bestO
+}
+
 function seedMedian(pt: Float64Array, pw: Float64Array): readonly [number, number] | null {
     if (pt.length < 2) return null
     const period = sortedMedian(diffArray(pt))
     if (!(period > 0.0)) return null
-    let bestO = pt[0] ?? 0
-    let bestW = -1.0
-    const limit = Math.min(16, pt.length)
-    for (let i = 0; i < limit; i++) {
-        const o = pt[i] ?? 0
-        const { ws } = kept(pt, pw, o, period)
-        let w = 0.0
-        for (const v of ws) w += v
-        if (w > bestW + TIE_EPS) {
-            bestW = w
-            bestO = o
-        }
-    }
-    return [bestO, period]
+    return [seedOrigin(pt, pw, period), period]
 }
 
 function seedScan(pt: Float64Array, pw: Float64Array): readonly [number, number] | null {
@@ -254,10 +245,9 @@ function seedScan(pt: Float64Array, pw: Float64Array): readonly [number, number]
         const pwi = pw[i] ?? 0
         for (let j = i + 1; j < n; j++) {
             const lg = (pt[j] ?? 0) - pti
-            if (lg <= maxLag) {
-                lagList.push(lg)
-                wwList.push(pwi * (pw[j] ?? 0))
-            }
+            if (lg > maxLag) break
+            lagList.push(lg)
+            wwList.push(pwi * (pw[j] ?? 0))
         }
     }
     const lagLen = lagList.length
@@ -276,13 +266,10 @@ function seedScan(pt: Float64Array, pw: Float64Array): readonly [number, number]
         let v = 0.0
         for (let idx = 0; idx < lagLen; idx++) {
             const lg = lagList[idx] ?? 0
-            let sc = 0.0
-            for (let mult = 1; mult <= 4; mult++) {
-                const z = (lg - mult * period) * invSig
-                const e = Math.exp(-0.5 * z * z)
-                if (e > sc) sc = e
-            }
-            v += (wwList[idx] ?? 0) * sc
+            // The nearest of the first four multiples gives the largest Gaussian weight.
+            const mult = Math.max(1, Math.min(4, roundHalfUp(lg / period)))
+            const z = (lg - mult * period) * invSig
+            v += (wwList[idx] ?? 0) * Math.exp(-0.5 * z * z)
         }
         if (v > bestV + TIE_EPS) {
             bestV = v
@@ -290,20 +277,7 @@ function seedScan(pt: Float64Array, pw: Float64Array): readonly [number, number]
         }
     }
 
-    let bestO = pt[0] ?? 0
-    let bestW = -1.0
-    const limit = Math.min(16, n)
-    for (let i = 0; i < limit; i++) {
-        const o = pt[i] ?? 0
-        const { ws } = kept(pt, pw, o, bestP)
-        let w = 0.0
-        for (const v of ws) w += v
-        if (w > bestW + TIE_EPS) {
-            bestW = w
-            bestO = o
-        }
-    }
-    return [bestO, bestP]
+    return [seedOrigin(pt, pw, bestP), bestP]
 }
 
 export function fitQuick(
@@ -385,22 +359,10 @@ function sliceRange(
     a: number,
     b: number,
 ): readonly [Float64Array, Float64Array] {
-    let count = 0
-    for (const t of pt) {
-        if (t >= a && t <= b) count++
-    }
-    const tOut = new Float64Array(count)
-    const wOut = new Float64Array(count)
-    let k = 0
-    for (let i = 0; i < pt.length; i++) {
-        const t = pt[i] ?? 0
-        if (t >= a && t <= b) {
-            tOut[k] = t
-            wOut[k] = pw[i] ?? 0
-            k++
-        }
-    }
-    return [tOut, wOut]
+    const start = searchSorted(pt, a)
+    let end = searchSorted(pt, b)
+    while (pt[end] === b) end++
+    return [pt.subarray(start, end), pw.subarray(start, end)]
 }
 
 function grow(

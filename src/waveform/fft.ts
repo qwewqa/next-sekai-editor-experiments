@@ -130,7 +130,7 @@ const accumulatePackedPower = (
     powers: Float64Array,
 ) => {
     const { size, spectrumSize, window, cosine, sine, reversed } = tables
-    const start = Math.round(centerFrame) - size / 2
+    const start = centerFrame - size / 2
     for (let channel = 0; channel < channels.length; channel += 2) {
         const left = channels[channel]
         const right = channels[channel + 1]
@@ -224,15 +224,23 @@ export const createSpectrumSampler = (channels: readonly Float32Array[], sampleR
     const onsetHalf = rowStep * 0.5
     const trebleOffset = rowStep * 0.25
 
-    return (centerFrame: number, output: Uint8Array): void => {
+    // Round in song coordinates first. A fractional row can otherwise shift by one sample.
+    return (centerFrame: number, output: Uint8Array, firstFrame = 0): void => {
         lowPowers.fill(0)
-        accumulatePackedPower(channels, centerFrame, LOW_TABLES, lowReal, lowImag, lowPowers)
+        accumulatePackedPower(
+            channels,
+            Math.round(centerFrame) - firstFrame,
+            LOW_TABLES,
+            lowReal,
+            lowImag,
+            lowPowers,
+        )
 
         if (hasHighBands) {
             highPowers.fill(0)
             accumulatePackedPower(
                 channels,
-                centerFrame - trebleOffset,
+                Math.round(centerFrame - trebleOffset) - firstFrame,
                 HIGH_TABLES,
                 highReal,
                 highImag,
@@ -240,7 +248,7 @@ export const createSpectrumSampler = (channels: readonly Float32Array[], sampleR
             )
             accumulatePackedPower(
                 channels,
-                centerFrame + trebleOffset,
+                Math.round(centerFrame + trebleOffset) - firstFrame,
                 HIGH_TABLES,
                 highReal,
                 highImag,
@@ -249,8 +257,8 @@ export const createSpectrumSampler = (channels: readonly Float32Array[], sampleR
         }
 
         let peak = 0
-        const onsetStart = Math.max(0, Math.round(centerFrame - onsetHalf))
-        const onsetEnd = Math.round(centerFrame + onsetHalf)
+        const onsetStart = Math.max(0, Math.round(centerFrame - onsetHalf) - firstFrame)
+        const onsetEnd = Math.round(centerFrame + onsetHalf) - firstFrame
         for (const samples of channels) {
             const end = Math.min(samples.length, onsetEnd)
             for (let frame = onsetStart; frame < end; frame++) {

@@ -1,6 +1,6 @@
 import type { Theme } from '../../../themes'
 import type { TimingViewport } from '../types'
-import { timeToX, xToTime } from './hitTest'
+import { timeToX, WAVEFORM_RATIO, xToTime } from './hitTest'
 import type { TimingCanvasPalette } from './palette'
 import type { WaveformPyramid } from './pyramid'
 import type { ScalogramTileCache } from './tileCache'
@@ -27,8 +27,6 @@ export type TimelineLoupeState = {
     readonly targetTimeS: number
     /** Original audio timestamp when the drag started (drawn as a subtle reference line). */
     readonly originTimeS?: number
-    /** Active snap target timestamp when a sound or grid line is captured. */
-    readonly snapTimeS?: number
     /** Current finger X in canvas CSS pixels. */
     readonly fingerX: number
     /** Current finger Y in canvas CSS pixels. */
@@ -39,8 +37,6 @@ export type TimelineLoupeState = {
     readonly primaryText: string
     /** Optional secondary readout line (e.g. delta or downstream impact). */
     readonly secondaryText?: string
-    /** Optional snap badge label (e.g. "Sound" or "Off Beat"). */
-    readonly badge?: string
 }
 
 /**
@@ -94,11 +90,7 @@ export const computeLoupePlacement = (
     return { side, x: xFor(side), y, width, height }
 }
 
-/**
- * Renders the 144x88 px magnified touch loupe (160 ms window at 900 px/s) directly onto
- * the timeline Canvas2D context, including zoomed scalogram and waveform, origin and snap
- * reference lines, center crosshair, and attached readout.
- */
+/** Center the magnified view on the dragged time. */
 export const drawTouchLoupe = (
     ctx: CanvasRenderingContext2D,
     params: {
@@ -123,7 +115,7 @@ export const drawTouchLoupe = (
 
     const footerH = loupe.secondaryText ? 30 : 20
     const audioH = Math.max(24, box.height - footerH)
-    const waveH = Math.round(audioH * 0.42)
+    const waveH = Math.round(audioH * WAVEFORM_RATIO)
     const specH = Math.max(0, audioH - waveH)
     const startS = loupe.targetTimeS - (box.width * 0.5) / LOUPE_PX_PER_SECOND
     const localVp: TimingViewport = {
@@ -219,38 +211,12 @@ export const drawTouchLoupe = (
         }
     }
 
-    // Captured snap target line.
-    if (loupe.snapTimeS !== undefined) {
-        const sx = box.x + Math.round(timeToX(loupe.snapTimeS, localVp))
-        if (sx >= box.x && sx <= box.x + box.width) {
-            ctx.fillStyle = palette.snapMagnetLine
-            ctx.fillRect(sx - 1, box.y, 2, audioH)
-        }
-    }
-
     // Center crosshair at targetTimeS.
     const cx = Math.round(box.x + box.width * 0.5)
     ctx.fillStyle = palette.halo
     ctx.fillRect(cx - 1.5, box.y, 3, audioH)
     ctx.fillStyle = palette.selectedAccent
     ctx.fillRect(cx - 0.5, box.y, 1.5, audioH)
-
-    // Optional snap badge in top-right of loupe audio area.
-    if (loupe.badge) {
-        ctx.font = `600 10px ${fontFamily}`
-        const badgeW = Math.ceil(ctx.measureText(loupe.badge).width) + 8
-        const badgeH = 14
-        const bx = box.x + box.width - badgeW - 4
-        const by = box.y + 4
-        ctx.beginPath()
-        ctx.roundRect(bx, by, badgeW, badgeH, 7)
-        ctx.fillStyle = palette.readoutBg
-        ctx.fill()
-        ctx.fillStyle = palette.snapMagnetLine
-        ctx.textAlign = 'left'
-        ctx.textBaseline = 'middle'
-        ctx.fillText(loupe.badge, bx + 4, by + badgeH * 0.5 + 0.5)
-    }
 
     // Attached readout strip along bottom edge of loupe.
     const footerY = box.y + audioH

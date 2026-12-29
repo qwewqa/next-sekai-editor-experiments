@@ -1,5 +1,6 @@
+import { copyChannelRange, pcmBlockFrames } from '../utils/pcm'
 import { timeout } from '../utils/promise'
-import { createSpectrumSampler, FFT_BINS, FFT_CONTRAST, FFT_ROWS_PER_SECOND } from './fft'
+import { createSpectrumSampler, FFT_BINS, FFT_CONTRAST, FFT_ROWS_PER_SECOND, FFT_SIZE } from './fft'
 import type { WaveformTilePixels } from './tiles'
 
 export const SPECTRUM_TILE_DURATION = 10
@@ -49,15 +50,16 @@ type ConsumerState = {
 
 type BufferEntry = {
     buffer?: AudioBuffer
-    readonly sampleRate: number
     readonly totalRows: number
     readonly tileCount: number
     readonly tiles: (WaveformTilePixels | undefined)[]
     completedTiles: number
     readonly consumers: Set<ConsumerState>
     readonly retainedUrls: Set<string>
-    sampler?: (centerFrame: number, output: Uint8Array) => void
-    rowScratch?: Uint8Array
+    sampling?: {
+        sampleRow: (row: number, out: Uint8Array) => void
+        rowScratch: Uint8Array
+    }
     inProgress?: TileProgress
 }
 
@@ -68,8 +70,7 @@ let schedulerRunning = false
 
 const releasePcmResources = (entry: BufferEntry) => {
     entry.buffer = undefined
-    entry.sampler = undefined
-    entry.rowScratch = undefined
+    entry.sampling = undefined
     entry.inProgress = undefined
 }
 
@@ -83,7 +84,6 @@ const getOrCreateEntry = (buffer: AudioBuffer, attachBuffer: boolean): BufferEnt
         const tileCount = Math.ceil(totalRows / SPECTRUM_TILE_HEIGHT)
         entry = {
             ...(attachBuffer && tileCount > 0 ? { buffer } : {}),
-            sampleRate: buffer.sampleRate,
             totalRows,
             tileCount,
             tiles: new Array<WaveformTilePixels | undefined>(tileCount),
@@ -108,18 +108,35 @@ const maybeDisposeEntry = (entry: BufferEntry) => {
 }
 
 const ensureSampler = (entry: BufferEntry) => {
-    if (!entry.sampler || !entry.rowScratch) {
-        const buffer = entry.buffer
-        if (!buffer) {
-            throw new Error('Spectrum tile buffer was released before tile computation finished')
-        }
-        const channels = Array.from({ length: buffer.numberOfChannels }, (_, i) =>
-            buffer.getChannelData(i),
-        )
-        entry.sampler = createSpectrumSampler(channels, buffer.sampleRate)
-        entry.rowScratch = new Uint8Array(FFT_BINS)
+    if (entry.sampling) return entry.sampling
+    const buffer = entry.buffer
+    if (!buffer)
+        throw new Error('Spectrum tile buffer was released before tile computation finished')
+
+    // Read up to a second at a time, with half a window on each side for overlapping FFTs.
+    const { sampleRate, numberOfChannels } = buffer
+    const step = sampleRate / FFT_ROWS_PER_SECOND
+    const rows = Math.min(
+        FFT_ROWS_PER_SECOND,
+        Math.max(1, Math.floor((pcmBlockFrames(buffer) - FFT_SIZE) / step)),
+    )
+    const frames = Math.ceil(rows * step) + FFT_SIZE
+    const channels = Array.from({ length: numberOfChannels }, () => new Float32Array(frames))
+    const sample = createSpectrumSampler(channels, sampleRate)
+    let firstRow = -rows
+    let firstFrame = 0
+    entry.sampling = {
+        sampleRow(row, out) {
+            if (row < firstRow || row >= firstRow + rows) {
+                firstFrame = Math.max(0, Math.round(row * step) - FFT_SIZE / 2)
+                copyChannelRange(buffer, firstFrame, frames, channels)
+                firstRow = row
+            }
+            sample(((row + 0.5) * sampleRate) / FFT_ROWS_PER_SECOND, out, firstFrame)
+        },
+        rowScratch: new Uint8Array(FFT_BINS),
     }
-    return { sampler: entry.sampler, rowScratch: entry.rowScratch }
+    return entry.sampling
 }
 
 const pickNextJob = (): { entry: BufferEntry; index: number } | undefined => {
@@ -200,6 +217,8 @@ const runScheduler = async () => {
     schedulerRunning = true
     try {
         while (activeConsumers.size > 0) {
+            // The first request often comes from a draw. Let that frame finish first.
+            await timeout(0)
             const deadline = performance.now() + TIME_SLICE_MS
             while (performance.now() < deadline) {
                 const job = pickNextJob()
@@ -217,18 +236,16 @@ const runScheduler = async () => {
                         nextLocalRow: 0,
                     })
 
-                    const { sampler, rowScratch } = ensureSampler(entry)
+                    const { sampleRow, rowScratch } = ensureSampler(entry)
                     const baseRow = index * SPECTRUM_TILE_HEIGHT
                     const validRows = Math.max(
                         0,
                         Math.min(SPECTRUM_TILE_HEIGHT, entry.totalRows - baseRow),
                     )
-                    const sampleRate = entry.sampleRate
 
                     while (progress.nextLocalRow < validRows) {
                         const localY = progress.nextLocalRow
-                        const globalY = baseRow + localY
-                        sampler(((globalY + 0.5) * sampleRate) / FFT_ROWS_PER_SECOND, rowScratch)
+                        sampleRow(baseRow + localY, rowScratch)
                         progress.alpha.set(
                             rowScratch,
                             (SPECTRUM_TILE_HEIGHT - 1 - localY) * FFT_BINS,
@@ -244,7 +261,6 @@ const runScheduler = async () => {
                     failTile(entry, index, error)
                 }
             }
-            await timeout(0)
         }
     } finally {
         schedulerRunning = false

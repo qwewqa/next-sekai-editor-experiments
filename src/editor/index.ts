@@ -12,6 +12,14 @@ export const times = computed(() => ({
     max: view.time + (0.5 * view.h) / settings.pps,
 }))
 
+// Scrolling can leave the cursor far from the notes being edited.
+export const timingChartTime = computed(() => {
+    const { min, max } = times.value
+    return view.cursorTime >= min && view.cursorTime <= max
+        ? view.cursorTime
+        : Math.max(0, view.time)
+})
+
 export const beats = computed(() => ({
     min: timeToBeat(sceneBpms.value, times.value.min),
     max: timeToBeat(sceneBpms.value, times.value.max),

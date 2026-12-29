@@ -1,3 +1,4 @@
+import { timeout } from '../../utils/promise'
 import { TempoDetectError, type InferenceLogits } from '../types'
 import type { ModelConfig } from './manifest'
 import {
@@ -10,7 +11,16 @@ import {
     type EncWeights,
     type SlidingLayerWeights,
 } from './onnxWeights'
-import { BLOCK, MELS, MODEL_WIDTH, STRIDE, TEMPO_CLASSES, WindowStitcher, spansOf } from './windows'
+import {
+    BLOCK,
+    MELS,
+    MODEL_WIDTH,
+    STRIDE,
+    TEMPO_CLASSES,
+    WindowStitcher,
+    spansOf,
+    type WindowRawOutput,
+} from './windows'
 
 export const MAX_WEBGL2_TEXTURE_SIZE = 2048
 const STRIP_HEIGHT = 1024
@@ -1047,6 +1057,28 @@ export class WebGL2InferenceEngine {
         this.renderFull(out)
     }
 
+    // A synchronous read while inference is still running can stall the compositor,
+    // even in a worker. Let the browser draw frames while the GPU finishes the window.
+    private async waitForReadback(): Promise<void> {
+        const gl = this.gl
+        const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+        if (!fence) return
+        try {
+            gl.flush()
+            // If the driver never signals the fence, readPixels still synchronizes.
+            const deadline = performance.now() + 500
+            while (
+                gl.clientWaitSync(fence, 0, 0) === gl.TIMEOUT_EXPIRED &&
+                performance.now() < deadline
+            ) {
+                await timeout(4)
+                this.checkContext()
+            }
+        } finally {
+            gl.deleteSync(fence)
+        }
+    }
+
     private readStripTexture(stripTex: GpuTex): Float32Array {
         const pixels = new Float32Array(stripTex.width * stripTex.height * 4)
         this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, this.fbo)
@@ -1683,7 +1715,7 @@ export class WebGL2InferenceEngine {
         }
     }
 
-    private runWindow(
+    private async runWindow(
         melWindow: Float32Array,
         t: number,
         atStart: boolean,
@@ -1691,7 +1723,7 @@ export class WebGL2InferenceEngine {
         cfg: ModelConfig,
         graphs: ReadonlyMap<string, Uint8Array>,
         onStep: () => void,
-    ): { beat: Float32Array; bar: Float32Array; coarse: Float32Array; coarseWidth: number } {
+    ): Promise<WindowRawOutput> {
         const tp = Math.ceil(t / BLOCK) * BLOCK
         const npos = tp / STRIDE
         const frameStrips = Math.ceil(tp / STRIP_HEIGHT)
@@ -1835,6 +1867,7 @@ export class WebGL2InferenceEngine {
             // Single end-of-window readback for beat, bar, and tempo.
             this.checkContext()
             this.checkGlError('pre-readback')
+            await this.waitForReadback()
             const bbPixels = this.readStripTexture(beatBarStrip)
             const tempoPixels = this.readStripTexture(tempoStrip)
             this.checkContext()
@@ -1878,7 +1911,7 @@ export class WebGL2InferenceEngine {
         }
     }
 
-    runSong(
+    async runSong(
         mel: Float32Array,
         frames: number,
         cfg: ModelConfig,
@@ -1887,7 +1920,7 @@ export class WebGL2InferenceEngine {
             readonly onProgress?: (fraction: number) => void
             readonly checkAborted?: () => void
         },
-    ): InferenceLogits {
+    ): Promise<InferenceLogits> {
         if (frames <= 0) {
             return {
                 beat: new Float32Array(0),
@@ -1911,7 +1944,7 @@ export class WebGL2InferenceEngine {
                 (acc, rr) => acc + Math.ceil(Math.ceil(npos / rr) / cfg.trunkTiles),
                 0,
             )
-            return sum + encCalls + localCalls + downUpCalls + trunkCalls
+            return sum + encCalls + localCalls + downUpCalls + trunkCalls + 1
         }, 0)
 
         let done = 0
@@ -1926,7 +1959,7 @@ export class WebGL2InferenceEngine {
             options?.checkAborted?.()
             this.checkContext()
             const len = to - from
-            const output = this.runWindow(
+            const output = await this.runWindow(
                 mel.subarray(from * MELS, to * MELS),
                 len,
                 from === 0,
@@ -1936,6 +1969,7 @@ export class WebGL2InferenceEngine {
                 onStep,
             )
             stitcher.addWindow(from, to, output)
+            onStep()
         }
         return stitcher.finalize()
     }

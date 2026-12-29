@@ -1,36 +1,35 @@
 <script setup lang="ts">
-import { computed, ref, useId, useTemplateRef } from 'vue'
+import { computed, useId, useTemplateRef } from 'vue'
 import PopupPanel from '../../components/PopupPanel.vue'
 import { vFocusRescue } from '../../directives/focusRescue'
 import { i18n } from '../../i18n'
-import { focusAfterRemoval } from '../../utils/focusFallback'
-import { formatTime } from '../../utils/format'
 import { interpolateRaw } from '../../utils/interpolate'
-import { toDisplayedBeat } from '../beatDisplay'
 import ChevronIcon from '../workspace/ChevronIcon.vue'
 import ManagerMenu, { type ManagerMenuItem } from '../workspace/manager/ManagerMenu.vue'
+import TimingReadout from './TimingReadout.vue'
 import {
     SNAP_DIVISIONS,
     type SnapConfig,
-    type SnapDivision,
+    type SnapTarget,
     type TimingLayoutForm,
     type TimingPlaybackSpeed,
+    type TimingPlayhead,
 } from './types'
 
 const props = defineProps<{
     form: TimingLayoutForm
+    volumeOpen: boolean
+    snapOpen: boolean
     isPlaying: boolean
     clicksEnabled: boolean
     loopEnabled: boolean
     canLoop: boolean
     speed: TimingPlaybackSpeed
     snap: SnapConfig
-    lockLater: boolean
+    hasDetectedBeats: boolean
     bgmVolume: number
     clickVolume: number
-    playheadS: number
-    playheadBeat: number
-    playheadBar: number
+    playhead: TimingPlayhead
     durationS: number
 }>()
 
@@ -41,163 +40,53 @@ const emit = defineEmits<{
     cycleSpeed: []
     setSpeed: [speed: TimingPlaybackSpeed]
     toggleSnap: []
-    setSnapDivision: [division: SnapDivision]
-    toggleLockLater: []
+    setSnapTarget: [target: SnapTarget]
     updateVolumes: [bgmPct: number, clickPct: number]
-    tap: [pointerType?: string]
-    addSection: []
     zoomIn: []
     zoomOut: []
-    'update:popupOpen': [open: boolean]
+    togglePopup: [kind: 'snap' | 'volume', event: MouseEvent]
+    closePopup: [restore: boolean, outsidePointer?: boolean]
 }>()
 
 const ids = useId()
 const isCompact = computed(() => props.form === 'one' || props.form === 'short')
-const isLand = computed(() => props.form === 'land')
 const speeds: readonly TimingPlaybackSpeed[] = [0.5, 0.75, 1]
 
 const formatSpeed = (value: TimingPlaybackSpeed) => `${value}×`
 
-const formattedBeatBar = computed(() => {
-    const displayedBeat = Math.round(toDisplayedBeat(props.playheadBeat) * 100) / 100
-    const barNum = Math.max(1, props.playheadBar)
-    return interpolateRaw(
-        i18n.value.commands.timing.beatBarReadout,
-        displayedBeat.toFixed(2),
-        String(barNum),
-    )
-})
-
-// --- Volume mixer popup
 const transportEl = useTemplateRef<HTMLDivElement>('transportEl')
-const volumeOpen = ref(false)
 const volumeTrigger = useTemplateRef<HTMLButtonElement>('volumeTrigger')
-let volumeOpener: HTMLElement | null = null
-
-// --- Snap options menu
-const snapOpen = ref(false)
 const snapTrigger = useTemplateRef<HTMLButtonElement>('snapTrigger')
-let snapOpener: HTMLElement | null = null
-
-const syncPopupState = () => {
-    emit('update:popupOpen', volumeOpen.value || snapOpen.value)
-}
 
 const fallbackFocusInsideDialog = (trigger: HTMLElement | null | undefined) =>
     trigger?.closest('dialog')?.querySelector<HTMLElement>('[data-timing-root]') ?? trigger
 
-const closeVolumePopup = (restoreFocus: boolean, forceRoot = false) => {
-    const opener = volumeOpener
-    volumeOpener = null
-    volumeOpen.value = false
-    syncPopupState()
-    const rootEl = fallbackFocusInsideDialog(volumeTrigger.value ?? transportEl.value)
-    const target = forceRoot ? rootEl : (opener ?? rootEl)
-    if (restoreFocus) {
-        target?.focus({ preventScroll: true })
-    } else {
-        void focusAfterRemoval(() => target)
-    }
+const snapLabel = (target: SnapTarget) => {
+    const t = i18n.value.commands.timing
+    if (target === 'detected') return t.detectedBeats
+    if (target === 1) return t.wholeBeat
+    return interpolateRaw(t.divisionLabel, String(target))
 }
-
-const toggleVolumePopup = (event: MouseEvent) => {
-    if (volumeOpen.value) {
-        closeVolumePopup(true, event.detail !== 0)
-        return
-    }
-    snapOpen.value = false
-    snapOpener = null
-    volumeOpener =
-        document.activeElement === volumeTrigger.value
-            ? volumeTrigger.value
-            : (fallbackFocusInsideDialog(volumeTrigger.value ?? transportEl.value) ?? null)
-    volumeOpen.value = true
-    syncPopupState()
-}
-
-const closeSnapMenu = (restoreFocus: boolean, forceRoot = false) => {
-    const opener = snapOpener
-    snapOpener = null
-    snapOpen.value = false
-    syncPopupState()
-    const rootEl = fallbackFocusInsideDialog(snapTrigger.value ?? transportEl.value)
-    const target = forceRoot ? rootEl : (opener ?? rootEl)
-    if (restoreFocus) {
-        target?.focus({ preventScroll: true })
-    } else {
-        void focusAfterRemoval(() => target)
-    }
-}
-
-const toggleSnapMenu = (event: MouseEvent) => {
-    if (snapOpen.value) {
-        closeSnapMenu(true, event.detail !== 0)
-        return
-    }
-    volumeOpen.value = false
-    volumeOpener = null
-    snapOpener =
-        document.activeElement === snapTrigger.value
-            ? snapTrigger.value
-            : (fallbackFocusInsideDialog(snapTrigger.value ?? transportEl.value) ?? null)
-    snapOpen.value = true
-    syncPopupState()
-}
-
-const closePopups = (restoreFocus = true): boolean => {
-    if (volumeOpen.value) {
-        if (restoreFocus) {
-            closeVolumePopup(true)
-        } else {
-            volumeOpener = null
-            volumeOpen.value = false
-            syncPopupState()
-        }
-        return true
-    }
-    if (snapOpen.value) {
-        if (restoreFocus) {
-            closeSnapMenu(true)
-        } else {
-            snapOpener = null
-            snapOpen.value = false
-            syncPopupState()
-        }
-        return true
-    }
-    return false
-}
-
-const snapMenuItems = computed((): ManagerMenuItem[] => [
-    {
-        key: 'toggle-snap',
-        label: i18n.value.commands.timing.snap,
-        checked: props.snap.enabled,
-    },
-    ...SNAP_DIVISIONS.map((div) => ({
-        key: `div-${div}`,
-        group: i18n.value.commands.timing.snapDivision,
-        label: interpolateRaw(i18n.value.commands.timing.divisionLabel, String(div)),
-        checked: props.snap.division === div,
-    })),
-    {
-        key: 'lock-later',
-        label: i18n.value.commands.timing.lockLater,
-        checked: props.lockLater,
-        separated: true,
-    },
-])
+const snapTitle = computed(() =>
+    interpolateRaw(i18n.value.commands.timing.snap, snapLabel(props.snap.target)),
+)
+const snapMenuItems = computed((): ManagerMenuItem[] => {
+    const targets: SnapTarget[] = props.hasDetectedBeats
+        ? ['detected', ...SNAP_DIVISIONS]
+        : [...SNAP_DIVISIONS]
+    return targets.map((target) => ({
+        key: String(target),
+        group: target === 'detected' ? undefined : i18n.value.commands.timing.snapGrid,
+        label: snapLabel(target),
+        checked: props.snap.enabled && props.snap.target === target,
+    }))
+})
 
 const onSnapMenuSelect = (key: string, keyboard: boolean) => {
-    if (key === 'toggle-snap') {
-        emit('toggleSnap')
-    } else if (key === 'lock-later') {
-        emit('toggleLockLater')
-    } else if (key.startsWith('div-')) {
-        const div = Number(key.slice(4)) as SnapDivision
-        if (SNAP_DIVISIONS.includes(div)) emit('setSnapDivision', div)
-    }
-    closeSnapMenu(true, !keyboard)
+    const target =
+        key === 'detected' ? key : SNAP_DIVISIONS.find((division) => String(division) === key)
+    if (target) emit('setSnapTarget', target)
+    emit('closePopup', true, !keyboard)
 }
 
 const onBgmInput = (event: Event) => {
@@ -209,31 +98,20 @@ const onClickVolInput = (event: Event) => {
     const val = Number((event.target as HTMLInputElement).value)
     if (Number.isFinite(val)) emit('updateVolumes', props.bgmVolume, val)
 }
-
-const onTapPointerDown = (event: PointerEvent) => {
-    if (event.pointerType === 'mouse' && event.button !== 0) return
-    emit('tap', event.pointerType)
-}
-
-const onTapClick = (event: MouseEvent) => {
-    if (event.detail === 0) emit('tap')
-}
-
-defineExpose({
-    closePopups,
-})
 </script>
 
 <template>
     <div
         ref="transportEl"
-        class="timing-transport surface-chrome flex h-full shrink-0 items-center justify-between gap-1 bg-preview px-2 text-sm text-white/80"
-        :class="isCompact ? 'border-y border-white/10' : 'border-b border-white/10'"
+        class="timing-transport surface-chrome flex h-full shrink-0 items-center justify-between gap-1 bg-preview text-sm text-white/80"
+        :class="[
+            form === 'two' ? 'px-2' : 'px-1.5',
+            isCompact ? 'border-y border-white/10' : 'border-b border-white/10',
+        ]"
         data-timing-transport
     >
-        <!-- Left transport controls -->
-        <div class="flex min-w-0 items-center gap-1">
-            <!-- Play / Pause (stacked dual label keeps exact fixed width across states) -->
+        <div class="timing-transport-controls flex min-w-0 flex-1 items-center gap-1">
+            <!-- Stack both labels so Play and Pause take the same space. -->
             <button
                 type="button"
                 class="btn btn-secondary relative flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full text-sm before:absolute before:-inset-x-0.5 before:-inset-y-1.5"
@@ -313,7 +191,7 @@ defineExpose({
                     :title="i18n.commands.timing.volumeMixer"
                     data-timing-volume-trigger
                     @mousedown.prevent
-                    @click="toggleVolumePopup"
+                    @click="emit('togglePopup', 'volume', $event)"
                 >
                     <ChevronIcon direction="down" class="size-2.5" />
                 </button>
@@ -372,8 +250,8 @@ defineExpose({
             <button
                 v-else
                 type="button"
-                class="btn btn-secondary relative grid h-8 shrink-0 place-items-center rounded-full px-2 text-xs tabular-nums before:absolute before:-inset-x-0.5 before:-inset-y-1.5"
-                :aria-label="i18n.commands.timing.speed"
+                class="btn btn-secondary relative grid h-8 shrink-0 place-items-center rounded-full px-1.5 text-xs tabular-nums before:absolute before:-inset-x-0.5 before:-inset-y-1.5"
+                :aria-label="`${i18n.commands.timing.speed} ${formatSpeed(speed)}`"
                 :title="i18n.commands.timing.speed"
                 data-timing-speed-cycle
                 @mousedown.prevent
@@ -384,30 +262,44 @@ defineExpose({
             </button>
 
             <!-- Snap toggle and snap options menu button -->
-            <div class="flex shrink-0 items-center">
+            <div class="timing-snap flex flex-1 items-center">
                 <button
                     type="button"
-                    class="btn btn-secondary btn-toggle relative flex h-8 shrink-0 items-center justify-center gap-1 rounded-l-full rounded-r-none before:absolute before:-inset-y-1.5 before:right-0 before:-left-0.5"
-                    :class="form === 'two' ? 'timing-pill-wide px-2.5 text-sm' : 'w-8 px-0'"
+                    class="timing-snap-toggle btn btn-secondary btn-toggle relative flex h-8 w-8 shrink-0 items-center justify-center gap-1 rounded-l-full rounded-r-none px-0 text-xs before:absolute before:-inset-y-1.5 before:right-0 before:-left-0.5"
                     :aria-pressed="snap.enabled"
-                    :aria-label="i18n.commands.timing.snap"
-                    :title="i18n.commands.timing.snap"
+                    :aria-label="snapTitle"
+                    :title="snapTitle"
                     data-timing-snap
                     @mousedown.prevent
                     @click="emit('toggleSnap')"
                 >
                     <svg
-                        class="size-3.5 shrink-0 fill-current"
-                        viewBox="0 0 16 16"
+                        class="h-3.5 shrink-0 fill-current"
+                        :class="{
+                            'timing-whole-magnet': snap.target === 1,
+                            'timing-detected-magnet': snap.target === 'detected',
+                        }"
+                        :viewBox="snap.target === 'detected' ? '0 0 28 16' : '0 0 16 16'"
                         aria-hidden="true"
                     >
                         <path
                             d="M4 2h2.5v5.5a1.5 1.5 0 0 0 3 0V2H12v5.5a4 4 0 0 1-8 0V2Zm0 10.5h2.5V14H4v-1.5Zm5.5 0H12V14H9.5v-1.5Z"
                         />
+                        <path
+                            v-if="snap.target === 'detected'"
+                            d="M14 2h5v2h-1.5v10h-2V4H14zM21 6h1.6v8H21zM26 6h1.6v8H26z"
+                        />
                     </svg>
-                    <span v-if="form === 'two'" class="timing-wide-label">{{
-                        i18n.commands.timing.snap
-                    }}</span>
+                    <span
+                        v-if="snap.target !== 'detected'"
+                        class="hidden tabular-nums @min-[5rem]/snap:inline @min-[8.75rem]/snap:hidden"
+                        >{{ snap.target === 1 ? snapLabel(snap.target) : `1/${snap.target}` }}</span
+                    >
+                    <span
+                        class="hidden @min-[8.75rem]/snap:inline"
+                        :class="{ '@min-[12.5rem]/snap:text-sm': form === 'two' }"
+                        >{{ snapLabel(snap.target) }}</span
+                    >
                 </button>
                 <button
                     ref="snapTrigger"
@@ -419,60 +311,15 @@ defineExpose({
                     :title="i18n.commands.timing.snapOptions"
                     data-timing-snap-trigger
                     @mousedown.prevent
-                    @click="toggleSnapMenu"
+                    @click="emit('togglePopup', 'snap', $event)"
                 >
                     <ChevronIcon direction="down" class="size-2.5" />
                 </button>
             </div>
-
-            <!-- Landscape quick actions (`Tap`, `Add`) -->
-            <template v-if="isLand">
-                <button
-                    type="button"
-                    class="ghost ghost-chrome relative flex h-8 shrink-0 items-center rounded-full px-2 text-xs before:absolute before:-inset-x-0.5 before:-inset-y-1.5"
-                    data-timing-tap-bar
-                    @mousedown.prevent
-                    @pointerdown="onTapPointerDown"
-                    @click="onTapClick"
-                >
-                    {{ i18n.commands.timing.tap }}
-                </button>
-                <button
-                    type="button"
-                    class="ghost ghost-chrome relative flex h-8 shrink-0 items-center rounded-full px-2 text-xs before:absolute before:-inset-x-0.5 before:-inset-y-1.5"
-                    data-timing-add-bar
-                    @mousedown.prevent
-                    @click="emit('addSection')"
-                >
-                    {{ i18n.commands.timing.addSection }}
-                </button>
-            </template>
         </div>
 
-        <!-- Right side: fixed-width readout + zoom controls -->
-        <div class="flex shrink-0 items-center gap-1">
-            <!-- Two-line fixed-width readout in wide `two` -->
-            <div
-                v-if="form === 'two'"
-                class="flex w-34 shrink-0 flex-col items-end overflow-hidden text-right leading-tight whitespace-nowrap text-white/85 tabular-nums"
-                data-timing-readout
-            >
-                <span class="w-full truncate text-[11px]">
-                    {{ formatTime(playheadS) }} / {{ formatTime(durationS) }}
-                </span>
-                <span class="w-full truncate text-[11px] text-white/80">
-                    {{ formattedBeatBar }}
-                </span>
-            </div>
-
-            <!-- Compact single-line fixed-width time readout -->
-            <span
-                v-else
-                class="timing-readout-compact w-15 shrink-0 overflow-hidden text-right text-xs whitespace-nowrap text-white/85 tabular-nums"
-                data-timing-readout
-            >
-                {{ formatTime(playheadS) }}
-            </span>
+        <div class="timing-position flex shrink-0 items-center gap-1">
+            <TimingReadout :playhead :duration-s="durationS" :wide="form === 'two'" />
 
             <div v-if="form === 'two'" class="timing-zoom-group flex shrink-0 items-center gap-0.5">
                 <button
@@ -514,7 +361,7 @@ defineExpose({
         :label="i18n.commands.timing.volumeMixer"
         align="start"
         panel-class="sm:w-64"
-        @close="(restore, outsidePointer) => closeVolumePopup(restore, !!outsidePointer)"
+        @close="(restore, outsidePointer) => emit('closePopup', restore, outsidePointer)"
     >
         <div class="flex flex-col gap-2.5 p-2.5 text-sm" data-timing-volume-popup>
             <div class="flex flex-col gap-0.5">
@@ -573,19 +420,18 @@ defineExpose({
         :anchor="snapTrigger"
         :label="i18n.commands.timing.snapOptions"
         :items="snapMenuItems"
-        @select="(key, kb) => onSnapMenuSelect(key, kb)"
-        @close="(restore, outsidePointer) => closeSnapMenu(restore, !!outsidePointer)"
+        @select="onSnapMenuSelect"
+        @close="(restore, outsidePointer) => emit('closePopup', restore, outsidePointer)"
     />
 </template>
 
 <style scoped>
 .timing-transport {
-    container-type: inline-size;
+    container: transport / inline-size;
 }
 
-@container (max-width: 47.99rem) {
-    .timing-wide-label,
-    .timing-zoom-group {
+@container (max-width: 49.99rem) {
+    .timing-wide-label {
         display: none;
     }
 
@@ -597,9 +443,66 @@ defineExpose({
     }
 }
 
-@container (max-width: 20.49rem) {
-    .timing-readout-compact {
+@container (width > 14.5rem) {
+    .timing-snap {
+        container: snap / inline-size;
+    }
+}
+
+@container snap (5rem <= width < 6.25rem) {
+    .timing-snap-toggle {
+        width: 3.5rem;
+    }
+
+    .timing-whole-magnet {
         display: none;
+    }
+}
+
+@container snap (6.25rem <= width < 8.75rem) {
+    .timing-snap-toggle {
+        width: 4.75rem;
+    }
+}
+
+@container snap (8.75rem <= width < 12.5rem) {
+    .timing-snap-toggle {
+        width: 7.25rem;
+    }
+
+    .timing-detected-magnet {
+        display: none;
+    }
+}
+
+@container snap (min-width: 12.5rem) {
+    .timing-snap-toggle {
+        width: auto;
+        padding-inline: 0.5rem;
+    }
+}
+
+@container (max-width: 34.99rem) {
+    .timing-zoom-group {
+        display: none;
+    }
+}
+
+@container (max-width: 19.5rem) {
+    .timing-position {
+        display: none;
+    }
+}
+
+@container (max-width: 16.5rem) {
+    .timing-transport-controls {
+        gap: 0.125rem;
+    }
+}
+
+@container transport (max-width: 14.5rem) {
+    .timing-transport-controls button:not([data-timing-speed-cycle]) {
+        max-width: 12cqi;
     }
 }
 </style>

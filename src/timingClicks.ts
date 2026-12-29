@@ -1,3 +1,15 @@
+import { maxBeat } from './chart/limits'
+import { roundBoundary, type BpmIntegral } from './state/integrals/bpms'
+
+// If clicks are too close to sound separately, prefer the start of a
+// section over the end of a short bar. Both use the same downbeat sound.
+const priority = { beat: 0, bar: 1, section: 2 }
+
+export type PreviewBeat = {
+    readonly timeS: number
+    readonly kind: keyof typeof priority
+}
+
 export type TimingClickKind = 'beat' | 'downbeat'
 
 export type TimingLoopRange = {
@@ -6,10 +18,49 @@ export type TimingLoopRange = {
 }
 
 export const MIN_LOOP_DURATION_S = 0.1
+export const MIN_CLICK_INTERVAL_S = 0.02
+
+/** Like the chart grid, clicks restart at each bar, including partial beats at a meter change. */
+export const generatePreviewBeats = (
+    bpms: readonly BpmIntegral[],
+    offset: number,
+    durationS: number,
+): PreviewBeat[] => {
+    const beats: PreviewBeat[] = []
+    for (let i = 0; i < bpms.length; i++) {
+        const section = bpms[i]
+        if (!section) continue
+        const startS = section.y + offset
+        const period = section.s
+        const span = (bpms[i + 1]?.x ?? Infinity) - section.x
+        const meter = section.meter
+        const clicksPerBar = Math.max(1, Math.ceil(roundBoundary(meter)))
+        const barS = period * meter
+        // A sub-beat meter can be arbitrarily small. Skip bars too close together
+        // for the player to sound even at half speed.
+        const stride = meter < 1 ? Math.max(1, Math.ceil((MIN_CLICK_INTERVAL_S * 0.5) / barS)) : 1
+        const firstBar = Math.max(0, Math.floor((-startS - 1e-6) / barS))
+        if (!Number.isSafeInteger(stride) || !Number.isSafeInteger(firstBar)) continue
+        for (let k = 0; k < maxBeat; k++) {
+            const bar = firstBar + stride * Math.floor(k / clicksPerBar)
+            const beatInBar = k % clicksPerBar
+            const beat = bar * meter + beatInBar
+            if (beat >= span - 1e-6) break
+            const timeS = startS + beat * period
+            if (timeS > durationS + 1e-6) break
+            if (timeS >= -1e-6)
+                beats.push({
+                    timeS: Math.max(0, timeS),
+                    kind: beat === 0 ? 'section' : beatInBar === 0 ? 'bar' : 'beat',
+                })
+        }
+    }
+    return beats
+}
 
 export type ScheduledPreviewClick = {
     readonly when: number
-    readonly isDownbeat: boolean
+    readonly kind: PreviewBeat['kind']
     readonly lap: number
     readonly beatIndex: number
 }
@@ -35,7 +86,8 @@ const lowerBoundBeats = (beats: readonly { readonly timeS: number }[], targetS: 
  * Uses half-open `[loop.startS, loop.endS)` per lap so loop wraps never double-click.
  */
 export const planBpmPreviewClicks = (params: {
-    readonly beats: readonly { readonly timeS: number; readonly isDownbeat: boolean }[]
+    readonly beats: readonly PreviewBeat[]
+    readonly durationS: number
     readonly epochContextStart: number
     readonly epochAudioStart: number
     readonly rate: number
@@ -57,24 +109,39 @@ export const planBpmPreviewClicks = (params: {
     if (beats.length === 0 || !(rate > 0) || windowEndCtx <= windowStartCtx) return []
 
     const elapsedStart = Math.max(0, windowStartCtx - epochContextStart) * rate
-    const elapsedEnd = Math.max(0, windowEndCtx - epochContextStart) * rate
+    // Look across the window edge and loop wrap for the next accent.
+    // Advance the watermark only inside the requested window.
+    const elapsedEnd = (windowEndCtx + MIN_CLICK_INTERVAL_S - epochContextStart) * rate
     if (elapsedEnd <= elapsedStart) return []
 
     const out: ScheduledPreviewClick[] = []
+    const queue = (click: ScheduledPreviewClick) => {
+        let last = out.at(-1)
+        while (
+            last &&
+            click.when - last.when < MIN_CLICK_INTERVAL_S - 1e-9 &&
+            priority[click.kind] > priority[last.kind]
+        ) {
+            out.pop()
+            last = out.at(-1)
+        }
+        if (click.when >= windowEndCtx - 1e-9) return
+        out.push(click)
+        watermark.lap = click.lap
+        watermark.beatIndex = click.beatIndex
+    }
 
     if (!loop) {
         const fromA = epochAudioStart + elapsedStart
-        const toA = epochAudioStart + elapsedEnd
+        const toA = Math.min(params.durationS - 1e-6, epochAudioStart + elapsedEnd)
         const loIdx = lowerBoundBeats(beats, fromA - 1e-6)
-        const hiIdx = lowerBoundBeats(beats, toA - 1e-6)
+        const hiIdx = lowerBoundBeats(beats, toA)
         const firstIdx = watermark.lap === 0 ? Math.max(loIdx, watermark.beatIndex + 1) : loIdx
         for (let idx = firstIdx; idx < hiIdx; idx++) {
             const beat = beats[idx]
             if (!beat) continue
             const when = epochContextStart + (beat.timeS - epochAudioStart) / rate
-            out.push({ when, isDownbeat: beat.isDownbeat, lap: 0, beatIndex: idx })
-            watermark.lap = 0
-            watermark.beatIndex = idx
+            queue({ when, kind: beat.kind, lap: 0, beatIndex: idx })
         }
         return out
     }
@@ -102,7 +169,7 @@ export const planBpmPreviewClicks = (params: {
         if (segEndA <= segStartA) continue
 
         const loIdx = Math.max(loopBeatStart, lowerBoundBeats(beats, segStartA - 1e-6))
-        const hiIdx = Math.min(loopBeatEnd, lowerBoundBeats(beats, segEndA - 1e-6))
+        const hiIdx = Math.min(loopBeatEnd, lowerBoundBeats(beats, segEndA))
         const firstIdx = lap === watermark.lap ? Math.max(loIdx, watermark.beatIndex + 1) : loIdx
 
         for (let idx = firstIdx; idx < hiIdx; idx++) {
@@ -110,9 +177,7 @@ export const planBpmPreviewClicks = (params: {
             if (!beat) continue
             const beatElapsed = lapOriginElapsed + (beat.timeS - loop.startS)
             const when = epochContextStart + beatElapsed / rate
-            out.push({ when, isDownbeat: beat.isDownbeat, lap, beatIndex: idx })
-            watermark.lap = lap
-            watermark.beatIndex = idx
+            queue({ when, kind: beat.kind, lap, beatIndex: idx })
         }
     }
 

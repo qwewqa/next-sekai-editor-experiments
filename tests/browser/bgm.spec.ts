@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { BGM_MAX_MINUTES } from '../../src/utils/bgmLimit'
+import { pcm16Wav } from '../helpers/wav'
 import { installCanvasCounters, installEditorFixture } from './editorFixture'
 import { en, said } from './messages'
 
@@ -18,27 +19,11 @@ declare global {
 
 const wav = (duration: number) => {
     const sampleRate = 44100
-    const length = Math.round(duration * sampleRate)
-    const data = Buffer.alloc(44 + length * 2)
-    data.write('RIFF', 0)
-    data.writeUInt32LE(data.length - 8, 4)
-    data.write('WAVEfmt ', 8)
-    data.writeUInt32LE(16, 16)
-    data.writeUInt16LE(1, 20)
-    data.writeUInt16LE(1, 22)
-    data.writeUInt32LE(sampleRate, 24)
-    data.writeUInt32LE(sampleRate * 2, 28)
-    data.writeUInt16LE(2, 32)
-    data.writeUInt16LE(16, 34)
-    data.write('data', 36)
-    data.writeUInt32LE(length * 2, 40)
-    for (let i = 0; i < length; i++) {
-        data.writeInt16LE(
-            Math.round(Math.sin((i / sampleRate) * 2 * Math.PI * 1000) * 16000),
-            44 + i * 2,
-        )
-    }
-    return data
+    return pcm16Wav(
+        sampleRate,
+        Math.round(duration * sampleRate),
+        (i) => Math.sin((i / sampleRate) * 2 * Math.PI * 1000) * 16000,
+    )
 }
 
 // Pause the second tile at the PNG encoder's real task yield. The first tile
@@ -417,6 +402,7 @@ test('cancelled BGM import cannot overwrite a replacement or leak partial FFT ti
     await page.evaluate(() => window.bgmImportGate.release())
     await expect.poll(() => page.evaluate(() => window.bgmImportGate.revoked)).toContain(firstUrl)
     await expect(file).toHaveValue(replacementDuration)
+    await expect(dialogs).toContainText('replacement.wav')
     expect(await page.evaluate(() => window.bgmImportGate.created.length)).toBe(2)
     await dialogs.getByRole('button', { name: 'Confirm', exact: true }).click()
     await expect(dialogs).toHaveCount(0)
@@ -458,10 +444,7 @@ test('resetting the chart during BGM import leaves no late waveform URLs', async
     await expect(dialogs).toHaveCount(0)
     await expect.poll(() => page.evaluate(() => window.bgmImportGate.revoked.length)).toBe(1)
     const result = await page.evaluate(async () => {
-        const { getWaveformTilePixels } =
-            await window.editorTest.appImport<typeof import('../../src/waveform/tiles')>(
-                '/src/waveform/tiles.ts',
-            )
+        const { getWaveformTilePixels } = await import('/src/waveform/tiles.ts')
         return {
             created: window.bgmImportGate.created,
             revoked: window.bgmImportGate.revoked,
@@ -663,6 +646,8 @@ test('confirming the BGM dialog keeps a loaded offset exactly', async ({ page })
     // A typed offset converts without float noise too.
     await page.keyboard.press('m')
     await dialogs.getByRole('spinbutton', { name: 'Offset (ms)' }).fill('4.1')
+    await page.mouse.click(8, 8)
+    await expect(dialogs).toBeVisible()
     await dialogs.getByRole('button', { name: 'Confirm' }).click()
     await expect(dialogs).toHaveCount(0)
     expect(await page.evaluate(() => window.editorTest.history.state.value.bgm.offset)).toBe(0.0041)

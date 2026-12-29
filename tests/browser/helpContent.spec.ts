@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import type english from '../../src/i18n/en/index.json'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { isMac, openEditor } from './editorFixture'
 import { REPOSITORY } from './sourceRepository'
 
 // Help: the order of its sections by pointer, and the lines and shortcuts that depend on the
@@ -15,22 +15,14 @@ const { modal } = messages.help
 const sectionTitles = Object.values(messages.help.sections)
 const aboutTitle = messages.settings.about.title
 
-const boot = async (page: Page) => {
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-}
-
 const openHelp = async (page: Page) => {
+    await openEditor(page)
     await page.evaluate(async () => {
-        const { commands } =
-            (await import('/src/editor/commands/index.ts')) as typeof import('../../src/editor/commands')
-        const { runCommand } =
-            (await import('/src/editor/commands/runCommand.ts')) as typeof import('../../src/editor/commands/runCommand')
+        const { commands } = await import('/src/editor/commands/index.ts')
+        const { runCommand } = await import('/src/editor/commands/runCommand.ts')
         await runCommand(commands.help, 'button')
     })
-    const dialog = page.getByRole('dialog', { name: modal.title })
+    const dialog = page.getByRole('dialog', { name: modal.title, exact: true })
     await expect(dialog).toBeVisible()
     return dialog
 }
@@ -98,100 +90,82 @@ const linesOutside = (dialog: ReturnType<Page['locator']>, skipped: string[]) =>
             skipped,
         )
 
+// Both input modes have a Tap button and audible clicks.
+const gestureText = (line: string) => {
+    const timing = messages.help.timing
+    if (line === timing.tap) return line.replace(messages.commands.timing.tap, '')
+    if (line === timing.detect || line === timing.scaleBpm) return line.replace(/\bclicks?\b/g, '')
+    return line
+}
+
 const heading = (dialog: ReturnType<Page['locator']>, title: string) =>
     dialog.getByRole('heading', { level: 3, name: new RegExp(`^${title}( |,|$)`) })
 
 test.describe('with a fine pointer', () => {
-    test('the sections come in order, with About last', async ({ page }) => {
-        await boot(page)
-        expect(await sectionHeadings(await openHelp(page))).toEqual([...sectionTitles, aboutTitle])
-    })
-
-    test('Controls has Mouse and Keyboard first, then the basics, and Touchscreen last', async ({
-        page,
-    }) => {
-        await boot(page)
-        expect(await controlsEntries(await openHelp(page))).toEqual([
+    test('Controls starts with Mouse and Keyboard and says click', async ({ page }) => {
+        const dialog = await openHelp(page)
+        expect(await sectionHeadings(dialog)).toEqual([...sectionTitles, aboutTitle])
+        expect(await controlsEntries(dialog)).toEqual([
             'mouse',
             'keyboard',
             'adding',
             'toolbarPanels',
             'touch',
         ])
-    })
-
-    test('the shared lines say click, and only the Touchscreen entry says tap', async ({
-        page,
-    }) => {
-        await boot(page)
-        const dialog = await openHelp(page)
         for (const key of pointerKeys) {
             await expect(dialog).toContainText(lineText(`${key}Click`))
             await expect(dialog).not.toContainText(lineText(key))
         }
         const lines = await linesOutside(dialog, ['touch'])
-        // Exclude the capitalized Timing Editor "Tap" tempo button name (not a touch gesture).
-        const tapButton = new RegExp(`\\buse ${messages.commands.timing.tap}\\b`)
-        expect(lines.filter((line) => /\btap/i.test(line.replace(tapButton, 'use')))).toEqual([])
+        expect(lines.filter((line) => /\btap/i.test(gestureText(line)))).toEqual([])
     })
 
-    test('the right button lines follow the Secondary Tool setting', async ({ page }) => {
-        await boot(page)
-        const dialog = await openHelp(page)
-        await expect(dialog).toContainText(modal.mouse.contextMenu)
-        await expect(dialog).toContainText(messages.help.mouse.deselect)
-        await expect(dialog).not.toContainText(
-            modal.mouse.secondary.slice(0, modal.mouse.secondary.indexOf('{0}')),
-        )
-
-        await page.evaluate(() => (window.editorTest.settings.mouseSecondaryTool = 'select'))
-        await expect(dialog).toContainText(
-            modal.mouse.secondary.replace('{0}', messages.commands.select.title),
-        )
-        await expect(dialog).not.toContainText(modal.mouse.contextMenu)
-        await expect(dialog).not.toContainText(messages.help.mouse.deselect)
-
-        await page.evaluate(() => (window.editorTest.settings.mouseSecondaryTool = 'eraser'))
-        await expect(dialog).toContainText(
-            modal.mouse.secondary.replace('{0}', messages.commands.eraser.title),
-        )
-    })
-
-    test('the long press and quick scroll lines follow their settings', async ({ page }) => {
-        await boot(page)
+    test('Help follows the mouse and touch settings', async ({ page }) => {
         const dialog = await openHelp(page)
         await expect(dialog).toContainText(modal.touchscreen.longPress)
         await expect(dialog).toContainText(modal.touchscreen.quickScroll)
+        await test.step('change the secondary mouse tool', async () => {
+            await expect(dialog).toContainText(modal.mouse.contextMenu)
+            await expect(dialog).toContainText(messages.help.mouse.deselect)
+            await expect(dialog).not.toContainText(
+                modal.mouse.secondary.slice(0, modal.mouse.secondary.indexOf('{0}')),
+            )
 
-        await page.evaluate(() => {
-            window.editorTest.settings.touchLongPressContextMenu = false
-            window.editorTest.settings.touchQuickScrollWidth = 0
+            await page.evaluate(() => (window.editorTest.settings.mouseSecondaryTool = 'select'))
+            await expect(dialog).toContainText(
+                modal.mouse.secondary.replace('{0}', messages.commands.select.title),
+            )
+            await expect(dialog).not.toContainText(modal.mouse.contextMenu)
+            await expect(dialog).not.toContainText(messages.help.mouse.deselect)
+
+            await page.evaluate(() => (window.editorTest.settings.mouseSecondaryTool = 'eraser'))
+            await expect(dialog).toContainText(
+                modal.mouse.secondary.replace('{0}', messages.commands.eraser.title),
+            )
         })
-        await expect(dialog).not.toContainText(modal.touchscreen.longPress)
-        await expect(dialog).not.toContainText(modal.touchscreen.quickScroll)
-        await expect(dialog).toContainText(modal.touchscreen.scroll)
-        // A mouse always has the right button for a panel tab.
-        await expect(dialog).toContainText(messages.help.toolbarPanels.panelTabClick)
+        await test.step('turn off long press and quick scroll', async () => {
+            await page.evaluate(() => {
+                window.editorTest.settings.touchLongPressContextMenu = false
+                window.editorTest.settings.touchQuickScrollWidth = 0
+            })
+            await expect(dialog).not.toContainText(modal.touchscreen.longPress)
+            await expect(dialog).not.toContainText(modal.touchscreen.quickScroll)
+            await expect(dialog).toContainText(modal.touchscreen.scroll)
+            // A mouse always has the right button for a panel tab.
+            await expect(dialog).toContainText(messages.help.toolbarPanels.panelTabClick)
+        })
     })
 
-    test('Deselect has an entry only while it switches to Select', async ({ page }) => {
-        await boot(page)
+    test('Help follows Deselect and the current shortcut bindings', async ({ page }) => {
         const dialog = await openHelp(page)
+        const note = heading(dialog, messages.commands.note.title.default)
+        await expect(note.locator('kbd').first()).toHaveText('A')
         await expect(heading(dialog, messages.commands.deselect.title)).toBeVisible()
         await expect(dialog).toContainText(messages.help.deselect.select)
 
         await page.evaluate(() => (window.editorTest.settings.deselectSwitchesToSelect = false))
         await expect(heading(dialog, messages.commands.deselect.title)).toHaveCount(0)
         await expect(dialog).not.toContainText(messages.help.deselect.select)
-    })
-
-    test('a tool heading shows its current shortcut, and none when it has no binding', async ({
-        page,
-    }) => {
-        await boot(page)
-        const dialog = await openHelp(page)
-        const note = heading(dialog, messages.commands.note.title.default)
-        await expect(note.locator('kbd').first()).toHaveText('A')
 
         await page.evaluate(() => {
             const { settings } = window.editorTest
@@ -208,10 +182,7 @@ test.describe('with a fine pointer', () => {
 test.describe('with a coarse pointer', () => {
     test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
 
-    test('Controls has Touchscreen first, then the basics, and Mouse and Keyboard last', async ({
-        page,
-    }) => {
-        await boot(page)
+    test('Controls starts with Touchscreen, says tap and omits shortcuts', async ({ page }) => {
         const dialog = await openHelp(page)
         expect(await controlsEntries(dialog)).toEqual([
             'touch',
@@ -221,37 +192,34 @@ test.describe('with a coarse pointer', () => {
             'keyboard',
         ])
         expect(await sectionHeadings(dialog)).toEqual([...sectionTitles, aboutTitle])
-    })
-
-    test('the shared lines say tap, and only the Mouse entry says click', async ({ page }) => {
-        await boot(page)
-        const dialog = await openHelp(page)
         for (const key of pointerKeys) {
             await expect(dialog).toContainText(lineText(key))
             await expect(dialog).not.toContainText(lineText(`${key}Click`))
         }
         const lines = await linesOutside(dialog, ['mouse'])
-        expect(lines.filter((line) => /\bclick/i.test(line))).toEqual([])
-    })
-
-    test('the panel tab line follows the Long-Press for Context Menu setting', async ({ page }) => {
-        await boot(page)
-        const dialog = await openHelp(page)
-        await expect(dialog).toContainText(messages.help.toolbarPanels.panelTab)
-        await page.evaluate(() => (window.editorTest.settings.touchLongPressContextMenu = false))
-        await expect(dialog).not.toContainText(messages.help.toolbarPanels.panelTab)
-    })
-
-    test('headings show no shortcuts', async ({ page }) => {
-        await boot(page)
-        const dialog = await openHelp(page)
+        expect(lines.filter((line) => /\bclick/i.test(gestureText(line)))).toEqual([])
         await expect(heading(dialog, messages.commands.note.title.default)).toBeVisible()
         await expect(dialog.locator('h3 kbd')).toHaveCount(0)
+        await expect(dialog).toContainText('Tap a Timeline step')
+
+        await test.step('turn off long press for a panel tab', async () => {
+            await expect(dialog).toContainText(messages.help.toolbarPanels.panelTab)
+            await page.evaluate(() => {
+                window.editorTest.settings.touchLongPressContextMenu = false
+            })
+            await expect(dialog).not.toContainText(messages.help.toolbarPanels.panelTab)
+        })
     })
 
-    test('the About links wrap inside the dialog', async ({ page }) => {
-        await boot(page)
+    test('the section pills scroll and the About links fit the dialog', async ({ page }) => {
         const dialog = await openHelp(page)
+        const scroller = dialog.locator('.overflow-y-auto')
+        expect(await scroller.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true)
+        expect(
+            await dialog
+                .locator('[data-help-index]')
+                .evaluate((nav) => nav.scrollWidth > nav.clientWidth),
+        ).toBe(true)
         const links = dialog.locator('[data-about-link]')
         await links.last().scrollIntoViewIfNeeded()
         const box = await dialog.boundingBox()
@@ -281,7 +249,6 @@ test.describe('About', () => {
     test('is the last section, holds only the links and is laid out like the others', async ({
         page,
     }) => {
-        await boot(page)
         const dialog = await openHelp(page)
         const sections = dialog.locator('section[data-help-section]')
         const about = aboutOf(dialog)
@@ -317,8 +284,14 @@ test.describe('About', () => {
         expect(new Set(gaps).size).toBe(1)
     })
 
-    test('the links come last in Tab order and keep their names', async ({ page }) => {
-        await boot(page)
+    test('links come last in the tab order and Source Code opens in a new page', async ({
+        page,
+        context,
+        browserName,
+    }) => {
+        await context.route('https://github.com/**', (route) =>
+            route.fulfill({ body: 'ok', contentType: 'text/html' }),
+        )
         const dialog = await openHelp(page)
         const links = aboutOf(dialog).getByRole('link')
         const count = await links.count()
@@ -332,23 +305,19 @@ test.describe('About', () => {
         expect(stops.slice(-count).every(Boolean)).toBe(true)
         expect(stops.slice(0, -count).some(Boolean)).toBe(false)
 
+        // WebKit on macOS includes links in the tab order with Option-Tab.
+        const nextLink = isMac && browserName === 'webkit' ? 'Alt+Tab' : 'Tab'
         await links.first().focus()
         for (let i = 0; i < count; i++) {
             await expect(links.nth(i)).toBeFocused()
-            if (i < count - 1) await page.keyboard.press('Tab')
+            if (i < count - 1) await page.keyboard.press(nextLink)
         }
-    })
 
-    test('a link opens in a new page and leaves Help open', async ({ page, context }) => {
-        await context.route('https://github.com/**', (route) =>
-            route.fulfill({ body: 'ok', contentType: 'text/html' }),
-        )
-        await boot(page)
-        const dialog = await openHelp(page)
+        const url = page.url()
         const popup = page.waitForEvent('popup')
         await dialog.getByRole('link', { name: 'Source Code', exact: true }).click()
         expect((await popup).url()).toBe(`https://github.com/${REPOSITORY}`)
-        expect(page.url()).toMatch(/127\.0\.0\.1/)
+        expect(page.url()).toBe(url)
         await expect(dialog).toBeVisible()
     })
 })

@@ -122,19 +122,22 @@ test('raw dB tiles with tRNS FFT_CONTRAST decode pixel-identically to pre-contra
     )
 })
 
-test('shared spectrum tile queue prioritizes high-priority viewport tiles and shares cached results', async () => {
+test('the spectrum queue shares the requested tile first and reads the audio on either side', async () => {
     const sampleRate = 8000
     const durationS = 25 // 3 tiles: 0, 1, 2
+    // Silence in the middle makes a repeated first tile visible.
     const samples = new Float32Array(sampleRate * durationS)
-    for (let i = 0; i < samples.length; i++) {
-        samples[i] = 0.25 * Math.sin((2 * Math.PI * 1000 * i) / sampleRate)
-    }
+    samples[sampleRate] = 1
+    samples[21 * sampleRate] = 1
     const buffer = {
         length: samples.length,
         sampleRate,
         duration: durationS,
         numberOfChannels: 1,
-        getChannelData: () => samples,
+        copyFromChannel: (out: Float32Array, _: number, start: number) => {
+            assert.ok(out.length < samples.length)
+            out.set(samples.subarray(start, start + out.length))
+        },
     } as unknown as AudioBuffer
 
     const completed: number[] = []
@@ -144,17 +147,21 @@ test('shared spectrum tile queue prioritizes high-priority viewport tiles and sh
     try {
         assert.equal(normalConsumer.tileCount, 3)
         normalConsumer.prioritize([0, 1, 2])
-        highConsumer.prioritize([2])
+        highConsumer.prioritize([1])
 
-        const tile2 = await highConsumer.waitForTile(2)
-        assert.equal(completed[0], 2, 'high-priority viewport tile completes first')
-        assert.equal(normalConsumer.getTile(2), tile2, 'consumers share exact tile instance')
+        const tile1 = await highConsumer.waitForTile(1)
+        assert.equal(completed[0], 1, 'high-priority viewport tile completes first')
+        assert.ok(!tile1.alpha.some(Boolean))
+        assert.equal(normalConsumer.getTile(1), tile1, 'consumers share exact tile instance')
 
         // Releasing high-priority consumer does not cancel normal consumer's remaining tiles.
         unsub()
         highConsumer.release()
         const tile0 = await normalConsumer.waitForTile(0)
         assert.equal(tile0.contrast, FFT_CONTRAST)
+        assert.ok(tile0.alpha.some(Boolean))
+        const tile2 = await normalConsumer.waitForTile(2)
+        assert.ok(tile2.alpha.some(Boolean))
     } finally {
         unsub()
         highConsumer.release()
@@ -169,4 +176,22 @@ test('shared spectrum tile queue prioritizes high-priority viewport tiles and sh
     } finally {
         reopened.release()
     }
+})
+
+test('closing a view can cancel its spectrum request before the first sample', async () => {
+    let reads = 0
+    const buffer = {
+        length: 8000,
+        sampleRate: 8000,
+        duration: 1,
+        numberOfChannels: 1,
+        copyFromChannel: () => {
+            reads++
+        },
+    } as unknown as AudioBuffer
+    const consumer = acquireSpectrumTiles(buffer)
+    consumer.prioritize([0])
+    consumer.release()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    assert.equal(reads, 0)
 })

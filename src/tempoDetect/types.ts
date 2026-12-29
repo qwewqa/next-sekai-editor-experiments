@@ -1,5 +1,3 @@
-import type { BpmObject } from '../chart/bpm'
-
 export type ReaderV2Join =
     | { readonly kind: 'exact_beats'; readonly beats: string; readonly half_beats: number }
     | { readonly kind: 'by_time'; readonly beats: number }
@@ -94,58 +92,6 @@ export type ReaderV2Result = {
     readonly weak_regions: readonly ReaderV2WeakRegion[]
 }
 
-export type TempoScale = 0.5 | 1 | 2
-
-export type SectionUserEdit = {
-    readonly index: number
-    readonly bpm?: number
-    readonly meter?: number
-    /** Merges this section boundary into the previous section when index > 0. */
-    readonly removed?: boolean
-}
-
-export type AcceptedChangeCandidate = {
-    readonly t_s: number
-    readonly new_bpm: number
-    readonly meter?: number
-}
-
-export type TempoDetectAdjustments = {
-    readonly tempoScale: TempoScale
-    /** Bar phase shift in beats applied to the first section's downbeat (0 to meter - 1). */
-    readonly barPhaseOffsetBeats: number
-    /** Collapses all detected sections into one tempo from the dominant section. */
-    readonly singleTempo: boolean
-    readonly sectionEdits: readonly SectionUserEdit[]
-    readonly acceptedCandidates: readonly AcceptedChangeCandidate[]
-}
-
-export type MappedTempoSection = {
-    readonly startBeat: number
-    readonly startTimeS: number
-    readonly endTimeS: number
-    readonly bpm: number
-    readonly meter: number
-    readonly changeKind: string | null
-    readonly confidence: number
-    readonly isByTimeJoin: boolean
-}
-
-export type PreviewBeat = {
-    readonly timeS: number
-    readonly isDownbeat: boolean
-}
-
-export type MappedTempoChart = {
-    /** BGM offset in seconds: audio time equals chart time plus offset. */
-    readonly offset: number
-    /** Strict one-to-one list matching sections (`bpms.length === sections.length`). */
-    readonly bpms: readonly (BpmObject & { readonly meter: number })[]
-    readonly sections: readonly MappedTempoSection[]
-    /** Beat audio timestamps aligned per integral segment to bpms and offset. */
-    readonly previewBeats: readonly PreviewBeat[]
-}
-
 export type InferenceBackend = 'webgl2' | 'wasm'
 export type InferencePhase = 'fetch' | 'decompress' | 'mel' | 'infer' | 'decode'
 export type InferenceErrorCode =
@@ -173,8 +119,7 @@ export type InferenceOutput = {
     readonly result: ReaderV2Result
     readonly backend: InferenceBackend
     readonly elapsedMs: number
-    /** Present when `includeLogits` is requested (for cached interactive fitting and parity tests). */
-    readonly logits?: InferenceLogits
+    readonly logits: InferenceLogits
 }
 
 export class TempoDetectError extends Error {
@@ -191,11 +136,4 @@ export class TempoDetectError extends Error {
 export type DetectTempoOptions = {
     readonly signal: AbortSignal
     readonly onProgress?: (progress: InferenceProgress) => void
-    /** Return compact model logits (50 fps beat/bar + 12.5 Hz tempo) alongside decoded sections. */
-    readonly includeLogits?: boolean
-}
-
-export type TempoDetectClient = {
-    detect(buffer: AudioBuffer, options: DetectTempoOptions): Promise<InferenceOutput>
-    dispose(): void
 }

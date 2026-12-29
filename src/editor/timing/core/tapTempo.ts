@@ -21,8 +21,6 @@ export type TapTimestamp = {
      * `deltaWall * playbackRate` across loop wraps), or `null` when stopped.
      */
     readonly unwrappedAudioS: number | null
-    /** Optional pre-tap BPM captured when a new session starts so Escape can restore it. */
-    readonly originalBpm?: number
 }
 
 export type TapTempoEstimate = {
@@ -167,42 +165,23 @@ export const computeTapTempoEstimate = (times: readonly number[]): TapTempoEstim
     }
 }
 
-export type TapTempoSession = {
-    readonly tap: (input: TapTimestamp) => TapTempoResult
-    readonly reset: () => void
-    /** Resets the session and returns the pre-tap BPM captured on the first tap, or `null`. */
-    readonly cancel: () => number | null
-    readonly originalBpm: () => number | null
-    readonly clickReturnDelayS: () => number
-    readonly isActive: () => boolean
-    readonly count: () => number
-}
-
-/**
- * Stateful BPM-only Tap Tempo session.
- * - Uses `unwrappedAudioS` while playing (invariant to `0.5x`/`0.75x`/`1x` speed and loop wraps),
- *   falling back to `wallTimeS` when stopped.
- * - Automatically resets after a wall-clock pause `> 2.5 s` or a playing/stopped mode switch.
- * - Computes adaptive click-return delay from wall-clock intervals and stores the pre-tap BPM
- *   so Escape can cancel and restore it.
- */
+// Use unwrapped song time through speed changes and loops. With playback
+// stopped, estimate from the wall clock instead.
 export const createTapTempoSession = (
     maxSamples = MAX_TAP_SAMPLES,
     resetGapS = TAP_RESET_GAP_S,
-): TapTempoSession => {
+) => {
     const cap = Math.max(2, Math.trunc(maxSamples))
     let samples: number[] = []
     let wallSamples: number[] = []
     let lastWallS: number | null = null
     let lastMode: 'audio' | 'wall' | null = null
-    let savedOriginalBpm: number | null = null
 
     const reset = (): void => {
         samples = []
         wallSamples = []
         lastWallS = null
         lastMode = null
-        savedOriginalBpm = null
     }
 
     const currentClickReturnDelayS = (): number => {
@@ -216,7 +195,7 @@ export const createTapTempoSession = (
 
     return {
         tap(input: TapTimestamp): TapTempoResult {
-            const { wallTimeS, unwrappedAudioS, originalBpm } = input
+            const { wallTimeS, unwrappedAudioS } = input
             if (!Number.isFinite(wallTimeS)) {
                 return {
                     estimate: null,
@@ -237,17 +216,8 @@ export const createTapTempoSession = (
             const nonMonotonic =
                 samples.length > 0 && sampleTime <= (samples[samples.length - 1] ?? 0)
 
-            let isNewSession = samples.length === 0
-            if (timedOut || modeChanged || nonMonotonic) {
-                samples = []
-                wallSamples = []
-                savedOriginalBpm = null
-                isNewSession = true
-            }
-
-            if (isNewSession && originalBpm !== undefined && Number.isFinite(originalBpm)) {
-                savedOriginalBpm = originalBpm
-            }
+            const isNewSession = samples.length === 0 || timedOut || modeChanged || nonMonotonic
+            if (isNewSession) reset()
 
             samples.push(sampleTime)
             wallSamples.push(wallTimeS)
@@ -266,14 +236,6 @@ export const createTapTempoSession = (
             }
         },
         reset,
-        cancel(): number | null {
-            const restored = savedOriginalBpm
-            reset()
-            return restored
-        },
-        originalBpm: () => savedOriginalBpm,
-        clickReturnDelayS: currentClickReturnDelayS,
         isActive: () => samples.length > 0,
-        count: () => samples.length,
     }
 }

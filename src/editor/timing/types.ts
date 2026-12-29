@@ -1,4 +1,4 @@
-import type { InferenceBackend, ReaderV2Result } from '../../tempoDetect/types'
+import type { ReaderV2Result } from '../../tempoDetect/types'
 import type { TimingLoopRange } from '../../timingClicks'
 
 export type { TimingLoopRange }
@@ -14,6 +14,8 @@ export type TimingAnchor = {
 }
 
 export type TimingDraft = {
+    /** IDs of automatic adjustments that Use or Fit can still replace in this draft. */
+    readonly bridges?: ReadonlySet<string>
     /** BGM offset in seconds (full IEEE 754 double, normalized against `-0`). */
     readonly offset: number
     /** Non-empty anchor list sorted by strictly increasing beat with `anchors[0].beat === 0`. */
@@ -27,16 +29,9 @@ export type TimingHistorySnapshot = {
 
 export type CachedTimingModel = {
     readonly result: ReaderV2Result
-    readonly backend: InferenceBackend
-    readonly elapsedMs: number
-    /** 50 fps beat logits (`length === frames`). */
-    readonly beat: Float32Array
-    /** 50 fps bar (downbeat) logits (`length === frames`). */
-    readonly bar: Float32Array
-    /** 12.5 Hz coarse 24-bin octave-folded tempo logits (`length === tempoFrames * 24`). */
-    readonly tempo: Float32Array
-    readonly frames: number
-    readonly tempoFrames: number
+    /** Beat and downbeat logits at 50 fps, sanitized once for Fit. */
+    readonly beat: Float64Array
+    readonly bar: Float64Array
     /** Calibrated beat peak timestamps in audio seconds (latency-compensated). */
     readonly beatPeakTimes: Float64Array
     /** Calibrated beat peak probabilities in `(0, 1)`. */
@@ -47,88 +42,73 @@ export type CachedTimingModel = {
     readonly barPeakProbs: Float64Array
 }
 
-export type FitSectionKind = 'single' | 'last' | 'interior'
-
 export type FitSectionSummary = {
-    readonly kind: FitSectionKind
-    readonly sectionIndex: number
-    /** Matched beat count used to compute residuals. */
+    /** Each matched pair uses one click and one detected beat. */
     readonly matchedBeats: number
-    /** Median absolute timing residual in milliseconds, or `null` when too few peaks matched. */
+    readonly clickCount: number
+    readonly peakCount: number
+    /** Median absolute timing residual in milliseconds, or `null` if there were no matches. */
     readonly medianErrorMs: number | null
-    /** Worst absolute timing residual in milliseconds. */
-    readonly worstErrorMs: number | null
-    /** Audio timestamp in seconds of the worst residual beat for "Jump to worst". */
-    readonly worstErrorTimeS: number | null
-    /** True when `worstErrorMs` exceeds the 50 fps click-track noise floor. */
-    readonly showWorstError: boolean
+    readonly downbeatMismatch: boolean
 }
 
-export type FitPreview = {
-    readonly kind: FitSectionKind
+export type FitPreview = FitSectionSummary & {
     readonly sectionIndex: number
-    /** Candidate draft used to draw the dashed preview grid and applied on confirmation. */
     readonly previewDraft: TimingDraft
     readonly fittedBpm: number
-    readonly fittedOffsetS?: number
-    /** Start shift in milliseconds for section 1 offset changes, or 0 for later sections. */
-    readonly startDeltaMs: number
-    readonly matchedBeats: number
-    readonly medianErrorMs: number | null
-    readonly worstErrorMs: number | null
-    readonly worstErrorTimeS: number | null
-    readonly showWorstError: boolean
 }
 
-export type TimingSuggestionSource = 'section' | 'candidate'
+export type FitResult =
+    | (FitPreview & { readonly ok: true })
+    | { readonly ok: false; readonly reason: TimingEditFailureReason | 'noPeaks' | 'offBeat' }
 
 export type TimingSuggestion = {
     readonly id: string
-    readonly source: TimingSuggestionSource
     readonly timeS: number
     readonly bpm: number
     readonly meter: number
-    readonly previousBpm?: number
-    readonly confidence: number
     /** Set when this suggestion updates an existing section instead of inserting a new one. */
     readonly updatesSectionIndex?: number
 }
+
+export type ActiveFitPreview = FitPreview & {
+    readonly kind: 'fit'
+    readonly adjusted?: boolean
+}
+
+export type SuggestionPreview = {
+    readonly kind: 'suggestion'
+    readonly suggestion: TimingSuggestion
+    readonly previewDraft: TimingDraft
+    readonly sectionIndex: number
+}
+export type TimingPreview = ActiveFitPreview | SuggestionPreview
 
 export type SnapDivision = 1 | 2 | 3 | 4 | 6 | 8
 
 export const SNAP_DIVISIONS: readonly SnapDivision[] = [1, 2, 3, 4, 6, 8]
 
+export type SnapTarget = SnapDivision | 'detected'
+
 export type SnapConfig = {
     readonly enabled: boolean
-    readonly division: SnapDivision
+    readonly target: SnapTarget
 }
-
-export type SnapKind = 'none' | 'grid' | 'sound' | 'detectedBeat'
-
-export type SnapResult = {
-    readonly timeS: number
-    readonly kind: SnapKind
-    readonly beat?: number
-    readonly offBeat: boolean
-}
-
-export type TimingRoundingMode = 'clean' | 'exact'
 
 export type TimingEditFailureReason =
-    'previousSection' | 'nextSection' | 'bpmRange' | 'beatRange' | 'firstSection' | 'sameBeat'
-
-export type TimingLaterImpact = {
-    readonly count: number
-    readonly deltaS: number
-    readonly deltaBeats: number
-}
+    | 'previousSection'
+    | 'nextSection'
+    | 'bpmRange'
+    | 'beatRange'
+    | 'firstSection'
+    | 'sameBeat'
+    | 'alreadyBarStart'
 
 export type TimingEditResult =
     | {
           readonly ok: true
           readonly draft: TimingDraft
           readonly selectedId: string
-          readonly later: TimingLaterImpact
       }
     | {
           readonly ok: false
@@ -139,12 +119,13 @@ export type TimingStatusKind =
     | 'fieldError'
     | 'analyzing'
     | 'analysisError'
-    | 'playbackError'
     | 'tapping'
     | 'fitPreview'
+    | 'suggestionPreview'
     | 'suggestions'
-    | 'noteShift'
+    | 'timingShift'
     | 'weakRegion'
+    | 'feedback'
     | 'hint'
 
 export type TimingStatusState = {
@@ -155,7 +136,16 @@ export type TimingStatusState = {
     readonly progressPercent?: number
 }
 
+export type InspectorField = 'time' | 'beat' | 'bpm' | 'meter'
+
 export type TimingLayoutForm = 'two' | 'one' | 'land' | 'short'
+
+export type TimingPlayhead = {
+    readonly timeS: number
+    readonly beat: number
+    readonly bar: number
+    readonly onTick: boolean
+}
 
 export type TimingPlaybackSpeed = 0.5 | 0.75 | 1
 
@@ -171,12 +161,12 @@ export type TimingViewport = {
 }
 
 export type TimingHitTarget =
+    | { readonly kind: 'tick'; readonly timeS: number }
     | {
           readonly kind: 'flag'
           readonly anchorId: string
           readonly index: number
           readonly timeS: number
-          readonly part?: 'label' | 'line'
       }
     | {
           readonly kind: 'barline'
@@ -200,17 +190,29 @@ export type TimingHitTarget =
           readonly timeS: number
       }
 
+export type CanvasContextMenuRequest = {
+    readonly clientX: number
+    readonly clientY: number
+    readonly touch: boolean
+    readonly beside: 'left' | 'right'
+    readonly target:
+        | Extract<TimingHitTarget, { kind: 'flag' | 'suggestion' | 'playhead' }>
+        | {
+              kind: 'time' | 'barline'
+              beat: number
+              beatTimeS: number
+              timeS: number
+              snap: boolean
+          }
+}
+
 export type TimingSelection =
     | { readonly kind: 'flag'; readonly anchorId: string }
     | { readonly kind: 'barline'; readonly sectionIndex: number; readonly beat: number }
-    | {
-          readonly kind: 'suggestion'
-          readonly suggestionId: string
-          readonly sectionIndex: number
-          readonly beat: number
-      }
 
-export type NoteShiftSummary = {
+export type TimingShift = {
+    readonly notesOnly: boolean
     readonly affectedCount: number
+    readonly minShiftMs: number
     readonly maxShiftMs: number
 }

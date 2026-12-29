@@ -1,24 +1,17 @@
 import { watch } from 'vue'
-import { maxBeat, maxMeter } from '../../../chart/limits'
 import type { NativeOperationInput } from '../../../history/operations'
 import { session } from '../../../history/session'
 import { isPeeking, liveState } from '../../../history/stack'
 import type { State } from '../../../state'
-import type { BpmEntity } from '../../../state/entities/bpm'
 import { addBpm, removeBpm } from '../../../state/mutations/bpm'
 import { createTransaction } from '../../../state/transaction'
-import type { MappedTempoChart } from '../../../tempoDetect/types'
-import { MAX_TIMING_BPM, isValidTimingBpm, isValidTimingMeter } from '../../timing/core/math'
-
-export { MAX_TIMING_BPM, isValidTimingBpm, isValidTimingMeter }
-
-export const collectBpmEntities = (state: Pick<State, 'store'>): BpmEntity[] => {
-    const entities = new Set<BpmEntity>()
-    for (const bucket of state.store.grid.bpm.values()) {
-        for (const entity of bucket) entities.add(entity)
-    }
-    return [...entities]
-}
+import { bgmOffsetInput } from '../../headerLabelText'
+import {
+    collectBpmEntities,
+    importChartToTimingDraft,
+    validateTimingDraft,
+} from '../../timing/core/math'
+import type { TimingDraft } from '../../timing/types'
 
 export type TimingEditGuard = {
     isCurrent(): boolean
@@ -54,51 +47,46 @@ export const createTimingEditGuard = (): TimingEditGuard => {
 
 export const buildTimingState = (
     live: State,
-    mapped: MappedTempoChart,
+    draft: TimingDraft,
 ): { nextState: State; input: NativeOperationInput } => {
-    if (!Number.isFinite(mapped.offset)) throw new RangeError('Invalid BGM offset')
-    if (!mapped.bpms.some(({ beat }) => beat === 0))
-        throw new Error('Timing map requires an initial BPM at beat 0')
-    const seenBeats = new Set<number>()
-    for (const entry of mapped.bpms) {
-        if (!Number.isFinite(entry.beat) || entry.beat < 0 || entry.beat > maxBeat)
-            throw new RangeError(`Invalid BPM beat (must be within [0, ${maxBeat}])`)
-        if (seenBeats.has(entry.beat)) throw new RangeError(`Duplicate BPM beat: ${entry.beat}`)
-        seenBeats.add(entry.beat)
-        if (!isValidTimingBpm(entry.bpm)) throw new RangeError('Invalid BPM value')
-        if (!isValidTimingMeter(entry.meter))
-            throw new RangeError(`Invalid meter value (max ${maxMeter})`)
-    }
-
     const existingBpms = collectBpmEntities(live)
-    const tx = createTransaction(live)
-    for (const entity of existingBpms) removeBpm(tx, entity)
-    for (const entry of mapped.bpms) {
-        addBpm(tx, {
-            beat: entry.beat,
-            bpm: entry.bpm,
-            meter: entry.meter,
-        })
-    }
+    const original = importChartToTimingDraft(live, existingBpms)
+    const error = validateTimingDraft(draft, original)
+    if (error) throw new RangeError(`Invalid timing draft: ${error}`)
 
-    const nextSelection = live.selectedEntities.filter((entity) => entity.type !== 'bpm')
-    const committed = tx.commit(nextSelection)
-    const nextState: State = {
-        ...committed,
-        bgm: {
-            ...committed.bgm,
-            offset: mapped.offset,
-        },
+    // Only the last change at each beat appears in the dialog. Keep the whole
+    // stack in its original order at every beat the author left alone.
+    const effective = new Map(existingBpms.map((entity) => [entity.beat, entity]))
+    const keep = new Set<number>()
+    for (const { beat, bpm, meter } of draft.anchors) {
+        const current = effective.get(beat)
+        if (current?.bpm === bpm && current.meter === meter) keep.add(beat)
     }
+    const bgm = { ...live.bgm, offset: draft.offset }
+    if (keep.size === effective.size && keep.size === draft.anchors.length)
+        return {
+            nextState: { ...live, bgm },
+            input: bgmOffsetInput(live.bgm.offset, draft.offset),
+        }
+
+    const tx = createTransaction(live)
+    for (const entity of existingBpms) if (!keep.has(entity.beat)) removeBpm(tx, entity)
+    for (const { beat, bpm, meter } of draft.anchors)
+        if (!keep.has(beat)) addBpm(tx, { beat, bpm, meter })
+
+    const nextSelection = live.selectedEntities.filter(
+        (entity) => entity.type !== 'bpm' || keep.has(entity.beat),
+    )
+    const nextState = { ...tx.commit(nextSelection), bgm }
 
     const input: NativeOperationInput = {
         id: 'nse.bpm.timing',
         data: {
-            sections: mapped.bpms.length,
+            sections: nextState.bpms.length,
             replaced: Math.max(1, existingBpms.length),
-            ...(mapped.offset === live.bgm.offset
+            ...(draft.offset === live.bgm.offset
                 ? {}
-                : { offset: { before: live.bgm.offset, after: mapped.offset } }),
+                : { offset: { before: live.bgm.offset, after: draft.offset } }),
         },
     }
 

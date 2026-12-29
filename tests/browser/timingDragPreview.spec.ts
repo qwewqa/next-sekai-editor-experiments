@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import type { GroupId } from '../../src/chart/groups'
 import type { TimeScaleObject } from '../../src/chart/timeScale'
 import type { State } from '../../src/state'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 
 const pageErrors = new WeakMap<Page, string[]>()
 
@@ -10,10 +10,7 @@ test.beforeEach(async ({ page }) => {
     const errors: string[] = []
     pageErrors.set(page, errors)
     page.on('pageerror', (error) => errors.push(error.message))
-    await page.addInitScript(installCanvasCounters)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
 })
 
 test.afterEach(({ page }) => {
@@ -24,18 +21,8 @@ test('BPM drag previews preserve the initial tempo, replace overlaps and leave p
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const moduleUrls = new Map(
-            performance
-                .getEntriesByType('resource')
-                .map((entry) => [new URL(entry.name).pathname, entry.name]),
-        )
-        const appImport = <T>(pathname: string): Promise<T> =>
-            import(moduleUrls.get(pathname) ?? pathname)
-        const { bpm } = await appImport<typeof import('../../src/editor/tools/bpm')>(
-            '/src/editor/tools/bpm/index.ts',
-        )
-        const { getPreviewState, previewEdit } =
-            await appImport<typeof import('../../src/preview/edit')>('/src/preview/edit.ts')
+        const { bpm } = await import('/src/editor/tools/bpm/index.ts')
+        const { getPreviewState, previewEdit } = await import('/src/preview/edit.ts')
         const { show, fixtures, history, view, point } = window.editorTest
         show(
             {
@@ -145,18 +132,8 @@ test('time scale drag previews preserve hidden notes and replace only the matchi
     page,
 }) => {
     const result = await page.evaluate(async () => {
-        const moduleUrls = new Map(
-            performance
-                .getEntriesByType('resource')
-                .map((entry) => [new URL(entry.name).pathname, entry.name]),
-        )
-        const appImport = <T>(pathname: string): Promise<T> =>
-            import(moduleUrls.get(pathname) ?? pathname)
-        const { timeScale } = await appImport<typeof import('../../src/editor/tools/timeScale')>(
-            '/src/editor/tools/timeScale/index.ts',
-        )
-        const { getPreviewState, previewEdit } =
-            await appImport<typeof import('../../src/preview/edit')>('/src/preview/edit.ts')
+        const { timeScale } = await import('/src/editor/tools/timeScale/index.ts')
+        const { getPreviewState, previewEdit } = await import('/src/preview/edit.ts')
         const { show, fixtures, history, view, point } = window.editorTest
         const hidden: TimeScaleObject = {
             groupId: 1 as GroupId,
@@ -322,10 +299,8 @@ test('a new BPM change starts at the tempo and meter already in effect at its be
     const point = (lane: number, beat: number) =>
         page.evaluate(
             async ({ lane, beat }) => {
-                const { view, settings, history, appImport } = window.editorTest
-                const { beatToTime } = await appImport<
-                    typeof import('../../src/state/integrals/bpms')
-                >('/src/state/integrals/bpms.ts')
+                const { view, settings, history } = window.editorTest
+                const { beatToTime } = await import('/src/state/integrals/bpms.ts')
                 const time = beatToTime(history.state.value.bpms, beat)
                 return {
                     x: view.x + view.w * (0.5 + (lane - view.lane) / settings.width),

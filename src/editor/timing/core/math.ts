@@ -4,18 +4,22 @@ import type { BpmEntity } from '../../../state/entities/bpm'
 import {
     beatToTime,
     calculateBpms,
-    timeToBeat,
     toBpmIntegral,
     type BpmIntegral,
 } from '../../../state/integrals/bpms'
-import type { MappedTempoChart, MappedTempoSection, PreviewBeat } from '../../../tempoDetect/types'
 import {
+    generatePreviewBeats,
     MIN_LOOP_DURATION_S,
     planBpmPreviewClicks,
+    type PreviewBeat,
     type PreviewClickWatermark,
     type ScheduledPreviewClick,
 } from '../../../timingClicks'
-import type { NoteShiftSummary, TimingAnchor, TimingDraft, TimingLoopRange } from '../types'
+import { formatNumber } from '../../../utils/formatNumber'
+import { interpolateRaw } from '../../../utils/interpolate'
+import { formatTenths } from '../../../utils/size'
+import { toDisplayedBeat } from '../../beatDisplay'
+import type { TimingAnchor, TimingDraft, TimingLoopRange, TimingShift } from '../types'
 
 export {
     MIN_LOOP_DURATION_S,
@@ -101,16 +105,28 @@ export const parseTimeInput = (raw: string): number | null => {
     return Number.isFinite(total) ? normalizeOffset(total) : null
 }
 
-/** Formats an audio time in seconds as `mm:ss.mmm` with a leading minus when negative. */
-export const formatSectionTimeS = (seconds: number): string => {
-    if (!Number.isFinite(seconds)) return '00:00.000'
-    const totalMs = Math.round(Math.abs(seconds) * 1000)
-    const sign = seconds < 0 && totalMs > 0 ? '-' : ''
-    const ms = totalMs % 1000
-    const totalSec = (totalMs - ms) / 1000
-    const sec = totalSec % 60
-    const mins = (totalSec - sec) / 60
-    return `${sign}${String(mins).padStart(2, '0')}:${String(sec).padStart(2, '0')}.${String(ms).padStart(3, '0')}`
+export const formatOffsetMs = (offsetS: number): string => {
+    const ms = Number((offsetS * 1000).toPrecision(12))
+    return Number.isInteger(ms) ? String(ms) : String(Math.round(ms * 100) / 100)
+}
+
+// Under Times, dragging a marker can shift a later beat by less than 0.0001.
+const formatTimingNumber = (value: number) => {
+    const text = formatNumber(value)
+    return Number.isInteger(Number(text)) ? String(Number(value.toFixed(6))) : text
+}
+
+export const formatSectionBeat = (chartBeat: number) =>
+    formatTimingNumber(toDisplayedBeat(chartBeat))
+export const formatSectionBpm = formatTimingNumber
+
+export const formatTimingMeter = (meter: number, template: string) =>
+    interpolateRaw(template, formatNumber(meter))
+
+export const formatSignedMs = (ms: number): string => {
+    const magnitude = Math.round(Math.abs(ms) * 10) / 10
+    const sign = magnitude === 0 ? '' : ms > 0 ? '+' : '−'
+    return `${sign}${formatTenths(magnitude)} ms`
 }
 
 export const draftToBpmIntegrals = (draft: TimingDraft): BpmIntegral[] =>
@@ -139,24 +155,6 @@ export const beatToAudioSSafe = (
         return offset + first.y + (beat - first.x) * first.s
     }
     return beatToTime(integrals as BpmIntegral[], beat) + offset
-}
-
-/**
- * Maps an audio timestamp in seconds to a chart beat, extrapolating linearly
- * backwards using the initial BPM when `audioS < offset` instead of throwing.
- */
-export const audioSToBeatSafe = (
-    integrals: readonly BpmIntegral[],
-    offset: number,
-    audioS: number,
-): number => {
-    const first = integrals[0]
-    if (!first) return 0
-    const chartTime = audioS - offset
-    if (chartTime < first.y) {
-        return first.x + (chartTime - first.y) / first.s
-    }
-    return timeToBeat(integrals as BpmIntegral[], chartTime)
 }
 
 export const draftBeatToAudioS = (
@@ -192,16 +190,12 @@ export const draftAudioSToBeat = (
     if (audioS <= draft.offset) {
         return first.beat + ((audioS - draft.offset) * first.bpm) / 60
     }
-    let lo = 0
-    let hi = draft.anchors.length - 1
-    while (lo < hi) {
-        const mid = (lo + hi + 1) >> 1
-        if ((anchorTimes[mid] ?? draft.offset) <= audioS) lo = mid
-        else hi = mid - 1
-    }
+    const lo = findSectionIndexAtAudioS(draft, audioS, anchorTimes)
     const anchor = draft.anchors[lo] ?? first
     const startT = anchorTimes[lo] ?? draft.offset
-    return anchor.beat + ((audioS - startT) * anchor.bpm) / 60
+    // Two ways of reaching the same marker can round its time in opposite directions.
+    // Once the new section starts, its beat cannot belong to the previous bar.
+    return anchor.beat + (Math.max(0, audioS - startT) * anchor.bpm) / 60
 }
 
 /** Returns the audio timestamp (seconds) for each anchor in `draft.anchors`. */
@@ -235,13 +229,19 @@ export const getSectionEndTimeS = (
     return Math.max(startTime, Number.isFinite(durationS) && durationS > 0 ? durationS : 0)
 }
 
-export const findSectionIndexAtAudioS = (draft: TimingDraft, audioS: number): number => {
-    const times = getAnchorTimesS(draft)
-    if (times.length <= 1) return 0
-    for (let i = times.length - 1; i >= 0; i--) {
-        if ((times[i] ?? 0) <= audioS + 1e-9) return i
+export const findSectionIndexAtAudioS = (
+    draft: TimingDraft,
+    audioS: number,
+    times: readonly number[] = getAnchorTimesS(draft),
+): number => {
+    let lo = 0
+    let hi = times.length - 1
+    while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1
+        if ((times[mid] ?? draft.offset) <= audioS + 1e-9) lo = mid
+        else hi = mid - 1
     }
-    return 0
+    return lo
 }
 
 export const findSectionIndexAtBeat = (draft: TimingDraft, beat: number): number => {
@@ -255,43 +255,12 @@ export const findSectionIndexAtBeat = (draft: TimingDraft, beat: number): number
 
 export const generateDraftPreviewBeats = (draft: TimingDraft, durationS: number): PreviewBeat[] => {
     const integrals = draftToBpmIntegrals(draft)
-    const times = getAnchorTimesS(draft)
-    const lastAnchorTime = times[times.length - 1] ?? 0
-    const effectiveDuration = Math.max(
-        Number.isFinite(durationS) && durationS > 0 ? durationS : 0,
-        lastAnchorTime,
+    const lastSectionS = (integrals.at(-1)?.y ?? 0) + draft.offset
+    return generatePreviewBeats(
+        integrals,
+        draft.offset,
+        Math.max(Number.isFinite(durationS) ? durationS : 0, lastSectionS, 0),
     )
-    const previewBeats: PreviewBeat[] = []
-
-    for (let idx = 0; idx < integrals.length; idx++) {
-        const integral = integrals[idx]
-        if (!integral) continue
-        const segStartBeat = integral.x
-        const segEndBeat = integrals[idx + 1]?.x ?? Number.POSITIVE_INFINITY
-        const segStartTimeS = integral.y + draft.offset
-        const meter = integral.meter
-        const isIntMeter = Number.isInteger(meter)
-        const period = integral.s
-        const kStart =
-            segStartTimeS < -1e-6 && period > 0
-                ? Math.max(0, Math.floor((-segStartTimeS - 1e-6) / period))
-                : 0
-
-        for (let k = kStart; k < maxBeat; k++) {
-            const beat = segStartBeat + k
-            if (beat >= segEndBeat - 1e-6) break
-            const timeS = segStartTimeS + k * period
-            if (timeS > effectiveDuration + 1e-6) break
-            if (timeS >= -1e-6) {
-                const isDownbeat = isIntMeter
-                    ? k % meter === 0
-                    : Math.abs(k - Math.round(k / meter) * meter) < 1e-9
-                previewBeats.push({ timeS: Math.max(0, timeS), isDownbeat })
-            }
-        }
-    }
-
-    return previewBeats
 }
 
 /**
@@ -303,11 +272,12 @@ export const computeLoopRangeForAnchor = (
     sectionIndex: number,
     durationS: number,
     playheadS?: number,
+    times: readonly number[] = getAnchorTimesS(draft),
 ): TimingLoopRange | null => {
     if (!Number.isFinite(durationS) || durationS < MIN_LOOP_DURATION_S) return null
+    if (playheadS !== undefined && playheadS >= durationS) return null
     const anchor = draft.anchors[sectionIndex]
     if (!anchor) return null
-    const times = getAnchorTimesS(draft)
     const secStartS = times[sectionIndex] ?? draft.offset
     const secEndS = times[sectionIndex + 1] ?? durationS
     const barDurationS = (anchor.meter * 60) / anchor.bpm
@@ -318,7 +288,7 @@ export const computeLoopRangeForAnchor = (
         playheadS !== undefined &&
         Number.isFinite(playheadS) &&
         playheadS >= secStartS - 1e-6 &&
-        playheadS < secEndS - 1e-6
+        playheadS < secEndS
     ) {
         const barIdx = Math.max(0, Math.floor((playheadS - secStartS + 1e-9) / barDurationS))
         rawStartS = secStartS + barIdx * barDurationS
@@ -328,10 +298,27 @@ export const computeLoopRangeForAnchor = (
         rawStartS += skipBars * barDurationS
     }
 
-    const startS = Math.max(0, Math.min(durationS, rawStartS))
-    const endS = Math.max(startS, Math.min(durationS, startS + 2 * barDurationS))
+    // A section boundary ends the current bar, including a pickup.
+    const startS = Math.max(0, Math.min(durationS, rawStartS, secEndS))
+    let endS = startS
+    let index = sectionIndex
+    for (let bar = 0; bar < 2; bar++) {
+        if (endS >= (times[index + 1] ?? Infinity) - 1e-9) index++
+        const section = draft.anchors[index]
+        if (!section) break
+        const barS = (section.meter * 60) / section.bpm
+        endS = Math.min(endS + barS, times[index + 1] ?? durationS, durationS)
+    }
     if (endS - startS < MIN_LOOP_DURATION_S) return null
     return { startS, endS }
+}
+
+export const collectBpmEntities = (state: Pick<State, 'store'>): BpmEntity[] => {
+    const entities = new Set<BpmEntity>()
+    for (const bucket of state.store.grid.bpm.values()) {
+        for (const entity of bucket) entities.add(entity)
+    }
+    return [...entities]
 }
 
 /**
@@ -341,93 +328,33 @@ export const computeLoopRangeForAnchor = (
  */
 export const importChartToTimingDraft = (
     state: Pick<State, 'bgm' | 'store' | 'bpms'>,
+    entities = collectBpmEntities(state),
 ): TimingDraft => {
-    const collected = new Set<BpmEntity>()
-    for (const bucket of state.store.grid.bpm.values()) {
-        for (const entity of bucket) collected.add(entity)
-    }
+    const changes = entities.length
+        ? entities
+        : state.bpms.map(({ x, s, meter }) => ({
+              beat: x,
+              bpm: s > 0 ? 60 / s : 60,
+              meter,
+          }))
+    const byBeat = new Map(changes.map((item) => [item.beat, item]))
+    const ordered = [...byBeat.values()].sort((a, b) => a.beat - b.beat)
+    const first = ordered[0]
+    if (!first || first.beat > 0)
+        ordered.unshift({ beat: 0, bpm: first?.bpm ?? 60, meter: first?.meter ?? 4 })
 
-    const ordered =
-        collected.size > 0
-            ? [...collected].sort((a, b) => a.beat - b.beat)
-            : state.bpms.map((integral) => ({
-                  beat: integral.x,
-                  bpm: integral.s > 0 ? 60 / integral.s : 60,
-                  meter: integral.meter,
-              }))
-
-    const deduped: { beat: number; bpm: number; meter: number }[] = []
-    for (const item of ordered) {
-        const last = deduped[deduped.length - 1]
-        if (last?.beat === item.beat) {
-            deduped[deduped.length - 1] = {
-                beat: item.beat,
-                bpm: item.bpm,
-                meter: item.meter,
-            }
-        } else {
-            deduped.push({
-                beat: item.beat,
-                bpm: item.bpm,
-                meter: item.meter,
-            })
-        }
-    }
-
-    if (deduped.length === 0) {
-        deduped.push({ beat: 0, bpm: 60, meter: 4 })
-    } else if ((deduped[0]?.beat ?? 0) > 0) {
-        const first = deduped[0]
-        deduped.unshift({
-            beat: 0,
-            bpm: first?.bpm ?? 60,
-            meter: first?.meter ?? 4,
-        })
-    }
-
-    const anchors: TimingAnchor[] = deduped.map((entry, idx) => ({
-        id: `anchor-${idx}`,
-        beat: entry.beat,
-        bpm: entry.bpm,
-        meter: entry.meter,
-    }))
-
-    return {
-        offset: normalizeOffset(state.bgm.offset),
-        anchors,
-    }
+    return createTimingDraft(state.bgm.offset, ordered)
 }
 
-export const importMappedChartToTimingDraft = (mapped: MappedTempoChart): TimingDraft => {
-    const anchors: TimingAnchor[] = []
-    for (let i = 0; i < mapped.bpms.length; i++) {
-        const entry = mapped.bpms[i]
-        if (!entry) continue
-        const prev = anchors[anchors.length - 1]
-        if (prev && entry.beat <= prev.beat) continue
-        anchors.push({
-            id: `anchor-${i}`,
-            beat: entry.beat,
-            bpm: entry.bpm,
-            meter: entry.meter,
-        })
-    }
-    if (anchors.length === 0 || (anchors[0]?.beat ?? 0) !== 0) {
-        const first = anchors[0]
-        anchors.unshift({
-            id: 'anchor-0',
-            beat: 0,
-            bpm: first?.bpm ?? 120,
-            meter: first?.meter ?? 4,
-        })
-    }
-    return {
-        offset: normalizeOffset(mapped.offset),
-        anchors,
-    }
-}
+export const createTimingDraft = (
+    offset: number,
+    changes: readonly Omit<TimingAnchor, 'id'>[],
+): TimingDraft => ({
+    offset: normalizeOffset(offset),
+    anchors: changes.map(({ beat, bpm, meter }, i) => ({ id: `anchor-${i}`, beat, bpm, meter })),
+})
 
-export const validateTimingDraft = (draft: TimingDraft): string | null => {
+export const validateTimingDraft = (draft: TimingDraft, original?: TimingDraft): string | null => {
     if (!Number.isFinite(draft.offset)) return 'invalidOffset'
     if (draft.anchors.length === 0) return 'missingInitialBpm'
     if (draft.anchors[0]?.beat !== 0) return 'missingInitialBpm'
@@ -442,52 +369,17 @@ export const validateTimingDraft = (draft: TimingDraft): string | null => {
             const prev = draft.anchors[i - 1]
             if (prev && !(anchor.beat > prev.beat)) return 'nonMonotonicBeat'
         }
-        if (!isValidTimingBpm(anchor.bpm)) return 'invalidBpm'
+        // Moving an imported marker can keep a tempo outside the input range.
+        if (
+            !isValidTimingBpm(anchor.bpm) &&
+            (!Number.isFinite(anchor.bpm) ||
+                anchor.bpm <= 0 ||
+                !original?.anchors.some((a) => a.id === anchor.id && a.bpm === anchor.bpm))
+        )
+            return 'invalidBpm'
         if (!isValidTimingMeter(anchor.meter)) return 'invalidMeter'
     }
     return null
-}
-
-export const exportTimingDraftToChart = (
-    draft: TimingDraft,
-    durationS: number,
-): MappedTempoChart => {
-    const error = validateTimingDraft(draft)
-    if (error) throw new RangeError(`Invalid timing draft: ${error}`)
-
-    const offset = normalizeOffset(draft.offset)
-    const times = getAnchorTimesS(draft)
-    const safeDuration = Number.isFinite(durationS) && durationS > 0 ? durationS : 0
-    const bpms = draft.anchors.map((anchor) => ({
-        beat: anchor.beat,
-        bpm: anchor.bpm,
-        meter: anchor.meter,
-    }))
-    const sections: MappedTempoSection[] = draft.anchors.map((anchor, index) => {
-        const startTimeS = Math.max(0, times[index] ?? offset)
-        const nextTimeS = times[index + 1]
-        const endTimeS =
-            nextTimeS !== undefined
-                ? Math.max(startTimeS, nextTimeS)
-                : Math.max(startTimeS, safeDuration)
-        return {
-            startBeat: anchor.beat,
-            startTimeS,
-            endTimeS,
-            bpm: anchor.bpm,
-            meter: anchor.meter,
-            changeKind: index === 0 ? 'initial' : 'step',
-            confidence: 1,
-            isByTimeJoin: !Number.isInteger(anchor.beat * 2),
-        }
-    })
-
-    return {
-        offset,
-        bpms,
-        sections,
-        previewBeats: generateDraftPreviewBeats(draft, safeDuration),
-    }
 }
 
 export const isTimingDraftEqual = (a: TimingDraft, b: TimingDraft): boolean => {
@@ -502,20 +394,15 @@ export const isTimingDraftEqual = (a: TimingDraft, b: TimingDraft): boolean => {
     return true
 }
 
-/**
- * Returns true if the live chart store contains any non-BPM entity strictly past `beat`.
- */
-export const hasNonBpmEntitiesAfterBeat = (state: Pick<State, 'store'>, beat: number): boolean => {
-    for (const [type, map] of Object.entries(state.store.grid)) {
-        if (type === 'bpm') continue
-        for (const bucket of map.values()) {
-            for (const entity of bucket) {
-                if (entity.beat > beat + BEAT_EPS) return true
-            }
-        }
-    }
-    return false
-}
+// Each note, time scale and event joint occupies one bucket. Connections span many.
+const timedGrids = (state: Pick<State, 'store'>) =>
+    Object.entries(state.store.grid).filter(
+        ([type]) => type === 'note' || type === 'timeScale' || type.endsWith('EventJoint'),
+    )
+
+// A chart can have events before the author places the first note.
+export const hasNotesOrEvents = (state: Pick<State, 'store'>): boolean =>
+    timedGrids(state).some(([, grid]) => grid.size > 0)
 
 /** Returns sorted unique note beats in the chart for read-only timeline tick rendering. */
 export const collectChartNoteBeats = (state: Pick<State, 'store'>): number[] => {
@@ -526,28 +413,39 @@ export const collectChartNoteBeats = (state: Pick<State, 'store'>): number[] => 
     return [...beats].sort((a, b) => a - b)
 }
 
-/**
- * Computes how many existing chart notes shift in audio time by more than `thresholdMs`
- * between the live chart state and a candidate `TimingDraft`, plus the maximum shift in ms.
- */
-export const computeNoteShiftSummary = (
-    state: Pick<State, 'bgm' | 'bpms' | 'store'>,
+// Count each object once, even when several share a beat.
+export const computeTimingShift = (
+    state: Pick<State, 'bpms' | 'store'> & { bgm: { offset: number } },
     draft: TimingDraft,
     thresholdMs = 0.5,
-): NoteShiftSummary => {
+): TimingShift => {
     const draftIntegrals = draftToBpmIntegrals(draft)
+    let notesOnly = true
     let affectedCount = 0
-    let maxShiftMs = 0
+    let minShiftMs = Infinity
+    let maxShiftMs = -Infinity
 
-    for (const notes of state.store.slides.note.values()) {
-        for (const note of notes) {
-            const oldTimeS = beatToAudioSSafe(state.bpms, state.bgm.offset, note.beat)
-            const newTimeS = beatToAudioSSafe(draftIntegrals, draft.offset, note.beat)
-            const shiftMs = Math.abs(newTimeS - oldTimeS) * 1000
-            if (shiftMs > maxShiftMs) maxShiftMs = shiftMs
-            if (shiftMs > thresholdMs) affectedCount++
+    for (const [type, grid] of timedGrids(state)) {
+        for (const bucket of grid.values()) {
+            for (const { beat } of bucket) {
+                const oldTimeS = beatToAudioSSafe(state.bpms, state.bgm.offset, beat)
+                const newTimeS = beatToAudioSSafe(draftIntegrals, draft.offset, beat)
+                const shiftMs = (newTimeS - oldTimeS) * 1000
+                // Subtracting two song times can put an exact half millisecond over the limit.
+                if (Math.abs(shiftMs) > thresholdMs + 1e-6) {
+                    minShiftMs = Math.min(minShiftMs, shiftMs)
+                    maxShiftMs = Math.max(maxShiftMs, shiftMs)
+                    affectedCount++
+                    if (type !== 'note') notesOnly = false
+                }
+            }
         }
     }
 
-    return { affectedCount, maxShiftMs }
+    return {
+        affectedCount,
+        minShiftMs: affectedCount ? minShiftMs : 0,
+        maxShiftMs: affectedCount ? maxShiftMs : 0,
+        notesOnly,
+    }
 }

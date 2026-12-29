@@ -10,12 +10,7 @@ import { unpackModelBundle } from './brotli'
 import { fetchModelBundle, fetchModelConfig, fetchWasmBinary } from './fetchAssets'
 import type { ModelConfig } from './manifest'
 import { computeLogMel } from './mel'
-import {
-    downsampleTempoTo125Hz,
-    type FromDetectWorker,
-    type TestBackendMode,
-    type ToDetectWorker,
-} from './protocol'
+import { downsampleTempoTo125Hz, type FromDetectWorker, type ToDetectWorker } from './protocol'
 import { WasmInferenceEngine } from './wasmEngine'
 import { WebGL2FallbackError, WebGL2InferenceEngine } from './webgl2Engine'
 
@@ -24,246 +19,115 @@ const workerScope = self as unknown as {
     onmessage: ((event: MessageEvent<ToDetectWorker>) => void) | null
 }
 
-let activeId = 0
-let activeAbort: AbortController | null = null
-
-// Session-cached verified model artifacts and initialized engines.
-let cachedConfig: ModelConfig | null = null
-let cachedGraphs: Map<string, Uint8Array<ArrayBuffer>> | null = null
-let cachedWebGL2: WebGL2InferenceEngine | null = null
-let webgl2Disabled = false
-let cachedWasm: WasmInferenceEngine | null = null
-
-function post(message: FromDetectWorker, transfer?: Transferable[]): void {
-    workerScope.postMessage(message, transfer ?? [])
+const post = (message: FromDetectWorker, transfer: Transferable[] = []) => {
+    workerScope.postMessage(message, transfer)
 }
 
-function sendProgress(id: number, progress: InferenceProgress): void {
-    if (id !== activeId) return
-    post({ type: 'progress', id, progress })
+// Asset downloads can report hundreds of chunks per second. Always send stage changes and completion.
+let lastProgress: InferenceProgress | undefined
+let lastUpdate = 0
+function progress(next: InferenceProgress) {
+    const fraction = next.fraction === undefined ? undefined : Math.floor(next.fraction * 100) / 100
+    const now = performance.now()
+    if (
+        lastProgress?.phase === next.phase &&
+        lastProgress.backend === next.backend &&
+        (lastProgress.fraction === fraction || (fraction !== 1 && now - lastUpdate < 32))
+    )
+        return
+    lastUpdate = now
+    lastProgress = { ...next, fraction }
+    post({ type: 'progress', progress: lastProgress })
 }
 
-function makeAbortGuard(id: number, signal: AbortSignal): () => void {
-    return () => {
-        if (signal.aborted || id !== activeId) {
-            throw new TempoDetectError('aborted', 'Tempo detection was canceled.')
-        }
-    }
-}
-
-async function ensureModelLoaded(
-    id: number,
-    baseUrl: string,
-    signal: AbortSignal,
-    checkAborted: () => void,
-): Promise<{ cfg: ModelConfig; graphs: Map<string, Uint8Array<ArrayBuffer>> }> {
-    if (cachedConfig && cachedGraphs) {
-        return { cfg: cachedConfig, graphs: cachedGraphs }
-    }
-    sendProgress(id, { phase: 'fetch', fraction: 0 })
-    const cfg = await fetchModelConfig(baseUrl, signal)
-    checkAborted()
-    const packed = await fetchModelBundle(baseUrl, signal, (fraction) => {
-        sendProgress(id, { phase: 'fetch', fraction })
-    })
-    checkAborted()
-    sendProgress(id, { phase: 'decompress' })
-    const graphs = await unpackModelBundle(packed.bytes, cfg, checkAborted, packed.sha256)
-    cachedConfig = cfg
-    cachedGraphs = graphs
-    return { cfg, graphs }
-}
-
-async function ensureWasmEngine(
-    id: number,
-    baseUrl: string,
-    signal: AbortSignal,
-    checkAborted: () => void,
-): Promise<WasmInferenceEngine> {
-    if (cachedWasm) return cachedWasm
-    sendProgress(id, { phase: 'fetch', backend: 'wasm', fraction: 0 })
-    const wasmBytes = await fetchWasmBinary(baseUrl, signal, (fraction) => {
-        sendProgress(id, { phase: 'fetch', backend: 'wasm', fraction })
-    })
-    checkAborted()
-    cachedWasm = await WasmInferenceEngine.create(wasmBytes)
-    return cachedWasm
-}
-
-async function runInferenceWithFallback(
-    id: number,
-    baseUrl: string,
+async function runInference(
+    { baseUrl, backendMode }: ToDetectWorker,
     mel: Float32Array,
     frames: number,
     cfg: ModelConfig,
     graphs: Map<string, Uint8Array>,
-    backendMode: TestBackendMode,
-    signal: AbortSignal,
-    checkAborted: () => void,
 ): Promise<{ logits: InferenceLogits; backend: InferenceBackend }> {
-    const tryWebGL2 =
-        backendMode === 'webgl2' ||
-        backendMode === 'webgl2-fail' ||
-        (backendMode === 'auto' && !webgl2Disabled)
-
-    if (tryWebGL2) {
+    if (backendMode !== 'wasm') {
+        let gl: WebGL2InferenceEngine | undefined
         try {
-            if (backendMode === 'webgl2-fail') {
+            if (backendMode === 'webgl2-fail')
                 throw new WebGL2FallbackError('Simulated WebGL 2 failure.')
-            }
-            cachedWebGL2 ??= WebGL2InferenceEngine.create()
-            sendProgress(id, { phase: 'infer', backend: 'webgl2', fraction: 0 })
-            const logits = cachedWebGL2.runSong(mel, frames, cfg, graphs, {
-                checkAborted,
+            gl = WebGL2InferenceEngine.create()
+            progress({ phase: 'infer', backend: 'webgl2', fraction: 0 })
+            const logits = await gl.runSong(mel, frames, cfg, graphs, {
                 onProgress: (fraction) => {
-                    sendProgress(id, { phase: 'infer', backend: 'webgl2', fraction })
+                    progress({ phase: 'infer', backend: 'webgl2', fraction })
                 },
             })
             return { logits, backend: 'webgl2' }
         } catch (error) {
-            if (error instanceof TempoDetectError && error.code === 'aborted') {
+            // Drivers can throw during context or texture allocation before a GL error is available.
+            if (
+                backendMode === 'webgl2' ||
+                !(
+                    error instanceof WebGL2FallbackError ||
+                    error instanceof TypeError ||
+                    error instanceof RangeError ||
+                    error instanceof DOMException
+                )
+            )
                 throw error
-            }
-            if (error instanceof WebGL2FallbackError) {
-                cachedWebGL2?.dispose()
-                cachedWebGL2 = null
-                if (backendMode === 'webgl2') {
-                    throw new TempoDetectError('runtimeError', error.message, { cause: error })
-                }
-                if (backendMode === 'auto') webgl2Disabled = true
-            } else {
-                throw error
-            }
+        } finally {
+            gl?.dispose()
         }
     }
 
-    const wasm = await ensureWasmEngine(id, baseUrl, signal, checkAborted)
-    checkAborted()
-    sendProgress(id, { phase: 'infer', backend: 'wasm', fraction: 0 })
+    progress({ phase: 'fetch', backend: 'wasm', fraction: 0 })
+    const bytes = await fetchWasmBinary(baseUrl, undefined, (fraction) => {
+        progress({ phase: 'fetch', backend: 'wasm', fraction })
+    })
+    const wasm = await WasmInferenceEngine.create(bytes)
+    progress({ phase: 'infer', backend: 'wasm', fraction: 0 })
     const logits = wasm.runSong(mel, frames, cfg, graphs, {
-        checkAborted,
         onProgress: (fraction) => {
-            sendProgress(id, { phase: 'infer', backend: 'wasm', fraction })
+            progress({ phase: 'infer', backend: 'wasm', fraction })
         },
     })
     return { logits, backend: 'wasm' }
 }
 
-async function handleDetect(message: Extract<ToDetectWorker, { type: 'detect' }>): Promise<void> {
-    const { id, baseUrl, mono, sampleRate, backendMode, includeLogits } = message
-    activeAbort?.abort()
-    const controller = new AbortController()
-    activeId = id
-    activeAbort = controller
-    const checkAborted = makeAbortGuard(id, controller.signal)
+async function detect(request: ToDetectWorker) {
     const startTime = performance.now()
-
+    const { baseUrl, mono, sampleRate } = request
     try {
-        const { cfg, graphs } = await ensureModelLoaded(
-            id,
-            baseUrl,
-            controller.signal,
-            checkAborted,
-        )
-        checkAborted()
+        progress({ phase: 'fetch', fraction: 0 })
+        const cfg = await fetchModelConfig(baseUrl)
+        const packed = await fetchModelBundle(baseUrl, undefined, (fraction) => {
+            progress({ phase: 'fetch', fraction })
+        })
+        progress({ phase: 'decompress' })
+        const graphs = await unpackModelBundle(packed.bytes, cfg, undefined, packed.sha256)
 
-        sendProgress(id, { phase: 'mel', fraction: 0 })
+        progress({ phase: 'mel', fraction: 0 })
         const { mel, frames } = computeLogMel([mono], sampleRate, {
-            roundF16: true,
-            checkAborted,
             onProgress: (fraction) => {
-                sendProgress(id, { phase: 'mel', fraction })
+                progress({ phase: 'mel', fraction })
             },
         })
-        checkAborted()
-
-        const { logits, backend } = await runInferenceWithFallback(
-            id,
-            baseUrl,
-            mel,
-            frames,
-            cfg,
-            graphs,
-            backendMode,
-            controller.signal,
-            checkAborted,
-        )
-        checkAborted()
-
-        sendProgress(id, { phase: 'decode', backend })
-        const result = readTempoMap({
-            beat: logits.beat,
-            bar: logits.bar,
-            tempo: logits.tempo,
-        })
-        checkAborted()
-
+        const { logits, backend } = await runInference(request, mel, frames, cfg, graphs)
+        progress({ phase: 'decode', backend })
+        const result = readTempoMap(logits)
         const elapsedMs = Math.round(performance.now() - startTime)
-        if (includeLogits) {
-            const tempo125Hz = downsampleTempoTo125Hz(logits.tempo, logits.tempoFrames)
-            const compactLogits: InferenceLogits = {
-                beat: logits.beat,
-                bar: logits.bar,
-                tempo: tempo125Hz,
-                frames: logits.frames,
-                tempoFrames: logits.tempoFrames,
-            }
-            post(
-                {
-                    type: 'result',
-                    id,
-                    output: { result, backend, elapsedMs, logits: compactLogits },
-                },
-                [compactLogits.beat.buffer, compactLogits.bar.buffer, tempo125Hz.buffer],
-            )
-        } else {
-            post({
+        const tempo = downsampleTempoTo125Hz(logits.tempo, logits.tempoFrames)
+        post(
+            {
                 type: 'result',
-                id,
-                output: { result, backend, elapsedMs },
-            })
-        }
+                output: { result, backend, elapsedMs, logits: { ...logits, tempo } },
+            },
+            [logits.beat.buffer, logits.bar.buffer, tempo.buffer],
+        )
     } catch (error) {
-        if (id !== activeId && error instanceof TempoDetectError && error.code === 'aborted') {
-            return
-        }
         const code: InferenceErrorCode =
             error instanceof TempoDetectError ? error.code : 'runtimeError'
-        const detail =
+        const message =
             error instanceof Error ? error.message : 'Unexpected error during tempo detection.'
-        post({ type: 'error', id, code, message: detail })
-    } finally {
-        if (activeId === id) {
-            activeAbort = null
-            cachedWebGL2?.dispose()
-            cachedWebGL2 = null
-        }
+        post({ type: 'error', code, message })
     }
 }
 
-function disposeWorkerState(): void {
-    activeAbort?.abort()
-    activeAbort = null
-    cachedWebGL2?.dispose()
-    cachedWebGL2 = null
-    cachedWasm = null
-    cachedGraphs = null
-    cachedConfig = null
-}
-
-workerScope.onmessage = (event: MessageEvent<ToDetectWorker>) => {
-    const message = event.data
-    switch (message.type) {
-        case 'detect':
-            void handleDetect(message)
-            return
-        case 'cancel':
-            if (message.id === activeId) {
-                activeAbort?.abort()
-            }
-            return
-        case 'dispose':
-            disposeWorkerState()
-            return
-    }
-}
+workerScope.onmessage = ({ data }) => void detect(data)

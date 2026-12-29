@@ -323,19 +323,23 @@ test('the FFT contrast table follows 0.25 b + 0.20 b^3 and never dims a level be
 
 test('FFT tiles store raw dB bytes and attach FFT_CONTRAST for main-chart rasterization', async () => {
     // A tone rising from silence to full scale covers quiet and loud levels.
-    const length = sampleRate
+    // An odd rate catches half-frame rounding at the end of a partial block.
+    const sampleRate = 44_101
+    const length = Math.round(sampleRate * 1.5)
     const left = Float32Array.from(
         { length },
         (_, i) => (i / length) ** 2 * Math.sin((2 * Math.PI * 1000 * i) / sampleRate),
     )
     const right = Float32Array.from({ length }, (_, i) => 0.5 * (left[i] ?? 0))
+    left[length - 1] = 1
     const channels = [left, right]
     const buffer = {
         length,
         sampleRate,
         duration: length / sampleRate,
         numberOfChannels: channels.length,
-        getChannelData: (channel: number) => channels[channel]!,
+        copyFromChannel: (out: Float32Array, channel: number, start: number) =>
+            out.set(channels[channel]!.subarray(start, start + out.length)),
     } as unknown as AudioBuffer
     const waveform = (await createWaveform(buffer, 'fft'))!
     try {
@@ -345,8 +349,9 @@ test('FFT tiles store raw dB bytes and attach FFT_CONTRAST for main-chart raster
         const sampler = createSpectrumSampler(channels, sampleRate)
         const spectrum = new Uint8Array(FFT_BINS)
         let contrastChanged = 0
-        for (let y = 0; y < 200; y++) {
-            sampler(((y + 0.5) * sampleRate) / 200, spectrum)
+        const rows = Math.ceil((length * FFT_ROWS_PER_SECOND) / sampleRate)
+        for (let y = 0; y < rows; y++) {
+            sampler(((y + 0.5) * sampleRate) / FFT_ROWS_PER_SECOND, spectrum)
             const stored = tile.alpha.subarray(
                 (tile.height - 1 - y) * FFT_BINS,
                 (tile.height - y) * FFT_BINS,
@@ -524,15 +529,10 @@ test('opposite stereo phases stay invariant in treble, low sample rates render c
         sampleRate: rate,
         duration: 12,
         numberOfChannels: 1,
-        getChannelData: () => mono,
+        copyFromChannel: (out: Float32Array, _: number, start: number) =>
+            out.set(mono.subarray(start, start + out.length)),
     } as unknown as AudioBuffer
-    const bufferB = {
-        length,
-        sampleRate: rate,
-        duration: 12,
-        numberOfChannels: 1,
-        getChannelData: () => mono,
-    } as unknown as AudioBuffer
+    const bufferB = { ...bufferA }
 
     const fullWaveform = (await createWaveform(bufferA, 'fft'))!
     const singleConsumer = acquireSpectrumTiles(bufferB, { priority: 'high' })

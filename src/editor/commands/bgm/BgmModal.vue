@@ -9,6 +9,7 @@ import NumberField from '../../../modals/form/NumberField.vue'
 import LoadingModal from '../../../modals/LoadingModal.vue'
 import type { Bgm } from '../../../state/bgm'
 import { formatTime } from '../../../utils/format'
+import { inlineName } from '../../../utils/inlineName'
 import { releaseWaveform, type Waveform } from '../../../waveform'
 import { bgmStatus } from '../../media/heldBgm'
 import { downloadBgm } from './downloadBgm'
@@ -21,7 +22,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-    close: [bgm?: Bgm]
+    close: [result?: { bgm: Bgm; openTiming: boolean }]
 }>()
 
 // Drops float noise: 0.0041 s shows as 4.1 ms, not 4.1000000000000005.
@@ -36,6 +37,7 @@ let request: AbortController | undefined
 let ownedWaveform: Waveform | undefined
 // Whether a file was picked here: the dialog then shows that file, not the live BGM.
 const picked = ref(false)
+const hasChanges = () => picked.value || model.offset !== shownOffset
 
 // The live BGM may get its audio or its waveform while this is open (it is read back from storage
 // after a reload). The dialog takes them, so confirming does not drop them.
@@ -50,7 +52,7 @@ watch(
     },
 )
 
-// A BGM nothing holds is said so; one that is held and still being decoded shows nothing yet.
+// Show "BGM not loaded" only after checking storage. The audio may still be decoding.
 const unheld = ref(false)
 if (props.bgm.meta && !props.bgm.buffer) {
     const { hash, size } = props.bgm.meta
@@ -58,16 +60,19 @@ if (props.bgm.meta && !props.bgm.buffer) {
         unheld.value = status === 'absent'
     })
 }
+const fileLabel = computed(() => {
+    const name = inlineName(model.meta?.filename ?? model.filename ?? '')
+    if (!unheld.value || model.buffer) return name || i18n.value.commands.bgm.modal.file
+    return name ? `${name} · ${i18n.value.save.bgmNotLoaded}` : i18n.value.save.bgmNotLoaded
+})
 const shownFile = computed(() =>
     model.buffer
-        ? formatTime(model.buffer.duration)
-        : unheld.value
-          ? i18n.value.save.bgmNotLoaded
-          : undefined,
+        ? `${formatTime(model.buffer.duration)} · ${i18n.value.commands.previewAssets.choose}`
+        : i18n.value.notice.chooseAudio,
 )
 
 // The live BGM's bytes, when this tab has them (not what was picked here).
-const heldSource = computed(() => liveState.value.bgm.source)
+const showDownload = computed(() => !!liveState.value.bgm.source && !picked.value)
 
 const onClose = () => {
     request?.abort()
@@ -85,7 +90,6 @@ const onSelect = (file: File) => {
     request?.abort()
     const current = new AbortController()
     request = current
-    picked.value = true
 
     void showModal(LoadingModal, {
         title: () => i18n.value.commands.bgm.title,
@@ -109,6 +113,7 @@ const onSelect = (file: File) => {
                 model.waveform = loaded.waveform
                 model.source = loaded.source
                 model.meta = loaded.meta
+                picked.value = true
                 published = true
             } finally {
                 signal.removeEventListener('abort', cancel)
@@ -123,34 +128,60 @@ if (props.file) {
     onSelect(props.file)
 }
 
-const onSubmit = () => {
+const onSubmit = (openTiming: boolean) => {
     request?.abort()
     // Ownership passes to chart history only after the user confirms this BGM.
     ownedWaveform = undefined
     emit('close', {
-        // eslint-disable-next-line @typescript-eslint/no-misused-spread
-        ...model,
-        // An untouched offset stays exact; 4.1 / 1000 would be 0.0040999999999999995.
-        offset:
-            model.offset === shownOffset
-                ? props.bgm.offset
-                : Number((model.offset / 1000).toPrecision(15)),
+        bgm: {
+            // eslint-disable-next-line @typescript-eslint/no-misused-spread
+            ...model,
+            // An untouched offset stays exact; 4.1 / 1000 would be 0.0040999999999999995.
+            offset:
+                model.offset === shownOffset
+                    ? props.bgm.offset
+                    : Number((model.offset / 1000).toPrecision(15)),
+        },
+        openTiming,
     })
+}
+
+const onConfirmAndEditTiming = (event: MouseEvent) => {
+    const form = (event.currentTarget as HTMLButtonElement).form
+    if (form?.reportValidity()) onSubmit(true)
 }
 </script>
 
 <template>
-    <FormModal :title="i18n.commands.bgm.title" @close="onClose" @submit="onSubmit">
-        <FileField :label="i18n.commands.bgm.modal.file" :value="shownFile" @select="onSelect" />
-        <NumberField v-model="model.offset" :label="i18n.commands.bgm.modal.offset" step="any" />
-        <!-- Only for the live BGM's bytes: not once another file is picked here, and not without any. -->
-        <template v-if="heldSource && !picked" #actions>
+    <FormModal
+        :title="i18n.commands.bgm.title"
+        :has-changes
+        @close="onClose"
+        @submit="onSubmit(false)"
+    >
+        <FileField :label="fileLabel" :value="shownFile" @select="onSelect" />
+        <NumberField
+            v-model="model.offset"
+            :label="i18n.commands.bgm.modal.offset"
+            :description="i18n.commands.bgm.modal.offsetDescription"
+            step="any"
+        />
+        <template v-if="showDownload || model.buffer" #actions>
             <button
-                class="btn btn-secondary h-9 max-w-full min-w-24 rounded-full px-4"
+                v-if="showDownload"
+                class="btn btn-secondary min-h-9 max-w-full min-w-24 rounded-full px-4 py-1 leading-tight text-balance"
                 type="button"
                 @click="downloadBgm(liveState.bgm)"
             >
                 {{ i18n.commands.bgm.modal.download }}
+            </button>
+            <button
+                v-if="model.buffer"
+                class="btn btn-secondary min-h-9 max-w-full min-w-24 rounded-full px-4 py-1 leading-tight text-balance"
+                type="button"
+                @click="onConfirmAndEditTiming"
+            >
+                {{ i18n.commands.bgm.modal.confirmAndEditTiming }}
             </button>
         </template>
     </FormModal>

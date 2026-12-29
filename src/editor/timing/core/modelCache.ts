@@ -1,4 +1,3 @@
-import { downsampleTempoTo125Hz } from '../../../tempoDetect/inference/protocol'
 import {
     DEFAULT_CALIBRATION,
     DEFAULT_FROZEN_BEAT_A,
@@ -6,13 +5,7 @@ import {
     DEFAULT_FROZEN_BEAT_THRESHOLD,
     DEFAULT_FROZEN_LATENCY_S,
 } from '../../../tempoDetect/reader/calibration'
-import {
-    findPeaks,
-    HEAD_STRIDE,
-    Platt,
-    sanitizeInputs,
-    TEMPO_CLASSES,
-} from '../../../tempoDetect/reader/primitives'
+import { findPeaks, Platt, sanitizeInputs } from '../../../tempoDetect/reader/primitives'
 import type { InferenceOutput } from '../../../tempoDetect/types'
 import type { CachedTimingModel } from '../types'
 
@@ -20,60 +13,34 @@ const modelCache = new WeakMap<AudioBuffer, CachedTimingModel>()
 
 const beatCal = new Platt(DEFAULT_FROZEN_BEAT_A, DEFAULT_FROZEN_BEAT_B)
 
-const ensureCoarseTempo125Hz = (
-    tempo: Float32Array,
-    frames: number,
-    tempoFrames: number,
-): { readonly tempo: Float32Array; readonly tempoFrames: number } => {
-    const expectedCoarse = tempoFrames * TEMPO_CLASSES
-    if (tempo.length === expectedCoarse) {
-        return { tempo, tempoFrames }
-    }
-    const mCount = Math.floor(frames / HEAD_STRIDE)
-    if (tempo.length === frames * TEMPO_CLASSES && mCount > 0) {
-        return { tempo: downsampleTempoTo125Hz(tempo, mCount), tempoFrames: mCount }
-    }
-    return { tempo: new Float32Array(0), tempoFrames: 0 }
-}
-
-/**
- * Builds a compact, immutable `CachedTimingModel` (50 fps beat/bar logits, 12.5 Hz tempo logits,
- * and pre-extracted calibrated beat/downbeat peaks) from an `InferenceOutput` with `logits`.
- */
-export const buildCachedTimingModel = (output: InferenceOutput): CachedTimingModel | null => {
+// Keep the inputs Fit reuses for each section. The reader has already decoded the tempo.
+export const buildCachedTimingModel = (output: InferenceOutput): CachedTimingModel => {
     const logits = output.logits
-    if (!logits) return null
 
-    const { beat: beatF64, bar: barF64 } = sanitizeInputs({
+    const { beat, bar } = sanitizeInputs({
         beat: logits.beat,
         bar: logits.bar,
     })
 
     const beatPeaks = findPeaks(
-        beatF64,
+        beat,
         beatCal,
         DEFAULT_FROZEN_BEAT_THRESHOLD,
         DEFAULT_FROZEN_LATENCY_S,
         'centroid',
     )
     const barPeaks = findPeaks(
-        barF64,
+        bar,
         DEFAULT_CALIBRATION.barPlatt,
         0.5,
         DEFAULT_FROZEN_LATENCY_S,
         'parabola',
     )
-    const coarse = ensureCoarseTempo125Hz(logits.tempo, logits.frames, logits.tempoFrames)
 
     return {
         result: output.result,
-        backend: output.backend,
-        elapsedMs: output.elapsedMs,
-        beat: logits.beat,
-        bar: logits.bar,
-        tempo: coarse.tempo,
-        frames: logits.frames,
-        tempoFrames: coarse.tempoFrames,
+        beat,
+        bar,
         beatPeakTimes: beatPeaks.times,
         beatPeakProbs: beatPeaks.probs,
         barPeakTimes: barPeaks.times,

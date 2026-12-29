@@ -1,29 +1,13 @@
 import { searchSorted } from '../../../tempoDetect/reader/primitives'
-import type { CachedTimingModel, SnapConfig, SnapDivision, SnapResult, TimingDraft } from '../types'
-import { findSectionIndexAtAudioS, getAnchorTimesS } from './math'
-import { snapTimeToOnset, type PcmAudioSource } from './onsetSnap'
-
-export const SNAP_RADIUS_MOUSE_PX = 10
-export const SNAP_RADIUS_TOUCH_PX = 16
-export const SNAP_MAX_RADIUS_S = 0.05
-export const SNAP_SOUND_GRID_SEP_MOUSE_PX = 8
-export const SNAP_SOUND_GRID_SEP_TOUCH_PX = 12
-export const SNAP_DETECTED_BEAT_ONSET_REFINE_S = 0.03
-export const SUGGESTION_HALF_BEAT_TOL_S = 0.05
+import type { SnapConfig, SnapDivision, TimingDraft } from '../types'
+import { draftAudioSToBeat, findSectionIndexAtAudioS, getAnchorTimesS } from './math'
 
 export const GRID_MIN_DIVISION_PX = 16
 export const GRID_MIN_BEAT_PX = 8
 export const GRID_MIN_BAR_PX = 10
+export const BEAT_MATCH_WINDOW_S = 0.05
+export const DETECTED_RADIUS_S = 0.1
 const TIME_EPS = 1e-12
-
-export type SnapPointerType = 'mouse' | 'touch' | 'pen'
-
-export type SoundSnapModel = Pick<CachedTimingModel, 'beatPeakTimes' | 'barPeakTimes'>
-
-export const computeSnapRadiusS = (pxPerSecond: number, pointerType: SnapPointerType): number => {
-    const radiusPx = pointerType === 'mouse' ? SNAP_RADIUS_MOUSE_PX : SNAP_RADIUS_TOUCH_PX
-    return pxPerSecond > 0 ? Math.min(radiusPx / pxPerSecond, SNAP_MAX_RADIUS_S) : SNAP_MAX_RADIUS_S
-}
 
 /**
  * Resolves the finest active beat grid step (in beats) at the current horizontal zoom,
@@ -39,13 +23,13 @@ export const computeActiveGridStepBeats = (
     const safeBpm = bpm > 0 ? bpm : 120
     const safeMeter = meter > 0 ? meter : 4
     const beatPx = pxPerSecond > 0 ? (60 / safeBpm) * pxPerSecond : 0
-    const divStep = 1 / division
-    if (beatPx * divStep >= GRID_MIN_DIVISION_PX) return divStep
-    if (beatPx >= GRID_MIN_BEAT_PX) return 1
     const barPx = beatPx * safeMeter
-    if (barPx >= GRID_MIN_BAR_PX) return safeMeter
-    const stride = barPx > 0 ? Math.ceil(GRID_MIN_BAR_PX / barPx) : 1
-    return stride * safeMeter
+    if (beatPx >= GRID_MIN_BEAT_PX && barPx >= GRID_MIN_BEAT_PX) {
+        const step = beatPx / division >= GRID_MIN_DIVISION_PX ? 1 / division : 1
+        return Math.min(step, safeMeter)
+    }
+    const stride = barPx > 0 ? Math.max(1, Math.ceil(GRID_MIN_BAR_PX / barPx)) : 1
+    return Number.isSafeInteger(stride) ? stride * safeMeter : 1
 }
 
 export type GridPoint = {
@@ -54,268 +38,138 @@ export type GridPoint = {
     readonly stepBeats: number
 }
 
-/**
- * Finds the nearest grid point using `sectionIndex`'s BPM and meter (extended past section end).
- */
+export const nearestGridOffset = (offset: number, meter: number, step = Math.min(1, meter)) => {
+    if (step >= meter || Number.isInteger(meter)) return Math.round(offset / step) * step
+    // A fractional bar can end before the next full step. Its end is a snap point too.
+    const start = Math.floor(offset / meter) * meter
+    const end = start + meter
+    const inBar = start + Math.round((offset - start) / step) * step
+    return end - offset <= Math.abs(inBar - offset) ? end : inBar
+}
+
+// Dragging a section marker extends the preceding grid past its original end.
 export const findNearestGridPoint = (
     draft: TimingDraft,
-    sectionIndex: number,
+    gridSectionIndex: number | undefined,
     timeS: number,
     division: SnapDivision,
-    pxPerSecond: number,
+    pxPerSecond: number | undefined,
     anchorTimes: readonly number[] = getAnchorTimesS(draft),
 ): GridPoint => {
-    const safeIdx = Math.max(0, Math.min(draft.anchors.length - 1, sectionIndex))
+    const safeIdx = gridSectionIndex ?? findSectionIndexAtAudioS(draft, timeS, anchorTimes)
     const sec = draft.anchors[safeIdx]
     if (!sec || !(sec.bpm > 0)) {
         return { timeS, beat: 0, stepBeats: 1 }
     }
     const tSec = anchorTimes[safeIdx] ?? draft.offset
-    const stepBeats = computeActiveGridStepBeats(sec.bpm, sec.meter, division, pxPerSecond)
+    // The playhead can land between visible lines at any zoom.
+    const stepBeats =
+        pxPerSecond === undefined
+            ? Math.min(1 / division, sec.meter)
+            : computeActiveGridStepBeats(sec.bpm, sec.meter, division, pxPerSecond)
     const rawOffsetBeats = ((timeS - tSec) * sec.bpm) / 60
-    const snappedOffsetBeats = Math.round(rawOffsetBeats / stepBeats) * stepBeats
+    const snappedOffsetBeats = nearestGridOffset(rawOffsetBeats, sec.meter, stepBeats)
     const beat = Number((sec.beat + snappedOffsetBeats).toFixed(9))
     const gridTimeS = tSec + (snappedOffsetBeats * 60) / sec.bpm
+    const next = draft.anchors[safeIdx + 1]
+    const endS = anchorTimes[safeIdx + 1]
+    if (
+        gridSectionIndex === undefined &&
+        next &&
+        endS !== undefined &&
+        endS - timeS <= Math.abs(gridTimeS - timeS)
+    ) {
+        return { timeS: endS, beat: next.beat, stepBeats }
+    }
     return { timeS: gridTimeS, beat, stepBeats }
 }
 
-export type SoundCandidate = {
-    readonly timeS: number
-    readonly kind: 'sound' | 'detectedBeat'
+export const nearestIndex = (
+    times: ArrayLike<number>,
+    target: number,
+    tolerance: number,
+): number | undefined => {
+    const after = searchSorted(times, target)
+    const earlier = target - (times[after - 1] ?? -Infinity)
+    const later = (times[after] ?? Infinity) - target
+    if (Math.min(earlier, later) > tolerance) return undefined
+    return earlier < later ? after - 1 : after
 }
 
-/**
- * Finds the nearest audio target within `radiusS` of `timeS`:
- * tries cached model beat peaks first (refined to a local PCM onset within 30 ms),
- * falling back to direct PCM onset detection, and strictly discarding results past `radiusS`.
- */
-export const findNearestSoundS = (params: {
+type PointerTime = {
     readonly timeS: number
-    readonly radiusS: number
-    readonly buffer?: PcmAudioSource
-    readonly model?: SoundSnapModel
-}): SoundCandidate | null => {
-    const { timeS, radiusS, buffer, model } = params
-    if (!Number.isFinite(timeS) || !(radiusS > 0)) return null
-
-    if (model && model.beatPeakTimes.length > 0) {
-        const peaks = model.beatPeakTimes
-        const idx = searchSorted(peaks, timeS)
-        let bestPeakT: number | undefined
-        let bestDist = Number.POSITIVE_INFINITY
-        if (idx < peaks.length) {
-            const t = peaks[idx]
-            if (t !== undefined) {
-                const d = Math.abs(t - timeS)
-                if (d < bestDist) {
-                    bestDist = d
-                    bestPeakT = t
-                }
-            }
-        }
-        if (idx > 0) {
-            const t = peaks[idx - 1]
-            if (t !== undefined) {
-                const d = Math.abs(t - timeS)
-                if (d < bestDist) {
-                    bestDist = d
-                    bestPeakT = t
-                }
-            }
-        }
-        if (bestPeakT !== undefined && bestDist <= radiusS + TIME_EPS) {
-            if (buffer) {
-                const refined = snapTimeToOnset(buffer, bestPeakT, {
-                    radiusS: SNAP_DETECTED_BEAT_ONSET_REFINE_S,
-                })
-                if (refined && Math.abs(refined.timeS - timeS) <= radiusS + TIME_EPS) {
-                    return { timeS: refined.timeS, kind: 'detectedBeat' }
-                }
-            }
-            return { timeS: bestPeakT, kind: 'detectedBeat' }
-        }
+    readonly beatPeakTimes?: ArrayLike<number>
+    readonly drag?: {
+        readonly pointerType: 'mouse' | 'touch' | 'pen'
+        readonly pxPerSecond: number
+        readonly startTimeS?: number
     }
-
-    if (buffer) {
-        const onset = snapTimeToOnset(buffer, timeS, { radiusS })
-        if (onset && Math.abs(onset.timeS - timeS) <= radiusS + TIME_EPS) {
-            return { timeS: onset.timeS, kind: 'sound' }
-        }
-    }
-
-    return null
 }
 
-/**
- * Snapping for time and BPM edits (section line drag, offset drag, barline drag, Align Bar, Set Offset):
- * snaps to the nearest sound target within the pixel/time radius, otherwise stays free.
- */
-export const snapForTimeEdit = (params: {
-    readonly timeS: number
+type SnapInput = PointerTime & {
     readonly config: SnapConfig
-    readonly pxPerSecond: number
-    readonly pointerType: SnapPointerType
     readonly bypass?: boolean
-    readonly fixedRadiusS?: number
-    readonly buffer?: PcmAudioSource
-    readonly model?: SoundSnapModel
-}): SnapResult => {
-    const { timeS, config, pxPerSecond, pointerType, bypass, fixedRadiusS, buffer, model } = params
-    if (!config.enabled || bypass) {
-        return { timeS, kind: 'none', offBeat: false }
-    }
-    const radiusS = fixedRadiusS ?? computeSnapRadiusS(pxPerSecond, pointerType)
-    const sound = findNearestSoundS({ timeS, radiusS, buffer, model })
-    if (sound) {
-        return { timeS: sound.timeS, kind: sound.kind, offBeat: false }
-    }
-    return { timeS, kind: 'none', offBeat: false }
 }
 
-/**
- * Screen-space snapping for beat edits (section label drag, Add Section):
- * a sound competes with the beat grid only when separated by at least 8 px (12 px on touch/pen)
- * from its nearest grid line; whichever target is closer to the pointer wins.
- */
-export const snapForBeatEdit = (params: {
-    readonly draft: TimingDraft
-    readonly timeS: number
-    readonly config: SnapConfig
-    readonly pxPerSecond: number
-    readonly pointerType: SnapPointerType
-    /** Section whose grid defines the beat lines (for moving section `i > 0`, pass `i - 1`). */
-    readonly gridSectionIndex?: number
-    readonly bypass?: boolean
-    readonly fixedRadiusS?: number
-    readonly buffer?: PcmAudioSource
-    readonly model?: SoundSnapModel
-    readonly anchorTimes?: readonly number[]
-}): SnapResult => {
-    const {
-        draft,
-        timeS,
-        config,
-        pxPerSecond,
-        pointerType,
-        gridSectionIndex,
-        bypass,
-        fixedRadiusS,
-        buffer,
-        model,
-    } = params
-    const times = params.anchorTimes ?? getAnchorTimesS(draft)
-    const secIdx = gridSectionIndex ?? findSectionIndexAtAudioS(draft, timeS)
-    const sec = draft.anchors[secIdx]
-    if (!sec || !(sec.bpm > 0)) {
-        return { timeS, kind: 'none', offBeat: false }
+// A drag has one fixed set of targets. Starting off the grid and dragging
+// right must never pull the marker left, even on the first move.
+const inReach = ({ timeS, drag }: PointerTime, targetS: number, radiusS: number) => {
+    if (drag) {
+        const start = drag.startTimeS
+        if (start !== undefined && Math.abs(targetS - start) > TIME_EPS)
+            radiusS = Math.min(radiusS, Math.abs(timeS - start))
+        const pixels = drag.pointerType === 'mouse' ? 5 : 8
+        radiusS = Math.min(radiusS, pixels / drag.pxPerSecond)
     }
-    const tSec = times[secIdx] ?? draft.offset
+    return Math.abs(targetS - timeS) <= radiusS + TIME_EPS
+}
 
-    if (!config.enabled || bypass) {
-        const beat = sec.beat + ((timeS - tSec) * sec.bpm) / 60
-        return { timeS, kind: 'none', beat, offBeat: true }
-    }
+const findDetectedBeat = (input: PointerTime): number | undefined => {
+    const { timeS, beatPeakTimes: peaks } = input
+    if (!peaks?.length) return undefined
+    const i = nearestIndex(peaks, timeS, DETECTED_RADIUS_S + TIME_EPS)
+    const target = i === undefined ? undefined : peaks[i]
+    return target !== undefined && inReach(input, target, DETECTED_RADIUS_S) ? target : undefined
+}
 
-    const radiusS = fixedRadiusS ?? computeSnapRadiusS(pxPerSecond, pointerType)
-    const grid = findNearestGridPoint(draft, secIdx, timeS, config.division, pxPerSecond, times)
-    const sound = findNearestSoundS({ timeS, radiusS, buffer, model })
+// An offset or barline drag moves the grid itself.
+export const snapForTimeEdit = (input: SnapInput): number => {
+    if (input.bypass || !input.config.enabled || input.config.target !== 'detected')
+        return input.timeS
+    return findDetectedBeat(input) ?? input.timeS
+}
 
-    if (sound) {
-        const gridNearSound = findNearestGridPoint(
+export const snapForBeatEdit = (
+    input: SnapInput & {
+        readonly draft: TimingDraft
+        readonly gridSectionIndex?: number
+        /** The user picked a chart barline. Keep its exact beat unless a detected beat wins. */
+        readonly barlineBeat?: number
+    },
+): { beat: number; timeS: number } => {
+    const { draft, config, gridSectionIndex, drag } = input
+    const timeS = snapForTimeEdit(input)
+    if (input.barlineBeat !== undefined && timeS === input.timeS)
+        return { beat: input.barlineBeat, timeS }
+
+    const times = getAnchorTimesS(draft)
+    if (config.enabled && !input.bypass && config.target !== 'detected') {
+        const grid = findNearestGridPoint(
             draft,
-            secIdx,
-            sound.timeS,
-            config.division,
-            pxPerSecond,
+            gridSectionIndex,
+            input.timeS,
+            config.target,
+            drag?.pxPerSecond,
             times,
         )
-        const sepPx = Math.abs(sound.timeS - gridNearSound.timeS) * pxPerSecond
-        const minSepPx =
-            pointerType === 'mouse' ? SNAP_SOUND_GRID_SEP_MOUSE_PX : SNAP_SOUND_GRID_SEP_TOUCH_PX
-        if (
-            sepPx >= minSepPx - 1e-9 &&
-            Math.abs(sound.timeS - timeS) < Math.abs(grid.timeS - timeS)
-        ) {
-            const beatAtSound = sec.beat + ((sound.timeS - tSec) * sec.bpm) / 60
-            return {
-                timeS: sound.timeS,
-                kind: sound.kind,
-                beat: beatAtSound,
-                offBeat: true,
-            }
-        }
+        if (inReach(input, grid.timeS, BEAT_MATCH_WINDOW_S)) return grid
     }
 
-    return {
-        timeS: grid.timeS,
-        kind: 'grid',
-        beat: grid.beat,
-        offBeat: false,
-    }
-}
-
-/**
- * Snapping for loop handles: snaps to the nearest drawn beat grid line when Snap is enabled.
- */
-export const snapForLoopHandle = (params: {
-    readonly draft: TimingDraft
-    readonly timeS: number
-    readonly config: SnapConfig
-    readonly pxPerSecond: number
-    readonly bypass?: boolean
-    readonly anchorTimes?: readonly number[]
-}): SnapResult => {
-    const { draft, timeS, config, pxPerSecond, bypass } = params
-    if (!config.enabled || bypass) {
-        return { timeS, kind: 'none', offBeat: false }
-    }
-    const times = params.anchorTimes ?? getAnchorTimesS(draft)
-    const secIdx = findSectionIndexAtAudioS(draft, timeS)
-    const grid = findNearestGridPoint(draft, secIdx, timeS, config.division, pxPerSecond, times)
-    return {
-        timeS: grid.timeS,
-        kind: 'grid',
-        beat: grid.beat,
-        offBeat: false,
-    }
-}
-
-export type SuggestionBeatPlacement = {
-    readonly beat: number
-    readonly timeS: number
-    readonly snappedToHalfBeat: boolean
-}
-
-/**
- * Computes beat placement for an accepted model suggestion: snaps to the nearest half-beat
- * relative to its enclosing section if within `tolS` (50 ms), otherwise keeps exact audio beat.
- */
-export const snapSuggestionBeat = (
-    draft: TimingDraft,
-    targetTimeS: number,
-    tolS = SUGGESTION_HALF_BEAT_TOL_S,
-    anchorTimes: readonly number[] = getAnchorTimesS(draft),
-): SuggestionBeatPlacement => {
-    const secIdx = findSectionIndexAtAudioS(draft, targetTimeS)
-    const sec = draft.anchors[secIdx]
-    if (!sec || !(sec.bpm > 0)) {
-        return { beat: 0, timeS: targetTimeS, snappedToHalfBeat: false }
-    }
-    const tSec = anchorTimes[secIdx] ?? draft.offset
-    const period = 60 / sec.bpm
-    const rawBeat = sec.beat + (targetTimeS - tSec) / period
-    const hb = Math.round(((targetTimeS - tSec) / period) * 2)
-    const snappedT = tSec + hb * 0.5 * period
-    if (hb > 0 && Math.abs(snappedT - targetTimeS) <= tolS + TIME_EPS) {
-        return {
-            beat: sec.beat + hb * 0.5,
-            timeS: snappedT,
-            snappedToHalfBeat: true,
-        }
-    }
-    return {
-        beat: rawBeat,
-        timeS: targetTimeS,
-        snappedToHalfBeat: false,
-    }
+    const section = gridSectionIndex === undefined ? undefined : draft.anchors[gridSectionIndex]
+    const start = gridSectionIndex === undefined ? undefined : times[gridSectionIndex]
+    const beat =
+        section && start !== undefined
+            ? section.beat + ((timeS - start) * section.bpm) / 60
+            : draftAudioSToBeat(draft, timeS, times)
+    return { beat, timeS }
 }

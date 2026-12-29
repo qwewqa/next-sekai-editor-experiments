@@ -1,465 +1,177 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
 import { gunzipSync } from 'node:zlib'
-import type { Chart } from '../../src/chart'
-import { maxBeat } from '../../src/chart/limits'
 import { validateChart } from '../../src/chart/validate'
-import { beatToTime, calculateBpms, toBpmIntegral } from '../../src/state/integrals/bpms'
 import {
-    defaultTempoDetectAdjustments,
-    mapReaderResultToChart,
-    readTempoMap,
-} from '../../src/tempoDetect/reader'
-import type { MappedTempoChart, ReaderV2Result, ReaderV2Section } from '../../src/tempoDetect/types'
-import { groupId, stageA } from './chartFixture'
+    buildTimingSuggestions,
+    draftToBpmIntegrals,
+    generateDraftPreviewBeats,
+    getAnchorTimesS,
+    mapDetectedTiming,
+    scaleSong,
+    validateTimingDraft,
+} from '../../src/editor/timing/core'
+import type { TimingDraft } from '../../src/editor/timing/types'
+import { beatToTime } from '../../src/state/integrals/bpms'
+import { readTempoMap } from '../../src/tempoDetect/reader'
+import type { ReaderV2Result } from '../../src/tempoDetect/types'
+import { makeCandidate, makeResult, makeSection } from '../helpers/tempoFixture'
+import { makeChart } from './chartFixture'
 
-function validateMappedChart(mapped: MappedTempoChart): void {
-    assert.equal(mapped.bpms.length, mapped.sections.length)
-    assert.ok(mapped.bpms.length >= 1)
-    assert.equal(mapped.bpms[0]?.beat, 0)
-    assert.ok(Number.isFinite(mapped.offset))
-    // Verify offset is ms-rounded
-    assert.ok(Math.abs(mapped.offset * 1000 - Math.round(mapped.offset * 1000)) < 1e-9)
-    // Verify strictly increasing beats within [0, maxBeat]
-    for (let i = 1; i < mapped.bpms.length; i++) {
-        const prev = mapped.bpms[i - 1]
-        const cur = mapped.bpms[i]
-        assert.ok(prev && cur)
-        assert.ok(cur.beat > prev.beat, `Non-monotonic beat: ${cur.beat} <= ${prev.beat}`)
-        assert.ok(cur.beat <= maxBeat, `Beat exceeded maxBeat: ${cur.beat}`)
+function mapResult(result: ReaderV2Result, durationS: number) {
+    const barPeakTimes = Float64Array.from(result.downbeats)
+    const detected = mapDetectedTiming({ result, barPeakTimes }, durationS)
+    const { draft, events } = detected
+    const { anchors, offset } = draft
+    assert.equal(validateTimingDraft(draft), null)
+    assert.equal(new Set(anchors.map(({ id }) => id)).size, anchors.length)
+    assert.ok(anchors.every(({ beat }) => Number.isInteger(beat)))
+    assert.ok(Math.abs(offset * 1000 - Math.round(offset * 1000)) < 1e-9)
+    validateChart(
+        makeChart({ bpms: anchors.map(({ beat, bpm, meter }) => ({ beat, bpm, meter })) }),
+    )
+    return { ...detected, bars: events.map((e) => e.bars) }
+}
+
+const exact = (beats: number) =>
+    ({ kind: 'exact_beats', beats: String(beats), half_beats: 2 * beats }) as const
+
+const audioTime = (draft: TimingDraft, beat: number) =>
+    beatToTime(draftToBpmIntegrals(draft), beat) + draft.offset
+
+test('an empty result still gives the chart one starting tempo', () => {
+    const { draft } = mapResult(makeResult([]), 8)
+    assert.equal(draft.offset, 0)
+    assert.deepEqual(
+        draft.anchors.map(({ bpm, meter }) => [bpm, meter]),
+        [[120, 4]],
+    )
+})
+
+test('a collapsed boundary keeps the earlier tempo and extends its downbeat window', () => {
+    const result = makeResult([
+        makeSection({ end_s: 0.0000001 }),
+        makeSection({ start_s: 0.0000001, end_s: 8, bpm: 150 }),
+    ])
+    const { draft, bars } = mapResult({ ...result, downbeats: [0, 2, 4, 6] }, 8)
+    assert.deepEqual(
+        draft.anchors.map((a) => a.bpm),
+        [120],
+    )
+    assert.deepEqual(bars, [{ firstS: 0, durationS: 2, consistent: true }])
+})
+
+test('a short intro keeps a positive offset rounded to milliseconds', () => {
+    const { draft } = mapResult(makeResult([makeSection({ start_s: 0.0824, end_s: 30 })]), 30)
+    assert.equal(draft.offset, 0.082)
+    assert.equal(draft.anchors[0]?.bpm, 120)
+    assert.equal(audioTime(draft, 0), 0.082)
+    assert.deepEqual(generateDraftPreviewBeats(draft, 30)[0], { timeS: 0.082, kind: 'section' })
+})
+
+test('an intro over 150 ms or a pickup counts back whole bars from the first downbeat', () => {
+    for (const [pickup, firstBar, offset] of [
+        [0, 1, -1],
+        [2, 2, 0],
+    ] as const) {
+        const section = makeSection({
+            start_s: 1,
+            end_s: 31,
+            pickup_beats: pickup,
+            first_bar_s: firstBar,
+        })
+        const { draft } = mapResult(makeResult([section]), 31)
+        assert.equal(draft.offset, offset)
+        assert.equal(audioTime(draft, 4), firstBar)
+        const clicks = generateDraftPreviewBeats(draft, 31)
+        assert.equal(clicks[0]?.timeS, 0)
+        assert.equal(clicks.find((click) => click.timeS === firstBar)?.kind, 'bar')
     }
-    const chart: Chart = {
-        initialLife: 1000,
-        isDynamicStages: false,
-        bpms: mapped.bpms.map((b) => ({ beat: b.beat, bpm: b.bpm, meter: b.meter })),
-        groups: new Map([[groupId, { name: 'Default' }]]),
-        stages: new Map([
+})
+
+test('an exact tempo and meter change stays at 21 s when scaling the mapped song', () => {
+    const result = makeResult([
+        makeSection({ start_s: 1, end_s: 21, join_to_next: exact(40) }),
+        makeSection({ start_s: 21, end_s: 37, bpm: 150, beats_per_bar: '3', change_kind: 'step' }),
+    ])
+    const { draft } = mapResult(result, 38)
+    assert.equal(draft.offset, -1)
+    assert.equal(draft.anchors.length, 2)
+    assert.equal(draft.anchors[1]?.beat, 44)
+    assert.equal(draft.anchors[1]?.bpm, 150)
+    assert.equal(audioTime(draft, 44), 21)
+    assert.equal(audioTime(draft, 84), 37)
+
+    for (const factor of [0.5, 2] as const) {
+        const scaled = scaleSong(draft, factor)
+        assert.ok(scaled.ok)
+        assert.deepEqual(
+            scaled.draft.anchors.map(({ bpm, meter }) => [bpm, meter]),
             [
-                stageA,
-                { name: 'A', isFromStart: true, isUntilEnd: true, generateSimLines: 'global' },
+                [120 * factor, 4],
+                [150 * factor, 3],
             ],
-        ]),
-        cameraEvents: [],
-        stageMaskEvents: [],
-        stagePivotEvents: [],
-        stageStyleEvents: [],
-        stageTransformEvents: [],
-        timeScales: [],
-        slides: [],
-    }
-    validateChart(chart)
-}
-
-function makeSection(overrides: Partial<ReaderV2Section> = {}): ReaderV2Section {
-    const startS = overrides.start_s ?? 0
-    const endS = overrides.end_s ?? 32
-    const bpm = overrides.bpm ?? 120
-    const firstBarS = overrides.first_bar_s !== undefined ? overrides.first_bar_s : startS
-    return {
-        start_s: startS,
-        end_s: endS,
-        bpm,
-        beats_per_bar: '4',
-        bar_starts_s: firstBarS !== null ? [firstBarS] : [],
-        join_from_previous: null,
-        join_to_next: null,
-        bar_alt: null,
-        bar_margin: 1,
-        change_kind: 'initial',
-        pickup_beats: 0,
-        first_bar_s: firstBarS,
-        confidence: 0.95,
-        bar_confidence: 0.95,
-        bar_phase_candidates: [],
-        tempo_alternatives: [],
-        ...overrides,
-    }
-}
-
-function makeResult(sections: readonly ReaderV2Section[]): ReaderV2Result {
-    return {
-        schema: 'reader-v2/1',
-        reader: {
-            name: 'reader_v2',
-            version: '2.0.0',
-            code_sha256: '5a6cecda100d84922fef4bba9efb73033a28a2c30dd37c318336db942b7d250e',
-            model: 'ship_rall_s1',
-            calibration_sha256: 'c0ea207e9f8138d74e03e07630d00c1134e9da1562bbd882342547bb0fd08650',
-            mode: 'full',
-        },
-        refused: false,
-        reason: null,
-        fallback: null,
-        confidence: 0.95,
-        tempo_alternatives: [],
-        sections,
-        beats: [],
-        downbeats: [],
-        warnings: [],
-        change_candidates: [],
-        weak_regions: [],
-    }
-}
-
-test('offset sign convention: <= 150 ms leading pad keeps positive offset without prepending a bar', () => {
-    const result = makeResult([
-        makeSection({ start_s: 0.0824, end_s: 30, bpm: 120, first_bar_s: 0.0824, pickup_beats: 0 }),
-    ])
-    const mapped = mapReaderResultToChart(result, defaultTempoDetectAdjustments(), 30)
-    validateMappedChart(mapped)
-
-    assert.equal(mapped.offset, 0.082)
-    assert.equal(mapped.bpms[0]?.bpm, 120)
-    // t_audio = t_chart + offset -> beat 0 plays at 0.082 s
-    const integrals = calculateBpms(mapped.bpms.map(toBpmIntegral))
-    assert.ok(Math.abs(beatToTime(integrals, 0) + mapped.offset - 0.082) < 1e-9)
-    // First preview beat is downbeat at 0.082 s
-    assert.equal(mapped.previewBeats[0]?.isDownbeat, true)
-    assert.ok(Math.abs((mapped.previewBeats[0]?.timeS ?? 0) - 0.082) < 1e-6)
-})
-
-test('offset sign convention: > 150 ms intro back-steps whole bars so Measure k+1 Beat 1 lands on first_bar_s', () => {
-    // 120 BPM, 4/4 -> barS = 2.0 s. first_bar_s = 1.0 s -> k = 1 -> tBeat0 = -1.0 s.
-    const result = makeResult([
-        makeSection({ start_s: 1.0, end_s: 31.0, bpm: 120, first_bar_s: 1.0, pickup_beats: 0 }),
-    ])
-    const mapped = mapReaderResultToChart(result, defaultTempoDetectAdjustments(), 31)
-    validateMappedChart(mapped)
-
-    assert.equal(mapped.offset, -1)
-    const integrals = calculateBpms(mapped.bpms.map(toBpmIntegral))
-    // Beat 4 (Measure 2 Beat 1) lands at t_audio = 2.0 + (-1.0) = 1.0 s
-    assert.ok(Math.abs(beatToTime(integrals, 4) + mapped.offset - 1.0) < 1e-9)
-    // Preview beats only include non-negative audio times; beat 2 = 0.0 s (not downbeat), beat 4 = 1.0 s (downbeat)
-    const atOne = mapped.previewBeats.find((b) => Math.abs(b.timeS - 1.0) < 1e-6)
-    assert.ok(atOne)
-    assert.equal(atOne.isDownbeat, true)
-})
-
-test('offset sign convention: pickup beats always back-step so Measure 2 Beat 1 lands on first_bar_s', () => {
-    // 120 BPM, 4/4 -> P = 0.5 s, barS = 2.0 s. start_s = 1.0, pickup_beats = 2 -> first_bar_s = 2.0 -> offset = 0.
-    const result = makeResult([
-        makeSection({ start_s: 1.0, end_s: 31.0, bpm: 120, first_bar_s: 2.0, pickup_beats: 2 }),
-    ])
-    const mapped = mapReaderResultToChart(result, defaultTempoDetectAdjustments(), 31)
-    validateMappedChart(mapped)
-
-    assert.equal(mapped.offset, 0)
-    const integrals = calculateBpms(mapped.bpms.map(toBpmIntegral))
-    assert.ok(Math.abs(beatToTime(integrals, 4) + mapped.offset - 2.0) < 1e-9)
-})
-
-test('exact_beats multi-section join aligns cleanly with zero drift across sections', () => {
-    // Section 0: 120 BPM, start 1.0, 40 beats (20 s) -> end 21.0
-    // Section 1: 150 BPM, start 21.0, 40 beats (16 s) -> end 37.0
-    const result = makeResult([
-        makeSection({
-            start_s: 1.0,
-            end_s: 21.0,
-            bpm: 120,
-            first_bar_s: 1.0,
-            join_from_previous: { kind: 'exact_beats', beats: '40' },
-            join_to_next: { kind: 'exact_beats', beats: '40', half_beats: 80 },
-        }),
-        makeSection({
-            start_s: 21.0,
-            end_s: 37.0,
-            bpm: 150,
-            first_bar_s: 21.0,
-            change_kind: 'step',
-        }),
-    ])
-    const mapped = mapReaderResultToChart(result, defaultTempoDetectAdjustments(), 38)
-    validateMappedChart(mapped)
-
-    assert.equal(mapped.offset, -1)
-    assert.equal(mapped.bpms.length, 2)
-    // 4 beats from -1.0 to 1.0, plus 40 beats = beat 44
-    assert.equal(mapped.bpms[1]?.beat, 44)
-    assert.equal(mapped.bpms[1]?.bpm, 150)
-    assert.equal(mapped.sections[1]?.isByTimeJoin, false)
-
-    const integrals = calculateBpms(mapped.bpms.map(toBpmIntegral))
-    assert.ok(Math.abs(beatToTime(integrals, 44) + mapped.offset - 21.0) < 1e-6)
-    // 40 beats into section 1 (beat 84) lands at 37.0 s
-    assert.ok(Math.abs(beatToTime(integrals, 84) + mapped.offset - 37.0) < 1e-6)
-})
-
-test('fractional by_time join keeps previewBeats strictly on-grid per integral segment (integral.x = 64.3125)', () => {
-    // Section 0: 120 BPM, first_bar_s = 0, offset = 0, ends at t = 64.3125 * 0.5 = 32.15625 s (by_time)
-    // Section 1: 120 BPM, starts at t = 32.15625 s -> beat 64.3125
-    const tSplit = 64.3125 * 0.5
-    const result = makeResult([
-        makeSection({
-            start_s: 0,
-            end_s: tSplit,
-            bpm: 120,
-            first_bar_s: 0,
-            join_from_previous: { kind: 'by_time', beats: 64.3125 },
-            join_to_next: { kind: 'by_time', beats: 64.3125 },
-        }),
-        makeSection({
-            start_s: tSplit,
-            end_s: tSplit + 8.0,
-            bpm: 120,
-            first_bar_s: tSplit,
-            change_kind: 'restart',
-        }),
-    ])
-    const mapped = mapReaderResultToChart(result, defaultTempoDetectAdjustments(), tSplit + 8)
-    validateMappedChart(mapped)
-
-    assert.equal(mapped.offset, 0)
-    assert.equal(mapped.bpms[1]?.beat, 64.3125)
-    assert.equal(mapped.sections[1]?.isByTimeJoin, true)
-
-    // Verify previewBeats after the split align exactly with tSplit + k * 0.5 and mark downbeats every 4 beats!
-    const afterSplit = mapped.previewBeats.filter((b) => b.timeS >= tSplit - 1e-6)
-    assert.ok(afterSplit.length >= 16)
-    for (let k = 0; k < 16; k++) {
-        const beat = afterSplit[k]
-        assert.ok(beat)
-        const expectedT = tSplit + k * 0.5
-        assert.ok(
-            Math.abs(beat.timeS - expectedT) < 1e-6,
-            `Preview beat ${k} drifted: got ${beat.timeS}, expected ${expectedT}`,
         )
-        assert.equal(beat.isDownbeat, k % 4 === 0, `Downbeat mismatch at k=${k}`)
+        assert.equal(audioTime(scaled.draft, 44 * factor), 21)
     }
 })
 
-test('tempoScale 0.5x and 2x scale BPMs while keeping section timestamps aligned and meter preserved', () => {
+test('a restart between beats keeps its time and starts a new click grid', () => {
+    const split = 64.3125 * 0.5
     const result = makeResult([
-        makeSection({
-            start_s: 1.0,
-            end_s: 21.0,
-            bpm: 120,
-            beats_per_bar: '4',
-            first_bar_s: 1.0,
-            join_from_previous: { kind: 'exact_beats', beats: '40' },
-            join_to_next: { kind: 'exact_beats', beats: '40', half_beats: 80 },
-        }),
-        makeSection({
-            start_s: 21.0,
-            end_s: 37.0,
-            bpm: 150,
-            beats_per_bar: '3',
-            first_bar_s: 21.0,
-            change_kind: 'step',
-        }),
+        makeSection({ end_s: split, join_to_next: { kind: 'by_time', beats: 64.3125 } }),
+        makeSection({ start_s: split, end_s: split + 8, change_kind: 'restart' }),
     ])
-
-    const half = mapReaderResultToChart(
-        result,
-        { ...defaultTempoDetectAdjustments(), tempoScale: 0.5 },
-        37,
+    const { draft } = mapResult(result, split + 8)
+    assert.equal(draft.offset, 0)
+    assert.deepEqual(
+        draft.anchors.map((a) => a.beat),
+        [0, 63, 64],
     )
-    validateMappedChart(half)
-    assert.equal(half.bpms[0]?.bpm, 60)
-    assert.equal(half.bpms[0]?.meter, 4)
-    assert.equal(half.bpms[1]?.bpm, 75)
-    assert.equal(half.bpms[1]?.meter, 3)
-    const halfInt = calculateBpms(half.bpms.map(toBpmIntegral))
-    assert.ok(Math.abs(beatToTime(halfInt, half.bpms[1]?.beat ?? 0) + half.offset - 21.0) < 1e-3)
-
-    const dbl = mapReaderResultToChart(
-        result,
-        { ...defaultTempoDetectAdjustments(), tempoScale: 2 },
-        37,
-    )
-    validateMappedChart(dbl)
-    assert.equal(dbl.bpms[0]?.bpm, 240)
-    assert.equal(dbl.bpms[0]?.meter, 4)
-    assert.equal(dbl.bpms[1]?.bpm, 300)
-    assert.equal(dbl.bpms[1]?.meter, 3)
-    const dblInt = calculateBpms(dbl.bpms.map(toBpmIntegral))
-    assert.ok(Math.abs(beatToTime(dblInt, dbl.bpms[1]?.beat ?? 0) + dbl.offset - 21.0) < 1e-3)
+    assert.equal(audioTime(draft, 64), split)
+    const clicks = generateDraftPreviewBeats(draft, split + 8).filter((b) => b.timeS >= split)
+    for (let i = 0; i < 16; i++) {
+        assert.deepEqual(clicks[i], {
+            timeS: split + i * 0.5,
+            kind: i === 0 ? 'section' : i % 4 === 0 ? 'bar' : 'beat',
+        })
+    }
 })
 
-test('barPhaseOffsetBeats shifts downbeat alignment cleanly', () => {
-    // 120 BPM, 4/4, first_bar_s = 0.08 s. Shifting by +2 beats moves downbeat to 1.08 s -> offset = -0.92 s.
+test('rejected steps and restarts stay out of the map and its suggestions', () => {
+    const result = makeResult([makeSection({ end_s: 40 })])
+    const rejected = [makeCandidate(10.02, 144), makeCandidate(20.15, 160, { kind: 'restart' })]
+    const detected = mapResult({ ...result, change_candidates: rejected }, 40)
+    assert.deepEqual(
+        detected.draft.anchors.map(({ beat, bpm, meter }) => [beat, bpm, meter]),
+        [[0, 120, 4]],
+    )
+    assert.deepEqual(buildTimingSuggestions(detected, detected.draft), [])
+})
+
+test('changes past the beat limit are dropped', () => {
     const result = makeResult([
-        makeSection({ start_s: 0.08, end_s: 20, bpm: 120, first_bar_s: 0.08 }),
-    ])
-    const mapped = mapReaderResultToChart(
-        result,
-        { ...defaultTempoDetectAdjustments(), barPhaseOffsetBeats: 2 },
-        20,
-    )
-    validateMappedChart(mapped)
-    assert.equal(mapped.offset, -0.92)
-    const integrals = calculateBpms(mapped.bpms.map(toBpmIntegral))
-    // Beat 4 (Measure 2 Beat 1) lands at 2.0 - 0.92 = 1.08 s (half-bar shifted!)
-    assert.ok(Math.abs(beatToTime(integrals, 4) + mapped.offset - 1.08) < 1e-9)
-})
-
-test('singleTempo collapses multi-section track to dominant section BPM and meter', () => {
-    const result = makeResult([
-        makeSection({
-            start_s: 1.0,
-            end_s: 11.0,
-            bpm: 100,
-            beats_per_bar: '3',
-            first_bar_s: 1.0,
-            join_from_previous: { kind: 'by_time', beats: 16.6667 },
-            join_to_next: { kind: 'by_time', beats: 16.6667 },
-        }),
-        makeSection({
-            start_s: 11.0,
-            end_s: 51.0,
-            bpm: 140,
-            beats_per_bar: '4',
-            first_bar_s: 11.0,
-            change_kind: 'step',
-        }),
-    ])
-    const mapped = mapReaderResultToChart(
-        result,
-        { ...defaultTempoDetectAdjustments(), singleTempo: true },
-        51,
-    )
-    validateMappedChart(mapped)
-    assert.equal(mapped.bpms.length, 1)
-    assert.equal(mapped.sections.length, 1)
-    assert.equal(mapped.bpms[0]?.bpm, 140)
-    assert.equal(mapped.bpms[0]?.meter, 4)
-
-    // User BPM/meter edits at index 0 apply even when the dominant section is not index 0.
-    const edited = mapReaderResultToChart(
-        result,
-        {
-            ...defaultTempoDetectAdjustments(),
-            singleTempo: true,
-            sectionEdits: [{ index: 0, bpm: 138, meter: 3 }],
-        },
-        51,
-    )
-    validateMappedChart(edited)
-    assert.equal(edited.bpms.length, 1)
-    assert.equal(edited.bpms[0]?.bpm, 138)
-    assert.equal(edited.bpms[0]?.meter, 3)
-})
-
-test('sectionEdits apply BPM/meter edits and merge removed boundaries', () => {
-    const result = makeResult([
-        makeSection({
-            start_s: 0,
-            end_s: 16,
-            bpm: 120,
-            first_bar_s: 0,
-            join_from_previous: { kind: 'exact_beats', beats: '32' },
-            join_to_next: { kind: 'exact_beats', beats: '32', half_beats: 64 },
-        }),
-        makeSection({
-            start_s: 16,
-            end_s: 32,
-            bpm: 130,
-            first_bar_s: 16,
-            change_kind: 'step',
-            join_from_previous: { kind: 'by_time', beats: 34.6667 },
-            join_to_next: { kind: 'by_time', beats: 34.6667 },
-        }),
-        makeSection({
-            start_s: 32,
-            end_s: 48,
-            bpm: 150,
-            first_bar_s: 32,
-            change_kind: 'step',
-        }),
-    ])
-    const mapped = mapReaderResultToChart(
-        result,
-        {
-            ...defaultTempoDetectAdjustments(),
-            sectionEdits: [
-                { index: 0, bpm: 125, meter: 3 },
-                { index: 1, removed: true },
-                { index: 2, meter: 6 },
-            ],
-        },
-        48,
-    )
-    validateMappedChart(mapped)
-    assert.equal(mapped.bpms.length, 2)
-    assert.equal(mapped.bpms[0]?.bpm, 125)
-    assert.equal(mapped.bpms[0]?.meter, 3)
-    assert.equal(mapped.bpms[1]?.bpm, 150)
-    assert.equal(mapped.bpms[1]?.meter, 6)
-    const integrals = calculateBpms(mapped.bpms.map(toBpmIntegral))
-    assert.ok(
-        Math.abs(beatToTime(integrals, mapped.bpms[1]?.beat ?? 0) + mapped.offset - 32.0) < 1e-3,
-    )
-})
-
-test('acceptedCandidates splice into enclosing section and snap within 50 ms', () => {
-    const result = makeResult([makeSection({ start_s: 0, end_s: 40, bpm: 120, first_bar_s: 0 })])
-    const mapped = mapReaderResultToChart(
-        result,
-        {
-            ...defaultTempoDetectAdjustments(),
-            acceptedCandidates: [
-                { t_s: 10.02, new_bpm: 144 }, // within 50 ms of beat 20 (10.0 s) -> snaps cleanly, inherits meter 4
-                { t_s: 20.15, new_bpm: 160, meter: 3 }, // off-grid by > 50 ms -> by_time, explicit meter 3
-            ],
-        },
-        40,
-    )
-    validateMappedChart(mapped)
-    assert.equal(mapped.bpms.length, 3)
-    assert.equal(mapped.bpms[1]?.beat, 20)
-    assert.equal(mapped.bpms[1]?.bpm, 144)
-    assert.equal(mapped.bpms[1]?.meter, 4)
-    assert.equal(mapped.sections[1]?.isByTimeJoin, false)
-    assert.equal(mapped.bpms[2]?.bpm, 160)
-    assert.equal(mapped.bpms[2]?.meter, 3)
-    assert.equal(mapped.sections[2]?.isByTimeJoin, true)
-    const integrals = calculateBpms(mapped.bpms.map(toBpmIntegral))
-    assert.ok(
-        Math.abs(beatToTime(integrals, mapped.bpms[2]?.beat ?? 0) + mapped.offset - 20.15) < 1e-3,
-    )
-})
-
-test('maxBeat guard stops emitting sections past maxBeat without duplicate clamping', () => {
-    // At 6000 BPM (100 beats/s), t = 1200 s is beat 120000 > maxBeat (100000).
-    const result = makeResult([
-        makeSection({
-            start_s: 0,
-            end_s: 500,
-            bpm: 6000,
-            first_bar_s: 0,
-            join_from_previous: { kind: 'by_time', beats: 50000 },
-            join_to_next: { kind: 'by_time', beats: 50000 },
-        }),
+        makeSection({ end_s: 500, bpm: 6000, join_to_next: { kind: 'by_time', beats: 50000 } }),
         makeSection({
             start_s: 500,
             end_s: 1200,
             bpm: 6000,
-            first_bar_s: 500,
-            change_kind: 'step',
-            join_from_previous: { kind: 'by_time', beats: 70000 },
             join_to_next: { kind: 'by_time', beats: 70000 },
         }),
-        makeSection({
-            start_s: 1200,
-            end_s: 1500,
-            bpm: 6500,
-            first_bar_s: 1200,
-            change_kind: 'step',
-        }),
+        makeSection({ start_s: 1200, end_s: 1500, bpm: 6500 }),
     ])
-    const mapped = mapReaderResultToChart(result, defaultTempoDetectAdjustments(), 1500)
-    validateMappedChart(mapped)
-    // Section 0 (beat 0) and Section 1 (beat 50000) fit; Section 2 (beat 120000) is stopped.
-    assert.equal(mapped.bpms.length, 2)
-    assert.equal(mapped.bpms[0]?.beat, 0)
-    assert.equal(mapped.bpms[1]?.beat, 50000)
+    const { draft } = mapResult(result, 1500)
+    assert.deepEqual(
+        draft.anchors.map((a) => a.beat),
+        [0, 50000],
+    )
 })
 
 test('every synthetic parity fixture output maps cleanly and passes validateChart()', () => {
-    const fixturePath = fileURLToPath(
-        new URL('../fixtures/tempoDetect/reader-v2-parity-fixtures.json.gz', import.meta.url),
+    const fixturePath = new URL(
+        '../fixtures/tempoDetect/reader-v2-parity-fixtures.json.gz',
+        import.meta.url,
     )
     const bundle = JSON.parse(gunzipSync(readFileSync(fixturePath)).toString('utf8')) as {
         cases: {
@@ -474,76 +186,127 @@ test('every synthetic parity fixture output maps cleanly and passes validateChar
             bar: Float32Array.from(item.inputs.bar),
             tempo: item.inputs.tempo,
         })
-        const mapped = mapReaderResultToChart(res, defaultTempoDetectAdjustments(), item.duration_s)
-        validateMappedChart(mapped)
+        assert.doesNotThrow(() => mapResult(res, item.duration_s), item.name)
     }
 })
 
-test('later sections with pickup_beats / first_bar_s emit aligned downbeats on first_bar_s', () => {
-    // Section 0: 120 BPM (0..16 s, 32 beats).
-    // Section 1: 150 BPM starting at 16.0 s with 2 pickup beats (0.8 s) -> first_bar_s = 16.8 s.
+test('a tempo change with two pickup beats accents the first full bar', () => {
     const result = makeResult([
-        makeSection({
-            start_s: 0,
-            end_s: 16,
-            bpm: 120,
-            first_bar_s: 0,
-            join_from_previous: { kind: 'exact_beats', beats: '32' },
-            join_to_next: { kind: 'exact_beats', beats: '32', half_beats: 64 },
-        }),
+        makeSection({ end_s: 16, join_to_next: exact(32) }),
         makeSection({
             start_s: 16,
             end_s: 32.8,
             bpm: 150,
             pickup_beats: 2,
             first_bar_s: 16.8,
-            bar_starts_s: [16.8, 18.4, 20.0],
+            bar_starts_s: [16.8, 18.4, 20],
             change_kind: 'step',
         }),
     ])
-    const mapped = mapReaderResultToChart(result, defaultTempoDetectAdjustments(), 33)
-    validateMappedChart(mapped)
-
-    assert.equal(mapped.bpms.length, 3)
-    assert.equal(mapped.bpms[1]?.beat, 32)
-    assert.equal(mapped.bpms[1]?.bpm, 150)
-    assert.equal(mapped.bpms[2]?.beat, 34)
-    assert.equal(mapped.bpms[2]?.bpm, 150)
-
-    const atFirstBar = mapped.previewBeats.find((b) => Math.abs(b.timeS - 16.8) < 1e-6)
-    assert.ok(atFirstBar)
-    assert.equal(atFirstBar.isDownbeat, true)
-    const atSecondBar = mapped.previewBeats.find((b) => Math.abs(b.timeS - 18.4) < 1e-6)
-    assert.ok(atSecondBar)
-    assert.equal(atSecondBar.isDownbeat, true)
-    const atMidBar = mapped.previewBeats.find((b) => Math.abs(b.timeS - 17.6) < 1e-6)
-    assert.ok(atMidBar)
-    assert.equal(atMidBar.isDownbeat, false)
+    const { draft } = mapResult(result, 33)
+    assert.deepEqual(
+        draft.anchors.map(({ beat, bpm }) => [beat, bpm]),
+        [
+            [0, 120],
+            [32, 150],
+            [34, 150],
+        ],
+    )
+    const clicks = generateDraftPreviewBeats(draft, 33)
+    for (const [time, kind] of [
+        [16.8, 'section'],
+        [17.6, 'beat'],
+        [18.4, 'bar'],
+    ] as const) {
+        assert.equal(clicks.find((b) => Math.abs(b.timeS - time) < 1e-6)?.kind, kind)
+    }
 })
 
-test('long unsnapped exact_beats join stays snapped despite 0.001 BPM rounding drift', () => {
-    // 600 beats at 120.0004 BPM -> exact duration = 299.9990000033... s; rounded BPM = 120 -> 300.0 s (1 ms drift).
-    const rawBpm = 120.0004
-    const tSplit = (600 * 60) / rawBpm
+test('rounding 120.0004 BPM preserves both exact and timed joins', () => {
+    const bpm = 120.0004
+    const split = (600 * 60) / bpm
+    for (const join of [exact(600), { kind: 'by_time', beats: 600 }] as const) {
+        const result = makeResult([
+            makeSection({ end_s: split, bpm, join_to_next: join }),
+            makeSection({ start_s: split, end_s: split + 20, bpm: 140, change_kind: 'step' }),
+        ])
+        const { draft } = mapResult(result, split + 20)
+        assert.equal(draft.anchors[0]?.bpm, 120)
+        assert.equal(draft.anchors.at(-1)?.beat, 600)
+        assert.equal(draft.anchors.length, join.kind === 'exact_beats' ? 2 : 3)
+        const expected = join.kind === 'exact_beats' ? 300 : split
+        assert.ok(Math.abs(audioTime(draft, 600) - expected) < 1e-10)
+    }
+})
+
+test('a same-tempo restart between beats keeps the pickup and resets the click phase', () => {
     const result = makeResult([
+        makeSection({ end_s: 8.125, join_to_next: { kind: 'by_time', beats: 16.25 } }),
         makeSection({
-            start_s: 0,
-            end_s: tSplit,
-            bpm: rawBpm,
-            first_bar_s: 0,
-            join_from_previous: { kind: 'exact_beats', beats: '600' },
-            join_to_next: { kind: 'exact_beats', beats: '600', half_beats: 1200 },
+            start_s: 8.125,
+            end_s: 16.125,
+            pickup_beats: 1,
+            first_bar_s: 8.625,
+            change_kind: 'restart',
+            join_to_next: exact(16),
         }),
-        makeSection({
-            start_s: tSplit,
-            end_s: tSplit + 20,
-            bpm: 140,
-            first_bar_s: tSplit,
-            change_kind: 'step',
-        }),
+        makeSection({ start_s: 16.125, bpm: 150, change_kind: 'step' }),
     ])
-    const mapped = mapReaderResultToChart(result, defaultTempoDetectAdjustments(), tSplit + 20)
-    validateMappedChart(mapped)
-    assert.equal(mapped.bpms[1]?.beat, 600)
-    assert.equal(mapped.sections[1]?.isByTimeJoin, false)
+    const { draft } = mapResult(result, 32)
+    assert.deepEqual(
+        draft.anchors.map((a) => a.beat),
+        [0, 15, 16, 17, 32],
+    )
+    assert.deepEqual(getAnchorTimesS(draft).slice(2), [8.125, 8.625, 16.125])
+    const clicks = generateDraftPreviewBeats(draft, 32)
+    assert.deepEqual(
+        clicks.filter((b) => b.timeS > 8 && b.timeS < 9).map((b) => b.timeS),
+        [8.125, 8.625],
+    )
+})
+
+test('an aligned pickup extends the previous grid up to the first full bar', () => {
+    const result = makeResult([
+        makeSection({ end_s: 8, join_to_next: exact(16) }),
+        makeSection({ start_s: 8, pickup_beats: 1, first_bar_s: 8.5 }),
+    ])
+    // The downbeat at 8 s completes a third measured bar before the new marker.
+    const downbeats = [2, 4, 6, 8, 8.5, 10.5, 12.5, 14.5]
+    const { draft, bars } = mapResult({ ...result, downbeats }, 32)
+    assert.deepEqual(
+        draft.anchors.map((a) => a.beat),
+        [0, 17],
+    )
+    assert.deepEqual(bars, [
+        { firstS: 2, durationS: 2, consistent: true },
+        { firstS: 8.5, durationS: 2, consistent: true },
+    ])
+})
+
+test('an exact pickup after a fractional restart needs only the full bar marker', () => {
+    const result = makeResult([
+        makeSection({ end_s: 8.15, join_to_next: { kind: 'by_time', beats: 16.3 } }),
+        makeSection({ start_s: 8.15, end_s: 16.15, join_to_next: exact(16) }),
+        makeSection({ start_s: 16.15, pickup_beats: 1, first_bar_s: 16.65 }),
+    ])
+    const { draft } = mapResult(result, 32)
+    assert.deepEqual(
+        draft.anchors.map((a) => a.beat),
+        [0, 15, 16, 33],
+    )
+})
+
+test('BPM rounding in a previous section does not turn a later exact join into a time join', () => {
+    const t1 = (800 * 60) / 120.0004
+    const t2 = t1 + (200 * 60) / 130.0004
+    const result = makeResult([
+        makeSection({ bpm: 120.0004, end_s: t1, join_to_next: exact(800) }),
+        makeSection({ bpm: 130.0004, start_s: t1, end_s: t2, join_to_next: exact(200) }),
+        makeSection({ bpm: 140, start_s: t2, end_s: t2 + 4 }),
+    ])
+    const { draft } = mapResult(result, t2 + 4)
+    assert.deepEqual(
+        draft.anchors.map((a) => a.beat),
+        [0, 800, 1000],
+    )
 })

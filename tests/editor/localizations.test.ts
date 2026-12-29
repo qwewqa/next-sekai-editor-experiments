@@ -14,12 +14,18 @@ const flatten = (localization: Localization, prefix = ''): Record<string, string
                 : Object.entries(flatten(value, path))
         }),
     )
-const read = (locale: string) =>
-    flatten(
-        JSON.parse(
-            readFileSync(new URL(`${locale}/index.json`, directory), 'utf8'),
-        ) as Localization,
-    )
+const locales = readdirSync(directory, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+const translatedLocales = locales.filter((locale) => locale !== 'en')
+const byLocale = Object.fromEntries(
+    locales.map((locale) => {
+        const file = new URL(`${locale}/index.json`, directory)
+        const messages = JSON.parse(readFileSync(file, 'utf8')) as Localization
+        return [locale, flatten(messages)] as const
+    }),
+)
+const read = (locale: string) => byLocale[locale]!
 const english = read('en')
 const placeholders = (text: string) => (text.match(/\{\d+\}/g) ?? []).sort()
 // Singular and plural forms, as "{0} object|{0} objects", each hold every placeholder.
@@ -33,9 +39,7 @@ test('English messages have at most a singular and a plural form', () => {
     }
 })
 
-for (const locale of readdirSync(directory, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && entry.name !== 'en')
-    .map((entry) => entry.name)) {
+for (const locale of translatedLocales) {
     test(`${locale} includes every English message and preserves interpolation placeholders`, () => {
         const translated = read(locale)
         assert.deepEqual(Object.keys(translated).sort(), Object.keys(english).sort())
@@ -58,9 +62,7 @@ for (const locale of readdirSync(directory, { withFileTypes: true })
 
 // A choice's line is split where its text starts, so the name comes first and the text last.
 test('the choice line template puts the name first and the text last in every locale', () => {
-    for (const locale of readdirSync(directory, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory())
-        .map((entry) => entry.name))
+    for (const locale of locales)
         assert.match(read(locale)['modals.form.choiceLine']!, /^\{0\}[^{}]+\{1\}$/, locale)
 })
 
@@ -87,9 +89,7 @@ test('every locale has a language tag that names its script', () => {
         zhs: 'Hans',
         zht: 'Hant',
     }
-    for (const locale of readdirSync(directory, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory())
-        .map((entry) => entry.name)) {
+    for (const locale of locales) {
         // An unknown code such as "zht" maximizes to no script, so Chinese fonts fall back.
         assert.equal(
             new Intl.Locale(languageTag(locale)).maximize().script,
@@ -100,9 +100,7 @@ test('every locale has a language tag that names its script', () => {
 })
 
 test('status bar scope names start with a capital where the script has case', () => {
-    for (const locale of readdirSync(directory, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory())
-        .map((entry) => entry.name)) {
+    for (const locale of locales) {
         const messages = read(locale)
         for (const key of [
             'statusBar.group.all',
@@ -132,9 +130,7 @@ test('group and stage names stand apart from the noun after them', () => {
 })
 
 test('both flip commands name their axis', () => {
-    for (const locale of readdirSync(directory, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory())
-        .map((entry) => entry.name)) {
+    for (const locale of locales) {
         const messages = read(locale)
         // As French "Retourner" beside "Retourner verticalement" did not.
         const horizontal = messages['commands.flip.title']!
@@ -144,9 +140,7 @@ test('both flip commands name their axis', () => {
 })
 
 test('division commands are named as their dialog is, as lane division commands are', () => {
-    for (const locale of readdirSync(directory, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory())
-        .map((entry) => entry.name)) {
+    for (const locale of locales) {
         const messages = read(locale)
         // Not French "Passer à la division personnalisée" beside "Division personnalisée". The command adds an ellipsis.
         for (const axis of ['divisions', 'laneDivisions'])
@@ -229,350 +223,146 @@ test('French text uses one typographic style', () => {
 })
 
 test('Preview Editor units stay on the line of the word before them', () => {
-    for (const locale of readdirSync(directory, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory())
-        .map((entry) => entry.name))
+    for (const locale of locales)
         for (const [key, text] of Object.entries(read(locale)))
             // As fr "Durée du fondu de sortie (s)", which left "(s)" alone at 390.
             if (key.startsWith('utilities.previewEditor.'))
                 assert.doesNotMatch(text, / [(（]/, `${locale} ${key}`)
 })
 
-// Values that read the same as English on purpose: names, symbols, "BGM" and the like. Seeded from the
-// values identical when this test was added; a new entry needs a reason.
+// Keep the locale lists explicit so a new translation starts with no exceptions.
+// Give a reason when adding a key, such as a shared spelling or a file name.
+const shared = ['fr', 'ja', 'ko', 'tr', 'zhs', 'zht']
+const englishKeyNames = ['ja', 'ko', 'tr', 'zhs', 'zht']
+const bgm = ['ja', 'zht']
 const identicalToEnglish: Record<string, string[]> = {
-    fr: [
-        'commands.bpm.title',
-        // French spells these timing terms identically to English.
-        'commands.timing.pause',
-        'commands.timing.sectionCount',
-        'commands.timing.sectionDouble',
-        'commands.timing.sectionHeading',
-        'commands.timing.sections',
-        'commands.timing.suggestions',
-        'commands.timing.volumeMixer',
-        'commands.divisions.custom.modal.division',
-        'commands.events.title',
-        'commands.laneDivisions.custom.modal.division',
-        'commands.note.title.default',
-        // French writes "skin", as in its preview strings.
-        'commands.previewAssets.nextSekai',
-        'commands.previewAssets.nextSekai01',
-        'commands.previewAssets.nextSekai02',
-        'commands.previewAssets.noun.skin',
-        'commands.previewAssets.skin',
-        'commands.slide.title.default',
-        'commands.visibilities.toggle.types.bpm',
-        'commands.visibilities.toggle.types.note',
-        // The device, the time and the count in one line.
-        'conflict.saved',
-        'conflict.savedNoNotes',
-        'elevation.auto',
-        // A file name, as Sonolus servers name level data.
-        'export.placeholder',
-        // Format, Pause and Standard, spelled as in English.
-        'exportVideo.format',
-        'exportVideo.pause',
-        'exportVideo.qualities.standard',
-        // The same comma as English.
-        'exportVideo.unavailableSeparator',
-        // These French labels have the same spelling as English.
-        'history.details.counts.note',
-        'history.quotedField',
-        'historyChanges.fields.description',
-        'historyChanges.fields.tags',
-        'historyChanges.fields.type',
-        // French spells "Version" the same.
-        'load.version',
-        'modals.form.bpm.label',
-        'modals.form.cameraRotation.label',
-        'modals.form.cameraZoom.label',
-        'modals.form.colors.cyan',
-        'modals.form.connectorType.active',
-        'modals.form.connectorType.guide',
-        'modals.form.connectorType.label',
-        'modals.form.judgmentLineColor.cyan',
-        'modals.form.key.names.alt',
-        'modals.form.key.names.ctrl',
-        'modals.form.key.names.tab',
-        'modals.form.listJoin',
-        'modals.form.noteType.trace',
-        'modals.form.rotation.label',
-        'modals.form.sentenceJoin',
-        'modals.form.sfx.normalFlick',
-        'modals.form.sfx.normalTap',
-        'modals.form.sfx.normalTick',
-        'modals.form.sfx.normalTrace',
-        'modals.form.timeScaleTransition.label',
-        'modals.form.unset.auto',
-        'modals.info.ok',
-        // French spells "note" the same.
-        'peek.notes',
-        // French spells "Version" the same.
-        'settings.about.version',
-        'settings.editor.waveformVisualization.fft',
-        'settings.editor.waveformVisualization.volume',
-        'settings.localData.filePicker.auto',
-        'settings.panels.groupsStagesSideBySide.auto',
-        'settings.preview.controls.auto',
-        'settings.preview.position.auto',
-        'settings.preview.position.title',
-        'settings.preview.transport.auto',
-        'sidebars.view.division',
-        // French spells Combo and Normal the same; the span, the figure pair and the Tap & Flick
-        // join are bare patterns.
-        'statistics.combo',
-        'statistics.normal',
-        'statistics.span',
-        'statistics.tapAndFlick',
-        'statistics.withAll',
-        'tools.bpm.title',
-        'tools.brush.kinds.note',
-        'workspace.folders.path',
-        'workspace.manager.copyName',
-        'workspace.properties.kinds.bpm',
-        'workspace.properties.kinds.note',
-    ],
-    ja: [
-        'commands.bgm.title',
-        'commands.bpm.title',
-        'commands.events.title',
-        'commands.previewAssets.nextSekai',
-        'commands.previewAssets.nextSekai01',
-        'commands.previewAssets.nextSekai02',
-        'commands.timing.sectionDouble',
-        'commands.timing.sectionHalf',
-        'commands.toggleVolume.type.bgm',
-        'commands.visibilities.toggle.types.bpm',
-        // A file name, as Sonolus servers name level data.
-        'export.placeholder',
-        // Units kept in Latin letters, as elsewhere.
-        'exportVideo.fps',
-        'exportVideo.kbps',
-        'modals.form.bpm.label',
-        'modals.form.key.names.alt',
-        'modals.form.key.names.backspace',
-        'modals.form.key.names.ctrl',
-        'modals.form.key.names.delete',
-        'modals.form.key.names.end',
-        'modals.form.key.names.enter',
-        'modals.form.key.names.escape',
-        'modals.form.key.names.home',
-        'modals.form.key.names.insert',
-        'modals.form.key.names.pageDown',
-        'modals.form.key.names.pageUp',
-        'modals.form.key.names.shift',
-        'modals.form.key.names.space',
-        'modals.form.key.names.tab',
-        'modals.info.ok',
-        // "BGM" as in its other BGM strings.
-        'open.media.bgm',
-        // "BGM", as in its other strings.
-        'save.bgm',
-        'settings.editor.waveformVisualization.fft',
-        'tools.bpm.title',
-        'utilities.previewEditor.bgm',
-        'workspace.folders.path',
-        'workspace.manager.copyName',
-        'workspace.properties.kinds.bpm',
-    ],
-    ko: [
-        'commands.bpm.title',
-        'commands.events.title',
-        'commands.previewAssets.nextSekai',
-        'commands.previewAssets.nextSekai01',
-        'commands.previewAssets.nextSekai02',
-        'commands.timing.sectionDouble',
-        'commands.timing.sectionHalf',
-        'commands.visibilities.toggle.types.bpm',
-        // The device, the time and the count in one line.
-        'conflict.saved',
-        'conflict.savedNoNotes',
-        // A file name, as Sonolus servers name level data.
-        'export.placeholder',
-        // Units kept in Latin letters, as elsewhere.
-        'exportVideo.fps',
-        'exportVideo.kbps',
-        // The same comma as English.
-        'exportVideo.unavailableSeparator',
-        'history.quoted',
-        'history.quotedField',
-        'modals.form.bpm.label',
-        // The same colon as English.
-        'modals.form.choiceLine',
-        'modals.form.key.names.alt',
-        'modals.form.key.names.backspace',
-        'modals.form.key.names.ctrl',
-        'modals.form.key.names.delete',
-        'modals.form.key.names.end',
-        'modals.form.key.names.enter',
-        'modals.form.key.names.escape',
-        'modals.form.key.names.home',
-        'modals.form.key.names.insert',
-        'modals.form.key.names.pageDown',
-        'modals.form.key.names.pageUp',
-        'modals.form.key.names.shift',
-        'modals.form.key.names.space',
-        'modals.form.key.names.tab',
-        'modals.form.listJoin',
-        'modals.form.sentenceJoin',
-        // "BGM" as in its other BGM strings.
-        // "BGM", as in its other strings.
-        'settings.editor.waveformVisualization.fft',
-        // The figure pair is a bare pattern, with ASCII parentheses as in withCritical.
-        'statistics.withAll',
-        'tools.bpm.title',
-        'workspace.folders.path',
-        'workspace.manager.copyName',
-        'workspace.properties.kinds.bpm',
-    ],
-    tr: [
-        'commands.bpm.title',
-        'commands.events.title',
-        'commands.previewAssets.nextSekai',
-        'commands.previewAssets.nextSekai01',
-        'commands.previewAssets.nextSekai02',
-        'commands.timing.sectionDouble',
-        'commands.visibilities.toggle.types.bpm',
-        // The device, the time and the count in one line.
-        'conflict.saved',
-        'conflict.savedNoNotes',
-        // A file name, as Sonolus servers name level data.
-        'export.placeholder',
-        // Units, and Video, spelled as in English.
-        'exportVideo.fileType',
-        'exportVideo.fps',
-        'exportVideo.kbps',
-        'exportVideo.video',
-        // The same comma as English.
-        'exportVideo.unavailableSeparator',
-        'history.quoted',
-        'history.quotedField',
-        'modals.form.bpm.label',
-        // The same colon as English.
-        'modals.form.choiceLine',
-        'modals.form.key.names.alt',
-        'modals.form.key.names.backspace',
-        'modals.form.key.names.ctrl',
-        'modals.form.key.names.delete',
-        'modals.form.key.names.end',
-        'modals.form.key.names.enter',
-        'modals.form.key.names.escape',
-        'modals.form.key.names.home',
-        'modals.form.key.names.insert',
-        'modals.form.key.names.pageDown',
-        'modals.form.key.names.pageUp',
-        'modals.form.key.names.shift',
-        'modals.form.key.names.space',
-        'modals.form.key.names.tab',
-        'modals.form.listJoin',
-        'modals.form.sentenceJoin',
-        // "BGM", as in its other strings.
-        'settings.editor.waveformVisualization.fft',
-        // Turkish spells Normal the same; the span and the figure pair are bare patterns.
-        'statistics.normal',
-        'statistics.span',
-        'statistics.withAll',
-        'tools.bpm.title',
-        'workspace.folders.path',
-        'workspace.manager.copyName',
-        'workspace.properties.kinds.bpm',
-    ],
-    zhs: [
-        'commands.bpm.title',
-        'commands.events.title',
-        'commands.previewAssets.nextSekai',
-        'commands.previewAssets.nextSekai01',
-        'commands.previewAssets.nextSekai02',
-        'commands.timing.sectionDouble',
-        'commands.timing.sectionHalf',
-        'commands.visibilities.toggle.types.bpm',
-        // A file name, as Sonolus servers name level data.
-        'export.placeholder',
-        // Units kept in Latin letters, as elsewhere.
-        'exportVideo.fps',
-        'exportVideo.kbps',
-        'history.quoted',
-        'history.quotedField',
-        'modals.form.bpm.label',
-        'modals.form.key.names.alt',
-        'modals.form.key.names.backspace',
-        'modals.form.key.names.ctrl',
-        'modals.form.key.names.delete',
-        'modals.form.key.names.end',
-        'modals.form.key.names.enter',
-        'modals.form.key.names.escape',
-        'modals.form.key.names.home',
-        'modals.form.key.names.insert',
-        'modals.form.key.names.pageDown',
-        'modals.form.key.names.pageUp',
-        'modals.form.key.names.shift',
-        'modals.form.key.names.space',
-        'modals.form.key.names.tab',
-        'statistics.span',
-        // "BGM" as in its other BGM strings.
-        // "BGM", as in its other strings.
-        'tools.bpm.title',
-        'workspace.folders.path',
-        'workspace.manager.copyName',
-        'workspace.properties.kinds.bpm',
-    ],
-    zht: [
-        'commands.bgm.title',
-        'commands.bpm.title',
-        'commands.events.title',
-        'commands.previewAssets.nextSekai',
-        'commands.previewAssets.nextSekai01',
-        'commands.previewAssets.nextSekai02',
-        'commands.timing.sectionDouble',
-        'commands.timing.sectionHalf',
-        'commands.toggleVolume.type.bgm',
-        'commands.visibilities.toggle.types.bpm',
-        // A file name, as Sonolus servers name level data.
-        'export.placeholder',
-        // Units kept in Latin letters, as elsewhere.
-        'exportVideo.fps',
-        'exportVideo.kbps',
-        'history.quotedField',
-        'modals.form.bpm.label',
-        'modals.form.key.names.alt',
-        'modals.form.key.names.backspace',
-        'modals.form.key.names.ctrl',
-        'modals.form.key.names.delete',
-        'modals.form.key.names.end',
-        'modals.form.key.names.enter',
-        'modals.form.key.names.escape',
-        'modals.form.key.names.home',
-        'modals.form.key.names.insert',
-        'modals.form.key.names.pageDown',
-        'modals.form.key.names.pageUp',
-        'modals.form.key.names.shift',
-        'modals.form.key.names.space',
-        'modals.form.key.names.tab',
-        // "BGM" as in its other BGM strings.
-        'open.media.bgm',
-        // "BGM", as in its other strings.
-        'save.bgm',
-        'settings.editor.waveformVisualization.fft',
-        'statistics.span',
-        'tools.bpm.title',
-        'utilities.previewEditor.bgm',
-        'workspace.folders.path',
-        'workspace.manager.copyName',
-        'workspace.properties.kinds.bpm',
-    ],
+    'commands.bgm.title': bgm,
+    'commands.bpm.title': shared,
+    'commands.divisions.custom.modal.division': ['fr'],
+    'commands.events.title': shared,
+    'commands.laneDivisions.custom.modal.division': ['fr'],
+    'commands.note.title.default': ['fr'],
+    'commands.previewAssets.nextSekai': shared,
+    'commands.previewAssets.nextSekai01': shared,
+    'commands.previewAssets.nextSekai02': shared,
+    // French keeps “skin” throughout the preview settings.
+    'commands.previewAssets.noun.skin': ['fr'],
+    'commands.previewAssets.skin': ['fr'],
+    'commands.slide.title.default': ['fr'],
+    // French spells these timing terms the same way.
+    'commands.timing.pause': ['fr'],
+    'commands.timing.noteShiftWarning': ['fr'],
+    'commands.timing.sectionCount': ['fr'],
+    'commands.timing.sectionDouble': shared,
+    'commands.timing.sectionHalf': ['ja', 'ko', 'zhs', 'zht'],
+    'commands.timing.sectionHeading': ['fr'],
+    'commands.timing.sections': ['fr'],
+    'commands.timing.suggestions': ['fr'],
+    'commands.timing.volumeMixer': ['fr'],
+    'commands.toggleVolume.type.bgm': bgm,
+    'commands.visibilities.toggle.types.bpm': shared,
+    'commands.visibilities.toggle.types.note': ['fr'],
+    // The device, time and count share the same one-line format.
+    'conflict.saved': ['fr', 'ko', 'tr'],
+    'conflict.savedNoNotes': ['fr', 'ko', 'tr'],
+    'elevation.auto': ['fr'],
+    // The file name used by Sonolus servers.
+    'export.placeholder': shared,
+    // Turkish uses “Video”. French keeps “Format”, “Pause” and “Standard”.
+    'exportVideo.fileType': ['tr'],
+    'exportVideo.format': ['fr'],
+    // These locales keep the Latin abbreviations for both units.
+    'exportVideo.fps': ['ja', 'ko', 'tr', 'zhs', 'zht'],
+    'exportVideo.kbps': ['ja', 'ko', 'tr', 'zhs', 'zht'],
+    'exportVideo.pause': ['fr'],
+    'exportVideo.qualities.standard': ['fr'],
+    // The same comma as English.
+    'exportVideo.unavailableSeparator': ['fr', 'ko', 'tr'],
+    'exportVideo.video': ['tr'],
+    // French also uses “note”, “description”, “tags”, “type” and “version”.
+    'history.details.counts.note': ['fr'],
+    'history.quoted': ['ko', 'tr', 'zhs'],
+    'history.quotedField': ['fr', 'ko', 'tr', 'zhs', 'zht'],
+    'historyChanges.fields.description': ['fr'],
+    'historyChanges.fields.tags': ['fr'],
+    'historyChanges.fields.type': ['fr'],
+    'load.version': ['fr'],
+    'modals.form.bpm.label': shared,
+    'modals.form.cameraRotation.label': ['fr'],
+    'modals.form.cameraZoom.label': ['fr'],
+    // The same colon as English.
+    'modals.form.choiceLine': ['ko', 'tr'],
+    'modals.form.colors.cyan': ['fr'],
+    'modals.form.connectorType.active': ['fr'],
+    'modals.form.connectorType.guide': ['fr'],
+    'modals.form.connectorType.label': ['fr'],
+    'modals.form.judgmentLineColor.cyan': ['fr'],
+    'modals.form.key.names.alt': shared,
+    'modals.form.key.names.backspace': englishKeyNames,
+    'modals.form.key.names.ctrl': shared,
+    'modals.form.key.names.delete': englishKeyNames,
+    'modals.form.key.names.end': englishKeyNames,
+    'modals.form.key.names.enter': englishKeyNames,
+    'modals.form.key.names.escape': englishKeyNames,
+    'modals.form.key.names.home': englishKeyNames,
+    'modals.form.key.names.insert': englishKeyNames,
+    'modals.form.key.names.pageDown': englishKeyNames,
+    'modals.form.key.names.pageUp': englishKeyNames,
+    'modals.form.key.names.shift': englishKeyNames,
+    'modals.form.key.names.space': englishKeyNames,
+    'modals.form.key.names.tab': shared,
+    'modals.form.listJoin': ['fr', 'ko', 'tr'],
+    'modals.form.noteType.trace': ['fr'],
+    'modals.form.rotation.label': ['fr'],
+    'modals.form.sentenceJoin': ['fr', 'ko', 'tr'],
+    'modals.form.sfx.normalFlick': ['fr'],
+    'modals.form.sfx.normalTap': ['fr'],
+    'modals.form.sfx.normalTick': ['fr'],
+    'modals.form.sfx.normalTrace': ['fr'],
+    'modals.form.timeScaleTransition.label': ['fr'],
+    'modals.form.unset.auto': ['fr'],
+    'modals.info.ok': ['fr', 'ja'],
+    'open.media.bgm': bgm,
+    'peek.notes': ['fr'],
+    'save.bgm': bgm,
+    'settings.about.version': ['fr'],
+    'settings.editor.waveformVisualization.fft': ['fr', 'ja', 'ko', 'tr', 'zht'],
+    'settings.editor.waveformVisualization.volume': ['fr'],
+    'settings.localData.filePicker.auto': ['fr'],
+    'settings.panels.groupsStagesSideBySide.auto': ['fr'],
+    'settings.preview.controls.auto': ['fr'],
+    'settings.preview.position.auto': ['fr'],
+    'settings.preview.position.title': ['fr'],
+    'settings.preview.transport.auto': ['fr'],
+    'sidebars.view.division': ['fr'],
+    // French uses “Combo”. French and Turkish both use “Normal”.
+    'statistics.combo': ['fr'],
+    'statistics.normal': ['fr', 'tr'],
+    // The interval, Tap & Flick join and figure pair only add punctuation.
+    'statistics.span': ['fr', 'tr', 'zhs', 'zht'],
+    'statistics.tapAndFlick': ['fr'],
+    'statistics.withAll': ['fr', 'ko', 'tr'],
+    'tools.bpm.title': shared,
+    'tools.brush.kinds.note': ['fr'],
+    'utilities.previewEditor.bgm': bgm,
+    'workspace.folders.path': shared,
+    'workspace.manager.copyName': shared,
+    'workspace.properties.kinds.bpm': shared,
+    'workspace.properties.kinds.note': ['fr'],
 }
 
 test('a non-English value is not identical to English, except where it is allowed', () => {
-    for (const locale of Object.keys(identicalToEnglish)) {
-        const allowed = new Set(identicalToEnglish[locale])
+    for (const [key, allowed] of Object.entries(identicalToEnglish))
+        for (const locale of allowed)
+            assert.ok(translatedLocales.includes(locale), `Unknown locale ${locale} for ${key}`)
+
+    for (const locale of translatedLocales) {
         const messages = read(locale)
-        for (const [key, text] of Object.entries(messages))
-            if (text === english[key])
-                assert.ok(allowed.has(key), `${locale} ${key} is identical to English`)
-        // A stale entry would hide a later copy.
-        for (const key of allowed)
-            assert.equal(messages[key], english[key], `${locale} ${key} is allowed but differs`)
+        const matching = Object.keys(english).filter((key) => messages[key] === english[key])
+        const allowed = Object.entries(identicalToEnglish)
+            .filter(([, codes]) => codes.includes(locale))
+            .map(([key]) => key)
+        assert.deepEqual(matching.sort(), allowed.sort(), `Messages matching English in ${locale}`)
     }
 })
 
@@ -597,9 +387,7 @@ test('English web strings do not say draft, document or project', () => {
 })
 
 test('notification.title is gone from every locale', () => {
-    for (const locale of Object.keys(identicalToEnglish))
-        assert.ok(!('notification.title' in read(locale)), locale)
-    assert.ok(!('notification.title' in english))
+    for (const locale of locales) assert.ok(!('notification.title' in read(locale)), locale)
 })
 
 test('shortcut refusal notes end in a full stop, as in English', () => {
@@ -609,9 +397,7 @@ test('shortcut refusal notes end in a full stop, as in English', () => {
 })
 
 test('event tool names start with a capital where the script has case', () => {
-    for (const locale of readdirSync(directory, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory())
-        .map((entry) => entry.name)) {
+    for (const locale of locales) {
         const messages = read(locale)
         for (const [key, text] of Object.entries(messages)) {
             if (!key.startsWith('events.')) continue
@@ -640,9 +426,7 @@ test('Turkish command titles use Title Case', () => {
 })
 
 test('Step Details quoting wrappers and count phrases exist in every locale', () => {
-    for (const locale of readdirSync(directory, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory())
-        .map((entry) => entry.name)) {
+    for (const locale of locales) {
         const messages = read(locale)
         for (const key of ['history.quoted', 'history.quotedField'])
             assert.equal(placeholders(messages[key]!).join(), '{0}', `${locale} ${key}`)
@@ -676,9 +460,7 @@ test('Step Details quoting wrappers and count phrases exist in every locale', ()
 })
 
 test('messages use no straight quotes, and French guillemets hold a no-break space inside', () => {
-    for (const locale of readdirSync(directory, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory())
-        .map((entry) => entry.name))
+    for (const locale of locales)
         for (const [key, text] of Object.entries(read(locale)))
             assert.ok(!text.includes('"'), `${locale} ${key}`)
     for (const [key, text] of Object.entries(read('fr')))
@@ -688,9 +470,7 @@ test('messages use no straight quotes, and French guillemets hold a no-break spa
 // AgreementSentence.vue links the two documents' names inside the sentence by finding them in it.
 // Korean and Chinese use the button's word twice, once for the button and once as the verb.
 test('the agreement sentence names each document once, and the button, in every locale', () => {
-    for (const locale of readdirSync(directory, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory())
-        .map((entry) => entry.name)) {
+    for (const locale of locales) {
         const messages = read(locale)
         const sentence = messages['agreement.sentence']!
         for (const key of ['agreement.terms', 'agreement.privacy']) {

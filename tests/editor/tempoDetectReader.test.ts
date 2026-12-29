@@ -1,7 +1,7 @@
+import fc from 'fast-check'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
 import { gunzipSync } from 'node:zlib'
 import {
     DEFAULT_CALIBRATION,
@@ -13,13 +13,11 @@ import {
     readTempoMap,
     readTempoMapNoTempo,
     roundHalfUp,
-    SHIP_RALL_S1_BAR_A,
-    SHIP_RALL_S1_BAR_B,
-    SHIP_RALL_S1_CALIBRATION_SHA256,
-    SHIP_RALL_S1_CHANGE_MODE_THRESHOLD,
     sigmoidScalar,
     TEMPO_CLASSES,
 } from '../../src/tempoDetect/reader'
+import { kept } from '../../src/tempoDetect/reader/fit'
+import { sortedMedian } from '../../src/tempoDetect/reader/primitives'
 import type { ReaderV2Result } from '../../src/tempoDetect/types'
 
 type ParityCase = {
@@ -46,70 +44,54 @@ type ParityBundle = {
     readonly cases: readonly ParityCase[]
 }
 
-const fixturePath = fileURLToPath(
-    new URL('../fixtures/tempoDetect/reader-v2-parity-fixtures.json.gz', import.meta.url),
+const fixturePath = new URL(
+    '../fixtures/tempoDetect/reader-v2-parity-fixtures.json.gz',
+    import.meta.url,
 )
 
-function loadParityBundle(): ParityBundle {
-    const gz = readFileSync(fixturePath)
-    return JSON.parse(gunzipSync(gz).toString('utf8')) as ParityBundle
-}
+const bundle = JSON.parse(gunzipSync(readFileSync(fixturePath)).toString('utf8')) as ParityBundle
 
 const PARITY_TOL = 1e-9
 
-function compareRecursive(actual: unknown, expected: unknown, path: string): number {
-    if (expected === null || typeof expected !== 'object') {
-        if (typeof expected === 'number') {
-            assert.equal(typeof actual, 'number', `Expected number at ${path}`)
-            assert.ok(Number.isFinite(actual as number), `Non-finite number at ${path}`)
-            const diff = Math.abs((actual as number) - expected)
-            assert.ok(
-                diff <= PARITY_TOL,
-                `Float mismatch at ${path}: actual=${actual as number}, expected=${expected}, diff=${diff}`,
-            )
-            return diff
-        }
-        assert.strictEqual(actual, expected, `Value mismatch at ${path}`)
-        return 0
+function assertParity(actual: unknown, expected: unknown, path: string): void {
+    if (typeof expected === 'number') {
+        assert.ok(
+            typeof actual === 'number' && Number.isFinite(actual),
+            `Invalid number at ${path}`,
+        )
+        assert.ok(
+            Math.abs(actual - expected) <= PARITY_TOL,
+            `${path} expected ${expected}, got ${actual}`,
+        )
+        return
     }
-
+    if (expected === null || typeof expected !== 'object') {
+        assert.equal(actual, expected, path)
+        return
+    }
     if (Array.isArray(expected)) {
         assert.ok(Array.isArray(actual), `Expected array at ${path}`)
-        assert.equal(
-            actual.length,
-            expected.length,
-            `Array length mismatch at ${path}: actual=${actual.length}, expected=${expected.length}`,
-        )
-        let maxDiff = 0
-        for (let i = 0; i < expected.length; i++) {
-            const d = compareRecursive(actual[i], expected[i], `${path}[${i}]`)
-            if (d > maxDiff) maxDiff = d
-        }
-        return maxDiff
+        assert.equal(actual.length, expected.length, `${path}.length`)
+        for (let i = 0; i < expected.length; i++)
+            assertParity(actual[i], expected[i], `${path}[${i}]`)
+        return
     }
-
     assert.ok(
-        actual !== null && typeof actual === 'object' && !Array.isArray(actual),
+        actual && typeof actual === 'object' && !Array.isArray(actual),
         `Expected object at ${path}`,
     )
-    const aObj = actual as Record<string, unknown>
-    const eObj = expected as Record<string, unknown>
-    const aKeys = Object.keys(aObj).sort()
-    const eKeys = Object.keys(eObj).sort()
-    assert.deepEqual(aKeys, eKeys, `Object keys mismatch at ${path}`)
-
-    let maxDiff = 0
-    for (const key of eKeys) {
-        const d = compareRecursive(aObj[key], eObj[key], `${path}.${key}`)
-        if (d > maxDiff) maxDiff = d
-    }
-    return maxDiff
+    assert.deepEqual(Object.keys(actual).sort(), Object.keys(expected).sort(), `Keys at ${path}`)
+    const fields = actual as Record<string, unknown>
+    for (const [key, value] of Object.entries(expected))
+        assertParity(fields[key], value, `${path}.${key}`)
 }
 
 function assertAllFiniteJson(doc: ReaderV2Result): void {
-    const serialized = JSON.stringify(doc)
-    assert.ok(!serialized.includes('NaN'))
-    assert.ok(!serialized.includes('Infinity'))
+    // Check each number before JSON.stringify turns NaN and Infinity into null.
+    JSON.stringify(doc, (key, value: unknown) => {
+        if (typeof value === 'number') assert.ok(Number.isFinite(value), `Non-finite ${key}`)
+        return value
+    })
     assert.equal(doc.schema, 'reader-v2/1')
     assert.equal(doc.refused, false)
     assert.equal(doc.reason, null)
@@ -124,22 +106,21 @@ function assertAllFiniteJson(doc: ReaderV2Result): void {
     }
 }
 
-test('embedded default calibration matches frozen active model constants', () => {
-    assert.equal(DEFAULT_CALIBRATION.model, 'ship_rall_s1')
-    assert.equal(DEFAULT_CALIBRATION.barPlatt.a, SHIP_RALL_S1_BAR_A)
-    assert.equal(DEFAULT_CALIBRATION.barPlatt.b, SHIP_RALL_S1_BAR_B)
-    assert.equal(DEFAULT_CALIBRATION.changeModeThreshold, SHIP_RALL_S1_CHANGE_MODE_THRESHOLD)
-    assert.equal(DEFAULT_CALIBRATION.calibrationSha256, SHIP_RALL_S1_CALIBRATION_SHA256)
+test('the default calibration matches the reference fixtures', () => {
+    const { model, bar_platt, change_mode_threshold } = bundle.calibration
+    assert.equal(DEFAULT_CALIBRATION.model, model)
+    assert.equal(DEFAULT_CALIBRATION.barPlatt.a, bar_platt.bar_a)
+    assert.equal(DEFAULT_CALIBRATION.barPlatt.b, bar_platt.bar_b)
+    assert.equal(DEFAULT_CALIBRATION.changeModeThreshold, change_mode_threshold.threshold)
+    assert.equal(DEFAULT_CALIBRATION.calibrationSha256, bundle.calibration_sha256)
 })
 
 test('Reader v2 achieves exact structural and <= 1e-9 float parity across all 8 synthetic fixtures', () => {
-    const bundle = loadParityBundle()
     assert.equal(bundle.schema, 'reader-v2-parity-fixtures/1')
+    assert.equal(bundle.fps, FPS)
     assert.equal(bundle.cases.length, 8)
     assert.equal(bundle.code_sha256, FROZEN_READER_CODE_SHA256)
-    assert.equal(bundle.calibration_sha256, SHIP_RALL_S1_CALIBRATION_SHA256)
 
-    let globalMaxDiff = 0
     for (const item of bundle.cases) {
         const beat = Float32Array.from(item.inputs.beat)
         const bar = Float32Array.from(item.inputs.bar)
@@ -152,158 +133,118 @@ test('Reader v2 achieves exact structural and <= 1e-9 float parity across all 8 
                 },
             },
         )
-        const caseMaxDiff = compareRecursive(actual2d, item.expected, item.name)
-        assert.ok(caseMaxDiff <= PARITY_TOL)
-        if (caseMaxDiff > globalMaxDiff) globalMaxDiff = caseMaxDiff
+        assertParity(actual2d, item.expected, item.name)
 
-        // Also verify flat 50 fps tempo Float32Array produces identical output.
-        const flat50 = new Float32Array(beat.length * TEMPO_CLASSES)
-        for (let t = 0; t < beat.length; t++) {
-            const row = item.inputs.tempo[t]
-            if (!row) continue
-            for (let c = 0; c < TEMPO_CLASSES; c++) {
-                flat50[t * TEMPO_CLASSES + c] = row[c] ?? 0
+        // A frame for every beat logit, or one for each worker stride.
+        for (const stride of [1, HEAD_STRIDE]) {
+            const frames = Math.ceil(beat.length / stride)
+            const tempo = new Float32Array(frames * TEMPO_CLASSES)
+            for (let i = 0; i < frames; i++) {
+                const row = item.inputs.tempo[i * stride]
+                if (row) tempo.set(row, i * TEMPO_CLASSES)
             }
+            const actual =
+                stride === 1
+                    ? readTempoMap({ beat, bar, tempo })
+                    : readTempoMap({ beat, bar, tempo, tempoFrames: frames })
+            assertParity(actual, item.expected, `${item.name} [stride ${stride}]`)
         }
-        const actualFlat50 = readTempoMap({ beat, bar, tempo: flat50 })
-        compareRecursive(actualFlat50, item.expected, `${item.name}[flat50]`)
-
-        // Also verify 12.5 Hz coarse stride-4 tempo Float32Array (inference worker shape).
-        const tempoFrames = Math.ceil(beat.length / HEAD_STRIDE)
-        const flatCoarse = new Float32Array(tempoFrames * TEMPO_CLASSES)
-        for (let m = 0; m < tempoFrames; m++) {
-            const row = item.inputs.tempo[m * HEAD_STRIDE]
-            if (!row) continue
-            for (let c = 0; c < TEMPO_CLASSES; c++) {
-                flatCoarse[m * TEMPO_CLASSES + c] = row[c] ?? 0
-            }
-        }
-        const actualCoarse = readTempoMap({ beat, bar, tempo: flatCoarse, tempoFrames })
-        compareRecursive(actualCoarse, item.expected, `${item.name}[coarse12.5Hz]`)
     }
-    assert.ok(globalMaxDiff <= PARITY_TOL)
 })
 
-test('zero-refusal edge cases: T=0, T<4, sub-second, silence, NaN/Inf, weak periodic', () => {
-    // T = 0
-    for (const doc of [
-        readTempoMap({
-            beat: new Float32Array(0),
-            bar: new Float32Array(0),
-            tempo: new Float32Array(0),
-        }),
-        readTempoMapNoTempo({ beat: new Float32Array(0), bar: new Float32Array(0) }),
-    ]) {
-        assertAllFiniteJson(doc)
-        assert.equal(doc.fallback?.reason, 'short_audio')
-        assert.equal(doc.fallback?.low_confidence, true)
-        assert.deepEqual(doc.beats, [])
-        assert.deepEqual(doc.downbeats, [])
-    }
-
-    // T < 4 (1, 2, 3 frames)
-    for (const n of [1, 2, 3]) {
-        const beat = new Float32Array(n).fill(-5)
-        const bar = new Float32Array(n).fill(-5)
+test('empty and sub-second clips get a low-confidence timing map', () => {
+    for (const n of [0, 1, 2, 3, 25]) {
+        const beat = new Float32Array(n).fill(n === 25 ? -4 : -5)
+        if (n === 25) beat[12] = 5
+        const bar = new Float32Array(n).fill(n === 25 ? -4 : -5)
         const tempo = new Float32Array(n * TEMPO_CLASSES)
         for (const doc of [
             readTempoMap({ beat, bar, tempo }),
             readTempoMapNoTempo({ beat, bar }),
         ]) {
             assertAllFiniteJson(doc)
-            assert.equal(doc.fallback?.reason, 'short_audio')
-        }
-    }
-
-    // Sub-second clip (0.5 s = 25 frames)
-    {
-        const beat = new Float32Array(25).fill(-4)
-        beat[12] = 5
-        const bar = new Float32Array(25).fill(-4)
-        const doc = readTempoMap({ beat, bar, tempo: new Float32Array(25 * TEMPO_CLASSES) })
-        assertAllFiniteJson(doc)
-        assert.equal(doc.fallback?.reason, 'short_audio')
-    }
-
-    // Complete silence (20 s)
-    {
-        const n = 20 * FPS
-        const beat = new Float32Array(n).fill(-10)
-        const bar = new Float32Array(n).fill(-10)
-        const tempo = new Float32Array(n * TEMPO_CLASSES)
-        const doc = readTempoMap({ beat, bar, tempo })
-        assertAllFiniteJson(doc)
-        assert.equal(doc.fallback?.reason, 'silent')
-        assert.ok(doc.confidence <= 0.5)
-    }
-
-    // All NaN / +/-Inf
-    {
-        const n = 10 * FPS
-        const beat = new Float32Array(n).fill(Number.NaN)
-        const bar = new Float32Array(n).fill(Number.POSITIVE_INFINITY)
-        const tempo = new Float32Array(n * TEMPO_CLASSES).fill(Number.NEGATIVE_INFINITY)
-        beat[0] = Number.POSITIVE_INFINITY
-        beat[1] = Number.NEGATIVE_INFINITY
-        const doc = readTempoMap({ beat, bar, tempo })
-        assertAllFiniteJson(doc)
-        assert.equal(doc.fallback?.low_confidence, true)
-    }
-
-    // Spikes of NaN/+Inf/-Inf injected into a valid steady track still recover BPM
-    {
-        const bundle = loadParityBundle()
-        const steady = bundle.cases[0]
-        assert.ok(steady)
-        const beat = Float32Array.from(steady.inputs.beat)
-        const bar = Float32Array.from(steady.inputs.bar)
-        const tempo = steady.inputs.tempo.map((row) => [...row])
-        beat[10] = Number.NaN
-        beat[15] = Number.POSITIVE_INFINITY
-        beat[20] = Number.NEGATIVE_INFINITY
-        bar[12] = Number.POSITIVE_INFINITY
-        bar[18] = Number.NEGATIVE_INFINITY
-        bar[22] = Number.NaN
-        const row8 = tempo[8]
-        if (row8) row8[3] = Number.NaN
-        const doc = readTempoMap({ beat, bar, tempo })
-        assertAllFiniteJson(doc)
-        const bpm = doc.sections[0]?.bpm ?? 0
-        assert.ok(Math.abs(bpm - 128) <= 2, `Expected ~128 BPM, got ${bpm}`)
-    }
-
-    // Weak periodic pulses strictly below 0.0 logit exercise autocorrelation fallback
-    {
-        const n = 18 * FPS
-        const beat = new Float32Array(n).fill(-6)
-        const bar = new Float32Array(n).fill(-6)
-        const period = 0.5 // 120 BPM
-        for (let k = 0; k < 32; k++) {
-            const f0 = (1.0 + k * period) * FPS
-            for (
-                let f = Math.max(0, Math.floor(f0) - 3);
-                f <= Math.min(n - 1, Math.ceil(f0) + 3);
-                f++
-            ) {
-                const df = f - f0
-                const val = -6 + 4.5 * Math.exp((-0.5 * df * df) / (0.85 * 0.85))
-                if (val > (beat[f] ?? -6)) beat[f] = val
+            assert.equal(doc.fallback?.reason, 'short_audio', `${n} frames, ${doc.reader.mode}`)
+            assert.equal(doc.fallback?.low_confidence, true)
+            if (n === 0) {
+                assert.deepEqual(doc.beats, [])
+                assert.deepEqual(doc.downbeats, [])
             }
         }
-        const doc = readTempoMapNoTempo({ beat, bar })
-        assertAllFiniteJson(doc)
-        assert.equal(doc.reader.mode, 'no_tempo')
-        assert.equal(doc.fallback?.reason, 'few_beats')
-        const bpm = doc.sections[0]?.bpm ?? 0
-        assert.ok(
-            [0.5, 1, 2].some((f) => Math.abs(bpm - 120 * f) / (120 * f) < 0.05),
-            `Expected octave-consistent 120 BPM, got ${bpm}`,
-        )
     }
 })
 
+test('silence produces a low-confidence fallback', () => {
+    const n = 20 * FPS
+    const beat = new Float32Array(n).fill(-10)
+    const bar = new Float32Array(n).fill(-10)
+    const tempo = new Float32Array(n * TEMPO_CLASSES)
+    const doc = readTempoMap({ beat, bar, tempo })
+    assertAllFiniteJson(doc)
+    assert.equal(doc.fallback?.reason, 'silent')
+    assert.ok(doc.confidence <= 0.5)
+})
+
+test('non-finite inputs still produce finite timing', () => {
+    const n = 10 * FPS
+    const beat = new Float32Array(n).fill(Number.NaN)
+    const bar = new Float32Array(n).fill(Number.POSITIVE_INFINITY)
+    const tempo = new Float32Array(n * TEMPO_CLASSES).fill(Number.NEGATIVE_INFINITY)
+    beat[0] = Number.POSITIVE_INFINITY
+    beat[1] = Number.NEGATIVE_INFINITY
+    const doc = readTempoMap({ beat, bar, tempo })
+    assertAllFiniteJson(doc)
+    assert.equal(doc.fallback?.low_confidence, true)
+})
+
+test('a few invalid frames leave the 128 BPM tempo intact', () => {
+    const steady = bundle.cases[0]
+    assert.ok(steady)
+    const beat = Float32Array.from(steady.inputs.beat)
+    const bar = Float32Array.from(steady.inputs.bar)
+    const tempo = steady.inputs.tempo.map((row) => [...row])
+    beat[10] = Number.NaN
+    beat[15] = Number.POSITIVE_INFINITY
+    beat[20] = Number.NEGATIVE_INFINITY
+    bar[12] = Number.POSITIVE_INFINITY
+    bar[18] = Number.NEGATIVE_INFINITY
+    bar[22] = Number.NaN
+    const row8 = tempo[8]
+    if (row8) row8[3] = Number.NaN
+    const doc = readTempoMap({ beat, bar, tempo })
+    assertAllFiniteJson(doc)
+    const bpm = doc.sections[0]?.bpm ?? 0
+    assert.ok(Math.abs(bpm - 128) <= 2, `Expected ~128 BPM, got ${bpm}`)
+})
+
+test('weak periodic pulses recover a multiple of 120 BPM without tempo input', () => {
+    const n = 18 * FPS
+    const beat = new Float32Array(n).fill(-6)
+    const bar = new Float32Array(n).fill(-6)
+    const period = 0.5 // 120 BPM
+    for (let k = 0; k < 32; k++) {
+        const f0 = (1.0 + k * period) * FPS
+        for (
+            let f = Math.max(0, Math.floor(f0) - 3);
+            f <= Math.min(n - 1, Math.ceil(f0) + 3);
+            f++
+        ) {
+            const df = f - f0
+            const val = -6 + 4.5 * Math.exp((-0.5 * df * df) / (0.85 * 0.85))
+            if (val > (beat[f] ?? -6)) beat[f] = val
+        }
+    }
+    const doc = readTempoMapNoTempo({ beat, bar })
+    assertAllFiniteJson(doc)
+    assert.equal(doc.reader.mode, 'no_tempo')
+    assert.equal(doc.fallback?.reason, 'few_beats')
+    const bpm = doc.sections[0]?.bpm ?? 0
+    assert.ok(
+        [0.5, 1, 2].some((f) => Math.abs(bpm - 120 * f) / (120 * f) < 0.05),
+        `Expected octave-consistent 120 BPM, got ${bpm}`,
+    )
+})
+
 test('determinism and readTempoMapNoTempo mode', () => {
-    const bundle = loadParityBundle()
     const stepCase = bundle.cases[2]
     assert.ok(stepCase)
     const input = {
@@ -311,14 +252,11 @@ test('determinism and readTempoMapNoTempo mode', () => {
         bar: Float32Array.from(stepCase.inputs.bar),
         tempo: stepCase.inputs.tempo,
     }
-    const a = readTempoMap(input)
-    const b = readTempoMap(input)
-    assert.equal(JSON.stringify(a), JSON.stringify(b))
+    assert.equal(JSON.stringify(readTempoMap(input)), JSON.stringify(readTempoMap(input)))
 
     const nt = readTempoMapNoTempo({ beat: input.beat, bar: input.bar })
     assertAllFiniteJson(nt)
     assert.equal(nt.reader.mode, 'no_tempo')
-    assert.ok(nt.sections.length >= 1)
 })
 
 test('math primitives obey roundHalfUp, overflow-safe sigmoid, and 0*log(0)-safe JS2', () => {
@@ -339,4 +277,29 @@ test('math primitives obey roundHalfUp, overflow-safe sigmoid, and 0*log(0)-safe
 
     assert.equal(formatHalfBeats(80), '40')
     assert.equal(formatHalfBeats(81), '81/2')
+})
+
+test('a beat keeps the closest peak and the first one on a tie', () => {
+    const times = Float64Array.of(0.93, 0.98, 1.2, 1.95, 2.05, 2.3, 3)
+    const weights = Float64Array.of(1, 2, 3, 4, 5, 6, 7)
+    const { ks, ts, ws } = kept(times, weights, 2, 1)
+    assert.deepEqual([...ks], [-1, 0, 1])
+    assert.deepEqual([...ts], [0.98, 1.95, 3])
+    assert.deepEqual([...ws], [2, 4, 7])
+})
+
+test('the median matches a full sort without reordering the residuals', () => {
+    fc.assert(
+        fc.property(
+            fc.array(fc.integer({ min: -100, max: 100 }), { minLength: 25, maxLength: 1000 }),
+            (values) => {
+                const residuals = Float64Array.from(values)
+                const sorted = residuals.slice().sort()
+                const mid = sorted.length >>> 1
+                const expected = (sorted[mid]! + sorted[(sorted.length - 1) >>> 1]!) / 2
+                assert.equal(sortedMedian(residuals), expected)
+                assert.deepEqual([...residuals], values)
+            },
+        ),
+    )
 })

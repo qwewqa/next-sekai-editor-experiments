@@ -131,23 +131,22 @@ test('waveform zoom reuses reductions and returns to the original raster when en
             ctx.clearRect(0, 0, output.width, output.height)
             ctx.setTransform(32, 0, 0, 32, 128, pps * 10 + translation)
             renderer.draw(context, waveform, 0, { min: 0, max: 9.99 })
+            // The two mirrored halves of the tile must use the same raster.
+            return drawn.length === 2 && drawn[0] === drawn[1] ? drawn[0] : undefined
         }
         draw(100, 0)
         await ready
-        draw(100, 0.25)
-        const reducedSource = drawn[0]
+        const reducedSource = draw(100, 0.25)
         const reducedHeight = reducedSource instanceof ImageData ? reducedSource.height : -1
         const initial = { allocations, readbacks }
-        for (let i = 0; i < 4; i++) draw(100, i % 2 ? 0.25 : 0.75)
+        const repeats = [0.75, 0.25, 0.75, 0.25].map((offset) => draw(100, offset))
         const repeated = { allocations, readbacks }
-        const reusesReducedSource = drawn.every((image) => image === reducedSource)
-        draw(400, 0.25)
-        const zoomedUsesOriginal = drawn.every(
-            (image) => image instanceof HTMLImageElement && image.naturalHeight === 2000,
-        )
-        draw(100, 0.75)
+        const reusesReducedSource = repeats.every((image) => image === reducedSource)
+        const original = draw(400, 0.25)
+        const zoomedUsesOriginal =
+            original instanceof HTMLImageElement && original.naturalHeight === 2000
+        const returnsToCachedReduction = draw(100, 0.75) === reducedSource
         const returned = { allocations, readbacks }
-        const returnsToCachedReduction = drawn.every((image) => image === reducedSource)
         renderer.clear()
         WebGLDrawContext.prototype.getImageData = getImageData
         ctx.dispose()
@@ -285,15 +284,7 @@ test('generated waveform zooms reuse CPU peaks without image decode, GPU readbac
         canvas.height = 1000
         const ctx = getDrawContext(canvas)
         if ('ready' in ctx) await ctx.ready
-        // Waveform processing consumes decoded samples; no audio device is needed.
-        const channel = new Float32Array(1440)
-        const buffer = {
-            length: channel.length,
-            duration: channel.length / 48000,
-            sampleRate: 48000,
-            numberOfChannels: 1,
-            getChannelData: () => channel,
-        } as unknown as AudioBuffer
+        const buffer = new AudioBuffer({ length: 1440, sampleRate: 48000 })
         const samples = buffer.getChannelData(0)
         for (let i = 0; i < samples.length; i++)
             samples[i] = Math.sin((i * 2 * Math.PI * 1500) / 48000) * (i / samples.length)
@@ -328,20 +319,23 @@ test('generated waveform zooms reuse CPU peaks without image decode, GPU readbac
         const renderer = createWaveformRenderer(() => invalidations++)
         const context = { ctx, scale: 32, pixelRatio: 1, ups: -100 / 32 } as EditorDrawContext
         const draw = (pps: number) => {
+            drawn.length = 0
             ctx.setTransform(32, 0, 0, 32, 128, pps * 10)
             context.ups = -pps / 32
             renderer.draw(context, waveform, 0, { min: 0, max: 9.99 })
+            const image = drawn[0]
+            if (!image || drawn.length !== 2 || image !== drawn[1])
+                throw new Error(`Expected both waveform halves at ${pps} px/s`)
+            return image
         }
-        draw(100)
-        const reduced = drawn[0]!
-        draw(400)
-        const original = drawn[2]!
-        draw(100)
-        draw(400)
+        const reduced = draw(100)
+        const original = draw(400)
+        const reusedReduction = draw(100) === reduced
+        const reusedOriginal = draw(400) === original
         const measurement = { canvas2D, readbacks, decodedImages, invalidations }
-        const reused = drawn[4] === reduced && drawn[6] === original
-        const pixels = getWaveformTilePixels(waveform.images[0]!)!
-        const retained = !!pixels
+        const pixels = getWaveformTilePixels(waveform.images[0]!)
+        if (!pixels) throw new Error('Expected retained waveform pixels before release')
+        const correctSizes = reduced.height < original.height && original.height === pixels.height
 
         // Validate the public PNG independently against the retained amplitudes.
         HTMLCanvasElement.prototype.getContext = getContext
@@ -362,12 +356,13 @@ test('generated waveform zooms reuse CPU peaks without image decode, GPU readbac
         releaseWaveform(waveform)
         const released = !getWaveformTilePixels(waveform.images[0]!)
         ctx.dispose()
-        return { measurement, reused, retained, released, matchesPng }
+        return { measurement, reusedReduction, reusedOriginal, correctSizes, released, matchesPng }
     })
     expect(result).toEqual({
         measurement: { canvas2D: 0, readbacks: 0, decodedImages: 0, invalidations: 0 },
-        reused: true,
-        retained: true,
+        reusedReduction: true,
+        reusedOriginal: true,
+        correctSizes: true,
         released: true,
         matchesPng: true,
     })
@@ -396,15 +391,7 @@ test('repeated waveform imports allocate no WebGL contexts and do not evict the 
         }) as typeof document.createElement
         let contextLosses = 0
         canvas.addEventListener('webglcontextlost', () => contextLosses++)
-        // Waveform processing consumes decoded samples; no audio device is needed.
-        const channel = new Float32Array(80)
-        const buffer = {
-            length: channel.length,
-            duration: channel.length / 8000,
-            sampleRate: 8000,
-            numberOfChannels: 1,
-            getChannelData: () => channel,
-        } as unknown as AudioBuffer
+        const buffer = new AudioBuffer({ length: 80, sampleRate: 8000 })
         buffer.getChannelData(0).fill(0.5)
         try {
             for (let i = 0; i < 24; i++) releaseWaveform(await createWaveform(buffer, 'volume'))
@@ -427,15 +414,7 @@ test('waveform peak levels match native viewport precision at zoom and DPR bound
         const { createWaveformRenderer } = await import('/src/editor/canvas/waveform.ts')
         const { createWaveform, releaseWaveform } = await import('/src/waveform.ts')
         const { getDrawContext } = await import('/src/rendering/context.ts')
-        // Waveform processing consumes decoded samples; no audio device is needed.
-        const channel = new Float32Array(8000)
-        const buffer = {
-            length: channel.length,
-            duration: channel.length / 8000,
-            sampleRate: 8000,
-            numberOfChannels: 1,
-            getChannelData: () => channel,
-        } as unknown as AudioBuffer
+        const buffer = new AudioBuffer({ length: 8000, sampleRate: 8000 })
         buffer.getChannelData(0).fill(0.5)
         const waveform = (await createWaveform(buffer, 'volume'))!
         const output = document.createElement('canvas')
@@ -509,14 +488,8 @@ test('waveform encoding cancellation releases previously generated tiles', async
         } as typeof postMessage
         let error = ''
         try {
-            const channel = new Float32Array(88000).fill(0.5)
-            const buffer = {
-                length: channel.length,
-                duration: channel.length / 8000,
-                sampleRate: 8000,
-                numberOfChannels: 1,
-                getChannelData: () => channel,
-            } as unknown as AudioBuffer
+            const buffer = new AudioBuffer({ length: 88000, sampleRate: 8000 })
+            buffer.getChannelData(0).fill(0.5)
             await createWaveform(buffer, 'volume', controller.signal)
         } catch (failure) {
             error = failure instanceof DOMException ? failure.name : String(failure)

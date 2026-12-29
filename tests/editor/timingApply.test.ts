@@ -1,15 +1,23 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { maxBeat, maxMeter } from '../../src/chart/limits'
-import type { NoteObject } from '../../src/chart/note'
 import {
     buildTimingState,
-    collectBpmEntities,
     createTimingEditGuard,
+} from '../../src/editor/commands/timing/applyTiming'
+import {
+    createTimingDraftHistory,
+    nudgeSectionByMs,
+    setTime,
+} from '../../src/editor/timing/core/draft'
+import {
+    collectBpmEntities,
+    importChartToTimingDraft,
     isValidTimingBpm,
     isValidTimingMeter,
     MAX_TIMING_BPM,
-} from '../../src/editor/commands/timing/applyTiming'
+} from '../../src/editor/timing/core/math'
+import type { TimingDraft } from '../../src/editor/timing/types'
 import {
     captureStep,
     createOperation,
@@ -29,116 +37,123 @@ import { createSlideId } from '../../src/state/entities/slides'
 import { addBpm } from '../../src/state/mutations/bpm'
 import { addNote } from '../../src/state/mutations/slides/note'
 import { createTransaction } from '../../src/state/transaction'
-import type { MappedTempoChart } from '../../src/tempoDetect/types'
-import { baseState, groupId, stageId } from './sameBeatKinds'
+import { note } from './chartFixture'
+import { baseState } from './sameBeatKinds'
 
-const noteObject = (beat: number, isAttached = false): NoteObject => ({
-    groupId: groupId(1),
-    stageId: stageId(1),
-    beat,
-    elevation: 0,
-    noteStyle: 'default',
-    connectorStyle: 'default',
-    noteType: isAttached ? 'forceTick' : 'default',
-    isAttached,
-    left: -1,
-    size: 2,
-    isCritical: false,
-    flickDirection: 'none',
-    isFake: false,
-    sfx: 'default',
-    isConnectorSeparator: false,
-    connectorType: 'active',
-    connectorEase: 'linear',
-    connectorIsFake: false,
-    connectorActiveIsCritical: false,
-    connectorGuideAlpha: 1,
-    connectorLayer: 'top',
-    connectorIsPassThrough: false,
-    connectorPresentation: 'default',
-})
+const noteObject = (beat: number, isAttached = false) =>
+    note(beat, -1, { elevation: 0, isAttached, noteType: isAttached ? 'forceTick' : 'default' })
 
-const sampleMapped = (overrides: Partial<MappedTempoChart> = {}): MappedTempoChart => ({
+const sampleDraft = {
     offset: -0.375,
-    bpms: [
-        { beat: 0, bpm: 128, meter: 4 },
-        { beat: 16, bpm: 160, meter: 3 },
+    anchors: [
+        { id: 'a', beat: 0, bpm: 128, meter: 4 },
+        { id: 'b', beat: 16, bpm: 160, meter: 3 },
     ],
-    sections: [],
-    previewBeats: [],
-    ...overrides,
-})
+} as const satisfies TimingDraft
 
 test('BPM and meter validation enforces documented bounds', () => {
-    assert.equal(isValidTimingBpm(1), true)
-    assert.equal(isValidTimingBpm(128.5), true)
-    assert.equal(isValidTimingBpm(MAX_TIMING_BPM), true)
-    assert.equal(isValidTimingBpm(0.99), false)
-    assert.equal(isValidTimingBpm(0), false)
-    assert.equal(isValidTimingBpm(-120), false)
-    assert.equal(isValidTimingBpm(MAX_TIMING_BPM + 1), false)
-    assert.equal(isValidTimingBpm(Number.NaN), false)
-    assert.equal(isValidTimingBpm(Number.POSITIVE_INFINITY), false)
-
-    assert.equal(isValidTimingMeter(4), true)
-    assert.equal(isValidTimingMeter(0.5), true)
-    assert.equal(isValidTimingMeter(maxMeter), true)
-    assert.equal(isValidTimingMeter(0), false)
-    assert.equal(isValidTimingMeter(-4), false)
-    assert.equal(isValidTimingMeter(maxMeter + 1), false)
-    assert.equal(isValidTimingMeter(Number.NaN), false)
+    for (const bpm of [1, 128.5, MAX_TIMING_BPM])
+        assert.equal(isValidTimingBpm(bpm), true, String(bpm))
+    for (const bpm of [0.99, 0, -120, MAX_TIMING_BPM + 1, NaN, Infinity])
+        assert.equal(isValidTimingBpm(bpm), false, String(bpm))
+    for (const meter of [4, 0.5, maxMeter])
+        assert.equal(isValidTimingMeter(meter), true, String(meter))
+    for (const meter of [0, -4, maxMeter + 1, NaN])
+        assert.equal(isValidTimingMeter(meter), false, String(meter))
 })
 
-test('buildTimingState rejects invalid maps before mutating state', () => {
+test('Apply rejects invalid drafts before mutating state', () => {
     const start = baseState()
-    assert.throws(
-        () => buildTimingState(start, sampleMapped({ bpms: [{ beat: 4, bpm: 120, meter: 4 }] })),
-        /beat 0/,
-    )
-    assert.throws(
-        () => buildTimingState(start, sampleMapped({ bpms: [{ beat: 0, bpm: 0, meter: 4 }] })),
-        RangeError,
-    )
-    assert.throws(
-        () =>
-            buildTimingState(
-                start,
-                sampleMapped({ bpms: [{ beat: 0, bpm: 120, meter: maxMeter + 1 }] }),
-            ),
-        RangeError,
-    )
-    assert.throws(() => buildTimingState(start, sampleMapped({ offset: Number.NaN })), RangeError)
-    assert.throws(
-        () => buildTimingState(start, sampleMapped({ offset: Number.POSITIVE_INFINITY })),
-        RangeError,
-    )
-    assert.throws(
-        () =>
-            buildTimingState(
-                start,
-                sampleMapped({
-                    bpms: [
-                        { beat: 0, bpm: 120, meter: 4 },
-                        { beat: maxBeat + 1, bpm: 120, meter: 4 },
-                    ],
+    const [first, last] = sampleDraft.anchors
+    const rejects = (patch: Partial<TimingDraft>, reason: RegExp) =>
+        assert.throws(() => buildTimingState(start, { ...sampleDraft, ...patch }), reason)
+    rejects({ anchors: [last] }, /missingInitialBpm/)
+    rejects({ anchors: [{ ...first, bpm: 0 }] }, /invalidBpm/)
+    rejects({ anchors: [{ ...first, meter: maxMeter + 1 }] }, /invalidMeter/)
+    rejects({ offset: Number.NaN }, /invalidOffset/)
+    rejects({ offset: Number.POSITIVE_INFINITY }, /invalidOffset/)
+    rejects({ anchors: [first, { ...last, beat: maxBeat + 1 }] }, /invalidBeat/)
+    rejects({ anchors: [first, last, { ...last, bpm: 140 }] }, /nonMonotonicBeat/)
+})
+
+test('Apply keeps an imported tempo on a moved marker without allowing a new copy', () => {
+    for (const bpm of [0.5, MAX_TIMING_BPM + 1]) {
+        const tx = createTransaction(baseState())
+        const [imported] = addBpm(tx, { beat: 8, bpm, meter: 4 })
+        const chart = tx.commit([imported!])
+        const draft = importChartToTimingDraft(chart)
+        const anchors = draft.anchors.map((a, i) => (i === 0 ? { ...a, bpm: 137 } : a))
+        const { nextState } = buildTimingState(chart, { ...draft, anchors })
+        assert.equal(nextState.selectedEntities[0], imported)
+        assert.deepEqual(importChartToTimingDraft(nextState).anchors, anchors)
+        const moved = [anchors[0]!, { ...anchors[1]!, beat: 9 }]
+        const edited = buildTimingState(chart, { ...draft, anchors: moved })
+        assert.deepEqual(importChartToTimingDraft(edited.nextState).anchors, moved)
+        assert.throws(
+            () =>
+                buildTimingState(chart, {
+                    ...draft,
+                    anchors: [...anchors, { ...anchors[1]!, id: 'new', beat: 16 }],
                 }),
+            /invalidBpm/,
+        )
+    }
+})
+
+test('Apply leaves untouched BPM stacks and the selection in place', () => {
+    const tx = createTransaction(baseState())
+    const [earlier] = addBpm(tx, { beat: 4, bpm: 180, meter: 3 })
+    addBpm(tx, { beat: 4, bpm: 90, meter: 4 })
+    const chart = tx.commit([earlier!])
+    const draft = importChartToTimingDraft(chart)
+    const offset = buildTimingState(chart, { ...draft, offset: 0.25 })
+    assert.equal(offset.nextState.store, chart.store)
+    assert.equal(offset.nextState.bpms, chart.bpms)
+    assert.equal(offset.nextState.selectedEntities, chart.selectedEntities)
+    assert.deepEqual(offset.input, {
+        id: 'nse.header.set',
+        data: { field: 'bgmOffset', before: 0, after: 0.25 },
+    })
+
+    const edit = (index: number) =>
+        buildTimingState(chart, {
+            ...draft,
+            anchors: draft.anchors.map((anchor, i) =>
+                i === index ? { ...anchor, bpm: 145 } : anchor,
             ),
-        RangeError,
-    )
-    assert.throws(
-        () =>
-            buildTimingState(
-                start,
-                sampleMapped({
-                    bpms: [
-                        { beat: 0, bpm: 120, meter: 4 },
-                        { beat: 4, bpm: 130, meter: 4 },
-                        { beat: 4, bpm: 140, meter: 4 },
-                    ],
-                }),
-            ),
-        RangeError,
-    )
+        })
+    const stack = (state: typeof chart) =>
+        collectBpmEntities(state)
+            .filter((b) => b.beat === 4)
+            .map((b) => b.bpm)
+    const other = edit(0)
+    assert.deepEqual(stack(other.nextState), [180, 90])
+    assert.equal(other.nextState.selectedEntities[0], earlier)
+    assert.deepEqual(other.input, { id: 'nse.bpm.timing', data: { sections: 3, replaced: 3 } })
+    const changed = edit(1)
+    assert.deepEqual(stack(changed.nextState), [145])
+    assert.deepEqual(changed.nextState.selectedEntities, [])
+})
+
+test('reversing a nudge or Beat Time edit leaves a BPM stack intact', () => {
+    const tx = createTransaction(baseState())
+    const [earlier] = addBpm(tx, { beat: 4, bpm: 180, meter: 3 })
+    addBpm(tx, { beat: 4, bpm: 150, meter: 4 })
+    addBpm(tx, { beat: 5, bpm: 120, meter: 4 })
+    const chart = tx.commit([earlier!])
+    const draft = { ...importChartToTimingDraft(chart), offset: 0.15 }
+    for (const lock of [false, true]) {
+        const history = createTimingDraftHistory(draft)
+        const commit = (edit: ReturnType<typeof setTime>) => {
+            assert.ok(edit.ok)
+            history.commit(edit.draft, edit.selectedId)
+        }
+        for (const ms of [10, -10]) commit(nudgeSectionByMs(history.current().draft, 1, ms, lock))
+        for (const t of [2.551, 2.55]) commit(setTime(history.current().draft, 2, t, lock))
+        const restored = history.current().draft
+        assert.deepEqual(restored, draft)
+        assert.equal(buildTimingState(chart, restored).nextState.store, chart.store)
+    }
 })
 
 const makeOperation = (input: NativeOperationInput) =>
@@ -166,8 +181,8 @@ test('applying a timing map updates BPMs, offset and attached slide ticks atomic
     addBpm(tx, { beat: 8, bpm: 90, meter: 4 })
     const slideId = createSlideId()
     const head = addNote(tx, slideId, noteObject(0))
-    const tick = addNote(tx, slideId, noteObject(12, true))
-    const tail = addNote(tx, slideId, noteObject(24))
+    addNote(tx, slideId, noteObject(12, true))
+    addNote(tx, slideId, { ...noteObject(24), left: 5 })
     const initialBpm = collectBpmEntities(initial)[0]!
     const prepared = {
         ...tx.commit([initialBpm, head[0]!]),
@@ -189,7 +204,7 @@ test('applying a timing map updates BPMs, offset and attached slide ticks atomic
         true,
     )
 
-    const { nextState, input } = buildTimingState(before, sampleMapped())
+    const { nextState, input } = buildTimingState(before, sampleDraft)
     assert.deepEqual(input, {
         id: 'nse.bpm.timing',
         data: {
@@ -219,11 +234,16 @@ test('applying a timing map updates BPMs, offset and attached slide ticks atomic
         true,
     )
     assert.equal(after.store.slides.note.get(slideId)?.length, 3)
-    assert.ok(tick[0] && tail[0])
+    // With the faster section last, beat 12 falls past the midpoint between -1 and 5.
+    const tickLeft = (state: typeof before) =>
+        state.store.slides.note.get(slideId)!.find((note) => note.isAttached)!.left
+    assert.ok(tickLeft(before) < 2)
+    assert.ok(tickLeft(after) > 2)
 
     undoState()
     const undone = liveState.value
     assert.equal(undone.bgm.offset, 0.25)
+    assert.equal(tickLeft(undone), tickLeft(before))
     const undoneBpms = collectBpmEntities(undone).sort((a, b) => a.beat - b.beat)
     assert.deepEqual(
         undoneBpms.map(({ beat, bpm, meter }) => ({ beat, bpm, meter })),
@@ -236,6 +256,7 @@ test('applying a timing map updates BPMs, offset and attached slide ticks atomic
     redoState()
     const redone = liveState.value
     assert.equal(redone.bgm.offset, -0.375)
+    assert.equal(tickLeft(redone), tickLeft(after))
     assert.equal(collectBpmEntities(redone).length, 2)
 })
 

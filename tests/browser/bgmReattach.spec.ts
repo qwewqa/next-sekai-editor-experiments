@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { installTestPlatform, waitForStartup } from './editorFixture'
+import { wav } from './levelInfoFiles'
 import { pressSave, submitSave } from './saveFlows'
 import { skipWhereTheEditorCannotStart } from './webkitSupport'
 
@@ -8,27 +9,6 @@ import { skipWhereTheEditorCannotStart } from './webkitSupport'
 
 // A WebKit build without OffscreenCanvas (Playwright's on Windows) cannot start the editor.
 skipWhereTheEditorCannotStart()
-
-const wav = (seconds: number, tone = 5) => {
-    const sampleRate = 8000
-    const length = Math.round(seconds * sampleRate)
-    const data = Buffer.alloc(44 + length * 2)
-    data.write('RIFF', 0)
-    data.writeUInt32LE(data.length - 8, 4)
-    data.write('WAVEfmt ', 8)
-    data.writeUInt32LE(16, 16)
-    data.writeUInt16LE(1, 20)
-    data.writeUInt16LE(1, 22)
-    data.writeUInt32LE(sampleRate, 24)
-    data.writeUInt32LE(sampleRate * 2, 28)
-    data.writeUInt16LE(2, 32)
-    data.writeUInt16LE(16, 34)
-    data.write('data', 36)
-    data.writeUInt32LE(length * 2, 40)
-    for (let i = 0; i < length; i++)
-        data.writeInt16LE(Math.round(Math.sin(i / tone) * 12000), 44 + i * 2)
-    return data
-}
 
 /** The storage hooks and a quiet layout in every page of the test, surviving reloads. */
 test.beforeEach(async ({ page }) => {
@@ -80,8 +60,7 @@ const pickBgm = async (page: Page, name: string, buffer: Buffer) => {
 /** The live BGM as the page holds it. */
 const liveBgm = (page: Page) =>
     page.evaluate(async () => {
-        const { liveState } =
-            (await import('/src/history/stack.ts')) as typeof import('../../src/history/stack')
+        const { liveState } = await import('/src/history/stack.ts')
         const { bgm } = liveState.value
         return {
             hash: bgm.meta?.hash,
@@ -94,8 +73,7 @@ const liveBgm = (page: Page) =>
 
 const loadEventKinds = (page: Page) =>
     page.evaluate(async () => {
-        const { loadEvents } =
-            (await import('/src/local/startup/events.ts')) as typeof import('../../src/local/startup/events')
+        const { loadEvents } = await import('/src/local/startup/events.ts')
         return loadEvents.value.map((event) => event.kind)
     })
 
@@ -127,10 +105,8 @@ test.describe('a reload', () => {
 /** Removes a BGM's row from the media store, as cleanup in another tab does. */
 const dropMedia = (page: Page, hash: string) =>
     page.evaluate(async (hash) => {
-        const { DB_NAME, hashKey } =
-            (await import('/src/local/db.ts')) as typeof import('../../src/local/db')
-        const { fromHex16 } =
-            (await import('/src/local/hash.ts')) as typeof import('../../src/local/hash')
+        const { DB_NAME, hashKey } = await import('/src/local/db.ts')
+        const { fromHex16 } = await import('/src/local/hash.ts')
         const db = await new Promise<IDBDatabase>((resolve, reject) => {
             const open = indexedDB.open(DB_NAME)
             open.onsuccess = () => resolve(open.result)
@@ -391,9 +367,7 @@ test.describe('with a stored BGM', () => {
         expect(bytes.equals(file)).toBe(true)
     })
 
-    test('the BGM dialog says a BGM nothing holds is not loaded, and has nothing to download', async ({
-        page,
-    }) => {
+    test('the BGM dialog names the missing file and offers to choose audio', async ({ page }) => {
         await visit(page)
         await pickBgm(page, 'pick.wav', wav(0.5))
         const { hash } = await liveBgm(page)
@@ -402,7 +376,8 @@ test.describe('with a stored BGM', () => {
         await expect(page.getByText('The BGM is not loaded.', { exact: true })).toBeVisible()
         await page.keyboard.press('m')
         const modal = page.getByRole('dialog')
-        await expect(modal.locator('input[type="button"]')).toHaveValue('BGM not loaded')
+        await expect(modal).toContainText('pick.wav · BGM not loaded')
+        await expect(modal.getByRole('button', { name: 'Choose Audio…' })).toBeVisible()
         await expect(modal.getByRole('button', { name: 'Download BGM' })).toHaveCount(0)
     })
 })

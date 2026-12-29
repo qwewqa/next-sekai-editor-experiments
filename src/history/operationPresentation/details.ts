@@ -383,16 +383,9 @@ const nativeRecord = (
         case 'nse.bpm.timing': {
             const { sections, replaced, offset } = operation.data
             rows.push(
-                ...valueRow(
-                    'sections',
-                    d.timingSections,
-                    plain(message(context, d.counts.bpm, sections)),
-                ),
-                ...valueRow(
-                    'replaced',
-                    d.replacedBpms,
-                    plain(message(context, d.counts.bpm, replaced)),
-                ),
+                ...(replaced === sections
+                    ? valueRow('sections', d.bpmChanges, plain(numberText(sections, context)))
+                    : numberChange('sections', d.bpmChanges, replaced, sections, context)),
             )
             if (offset)
                 rows.push(

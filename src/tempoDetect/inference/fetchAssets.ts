@@ -17,8 +17,8 @@ function isOffline(): boolean {
     return nav.onLine === false
 }
 
-function isSignalAborted(signal: AbortSignal): boolean {
-    return signal.aborted
+function isSignalAborted(signal?: AbortSignal): boolean {
+    return signal?.aborted === true
 }
 
 async function openCacheSafe(): Promise<Cache | null> {
@@ -33,7 +33,7 @@ async function openCacheSafe(): Promise<Cache | null> {
 async function readResponseWithProgress(
     response: Response,
     expectedBytes: number,
-    signal: AbortSignal,
+    signal?: AbortSignal,
     onProgress?: (fraction: number) => void,
 ): Promise<Uint8Array<ArrayBuffer>> {
     const headerLen = Number(response.headers.get('content-length') ?? 0)
@@ -50,7 +50,7 @@ async function readResponseWithProgress(
     let received = 0
     try {
         for (;;) {
-            if (signal.aborted) {
+            if (signal?.aborted) {
                 await reader.cancel().catch(() => undefined)
                 throw new TempoDetectError('aborted', 'Tempo detection was canceled.')
             }
@@ -90,7 +90,7 @@ async function fetchVerifiedBytes(
     url: string,
     acceptedSha256: readonly string[],
     expectedBytes: number,
-    signal: AbortSignal,
+    signal?: AbortSignal,
     onProgress?: (fraction: number) => void,
 ): Promise<VerifiedAssetBytes> {
     if (isSignalAborted(signal)) {
@@ -179,7 +179,10 @@ export function assetUrl(baseUrl: string, file: string): string {
     return `${normalized}${TEMPO_DETECT_MANIFEST.assetDir}/${file}`
 }
 
-export async function fetchModelConfig(baseUrl: string, signal: AbortSignal): Promise<ModelConfig> {
+export async function fetchModelConfig(
+    baseUrl: string,
+    signal?: AbortSignal,
+): Promise<ModelConfig> {
     const url = assetUrl(baseUrl, TEMPO_DETECT_MANIFEST.configFile)
     const { bytes } = await fetchVerifiedBytes(
         url,
@@ -200,7 +203,7 @@ export async function fetchModelConfig(baseUrl: string, signal: AbortSignal): Pr
 
 export async function fetchModelBundle(
     baseUrl: string,
-    signal: AbortSignal,
+    signal?: AbortSignal,
     onProgress?: (fraction: number) => void,
 ): Promise<VerifiedAssetBytes> {
     const url = assetUrl(baseUrl, TEMPO_DETECT_MANIFEST.bundleFile)
@@ -215,7 +218,7 @@ export async function fetchModelBundle(
 
 export async function fetchWasmBinary(
     baseUrl: string,
-    signal: AbortSignal,
+    signal?: AbortSignal,
     onProgress?: (fraction: number) => void,
 ): Promise<Uint8Array<ArrayBuffer>> {
     const url = assetUrl(baseUrl, TEMPO_DETECT_MANIFEST.wasmFile)

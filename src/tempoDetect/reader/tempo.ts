@@ -13,8 +13,8 @@ import {
     PEAK_RADIUS,
     type Platt,
     roundHalfUp,
+    searchSorted,
     sortedMedian,
-    sortedMedianList,
     TEMPO_CLASSES,
     TIE_EPS,
 } from './primitives'
@@ -435,14 +435,16 @@ export function levelEvidence(
     return [bestE > -1e17 ? bestE : Number.NEGATIVE_INFINITY, bestO]
 }
 
-export function barDurationIn(barTimes: Float64Array, line: Line): number | null {
-    if (barTimes.length === 0) return null
-    const inside: number[] = []
-    for (const t of barTimes) {
-        if (t >= line.lo && t <= line.hi) inside.push(t)
-    }
-    if (inside.length < BAR_MIN_FOR_DUR + 1) return null
-    return sortedMedian(diffArray(Float64Array.from(inside)))
+/** The median interval between downbeats in the given part of a sorted track. */
+export function barDurationIn(
+    barTimes: Float64Array,
+    { lo, hi }: Pick<Line, 'lo' | 'hi'>,
+): number | null {
+    const first = searchSorted(barTimes, lo)
+    let end = first
+    while (end < barTimes.length && (barTimes[end] ?? Infinity) <= hi) end++
+    if (end - first < BAR_MIN_FOR_DUR + 1) return null
+    return sortedMedian(diffArray(barTimes.subarray(first, end)))
 }
 
 export function levelPathDp(
@@ -625,7 +627,7 @@ export function doubledSignsForHalve(
     if (evenV.length + oddV.length < minBeats || bar0V.length === 0 || bar4V.length === 0) {
         return null
     }
-    const beatGap = sortedMedianList(oddV) - sortedMedianList(evenV)
-    const barGap = sortedMedianList(bar4V) - sortedMedianList(bar0V)
+    const beatGap = sortedMedian(oddV) - sortedMedian(evenV)
+    const barGap = sortedMedian(bar4V) - sortedMedian(bar0V)
     return [beatGap, barGap]
 }

@@ -49,34 +49,11 @@ import { scaleSelectionWithReceipt } from '../../src/state/operations/scaleSelec
 import { editTimeScale, editTimeScaleWithReceipt } from '../../src/state/operations/timeScale'
 import { getInStoreGrid } from '../../src/state/store/grid'
 import { createTransaction } from '../../src/state/transaction'
+import { note as chartNote } from './chartFixture'
 import { add, baseState, groupId, kinds, stageId } from './sameBeatKinds'
 
-const noteObject = (extra: Partial<NoteObject> = {}): NoteObject => ({
-    groupId: groupId(1),
-    stageId: stageId(1),
-    beat: 2,
-    elevation: 0,
-    noteStyle: 'default',
-    connectorStyle: 'default',
-    noteType: 'default',
-    isAttached: false,
-    left: -2,
-    size: 3,
-    isCritical: false,
-    flickDirection: 'none',
-    isFake: false,
-    sfx: 'default',
-    isConnectorSeparator: false,
-    connectorType: 'active',
-    connectorEase: 'linear',
-    connectorIsFake: false,
-    connectorActiveIsCritical: false,
-    connectorGuideAlpha: 1,
-    connectorLayer: 'top',
-    connectorIsPassThrough: false,
-    connectorPresentation: 'default',
-    ...extra,
-})
+const noteObject = (extra: Partial<NoteObject> = {}) =>
+    chartNote(2, -2, { elevation: 0, size: 3, ...extra })
 
 const withNotes = (objects: Partial<NoteObject>[], sameSlide = false) => {
     const transaction = createTransaction(baseState())
@@ -997,19 +974,15 @@ test('owner.duplicate: the copies of the objects are counted, and nothing copied
 test('origin, continue, restore, recovery and the file events carry their own fields only', () => {
     const detected = buildTimingState(baseState(), {
         offset: 0.125,
-        bpms: [
-            { beat: 0, bpm: 128, meter: 4 },
-            { beat: 32, bpm: 160, meter: 4 },
+        anchors: [
+            { id: 'a', beat: 0, bpm: 128, meter: 4 },
+            { id: 'b', beat: 32, bpm: 160, meter: 4 },
         ],
-        sections: [],
-        previewBeats: [],
     })
     accepted(detected.input)
     const detectedNoOffset = buildTimingState(baseState(), {
         offset: 0,
-        bpms: [{ beat: 0, bpm: 140, meter: 4 }],
-        sections: [],
-        previewBeats: [],
+        anchors: [{ id: 'a', beat: 0, bpm: 140, meter: 4 }],
     })
     accepted(detectedNoOffset.input)
     accepted({ id: 'nse.origin', data: { origin: 'new' } })

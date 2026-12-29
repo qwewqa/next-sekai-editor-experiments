@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, useTemplateRef, watch, watchEffect, type Ref } from 'vue'
 import { isDynamicStages } from '../history/dynamicStages.ts'
-import { liveState, slotLoading } from '../history'
+import { decodeOperation } from '../history/operations'
+import { isPlaying } from '../player'
+import { headStep, isPristine, isPeeking, liveState, slotLoading } from '../history'
 import { folderPathParts, templateParts, type NamePart } from '../chart/folders'
 import { groupFolders, groups } from '../history/groups'
 import { stageFolders, stages } from '../history/stages'
@@ -10,8 +12,12 @@ import { detection } from '../platform/detect'
 import { settings } from '../settings'
 import { interpolateRaw } from '../utils/interpolate'
 import { vFocusRescue } from '../directives/focusRescue'
+import { findIntegral } from '../state/integrals'
+import { formatBpm } from '../utils/format'
 import LevelEditorCanvas from './canvas/LevelEditorCanvas.vue'
 import { commands } from './commands'
+import OpenIcon from './commands/open/OpenIcon.vue'
+import TimingIcon from './commands/timing/TimingIcon.vue'
 import { runCommand } from './commands/runCommand'
 import ManageGroupsIcon from './commands/manageGroups/ManageGroupsIcon.vue'
 import ManageStagesIcon from './commands/manageStages/ManageStagesIcon.vue'
@@ -39,7 +45,9 @@ import EditorToolModalHost from './EditorToolModalHost.vue'
 import { hasToolModal } from './toolModals'
 import { switchToolTo, tool, toolName, type ToolName } from './tools'
 import { brushProperties } from './tools/brush'
+import { useRootFontSize } from './useRootFontSize'
 import { view } from './view'
+import { timingChartTime } from '.'
 import { workspaceLayout } from './workspace'
 import ResizeHandle from './workspace/ResizeHandle.vue'
 import { formatCount } from '../utils/size'
@@ -51,8 +59,24 @@ useControlLifecycle()
 const container: Ref<HTMLDivElement | null> = useTemplateRef('container')
 const host = useTemplateRef<HTMLDivElement>('host')
 const hostWidth = ref(0)
-const compactStatus = computed(() => hostWidth.value < 768)
-const iconStatus = computed(() => hostWidth.value < 320)
+const rem = useRootFontSize()
+const compactStatus = computed(() => hostWidth.value < 48 * rem.value)
+const iconStatus = computed(() => hostWidth.value < 20 * rem.value)
+const bpmLabel = computed(() => {
+    const { s } = findIntegral(liveState.value.bpms, 'y', timingChartTime.value)
+    return `${formatBpm(60 / s)} ${i18n.value.modals.form.bpm.label}`
+})
+
+const isNewChart = computed(() => {
+    const step = headStep.value
+    if (!isPristine.value || isPeeking.value || step?.kind !== 'init') return false
+    const decoded = decodeOperation(step.operation)
+    return (
+        decoded.status === 'known' &&
+        decoded.operation.id === 'nse.origin' &&
+        decoded.operation.data.origin === 'new'
+    )
+})
 const statusItems = ['tool', 'label', 'warning', 'group', 'stage', 'division'] as const
 watch(host, (element, _, cleanup) => {
     if (!element) return
@@ -204,9 +228,11 @@ watch(
     },
 )
 
-// A scope label runs its manage command, as the toolbar tool and its hotkey do.
-const onStatusChip = (event: MouseEvent, item: 'group' | 'stage') => {
-    void runCommand(commands[item === 'group' ? 'manageGroups' : 'manageStages'], 'panel')
+const onPanelCommand = (
+    event: MouseEvent,
+    command: 'manageGroups' | 'manageStages' | 'timing' | 'open',
+) => {
+    void runCommand(commands[command], 'panel')
     // Pointer clicks return keyboard shortcuts to the editor.
     if (event.detail > 0) (event.currentTarget as HTMLElement).blur()
 }
@@ -306,7 +332,26 @@ const stageCount = computed(() =>
                 </template>
                 <PeekBar />
                 <ChangeBand />
-                <LevelEditorNotification pane="main" />
+                <LevelEditorNotification pane="main">
+                    <template
+                        v-if="isNewChart && toolName === 'select' && view.time === 0 && !isPlaying"
+                        #default="{ clearance }"
+                    >
+                        <div
+                            class="start-space flex w-full shrink-0 items-center justify-center"
+                            :style="{ height: `calc(50% - ${clearance / 2}px - 0.75rem)` }"
+                        >
+                            <button
+                                type="button"
+                                class="start-open btn btn-secondary pointer-events-auto min-h-9 max-w-full items-center gap-2 rounded-full px-4 py-1 text-sm leading-tight text-balance"
+                                @click="onPanelCommand($event, 'open')"
+                            >
+                                <OpenIcon class="size-4 shrink-0 fill-current" />
+                                {{ i18n.commands.open.start }}
+                            </button>
+                        </div>
+                    </template>
+                </LevelEditorNotification>
                 <LevelEditorToolbar v-if="!hasToolModal('main')" pane="main" />
                 <EditorToolModalHost pane="main" />
             </div>
@@ -375,7 +420,9 @@ const stageCount = computed(() =>
                             ? i18n.commands.manageGroups.title
                             : i18n.commands.manageStages.title
                     "
-                    @click="onStatusChip($event, item)"
+                    @click="
+                        onPanelCommand($event, item === 'group' ? 'manageGroups' : 'manageStages')
+                    "
                 />
                 <span
                     v-else-if="item === 'division' && !compactStatus"
@@ -384,11 +431,34 @@ const stageCount = computed(() =>
                     >1/{{ view.division }}</span
                 >
             </template>
+            <button
+                v-if="!isPeeking"
+                type="button"
+                class="ghost focus-out ghost-chrome flex min-w-8 shrink-0 items-center justify-center gap-1 tabular-nums"
+                :title="i18n.commands.timing.title"
+                :aria-label="`${bpmLabel} · ${i18n.commands.timing.title}`"
+                @click="onPanelCommand($event, 'timing')"
+            >
+                <TimingIcon />
+                <span v-if="hostWidth >= 30 * rem">{{ bpmLabel }}</span>
+            </button>
         </div>
     </div>
 </template>
 
 <style scoped>
+.start-space {
+    container-type: size;
+}
+.start-open {
+    display: none;
+}
+@container (width >= 10rem) and (height >= 2.75rem) {
+    .start-open {
+        display: flex;
+    }
+}
+
 .slot-busy,
 .slot-busy :deep(*) {
     cursor: progress !important;

@@ -55,7 +55,7 @@ export function sampleBeatBars(
 }
 
 export function barCountsFromPeaks(
-    bk: Peaks,
+    bk: Pick<Peaks, 'times' | 'probs'>,
     startS: number,
     period: number,
     endS: number,
@@ -408,6 +408,40 @@ export function barTrackDp(
     return out
 }
 
+// Pick the first beat of the bar from downbeat peaks in [k0, k1).
+// With no peaks on the grid, use the probability at each beat.
+export function voteBarPhase(
+    pidx: Int32Array,
+    pw: Float64Array,
+    pBar: Float64Array,
+    c: number,
+    k0: number,
+    k1: number,
+) {
+    const votes = new Float64Array(c)
+    let voteSum = 0.0
+    for (let i = 0; i < pidx.length; i++) {
+        const beat = pidx[i] ?? 0
+        if (beat < k0 || beat >= k1) continue
+        const r = modInt(beat, c)
+        const w = pw[i] ?? 0
+        votes[r] = (votes[r] ?? 0) + w
+        voteSum += w
+    }
+    if (voteSum <= 0.0) {
+        const lim = Math.min(k1, pBar.length)
+        for (let k = k0; k < lim; k++) {
+            const r = modInt(k, c)
+            votes[r] = (votes[r] ?? 0) + (pBar[k] ?? 0)
+        }
+    }
+    let ph = 0
+    for (let r = 1; r < c; r++) {
+        if ((votes[r] ?? 0) > (votes[ph] ?? 0) + TIE_EPS) ph = r
+    }
+    return ph
+}
+
 export function rankBarPhases(
     zBar: Float64Array,
     pBar: Float64Array,
@@ -598,26 +632,6 @@ export function decodeSectionBars(
             meterUncertain = unc
         }
 
-        const votes = new Float64Array(c)
-        let voteSum = 0.0
-        for (let i = 0; i < pidx.length; i++) {
-            const r = modInt(pidx[i] ?? 0, c)
-            const w = pw[i] ?? 0
-            votes[r] = (votes[r] ?? 0) + w
-            voteSum += w
-        }
-        if (voteSum <= 0.0) {
-            const lim = Math.min(k1, pBar.length)
-            for (let k = k0; k < lim; k++) {
-                const r = modInt(k, c)
-                votes[r] = (votes[r] ?? 0) + (pBar[k] ?? 0)
-            }
-        }
-        let ph = 0
-        for (let r = 1; r < c; r++) {
-            if ((votes[r] ?? 0) > (votes[ph] ?? 0) + TIE_EPS) ph = r
-        }
-
         const evArr = new Float64Array(k1 - k0)
         for (let i = 0; i < pidx.length; i++) {
             const offset = (pidx[i] ?? 0) - k0
@@ -701,6 +715,7 @@ export function decodeSectionBars(
             continue
         }
 
+        const ph = voteBarPhase(pidx, pw, pBar, c, k0, k1)
         const rel: number[] = []
         for (let k = k0; k < k1; k++) {
             if (modInt(k - ph, c) === 0) rel.push(k - k0)

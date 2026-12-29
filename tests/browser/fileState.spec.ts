@@ -1,4 +1,7 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
+import { confirmWhenReady } from './confirmWhenReady'
+import { en } from './messages'
+import { prompts } from './saveFlows'
 
 // The file state: the label's "•" and title, the one chip slot and
 // its dialogs, the close prompts and their setting, and Help's file lines.
@@ -25,8 +28,7 @@ const visit = async (page: Page) => {
         .poll(
             () =>
                 page.evaluate(async () => {
-                    const { startupGate } =
-                        (await import('/src/startup/gate.ts')) as typeof import('../../src/startup/gate')
+                    const { startupGate } = await import('/src/startup/gate.ts')
                     return startupGate.phase
                 }),
             { timeout: 20_000 },
@@ -45,9 +47,6 @@ const settled = (page: Page) =>
             }),
         )
         .toBe(true)
-
-/** A dialog ignores presses in its first moments. */
-const afterGuard = (page: Page) => page.waitForTimeout(400)
 
 const label = (page: Page) => page.locator('[data-status-text]')
 const button = (page: Page) => page.locator('[data-status-label]')
@@ -97,43 +96,29 @@ const bindFile = (
     file: { name: string; event: 'saved' | 'downloaded' | 'opened'; at?: number },
 ) =>
     page.evaluate(async (file) => {
-        const { bindFile } =
-            (await import('/src/editor/file/state.ts')) as typeof import('../../src/editor/file/state')
-        const { liveState } =
-            (await import('/src/history/stack.ts')) as typeof import('../../src/history/stack')
+        const { bindFile } = await import('/src/editor/file/state.ts')
+        const { liveState } = await import('/src/history/stack.ts')
         bindFile({ ...file, at: file.at ?? Date.now() }, liveState.value)
     }, file)
 
 const edit = (page: Page, initialLife: number) =>
     page.evaluate(async (initialLife) => {
-        const { pushState, state } =
-            (await import('/src/history/index.ts')) as typeof import('../../src/history')
-        const { initialLife: operation } =
-            (await import('/tests/helpers/historySteps.ts')) as typeof import('../helpers/historySteps')
+        const { pushState, state } = await import('/src/history/index.ts')
+        const { initialLife: operation } = await import('/tests/helpers/historySteps.ts')
         pushState(operation(state.value.initialLife, initialLife), { ...state.value, initialLife })
     }, initialLife)
 
 const undo = (page: Page) =>
     page.evaluate(async () => {
-        const { undoState } =
-            (await import('/src/history/index.ts')) as typeof import('../../src/history')
+        const { undoState } = await import('/src/history/index.ts')
         undoState()
     })
 
 const finding = (page: Page, kind: 'changed' | 'newer' | 'missing' | undefined) =>
     page.evaluate(async (kind) => {
-        const { setDiskFinding } =
-            (await import('/src/editor/file/state.ts')) as typeof import('../../src/editor/file/state')
+        const { setDiskFinding } = await import('/src/editor/file/state.ts')
         setDiskFinding(kind)
     }, kind)
-
-/** Whether closing the page now would raise the browser's prompt (the handler held the event). */
-const prompts = (page: Page) =>
-    page.evaluate(() => {
-        const event = new Event('beforeunload', { cancelable: true })
-        window.dispatchEvent(event)
-        return event.defaultPrevented
-    })
 
 test.describe('the label and the title', () => {
     test('a bound session shows a bullet while its content differs from the file event', async ({
@@ -166,8 +151,7 @@ test.describe('the label and the title', () => {
         await visit(page)
         await bindFile(page, { name: 'coconut.nxsp', event: 'saved' })
         await page.evaluate(async () => {
-            const { replaceState, state } =
-                (await import('/src/history/index.ts')) as typeof import('../../src/history')
+            const { replaceState, state } = await import('/src/history/index.ts')
             replaceState({ ...state.value, selectedEntities: [] })
         })
         await expect(label(page)).toHaveText('coconut.nxsp')
@@ -181,8 +165,7 @@ test.describe('the label and the title', () => {
         await visit(page)
         await bindFile(page, { name: 'coconut.nxsp', event: 'saved' })
         await page.evaluate(async () => {
-            const { session } =
-                (await import('/src/history/session.ts')) as typeof import('../../src/history/session')
+            const { session } = await import('/src/history/session.ts')
             session.value = { ...session.value, name: 'Coconut (Master)' }
         })
         await edit(page, 990)
@@ -205,8 +188,7 @@ test.describe('the label and the title', () => {
         await expect(page).toHaveTitle('coconut-v2.nxsp – Next SEKAI Editor')
         // A Name equal to the bound file's stem is the same name.
         await page.evaluate(async () => {
-            const { session } =
-                (await import('/src/history/session.ts')) as typeof import('../../src/history/session')
+            const { session } = await import('/src/history/session.ts')
             session.value = { ...session.value, name: 'coconut-v2' }
         })
         await expect(label(page)).toHaveText('coconut-v2.nxsp')
@@ -250,14 +232,12 @@ test.describe('the label and the title', () => {
             await visit(page)
             await bindFile(page, { name: 'coconut-long-working-copy.nxsp', event: 'saved' })
             await page.evaluate(async () => {
-                const { session } =
-                    (await import('/src/history/session.ts')) as typeof import('../../src/history/session')
+                const { session } = await import('/src/history/session.ts')
                 session.value = { ...session.value, name: 'A Very Long Distinct Display Name' }
             })
             await edit(page, 990)
             await page.evaluate(async () => {
-                const { raised } =
-                    (await import('/src/editor/file/state.ts')) as typeof import('../../src/editor/file/state')
+                const { raised } = await import('/src/editor/file/state.ts')
                 raised.notStored.value = true
             })
             await expect(page.locator('[data-status-name]')).toHaveCount(0)
@@ -283,14 +263,10 @@ test.describe('the label and the title', () => {
                 await seed(context, { os: 'ios', engine: 'webkit' })
                 await visit(page)
                 const expected = await page.evaluate(async (locale) => {
-                    const { session } =
-                        (await import('/src/history/session.ts')) as typeof import('../../src/history/session')
-                    const { settings } =
-                        (await import('/src/settings.ts')) as typeof import('../../src/settings')
-                    const { i18n } =
-                        (await import('/src/i18n/index.ts')) as typeof import('../../src/i18n')
-                    const { raised } =
-                        (await import('/src/editor/file/state.ts')) as typeof import('../../src/editor/file/state')
+                    const { session } = await import('/src/history/session.ts')
+                    const { settings } = await import('/src/settings.ts')
+                    const { i18n } = await import('/src/i18n/index.ts')
+                    const { raised } = await import('/src/editor/file/state.ts')
                     settings.locale = locale
                     session.value = {
                         ...session.value,
@@ -324,10 +300,7 @@ test.describe('the label and the title', () => {
                 )
                 // The file line is the status label's text.
                 const full = await page.evaluate(
-                    async () =>
-                        (
-                            (await import('/src/editor/labelText.ts')) as typeof import('../../src/editor/labelText')
-                        ).statusText.value,
+                    async () => (await import('/src/editor/labelText.ts')).statusText.value,
                 )
                 await button(page).click()
                 await expect(page.locator('[data-status-summary]')).toHaveText(full)
@@ -348,10 +321,8 @@ test.describe('the label and the title', () => {
             await seed(context)
             await visit(page)
             await page.evaluate(async () => {
-                const { liveState, replaceState } =
-                    (await import('/src/history/stack.ts')) as typeof import('../../src/history/stack')
-                const { settings } =
-                    (await import('/src/settings.ts')) as typeof import('../../src/settings')
+                const { liveState, replaceState } = await import('/src/history/stack.ts')
+                const { settings } = await import('/src/settings.ts')
                 replaceState({ ...liveState.value, isDynamicStages: true })
                 settings.groupsPosition = 'disabled'
                 settings.stagesPosition = 'disabled'
@@ -366,7 +337,14 @@ test.describe('the label and the title', () => {
             expect(await bar.boundingBox()).toEqual(before)
             expect(await page.locator('canvas.editor-chart').boundingBox()).toEqual(chart)
             const buttons = bar.locator(':scope > button')
-            await expect(buttons).toHaveCount(4)
+            const dialogs = [
+                'Level Info',
+                '“coconut.nxsp” Changed',
+                'Manage Groups',
+                'Manage Stages',
+                'Timing Editor',
+            ]
+            await expect(buttons).toHaveCount(dialogs.length)
             const targets = await buttons.evaluateAll((elements) =>
                 elements.map((element) => {
                     const box = element.getBoundingClientRect()
@@ -395,31 +373,13 @@ test.describe('the label and the title', () => {
                 expect(target.height).toBe(32)
                 expect(target.ownEdges).toBe(true)
                 expect(target.pseudo).toBe('none')
-                if (index && target.top === targets[index - 1]!.top)
-                    expect(target.left - targets[index - 1]!.right).toBeGreaterThanOrEqual(4)
+                expect(target.top).toBe(targets[0]!.top)
+                if (index) expect(target.left - targets[index - 1]!.right).toBeGreaterThanOrEqual(4)
             }
-            expect(targets[0]!.top).toBe(targets[1]!.top)
-            expect(targets[2]!.top).toBe(targets[0]!.top)
-            expect(targets[3]!.top).toBe(targets[2]!.top)
-            const dialogs = [
-                'Level Info',
-                '“coconut.nxsp” Changed',
-                'Manage Groups',
-                'Manage Stages',
-            ]
             for (const [index, title] of dialogs.entries()) {
-                const control = buttons.nth(index)
-                for (const edge of ['left', 'center', 'right'] as const) {
-                    const box = (await control.boundingBox())!
-                    await page.touchscreen.tap(
-                        box.x +
-                            (edge === 'left'
-                                ? 1
-                                : edge === 'right'
-                                  ? box.width - 1
-                                  : box.width / 2),
-                        box.y + box.height / 2,
-                    )
+                const { left, width, right, top, height } = targets[index]!
+                for (const x of [left + 1, left + width / 2, right - 1]) {
+                    await page.touchscreen.tap(x, top + height / 2)
                     await expect(
                         page.getByRole('dialog', { name: title, exact: true }),
                     ).toBeVisible()
@@ -428,10 +388,9 @@ test.describe('the label and the title', () => {
                 }
             }
             await page.emulateMedia({ forcedColors: 'active' })
-            await page.keyboard.press('Shift')
+            await buttons.first().focus()
+            await page.keyboard.press('Shift+Tab')
             for (const control of await buttons.all()) {
-                await control.focus()
-                await page.keyboard.press('Shift+Tab')
                 await page.keyboard.press('Tab')
                 await expect(control).toBeFocused()
                 expect(
@@ -441,11 +400,6 @@ test.describe('the label and the title', () => {
                         width: getComputedStyle(element).outlineWidth,
                     })),
                 ).toEqual({ visible: true, outline: 'solid', width: '4px' })
-            }
-            await buttons.first().focus()
-            for (let index = 0; index < 4; index++) {
-                await expect(buttons.nth(index)).toBeFocused()
-                if (index < 3) await page.keyboard.press('Tab')
             }
             await finding(page, undefined)
             await expect(chip(page)).toBeHidden()
@@ -467,17 +421,13 @@ test.describe('the label and the title', () => {
             const file = `coconut-${'abcdefghij'.repeat(60)}.nxsp`
             await bindFile(page, { name: file, event: 'saved' })
             await page.evaluate(async () => {
-                const { settings } =
-                    (await import('/src/settings.ts')) as typeof import('../../src/settings')
+                const { settings } = await import('/src/settings.ts')
                 settings.toolbar = [['properties']]
             })
             await edit(page, 990)
             // The file line is the status label's text.
             const full = await page.evaluate(
-                async () =>
-                    (
-                        (await import('/src/editor/labelText.ts')) as typeof import('../../src/editor/labelText')
-                    ).statusText.value,
+                async () => (await import('/src/editor/labelText.ts')).statusText.value,
             )
             const seq = () =>
                 page.evaluate(() => {
@@ -492,9 +442,8 @@ test.describe('the label and the title', () => {
                 else
                     await page.evaluate(async () => {
                         const { levelInfo } =
-                            (await import('/src/editor/commands/levelInfo/index.ts')) as typeof import('../../src/editor/commands/levelInfo')
-                        const { runCommand } =
-                            (await import('/src/editor/commands/runCommand.ts')) as typeof import('../../src/editor/commands/runCommand')
+                            await import('/src/editor/commands/levelInfo/index.ts')
+                        const { runCommand } = await import('/src/editor/commands/runCommand.ts')
                         void runCommand(levelInfo, 'button')
                     })
                 const dialog = page.getByRole('dialog', { name: 'Level Info' })
@@ -553,32 +502,22 @@ test.describe('the label and the title', () => {
                 if (route === 'status') await page.keyboard.press('Escape')
                 else if (route === 'toolbar')
                     await dialog.getByRole('button', { name: 'Close', exact: true }).click()
-                else {
-                    await afterGuard(page)
-                    await dialog.getByRole('button', { name: 'Confirm', exact: true }).click()
-                }
+                else await dialog.getByRole('button', { name: 'Confirm', exact: true }).click()
                 await expect(page.getByRole('dialog')).toHaveCount(0)
                 expect(await seq()).toBe(before)
             }
             await button(page).tap()
             await page.getByRole('spinbutton', { name: 'Initial Life', exact: true }).fill('995')
-            await afterGuard(page)
             await page.getByRole('button', { name: 'Confirm', exact: true }).click()
             expect(
                 await page.evaluate(
-                    async () =>
-                        (
-                            (await import('/src/history/stack.ts')) as typeof import('../../src/history/stack')
-                        ).liveState.value.initialLife,
+                    async () => (await import('/src/history/stack.ts')).liveState.value.initialLife,
                 ),
             ).toBe(995)
             await undo(page)
             expect(
                 await page.evaluate(
-                    async () =>
-                        (
-                            (await import('/src/history/stack.ts')) as typeof import('../../src/history/stack')
-                        ).liveState.value.initialLife,
+                    async () => (await import('/src/history/stack.ts')).liveState.value.initialLife,
                 ),
             ).toBe(990)
         })
@@ -595,18 +534,14 @@ test.describe('the label and the title', () => {
             await settled(page)
             const before = await page.evaluate(async () => {
                 const flusher = window.nseFlushTest!.flusher
-                const { peekEntry, entryKey } =
-                    (await import('/src/history/peek.ts')) as typeof import('../../src/history/peek')
+                const { peekEntry, entryKey } = await import('/src/history/peek.ts')
                 const seq = flusher.newestSeq(flusher.session!)
                 await peekEntry(entryKey(flusher.session!.id, seq - 1))
                 return seq
             })
             // The file line is the status label's text.
             const full = await page.evaluate(
-                async () =>
-                    (
-                        (await import('/src/editor/labelText.ts')) as typeof import('../../src/editor/labelText')
-                    ).statusText.value,
+                async () => (await import('/src/editor/labelText.ts')).statusText.value,
             )
             await button(page).tap()
             await expect(page.locator('[data-status-summary]')).toHaveText(full)
@@ -618,11 +553,9 @@ test.describe('the label and the title', () => {
                     .locator('[data-status-summary]')
                     .evaluate((element) => element.closest('fieldset')),
             ).toBeNull()
-            await afterGuard(page)
             await page.getByRole('button', { name: 'OK', exact: true }).click()
             const after = await page.evaluate(async () => {
-                const { state, liveState, isPeeking } =
-                    (await import('/src/history/stack.ts')) as typeof import('../../src/history/stack')
+                const { state, liveState, isPeeking } = await import('/src/history/stack.ts')
                 const flusher = window.nseFlushTest!.flusher
                 return {
                     shown: state.value.initialLife,
@@ -644,10 +577,8 @@ test.describe('the chip', () => {
         await seed(context, { fileSystemAccess: false })
         await visit(page)
         await page.evaluate(async () => {
-            const { bindFile } =
-                (await import('/src/editor/file/state.ts')) as typeof import('../../src/editor/file/state')
-            const { liveState } =
-                (await import('/src/history/stack.ts')) as typeof import('../../src/history/stack')
+            const { bindFile } = await import('/src/editor/file/state.ts')
+            const { liveState } = await import('/src/history/stack.ts')
             bindFile({ name: 'coconut.nxsp', event: 'downloaded' }, liveState.value)
         })
         // The label leaves out an event it cannot date.
@@ -686,8 +617,7 @@ test.describe('the chip', () => {
         await finding(page, 'changed')
         await expect(chipShown(page)).toHaveText('Changed on disk')
         await page.evaluate(async () => {
-            const { raised } =
-                (await import('/src/editor/file/state.ts')) as typeof import('../../src/editor/file/state')
+            const { raised } = await import('/src/editor/file/state.ts')
             raised.notStored.value = true
         })
         await expect(chipShown(page)).toHaveText('Not stored')
@@ -697,8 +627,7 @@ test.describe('the chip', () => {
         // The label takes the warning colour too.
         await expect(button(page)).toHaveClass(/ghost-chrome-warning/)
         const rest = await page.evaluate(async () => {
-            const { chip } =
-                (await import('/src/editor/file/state.ts')) as typeof import('../../src/editor/file/state')
+            const { chip } = await import('/src/editor/file/state.ts')
             return chip.value?.rest
         })
         expect(rest).toEqual(['changedOnDisk'])
@@ -738,8 +667,7 @@ test.describe('the chip', () => {
         await expect(dialog.getByRole('button', { name: 'Keep Editing' })).toBeFocused()
         await expect(dialog.getByRole('button', { name: 'Open the Other Version' })).toBeVisible()
         await expect(dialog.getByText('Your changes stay in Recent Sessions.')).toBeVisible()
-        await afterGuard(page)
-        await dialog.getByRole('button', { name: 'Keep Editing' }).click()
+        await confirmWhenReady(dialog.getByRole('button', { name: 'Keep Editing' }), dialog)
 
         await finding(page, 'missing')
         await expect(chipShown(page)).toHaveText('File missing')
@@ -770,8 +698,7 @@ test.describe('the chip', () => {
         await finding(page, 'changed')
         await expect(chip(page)).toBeVisible()
         await page.evaluate(async () => {
-            const { resetState } =
-                (await import('/src/history/index.ts')) as typeof import('../../src/history')
+            const { resetState } = await import('/src/history/index.ts')
             resetState(false)
         })
         await expect(chip(page)).toBeHidden()
@@ -814,8 +741,7 @@ test.describe('the chip', () => {
             await seed(context)
             await visit(page)
             await page.evaluate(async () => {
-                const { liveState, replaceState } =
-                    (await import('/src/history/stack.ts')) as typeof import('../../src/history/stack')
+                const { liveState, replaceState } = await import('/src/history/stack.ts')
                 replaceState({ ...liveState.value, isDynamicStages: true })
             })
             await bindFile(page, { name: 'coconut.nxsp', event: 'saved' })
@@ -839,12 +765,9 @@ test.describe('the chip', () => {
             await seed(context)
             await visit(page)
             await page.evaluate(async () => {
-                const { liveState, replaceState } =
-                    (await import('/src/history/stack.ts')) as typeof import('../../src/history/stack')
-                const { switchToolTo } =
-                    (await import('/src/editor/tools/index.ts')) as typeof import('../../src/editor/tools')
-                const { settings } =
-                    (await import('/src/settings.ts')) as typeof import('../../src/settings')
+                const { liveState, replaceState } = await import('/src/history/stack.ts')
+                const { switchToolTo } = await import('/src/editor/tools/index.ts')
+                const { settings } = await import('/src/settings.ts')
                 replaceState({ ...liveState.value, isDynamicStages: true })
                 settings.locale = 'fr'
                 switchToolTo('stageTransformEvent')
@@ -883,8 +806,7 @@ test.describe('single-line disclosures', () => {
         await bindFile(page, { name: 'coconut.nxsp', event: 'saved' })
         await finding(page, 'changed')
         await page.evaluate(async () => {
-            const { raised } =
-                (await import('/src/editor/file/state.ts')) as typeof import('../../src/editor/file/state')
+            const { raised } = await import('/src/editor/file/state.ts')
             raised.notStored.value = true
         })
         await chip(page).click()
@@ -893,7 +815,7 @@ test.describe('single-line disclosures', () => {
         await expect(dialog).toContainText(
             '“coconut.nxsp” has changed on disk since you opened or saved it here.',
         )
-        await expect(dialog).not.toContainText('Leaving will discard')
+        await expect(dialog).not.toContainText(en.prompt.notStored)
         await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toHaveCount(1)
         await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeFocused()
         await page.keyboard.press('Escape')
@@ -924,8 +846,7 @@ test.describe('the close prompts', () => {
         await settled(page)
         expect(await prompts(page)).toBe(true)
         await page.evaluate(async () => {
-            const { settings } =
-                (await import('/src/settings.ts')) as typeof import('../../src/settings')
+            const { settings } = await import('/src/settings.ts')
             settings.confirmCloseUnsavedFile = false
         })
         expect(await prompts(page)).toBe(false)
@@ -946,8 +867,7 @@ test.describe('the close prompts', () => {
         await seed(context)
         await visit(page)
         await page.evaluate(async () => {
-            const { openSettings } =
-                (await import('/src/editor/settings/openSettings.ts')) as typeof import('../../src/editor/settings/openSettings')
+            const { openSettings } = await import('/src/editor/settings/openSettings.ts')
             openSettings('localData')
         })
         const row = page.getByRole('switch', { name: 'Ask Before Closing with Unsaved Changes' })
@@ -959,8 +879,7 @@ test.describe('the close prompts', () => {
         await seed(context, { os: 'ios', engine: 'webkit' })
         await visit(ios)
         await ios.evaluate(async () => {
-            const { openSettings } =
-                (await import('/src/editor/settings/openSettings.ts')) as typeof import('../../src/editor/settings/openSettings')
+            const { openSettings } = await import('/src/editor/settings/openSettings.ts')
             openSettings('localData')
         })
         await expect(ios.locator('[data-open-history]')).toBeVisible()
@@ -977,14 +896,12 @@ test.describe('the close prompts', () => {
         await visit(page)
         const hidden = async (capabilities: Record<string, boolean>) => {
             await page.evaluate(async (capabilities) => {
-                const { platform, setPlatformForTests } =
-                    (await import('/src/platform/index.ts')) as typeof import('../../src/platform')
+                const { platform, setPlatformForTests } = await import('/src/platform/index.ts')
                 setPlatformForTests({
                     ...platform,
                     capabilities: { ...platform.capabilities, ...capabilities },
                 })
-                const { openSettings } =
-                    (await import('/src/editor/settings/openSettings.ts')) as typeof import('../../src/editor/settings/openSettings')
+                const { openSettings } = await import('/src/editor/settings/openSettings.ts')
                 openSettings('localData')
             }, capabilities)
             await expect(page.locator('[data-open-history]')).toBeVisible()

@@ -1,6 +1,12 @@
-import { maxBeat } from '../../../chart/limits'
-import { defaultTempoDetectAdjustments, mapReaderResultToChart } from '../../../tempoDetect/reader'
-import { barCountsFromPeaks, rankBarPhases, sampleBeatBars } from '../../../tempoDetect/reader/bars'
+import { defaultBpm } from '../../../chart/bpm'
+import { MAX_LEAD_PAD_S, readerTimingEvents } from '../../../tempoDetect/reader'
+import {
+    BAR_AGREE,
+    BAR_MIN_BARS,
+    barCountsFromPeaks,
+    sampleBeatBars,
+    voteBarPhase,
+} from '../../../tempoDetect/reader/bars'
 import {
     DEFAULT_CALIBRATION,
     DEFAULT_FROZEN_BEAT_A,
@@ -11,109 +17,187 @@ import { SNAP_MARGIN } from '../../../tempoDetect/reader/decode'
 import {
     fitAt,
     fitGrown,
-    fitHeld,
     fitQuick,
+    KEEP_TOL,
     kept,
     lineBpm,
-    SNAP_BEATS,
-    SNAP_S,
+    MIN_PEAKS,
     snapFree,
-    snapHeld,
     type Line,
 } from '../../../tempoDetect/reader/fit'
 import {
-    findPeaksRawLogit,
+    FPS,
+    modInt,
     Platt,
     roundHalfUp,
-    sanitizeInputs,
     searchSorted,
     sortedMedian,
     TIE_EPS,
 } from '../../../tempoDetect/reader/primitives'
-import { levelEvidence } from '../../../tempoDetect/reader/tempo'
+import { barDurationIn, FACTORS, levelEvidence } from '../../../tempoDetect/reader/tempo'
 import type { ReaderV2Result, ReaderV2WeakRegion } from '../../../tempoDetect/types'
 import type {
     CachedTimingModel,
-    FitPreview,
-    FitSectionKind,
+    FitResult,
     FitSectionSummary,
+    TimingAnchor,
     TimingDraft,
-    TimingEditResult,
     TimingSuggestion,
 } from '../types'
 import {
-    addSection,
-    MIN_SECTION_BEAT_GAP,
-    MIN_SECTION_TIME_GAP_S,
-    setBpm,
-    setMeter,
-    WHOLE_BEAT_SNAP_MODEL_TOL_S,
-} from './draft'
+    applyPlan,
+    completePlan,
+    connectSections,
+    join,
+    planFit,
+    suggestedBpm,
+    targets,
+    type Plan,
+} from './alignment'
+import { createTimingAnchorId, MIN_SECTION_TIME_GAP_S } from './draft'
 import {
     findSectionIndexAtAudioS,
+    generateDraftPreviewBeats,
     getAnchorTimesS,
     getSectionEndTimeS,
-    importMappedChartToTimingDraft,
     isTimingDraftEqual,
     isValidTimingBpm,
-    isValidTimingMeter,
     MAX_TIMING_BPM,
     MIN_TIMING_BPM,
     normalizeOffset,
 } from './math'
-import { snapSuggestionBeat, SUGGESTION_HALF_BEAT_TOL_S } from './snap'
+import { BEAT_MATCH_WINDOW_S, DETECTED_RADIUS_S, nearestGridOffset, nearestIndex } from './snap'
 
-/**
- * Click-track noise floor at 50 fps (20 ms frame spacing). Worst-error callouts
- * at or below this threshold are hidden so routine 1-frame jitter is not flagged.
- */
-export const WORST_ERROR_NOISE_FLOOR_MS = 25
-export const SUGGESTION_MATCH_TIME_TOL_S = 0.05
 export const SUGGESTION_MATCH_BPM_REL_TOL = 0.0005
 export const WEAK_REGION_THRESHOLD = 0.5
 
-const MAX_LEAD_PAD_S = 0.15
-const MAX_MATCH_WINDOW_S = 0.15
-const CANDIDATE_DUP_TOL_S = 0.5
+const LEVEL_MATCH_TOLERANCE = 0.02
+export const MIN_FIT_COVERAGE = 0.75
 const BEAT_EPS = 1e-9
 const TIME_EPS = 1e-12
+const SUGGESTION_MATCH_TIME_S = BEAT_MATCH_WINDOW_S + TIME_EPS
 
 const beatCal = new Platt(DEFAULT_FROZEN_BEAT_A, DEFAULT_FROZEN_BEAT_B)
-const barCal = DEFAULT_CALIBRATION.barPlatt
 const latencyS = DEFAULT_FROZEN_LATENCY_S
 
 const clampBpm = (bpm: number): number => Math.min(MAX_TIMING_BPM, Math.max(MIN_TIMING_BPM, bpm))
 
-const clampMaxBeat = (beat: number): number =>
-    beat > maxBeat && beat <= maxBeat + BEAT_EPS ? maxBeat : beat
-
-type CachedDetectedAnchors = {
-    readonly anchors: readonly TimingDraft['anchors'][number][]
-    readonly times: readonly number[]
-    readonly confidences: readonly number[]
+type MeasuredBars = {
+    readonly consistent: boolean
+    readonly firstS: number
+    readonly durationS: number
 }
 
-const detectedAnchorsCache = new WeakMap<ReaderV2Result, Map<number, CachedDetectedAnchors>>()
-
-const getDetectedAnchors = (model: CachedTimingModel, safeDur: number): CachedDetectedAnchors => {
-    const durKey = Math.round(safeDur * 1000)
-    let byDur = detectedAnchorsCache.get(model.result)
-    if (!byDur) {
-        byDur = new Map()
-        detectedAnchorsCache.set(model.result, byDur)
+// A stray accent before the first bar can throw off every later click.
+// Prefer a pair within 2% of the median, even if earlier peaks are close.
+const measureBars = (peaks: Float64Array, lo: number, hi: number): MeasuredBars | null => {
+    const durationS = barDurationIn(peaks, { lo, hi })
+    if (durationS === null) return null
+    const start = searchSorted(peaks, lo)
+    // Allow 50 ms at either end. Cap the total for short bars.
+    const tolerance = Math.min(2 * BEAT_MATCH_WINDOW_S, durationS / 10)
+    let total = 0
+    let matched = 0
+    let firstS: number | undefined
+    let preciseS: number | undefined
+    for (let i = start; i + 1 < peaks.length; i++) {
+        const a = peaks[i],
+            b = peaks[i + 1]
+        if (a === undefined || b === undefined || b > hi) break
+        total++
+        const error = Math.abs(b - a - durationS)
+        if (error > tolerance + TIME_EPS) continue
+        matched++
+        firstS ??= a
+        if (error / durationS <= LEVEL_MATCH_TOLERANCE) preciseS ??= a
     }
-    const cached = byDur.get(durKey)
-    if (cached) return cached
+    if (firstS === undefined) return null
+    return { firstS: preciseS ?? firstS, durationS, consistent: matched * 2 > total }
+}
 
-    const mapped = mapReaderResultToChart(model.result, defaultTempoDetectAdjustments(), safeDur)
-    const detectedDraft = importMappedChartToTimingDraft(mapped)
-    const entry: CachedDetectedAnchors = {
-        anchors: detectedDraft.anchors,
-        times: getAnchorTimesS(detectedDraft),
-        confidences: mapped.sections.map((section) => section.confidence),
+const barsMatch = (bars: MeasuredBars | null, bpm: number, meter: number) =>
+    bars !== null && Math.abs((bars.durationS * bpm) / (60 * meter) - 1) <= LEVEL_MATCH_TOLERANCE
+
+type TempoHint = 'default' | 'inherited' | 'entered'
+
+// A rough BPM is closer to this pulse than to a 3:4 or 4:3 alternative.
+const nearTempo = (bpm: number, target: number) =>
+    Math.abs(Math.log2(bpm / target)) < Math.log2(4 / 3) / 2
+
+const meterFactor = (
+    bpm: number,
+    { meter, bpm: target }: TimingAnchor,
+    bars: MeasuredBars | null,
+    hint: TempoHint,
+) => {
+    const near = (factor: number) => hint !== 'default' && nearTempo(bpm * factor, target)
+    const measured = FACTORS.find((factor) => barsMatch(bars, bpm * factor, meter))
+    // A pair of pulses can span three chart beats. Require an entered
+    // tempo before interpreting them that way.
+    if (hint === 'entered' && measured === undefined && meter >= 3 && meter % 1.5 === 0) {
+        const dotted = [1.5, 0.75].find(near)
+        if (dotted !== undefined) return dotted
     }
-    byDur.set(durKey, entry)
-    return entry
+    const nearby = FACTORS.find(near)
+    if (Number.isInteger(meter)) return nearby === measured ? nearby : undefined
+
+    // An unchanged BPM after Add may belong to the preceding section.
+    // At 3.5 beats per bar the model can miss alternate downbeats. Trust an entered
+    // BPM over a measured interval twice as long as the bar.
+    return hint === 'entered' ? (nearby ?? measured) : (measured ?? nearby)
+}
+
+type DetectedEvent = {
+    readonly timeS: number
+    readonly bpm: number
+    readonly meter: number
+    readonly bars: MeasuredBars | null
+}
+
+export type DetectedTiming = {
+    readonly beatPeaks?: ArrayLike<number>
+    readonly result: ReaderV2Result
+    readonly draft: TimingDraft
+    readonly events: readonly DetectedEvent[]
+}
+
+export const mapDetectedTiming = (
+    {
+        result,
+        barPeakTimes,
+        beatPeakTimes,
+    }: Pick<CachedTimingModel, 'result' | 'barPeakTimes'> &
+        Partial<Pick<CachedTimingModel, 'beatPeakTimes'>>,
+    durationS: number,
+): DetectedTiming => {
+    const source = readerTimingEvents(result, durationS, 60 / MAX_TIMING_BPM - TIME_EPS)
+    const events = source.map(({ timeS, bpm, meter, measureFromS, measureToS }, i) => {
+        // A single beat leaves no room for a separate tempo change at the end.
+        const spanS = (source[i + 1]?.timeS ?? Infinity) - timeS
+        const beats = (spanS * bpm) / 60
+        if (
+            beats < 1.5 - BEAT_EPS &&
+            Math.abs(beats - 1) > BEAT_EPS &&
+            spanS <= 60 / MIN_TIMING_BPM
+        )
+            bpm = Math.min(60 / spanS, MAX_TIMING_BPM)
+        return {
+            timeS,
+            bpm,
+            meter,
+            bars: measureBars(
+                barPeakTimes,
+                fitStart(measureFromS),
+                measureToS - BEAT_MATCH_WINDOW_S,
+            ),
+        }
+    })
+    return {
+        result,
+        events,
+        beatPeaks: beatPeakTimes,
+        draft: connectSections(events, beatPeakTimes),
+    }
 }
 
 const slicePeaks = (
@@ -128,680 +212,648 @@ const slicePeaks = (
     return [times.subarray(i0, i1), probs.subarray(i0, i1)]
 }
 
-const getSectionFitKind = (draft: TimingDraft, sectionIndex: number): FitSectionKind => {
-    if (draft.anchors.length <= 1) return 'single'
-    return sectionIndex === draft.anchors.length - 1 ? 'last' : 'interior'
+const noMatches: FitSectionSummary = {
+    matchedBeats: 0,
+    peakCount: 0,
+    clickCount: 0,
+    medianErrorMs: null,
+    downbeatMismatch: false,
 }
 
-type ResidualStats = {
-    readonly matchedBeats: number
-    readonly medianErrorMs: number | null
-    readonly worstErrorMs: number | null
-    readonly worstErrorTimeS: number | null
-    readonly showWorstError: boolean
-}
-
-const evaluateSectionResiduals = (
-    draft: TimingDraft,
-    sectionIndex: number,
+// A pickup can put the accent on another beat even when every click matches.
+const downbeatMismatch = (
     model: CachedTimingModel,
-    durationS: number,
-): ResidualStats => {
-    const anchor = draft.anchors[sectionIndex]
-    if (!anchor) {
-        return {
-            matchedBeats: 0,
-            medianErrorMs: null,
-            worstErrorMs: null,
-            worstErrorTimeS: null,
-            showWorstError: false,
-        }
+    anchor: TimingAnchor,
+    offset: number,
+    endS: number,
+    tolerance: number,
+) => {
+    const { bpm, meter } = anchor
+    if (model.result.fallback || !Number.isInteger(meter) || meter < 2 || meter > 16) return false
+    const peaks = model.barPeakTimes
+    const lo = fitStart(offset)
+    const hi = endS - BEAT_MATCH_WINDOW_S
+    const bars = measureBars(peaks, lo, hi)
+    if (!bars?.consistent || !barsMatch(bars, bpm, meter)) return false
+    const first = searchSorted(peaks, lo)
+    const end = searchSorted(peaks, hi)
+    if (end - first <= BAR_MIN_BARS) return false
+
+    const period = 60 / bpm
+    const votes = new Uint32Array(meter)
+    for (let i = first; i < end; i++) {
+        const time = (peaks[i] ?? 0) - offset
+        const k = Math.round(time / period)
+        if (Math.abs(time - k * period) > tolerance) continue
+        const phase = modInt(k, meter)
+        votes[phase] = (votes[phase] ?? 0) + 1
     }
-
-    const times = getAnchorTimesS(draft)
-    const startS = times[sectionIndex] ?? draft.offset
-    const endS = getSectionEndTimeS(draft, sectionIndex, durationS)
-    const period = 60 / anchor.bpm
-    const peakTimes = model.beatPeakTimes
-    const peakCount = peakTimes.length
-
-    if (peakCount === 0 || !(period > 0) || endS <= startS) {
-        return {
-            matchedBeats: 0,
-            medianErrorMs: null,
-            worstErrorMs: null,
-            worstErrorTimeS: null,
-            showWorstError: false,
-        }
-    }
-
-    const matchTol = Math.min(0.25 * period, MAX_MATCH_WINDOW_S)
-    const kStart = startS < 0 ? Math.ceil(-startS / period - 1e-9) : 0
-    const maxBeats = Math.min(20000, Math.floor((endS - startS) / period + 1e-9))
-
-    const errorsMs: number[] = []
-    let worstErrorMs = -1
-    let worstErrorTimeS: number | null = null
-
-    for (let k = kStart; k <= maxBeats; k++) {
-        const gridT = startS + k * period
-        if (gridT > endS + 1e-6) break
-        if (gridT < -1e-6) continue
-
-        const idx = searchSorted(peakTimes, gridT)
-        let bestDist = Number.POSITIVE_INFINITY
-        if (idx < peakCount) {
-            bestDist = Math.min(bestDist, Math.abs((peakTimes[idx] ?? 0) - gridT))
-        }
-        if (idx > 0) {
-            bestDist = Math.min(bestDist, Math.abs((peakTimes[idx - 1] ?? 0) - gridT))
-        }
-        if (bestDist <= matchTol) {
-            const errMs = bestDist * 1000
-            errorsMs.push(errMs)
-            if (errMs > worstErrorMs) {
-                worstErrorMs = errMs
-                worstErrorTimeS = gridT
-            }
-        }
-    }
-
-    if (errorsMs.length === 0) {
-        return {
-            matchedBeats: 0,
-            medianErrorMs: null,
-            worstErrorMs: null,
-            worstErrorTimeS: null,
-            showWorstError: false,
-        }
-    }
-
-    const medianErrorMs = Math.round(sortedMedian(Float64Array.from(errorsMs)) * 10) / 10
-    const roundedWorst = Math.round(worstErrorMs * 10) / 10
-    return {
-        matchedBeats: errorsMs.length,
-        medianErrorMs,
-        worstErrorMs: roundedWorst,
-        worstErrorTimeS,
-        showWorstError: roundedWorst > WORST_ERROR_NOISE_FLOOR_MS,
-    }
+    return votes.some((count, phase) => phase !== 0 && count >= (end - first) * BAR_AGREE)
 }
 
-/**
- * Evaluates beat-grid timing residuals against cached model peaks without mutating `draft`.
- */
 export const checkFitWithModel = (
     draft: TimingDraft,
     sectionIndex: number,
     model: CachedTimingModel,
     durationS: number,
+    includeTransition = false,
 ): FitSectionSummary => {
-    const kind = getSectionFitKind(draft, sectionIndex)
-    const stats = evaluateSectionResiduals(draft, sectionIndex, model, durationS)
+    const anchor = draft.anchors[sectionIndex]
+    if (!anchor) return noMatches
+
+    const times = getAnchorTimesS(draft)
+    const startS = times[sectionIndex] ?? draft.offset
+    const after = draft.anchors[sectionIndex + 1]
+    const bridge = includeTransition && after && draft.bridges?.has(after.id) ? after : undefined
+    const nextStart = times[sectionIndex + (bridge ? 2 : 1)]
+    const endS = Math.min(nextStart ?? durationS, durationS)
+    const period = 60 / anchor.bpm
+    const peakTimes = model.beatPeakTimes
+    if (!(period > 0) || endS <= startS) return noMatches
+
+    const matchTol = Math.min(0.25 * period, BEAT_MATCH_WINDOW_S)
+    const anchors = [{ ...anchor, beat: 0 }]
+    if (bridge) anchors.push({ ...bridge, beat: bridge.beat - anchor.beat })
+    const clicks = generateDraftPreviewBeats({ offset: startS, anchors }, endS)
+    const errorsMs: number[] = []
+
+    // Fit allows a section's first beat to fall just before its label.
+    const first = searchSorted(peakTimes, startS - matchTol)
+    const end = searchSorted(
+        peakTimes,
+        Math.min(durationS, (nextStart ?? Infinity) - BEAT_MATCH_WINDOW_S),
+    )
+    const peakCount = Math.max(0, end - first)
+
+    // Walk both sorted lists once. If two clicks share a match window at a
+    // fractional bar boundary, leave the peak for the closer click.
+    let peak = first
+    let clickCount = 0
+    for (const { timeS } of clicks) {
+        if (timeS >= endS - 1e-6) break
+        clickCount++
+        if (peak >= end) continue
+        let t = peakTimes[peak] ?? Infinity
+        while (peak + 1 < end) {
+            const later = peakTimes[peak + 1] ?? Infinity
+            if (Math.abs(later - timeS) >= Math.abs(t - timeS)) break
+            t = later
+            peak++
+        }
+        const distance = Math.abs(t - timeS)
+        if (distance > matchTol) continue
+        const next = clicks[clickCount]?.timeS
+        if (next !== undefined && next < endS - 1e-6 && Math.abs(t - next) < distance) continue
+        peak++
+
+        errorsMs.push(distance * 1000)
+    }
+
     return {
-        kind,
-        sectionIndex,
-        ...stats,
+        downbeatMismatch: downbeatMismatch(model, anchor, startS, endS, matchTol),
+        matchedBeats: errorsMs.length,
+        clickCount,
+        peakCount,
+        medianErrorMs: errorsMs.length ? Math.round(sortedMedian(errorsMs) * 10) / 10 : null,
     }
 }
 
+const fitCoverage = ({ matchedBeats, clickCount, peakCount }: FitSectionSummary) =>
+    matchedBeats / Math.max(clickCount, peakCount, 1)
+
+const coversPulse = (line: Line, count: number) =>
+    line.coverage >= MIN_FIT_COVERAGE && line.kept >= MIN_FIT_COVERAGE * count
+
 const chooseBestLevelLine = (
-    beatF64: Float64Array,
+    model: CachedTimingModel,
     pt: Float64Array,
     pw: Float64Array,
     line: Line,
+    anchor: TimingAnchor,
+    anchorT: number,
+    bars: MeasuredBars | null,
+    hint: TempoHint,
 ): Line => {
     const baseBpm = lineBpm(line)
-    const candidates = [0.5, 1.0, 2.0].filter((f) => {
-        const scaled = baseBpm * f
-        return scaled >= 50 && scaled <= 240
-    })
-    const factors = candidates.length > 0 ? candidates : [1.0]
+    const refit = (factor: number, origin: number) => {
+        if (factor === 1) return line
+        const period = line.period / factor
+        return fitAt(pt, pw, origin, period, line.lo, line.hi) ?? { ...line, origin, period }
+    }
+    const preferred = meterFactor(baseBpm, anchor, bars, hint)
+    if (preferred !== undefined) {
+        // Only some of the detected pulses land on chart beats.
+        const bar = barsMatch(bars, baseBpm * preferred, anchor.meter) ? bars?.firstS : undefined
+        const origin = Number.isInteger(preferred)
+            ? line.origin
+            : alignOffset(line.origin, line.period, bar ?? anchorT)
+        return refit(preferred, origin)
+    }
+    // Weak offbeats can favor double tempo even when the chart and most peaks agree.
+    const untimed = hint === 'default'
+    const plausible = untimed ? baseBpm >= 50 && baseBpm <= 240 : nearTempo(baseBpm, anchor.bpm)
+    if (plausible && coversPulse(line, pt.length)) return line
 
     let bestScore = Number.NEGATIVE_INFINITY
-    let bestLine = line
-    for (const f of factors) {
-        const [ev, origin] = levelEvidence(beatF64, line, f, beatCal, latencyS)
-        const cand =
-            Math.abs(f - 1.0) <= 1e-9
-                ? line
-                : (fitAt(pt, pw, origin, line.period / f, line.lo, line.hi) ?? {
-                      origin,
-                      period: line.period / f,
-                      sigma: line.sigma,
-                      kept: line.kept,
-                      coverage: line.coverage,
-                      cost: line.cost,
-                      lo: line.lo,
-                      hi: line.hi,
-                  })
-        if (ev > bestScore + TIE_EPS) {
-            bestScore = ev
-            bestLine = cand
+    let bestDistance = Infinity
+    let bestFactor = 1
+    let origin = line.origin
+    for (const factor of FACTORS) {
+        const bpm = baseBpm * factor
+        const matchesTempo = !untimed && Math.abs(bpm / anchor.bpm - 1) <= LEVEL_MATCH_TOLERANCE
+        // Add copies the previous BPM. A very fast or slow passage can start at the marker.
+        const measuredPulse = hint === 'inherited' && factor === 1
+        if ((bpm < 50 || bpm > 240) && !matchesTempo && !measuredPulse) continue
+        const [score, phase] = levelEvidence(model.beat, line, factor, beatCal, latencyS)
+        const distance = Math.abs(Math.log2(untimed ? factor : bpm / anchor.bpm))
+        if (
+            score > bestScore + TIE_EPS ||
+            (Math.abs(score - bestScore) <= TIE_EPS && distance < bestDistance)
+        ) {
+            bestScore = score
+            bestDistance = distance
+            bestFactor = factor
+            origin = phase
         }
     }
-    return bestLine
+    return refit(bestFactor, origin)
 }
 
+// At zero on an empty chart, leave room for a pickup before the first downbeat.
+const barLimit = (draft: TimingDraft, hasContent: boolean) =>
+    !hasContent && draft.offset === 0 ? MAX_LEAD_PAD_S : Infinity
+
+// Choose the nearest repetition without crossing the limit.
+const alignOffset = (origin: number, step: number, reference: number, limit?: number) => {
+    let time = origin + Math.round((reference - origin) / step) * step
+    if (limit !== undefined && time > limit) time -= Math.ceil((time - limit) / step) * step
+    // Counting back by beats and by bars can differ by a rounding error on the second Fit.
+    return Math.abs(time - reference) <= TIME_EPS ? reference : normalizeOffset(time)
+}
+
+// Allow a beat just before the entered offset, without fitting the count-in.
+const fitStart = (timeS: number) => Math.max(0, timeS - BEAT_MATCH_WINDOW_S)
+
 const solveAlignedSingleOffset = (
-    barF64: Float64Array,
     model: CachedTimingModel,
     origin: number,
     bpm: number,
     meter: number,
+    bars: MeasuredBars | null,
     durationS: number,
-    referenceOffsetS?: number,
+    referenceOffsetS: number,
     maxOffsetS?: number,
 ): number => {
     const period = 60 / bpm
-    const safeMeter = Number.isInteger(meter) && meter >= 2 && meter <= 16 ? meter : 4
-    const barS = safeMeter * period
-    const refT = model.beatPeakTimes[0] ?? 0
-    let startS = origin + roundHalfUp((refT - origin) / period) * period
+    const barS = meter * period
+    if (!(barS > 0)) return referenceOffsetS
+    const lo = fitStart(referenceOffsetS)
+    const confirmed = barsMatch(bars, bpm, meter)
+    const firstBeat = model.beatPeakTimes[searchSorted(model.beatPeakTimes, lo)] ?? origin
+    const step = Number.isInteger(meter) ? period : period / 2
+    if (!confirmed) {
+        // Without a bar phase, use the nearest beat. After a pickup in a
+        // half-beat meter, either half of the beat may fit.
+        if (Number.isInteger(meter))
+            return alignOffset(origin, period, referenceOffsetS, maxOffsetS)
+        const i = nearestIndex(model.beatPeakTimes, referenceOffsetS, period / 2)
+        const beat = i === undefined ? firstBeat : (model.beatPeakTimes[i] ?? firstBeat)
+        const phase = origin + roundHalfUp((beat - origin) / step) * step
+        return alignOffset(phase, period, referenceOffsetS, maxOffsetS)
+    }
+    const rankPhases = Number.isInteger(meter) && meter >= 2 && meter <= 16
+    const refT = rankPhases ? firstBeat : (bars?.firstS ?? firstBeat)
+    let startS = origin + roundHalfUp((refT - origin) / step) * step
+    if (!rankPhases) return alignOffset(startS, barS, referenceOffsetS, maxOffsetS)
     if (startS < 0) startS += Math.ceil(-startS / period) * period
     if (durationS > 0 && startS >= durationS) startS = 0
 
     const nBeats = Math.max(1, Math.min(20000, Math.ceil((durationS - startS) / period)))
     let firstBarS = startS
-    if (barF64.length > 0 && nBeats >= safeMeter) {
-        const [zBar, pBar] = sampleBeatBars(barF64, startS, period, nBeats, latencyS, barCal)
+    if (model.bar.length > 0 && nBeats >= meter) {
+        const barCal = DEFAULT_CALIBRATION.barPlatt
+        const [, pBar] = sampleBeatBars(model.bar, startS, period, nBeats, latencyS, barCal)
         const [bi, bw] = barCountsFromPeaks(
             {
                 times: model.barPeakTimes,
                 probs: model.barPeakProbs,
-                logits: new Float64Array(model.barPeakTimes.length),
             },
             startS,
             period,
             durationS,
         )
-        const votes = new Float64Array(safeMeter)
-        let voteSum = 0
-        for (let i = 0; i < bi.length; i++) {
-            const k = bi[i] ?? 0
-            if (k >= 0 && k < nBeats) {
-                const r = ((k % safeMeter) + safeMeter) % safeMeter
-                const w = bw[i] ?? 0
-                votes[r] = (votes[r] ?? 0) + w
-                voteSum += w
-            }
-        }
-        if (voteSum <= 0) {
-            for (let k = 0; k < Math.min(nBeats, pBar.length); k++) {
-                const r = k % safeMeter
-                votes[r] = (votes[r] ?? 0) + (pBar[k] ?? 0)
-            }
-        }
-        let bestPhase = 0
-        for (let r = 1; r < safeMeter; r++) {
-            if ((votes[r] ?? 0) > (votes[bestPhase] ?? 0) + TIE_EPS) bestPhase = r
-        }
-        const [, , , phaseCands] = rankBarPhases(
-            zBar,
-            pBar,
-            bi,
-            bw,
-            safeMeter,
-            0,
-            nBeats,
-            startS,
-            period,
-            durationS,
-            bestPhase,
-        )
-        const primary = phaseCands[0]
-        if (primary?.first_bar_s !== null && primary?.first_bar_s !== undefined) {
-            firstBarS = primary.first_bar_s
-        }
+        const phase = voteBarPhase(bi, bw, pBar, meter, 0, nBeats)
+        const candidate = startS + phase * period
+        if (candidate < durationS - 1e-6) firstBarS = candidate
     }
 
-    if (referenceOffsetS !== undefined && Number.isFinite(referenceOffsetS)) {
-        const kBars = Math.round((referenceOffsetS - firstBarS) / barS)
-        let aligned = firstBarS + kBars * barS
-        if (maxOffsetS !== undefined && aligned >= maxOffsetS) {
-            const back = Math.ceil((aligned - maxOffsetS) / barS)
-            aligned -= back * barS
-        }
-        return normalizeOffset(aligned)
-    }
-
-    if (firstBarS <= MAX_LEAD_PAD_S) {
-        return normalizeOffset(firstBarS)
-    }
-    const kBars = Math.max(0, Math.ceil(firstBarS / barS - 1e-9))
-    return normalizeOffset(firstBarS - kBars * barS)
+    return alignOffset(firstBarS, barS, referenceOffsetS, maxOffsetS)
 }
 
-/**
- * Updates section 0's offset, BPM, and optional meter while optionally locking later section times.
- */
-const applySectionZeroUpdate = (
-    draft: TimingDraft,
-    nextOffsetS: number,
-    nextBpm: number,
-    nextMeter: number | undefined,
-    lockLaterSections: boolean,
-): TimingEditResult => {
-    const first = draft.anchors[0]
-    if (!first || !isValidTimingBpm(nextBpm) || !Number.isFinite(nextOffsetS)) {
-        return { ok: false, reason: 'bpmRange' }
-    }
-    const resolvedMeter =
-        nextMeter !== undefined && isValidTimingMeter(nextMeter) ? nextMeter : first.meter
-    const normOffset = normalizeOffset(nextOffsetS)
+const noPeaks = { ok: false, reason: 'noPeaks' } as const
 
-    if (draft.anchors.length === 1 || !lockLaterSections) {
-        const times = getAnchorTimesS(draft)
-        const nextAnchors = draft.anchors.slice()
-        nextAnchors[0] = { ...first, bpm: nextBpm, meter: resolvedMeter }
-        const nextDraft: TimingDraft = { offset: normOffset, anchors: nextAnchors }
-        const nextTimes = getAnchorTimesS(nextDraft)
-        const laterCount = Math.max(0, draft.anchors.length - 1)
-        const deltaS = laterCount > 0 ? (nextTimes[1] ?? 0) - (times[1] ?? 0) : 0
-        return {
-            ok: true,
-            draft: nextDraft,
-            selectedId: first.id,
-            later: { count: laterCount, deltaS, deltaBeats: 0 },
+// The next tempo change may not have a marker yet. Extend the first steady
+// pulse while it still explains most peaks and expected beats.
+const fitFromMarker = (
+    model: CachedTimingModel,
+    pt: Float64Array,
+    pw: Float64Array,
+    anchor: TimingAnchor,
+    anchorT: number,
+    endS: number,
+) => {
+    const startS = fitStart(anchorT)
+    let run: { line: Line; count: number; followsBars: boolean } | null = null
+    for (let size = MIN_PEAKS; (run?.count ?? 0) < pt.length; size *= 2) {
+        const times = pt.subarray(0, size)
+        const weights = pw.subarray(0, size)
+        const hi = pt[size - 1] ?? endS
+        let next: Line | null = run
+            ? fitAt(times, weights, run.line.origin, run.line.period, startS, hi)
+            : fitQuick(times, weights, startS, hi, 4)
+        // Stray peaks can distort the first estimate. Retry from scratch with
+        // more peaks. Keep the shorter fit if the retry fails.
+        if (Number.isInteger(anchor.meter) && (!next || !coversPulse(next, times.length))) {
+            if (size === MIN_PEAKS && size < pt.length) continue
+            if (run?.count !== MIN_PEAKS) break
+            next = fitQuick(times, weights, startS, hi, 4)
         }
-    }
-
-    const times = getAnchorTimesS(draft)
-    const second = draft.anchors[1]
-    const t1 = times[1]
-    if (!second || t1 === undefined) {
-        return { ok: false, reason: 'nextSection' }
-    }
-    const spanS = t1 - normOffset
-    if (spanS < MIN_SECTION_TIME_GAP_S - TIME_EPS) {
-        return { ok: false, reason: 'nextSection' }
-    }
-
-    let resolvedBpm = nextBpm
-    let newB1 = (spanS * nextBpm) / 60
-    const nearestWhole = Math.round(newB1)
-    if (nearestWhole >= MIN_SECTION_BEAT_GAP && nearestWhole <= maxBeat) {
-        const errS = Math.abs(newB1 - nearestWhole) * (60 / nextBpm)
-        if (errS <= WHOLE_BEAT_SNAP_MODEL_TOL_S + TIME_EPS) {
-            const snappedBpm = (60 * nearestWhole) / spanS
-            if (isValidTimingBpm(snappedBpm)) {
-                resolvedBpm = snappedBpm
-                newB1 = nearestWhole
-            }
+        if (!next) break
+        const uniform: boolean = coversPulse(next, times.length)
+        if (!uniform) {
+            if (Number.isInteger(anchor.meter)) break
+            // The last beat of a fractional bar is short. Check the clicks that
+            // restart at each bar before giving up on this tempo.
+            // Only the first section can set the offset from the opening pulse.
+            const offset = anchor.beat === 0 ? (times[0] ?? anchorT) : anchorT
+            const draft = { offset, anchors: [{ ...anchor, beat: 0, bpm: lineBpm(next) }] }
+            const { matchedBeats, peakCount, clickCount } = checkFitWithModel(
+                draft,
+                0,
+                model,
+                Math.min(endS, hi + next.period / 4),
+            )
+            if (matchedBeats < MIN_FIT_COVERAGE * Math.max(peakCount, clickCount)) break
         }
+        run = { line: next, count: times.length, followsBars: !uniform }
     }
-
-    const deltaBeats = newB1 - second.beat
-    if (newB1 < MIN_SECTION_BEAT_GAP - BEAT_EPS) {
-        return { ok: false, reason: 'nextSection' }
-    }
-    const last = draft.anchors[draft.anchors.length - 1]
-    if (last && last.beat + deltaBeats > maxBeat + BEAT_EPS) {
-        return { ok: false, reason: 'beatRange' }
-    }
-
-    const nextAnchors = draft.anchors.map((anchor, j) => {
-        if (j === 0) return { ...anchor, bpm: resolvedBpm, meter: resolvedMeter }
-        return { ...anchor, beat: clampMaxBeat(anchor.beat + deltaBeats) }
-    })
-
-    return {
-        ok: true,
-        draft: { offset: normOffset, anchors: nextAnchors },
-        selectedId: first.id,
-        later: { count: draft.anchors.length - 1, deltaS: 0, deltaBeats },
-    }
+    return run
 }
 
-/**
- * Fits one section from cached model logits without re-running worker inference:
- * - Section 0: fits both offset and BPM (respecting `lockLaterSections` on multi-section charts).
- * - Section `i > 0` (interior and last): holds `t_i` fixed, fits BPM via `fitHeld`, and applies
- *   it respecting `lockLaterSections` (with 10 ms whole-beat snap when locked).
- * Returns `null` when too few peaks exist to compute a fit.
- */
 export const previewFitSectionWithModel = (
     draft: TimingDraft,
     sectionIndex: number,
     model: CachedTimingModel,
     durationS: number,
-    lockLaterSections = false,
-): FitPreview | null => {
+    {
+        lockLaterSections = false,
+        hasContent = false,
+    }: { lockLaterSections?: boolean; hasContent?: boolean } = {},
+): FitResult => {
     const anchor = draft.anchors[sectionIndex]
-    if (!anchor) return null
+    if (!anchor) return noPeaks
 
-    const kind = getSectionFitKind(draft, sectionIndex)
-    const safeDur = Math.max(0, Number.isFinite(durationS) ? durationS : model.frames / 50)
-    const { beat: beatF64, bar: barF64 } = sanitizeInputs({
-        beat: model.beat,
-        bar: model.bar,
-    })
+    const first = sectionIndex === 0
+    const safeDur = Math.max(0, Number.isFinite(durationS) ? durationS : model.beat.length / FPS)
+    const { times } = targets(draft, lockLaterSections ? sectionIndex : Infinity)
+    const anchorT = times[sectionIndex] ?? draft.offset
+    const startS = fitStart(anchorT)
+    const endS = Math.min(safeDur, times[sectionIndex + 1] ?? safeDur)
+    if (endS <= anchorT) return noPeaks
 
-    if (sectionIndex === 0) {
-        const endS = getSectionEndTimeS(draft, 0, safeDur)
-        let [pt, pw] = slicePeaks(model.beatPeakTimes, model.beatPeakProbs, 0, endS)
-        if (pt.length < 4) {
-            const soft = findPeaksRawLogit(beatF64, beatCal, 0.0, latencyS, 'centroid')
-            ;[pt, pw] = slicePeaks(soft.times, soft.probs, 0, endS)
-        }
-        const baseLine = fitGrown(pt, pw, 0, endS) ?? fitQuick(pt, pw, 0, endS, 4)
-        if (!baseLine) return null
+    let [pt, pw] = slicePeaks(model.beatPeakTimes, model.beatPeakProbs, startS, endS)
+    if (pt.length < 2) return noPeaks
 
-        const leveled = chooseBestLevelLine(beatF64, pt, pw, baseLine)
-        const { ks, ts, ws } = kept(pt, pw, leveled.origin, leveled.period)
-        const [rawBpm, origin] =
-            ks.length >= 2
-                ? snapFree(leveled, ks, ts, ws, false, SNAP_MARGIN)
-                : [lineBpm(leveled), leveled.origin]
-        const fittedBpm = clampBpm(rawBpm)
-        const nextSectionTime = lockLaterSections ? getAnchorTimesS(draft)[1] : undefined
-        const maxOffsetS =
-            nextSectionTime !== undefined ? nextSectionTime - MIN_SECTION_TIME_GAP_S : undefined
-        const fittedOffset = solveAlignedSingleOffset(
-            barF64,
+    const prev = draft.anchors[sectionIndex - 1]
+    const hint =
+        first && hasDefaultTempo(draft, hasContent)
+            ? 'default'
+            : prev?.bpm === anchor.bpm
+              ? 'inherited'
+              : 'entered'
+
+    // An entered BPM can confirm the opening pulse even when a later tempo
+    // lasts longer. Otherwise check for a count-in at half or double tempo.
+    const opening = fitFromMarker(model, pt, pw, anchor, anchorT, endS)
+    const agrees = opening && hint === 'entered' && nearTempo(lineBpm(opening.line), anchor.bpm)
+    const whole =
+        opening && (!first || agrees)
+            ? null
+            : (fitGrown(pt, pw, startS, endS) ?? fitQuick(pt, pw, startS, endS, 4))
+    const run = whole && coversPulse(whole, pt.length) ? null : opening
+    const base = run?.line ?? whole
+    if (run) {
+        pt = pt.subarray(0, run.count)
+        pw = pw.subarray(0, run.count)
+    }
+    const bars = measureBars(
+        model.barPeakTimes,
+        startS,
+        run ? run.line.hi : endS - BEAT_MATCH_WINDOW_S,
+    )
+    let line = base
+    if (base && !run?.followsBars) {
+        line = chooseBestLevelLine(model, pt, pw, base, anchor, anchorT, bars, hint)
+    } else if (!first && !base) {
+        line = fitAt(pt, pw, pt[0] ?? anchorT, 60 / anchor.bpm, startS, endS)
+    }
+    if (!line) return noPeaks
+    const { ks, ts, ws } = kept(pt, pw, line.origin, line.period)
+    const [bpm, origin] =
+        ks.length < 2
+            ? [lineBpm(line), line.origin]
+            : snapFree(line, ks, ts, ws, false, SNAP_MARGIN)
+    const fittedBpm = clampBpm(bpm)
+    let newStartS = anchorT
+    let offset = draft.offset
+    if (first) {
+        const next = lockLaterSections ? times[1] : undefined
+        const limit = next !== undefined ? next - MIN_SECTION_TIME_GAP_S : Infinity
+        offset = solveAlignedSingleOffset(
             model,
             origin,
             fittedBpm,
             anchor.meter,
-            endS,
-            draft.offset,
-            maxOffsetS,
+            // A nonzero offset can mark a pickup. Keep the chosen beat even
+            // when the first downbeat is elsewhere. In a fractional meter
+            // the bar phase also determines where the short beat falls.
+            Number.isInteger(anchor.meter) && (hasContent || anchorT !== 0) ? null : bars,
+            run?.line.hi ?? endS,
+            anchorT,
+            barsMatch(bars, fittedBpm, anchor.meter)
+                ? Math.min(limit, barLimit(draft, hasContent))
+                : limit,
         )
-
-        const applied = applySectionZeroUpdate(
-            draft,
-            fittedOffset,
-            fittedBpm,
-            anchor.meter,
-            lockLaterSections,
-        )
-        if (!applied.ok) return null
-
-        const stats = evaluateSectionResiduals(applied.draft, 0, model, safeDur)
-        const resolvedBpm = applied.draft.anchors[0]?.bpm ?? fittedBpm
-        return {
-            kind,
-            sectionIndex: 0,
-            previewDraft: applied.draft,
-            fittedBpm: resolvedBpm,
-            fittedOffsetS: applied.draft.offset,
-            startDeltaMs: (applied.draft.offset - draft.offset) * 1000,
-            ...stats,
+        // Detect sets the offset in whole milliseconds. Keep an existing fine
+        // adjustment when Fit would move it by less than half a millisecond.
+        const rounded = normalizeOffset(Math.round(offset * 1000) / 1000)
+        if (Math.abs(offset - draft.offset) < 0.0005) offset = draft.offset
+        else if (rounded <= limit) offset = rounded
+    } else {
+        const period = 60 / bpm
+        const pulse = base && base.period < line.period ? period / 2 : period
+        const tolerance = Math.max(KEEP_TOL * period, BEAT_MATCH_WINDOW_S + TIME_EPS)
+        let aligned = alignOffset(origin, pulse, anchorT)
+        if (!Number.isInteger(anchor.meter)) {
+            const hasPulse = nearestIndex(pt, anchorT, tolerance) !== undefined
+            if (bars && barsMatch(bars, bpm, anchor.meter)) {
+                const beat = (anchorT - bars.firstS) / period
+                // A change between downbeats needs a pulse at the marker.
+                const grid = hasPulse ? 1 : anchor.meter
+                aligned = bars.firstS + nearestGridOffset(beat, anchor.meter, grid) * period
+            } else if (run?.followsBars && hasPulse) {
+                // The clicks already matched across the short beat.
+                aligned = anchorT
+            }
+        }
+        // A near miss can still give a useful preview. Keep a close marker
+        // and leave a choice between two pulses to the author.
+        const error = Math.abs(aligned - anchorT)
+        const reach = Math.min(DETECTED_RADIUS_S, pulse / 3) + TIME_EPS
+        if (prev && error > BEAT_MATCH_WINDOW_S + TIME_EPS && error <= reach) {
+            newStartS = aligned
+        } else if (error > tolerance) return { ok: false, reason: 'offBeat' }
+    }
+    const applied = planFit(
+        draft,
+        sectionIndex,
+        first ? offset : newStartS,
+        fittedBpm,
+        lockLaterSections,
+        model.beatPeakTimes,
+    )
+    if (!applied.ok) return applied
+    const index = applied.draft.anchors.findIndex((a) => a.id === anchor.id)
+    const proposed = checkFitWithModel(applied.draft, index, model, safeDur, lockLaterSections)
+    // An opening can confirm the entered BPM but shift a well-timed section
+    // onto a different beat on the second Fit.
+    const coverage = fitCoverage(proposed)
+    if (hint === 'entered' && coverage < MIN_FIT_COVERAGE) {
+        const current = checkFitWithModel(draft, sectionIndex, model, safeDur, lockLaterSections)
+        const before = fitCoverage(current)
+        const better =
+            before > coverage ||
+            (before === coverage &&
+                current.medianErrorMs !== null &&
+                current.medianErrorMs <= (proposed.medianErrorMs ?? Infinity))
+        if (before >= MIN_FIT_COVERAGE || (!agrees && better)) {
+            return {
+                ok: true,
+                sectionIndex,
+                previewDraft: draft,
+                fittedBpm: anchor.bpm,
+                ...current,
+            }
         }
     }
 
-    const times = getAnchorTimesS(draft)
-    const anchorT = times[sectionIndex] ?? draft.offset
-    const endS = getSectionEndTimeS(draft, sectionIndex, safeDur)
-    if (endS <= anchorT) return null
-
-    let [pt, pw] = slicePeaks(model.beatPeakTimes, model.beatPeakProbs, anchorT - 0.1, endS)
-    if (pt.length < 2) {
-        const soft = findPeaksRawLogit(beatF64, beatCal, 0.0, latencyS, 'centroid')
-        ;[pt, pw] = slicePeaks(soft.times, soft.probs, anchorT - 0.1, endS)
-    }
-    if (pt.length < 2) return null
-
-    const freeLine = fitGrown(pt, pw, anchorT, endS) ?? fitQuick(pt, pw, anchorT, endS, 4)
-    const p0 = freeLine ? freeLine.period : 60 / anchor.bpm
-    const held = fitHeld(pt, pw, anchorT, p0, anchorT, endS)
-    if (!held) return null
-
-    const { ks } = kept(pt, pw, held.origin, held.period)
-    const snapTol = SNAP_MARGIN * Math.min(SNAP_BEATS * held.period, SNAP_S)
-    const snapped = snapHeld(held, ks, anchorT, snapTol)
-    const fittedBpm = clampBpm(snapped ?? lineBpm(held))
-
-    const applied = setBpm(draft, sectionIndex, fittedBpm, lockLaterSections, {
-        snapWholeBeatTolS: WHOLE_BEAT_SNAP_MODEL_TOL_S,
-    })
-    if (!applied.ok) return null
-
-    const stats = evaluateSectionResiduals(applied.draft, sectionIndex, model, safeDur)
-    const resolvedBpm = applied.draft.anchors[sectionIndex]?.bpm ?? fittedBpm
     return {
-        kind,
-        sectionIndex,
+        ok: true,
+        sectionIndex: index,
         previewDraft: applied.draft,
-        fittedBpm: resolvedBpm,
-        startDeltaMs: 0,
-        ...stats,
+        fittedBpm: applied.draft.anchors[index]?.bpm ?? fittedBpm,
+        ...proposed,
     }
 }
 
-/**
- * Returns true when running Detect may directly replace `draft` without losing manual work:
- * either the chart has no notes and a single section, or `draft` matches the last Detect result.
- */
 export const canAutoReplaceDraftOnDetect = (
     draft: TimingDraft,
-    hasNotes: boolean,
+    hasContent: boolean,
     lastDetectedDraft?: TimingDraft | null,
 ): boolean => {
-    if (!hasNotes && draft.anchors.length === 1) return true
-    if (lastDetectedDraft && isTimingDraftEqual(draft, lastDetectedDraft)) return true
-    return false
+    return (
+        (draft.offset === 0 &&
+            draft.anchors.length === 1 &&
+            hasDefaultTempo(draft, hasContent) &&
+            draft.anchors[0]?.meter === defaultBpm.meter) ||
+        (!!lastDetectedDraft && isTimingDraftEqual(draft, lastDetectedDraft))
+    )
 }
 
-/**
- * Builds the unified sorted list of model suggestions for an edited draft:
- * - Detected sections that do not already match an existing section within 50 ms and 0.05% BPM
- *   (anchoring Section 1 modulo its bar duration near `draft.offset`, and reconciling short-section
- *   10 ms whole-beat lock-snap span drift so accepted suggestions disappear).
- * - Unmatched `change_candidates` more than 0.5 s from any existing section or emitted section suggestion.
- * Filters out any suggestion IDs present in `dismissedIds`.
- */
+export const hasDefaultTempo = (draft: TimingDraft, hasContent: boolean): boolean => {
+    // Setting the offset or accepting a later section first says nothing about the opening tempo.
+    return !hasContent && draft.anchors[0]?.bpm === defaultBpm.bpm
+}
+
+type PlannedSuggestion = TimingSuggestion & {
+    readonly plan: Plan
+    readonly start: number
+    readonly selectedId?: string
+}
+
 export const buildTimingSuggestions = (
-    model: CachedTimingModel,
+    detected: DetectedTiming,
     draft: TimingDraft,
-    durationS: number,
-    dismissedIds?: ReadonlySet<string>,
-): TimingSuggestion[] => {
-    const safeDur = Math.max(0, Number.isFinite(durationS) ? durationS : model.frames / 50)
-    const detected = getDetectedAnchors(model, safeDur)
-    const detectedTimes = detected.times
-    const draftTimes = getAnchorTimesS(draft)
+    {
+        dismissedIds,
+        hasContent = false,
+    }: { dismissedIds?: ReadonlySet<string>; hasContent?: boolean } = {},
+): PlannedSuggestion[] => {
+    const { events } = detected
+    const target = targets(draft)
+    const draftTimes = target.times
+    // Allow one frame of offset error until there are notes or events to move.
+    const offsetTolerance = hasContent ? SUGGESTION_MATCH_TIME_S : 1 / FPS + TIME_EPS
 
-    const out: TimingSuggestion[] = []
-    const emittedTimes: number[] = []
+    const out: PlannedSuggestion[] = []
+    let lastTimeS: number | undefined
+    let previous: TimingAnchor | undefined
 
-    for (let k = 0; k < detected.anchors.length; k++) {
-        const detAnchor = detected.anchors[k]
-        const detTimeS = detectedTimes[k]
-        if (!detAnchor || detTimeS === undefined || !isValidTimingBpm(detAnchor.bpm)) continue
+    // The chart can start after one or more tempo changes in the intro.
+    let first = 0
+    while (
+        first + 1 < events.length &&
+        (events[first + 1]?.timeS ?? Infinity) <= draft.offset + SUGGESTION_MATCH_TIME_S
+    )
+        first++
+    for (let k = first; k < events.length; k++) {
+        const event = events[k]
+        if (!event) continue
+        const detTimeS = event.timeS
+        const nextS = events[k + 1]?.timeS
 
+        // The reader can default to four beats and cannot infer fractional meters.
+        const updatesSectionIndex =
+            k === first ? 0 : nearestIndex(draftTimes, detTimeS, SUGGESTION_MATCH_TIME_S)
+        const index = updatesSectionIndex ?? findSectionIndexAtAudioS(draft, detTimeS, draftTimes)
+        const section = target.anchors[index]
+        if (!section) continue
+        // New sections follow the last proposed meter in this span, in either review order.
+        // A marker already in the chart starts with its own meter.
+        const existing =
+            updatesSectionIndex === undefined && previous?.id === section.id ? previous : section
+        const measured = event.bars
+        // An inserted change has no tempo of its own yet. Accepting a
+        // previous suggestion must not change how we count its beats.
+        const hint =
+            updatesSectionIndex === undefined ||
+            (updatesSectionIndex === 0 && hasDefaultTempo(draft, hasContent))
+                ? 'default'
+                : 'entered'
+        const factor = meterFactor(event.bpm, existing, measured, hint)
+        const interpreted = event.bpm * (factor ?? 1)
+        // A few downbeats can confirm the existing meter. Require a majority to change it.
+        const changeMeter =
+            Number.isInteger(existing.meter) &&
+            measured?.consistent &&
+            barsMatch(measured, event.bpm, event.meter) &&
+            !barsMatch(measured, interpreted, existing.meter)
+        const detectedBpm = changeMeter ? event.bpm : interpreted
+        const meter = changeMeter ? event.meter : existing.meter
+        if (!isValidTimingBpm(detectedBpm)) continue
         let targetTimeS = detTimeS
-        if (k === 0 && Number.isFinite(draft.offset)) {
-            const detBarS = (detAnchor.meter * 60) / detAnchor.bpm
-            if (detBarS > 0) {
-                const shiftBars = Math.round((draft.offset - detTimeS) / detBarS)
-                targetTimeS = normalizeOffset(detTimeS + shiftBars * detBarS)
-                const nextDraftT = draftTimes[1]
-                if (
-                    nextDraftT !== undefined &&
-                    targetTimeS >= nextDraftT - MIN_SECTION_TIME_GAP_S
-                ) {
-                    const back = Math.ceil(
-                        (targetTimeS - (nextDraftT - MIN_SECTION_TIME_GAP_S)) / detBarS,
-                    )
-                    targetTimeS = normalizeOffset(targetTimeS - back * detBarS)
-                }
+        if (k === first && Number.isFinite(draft.offset)) {
+            const confirmed = barsMatch(measured, detectedBpm, meter)
+            // Moving beat zero by a whole beat moves every note. In a fractional
+            // meter the bar phase also determines where the short beat falls.
+            const useBars = confirmed && (!hasContent || !Number.isInteger(meter))
+            // Missing alternate downbeats can leave two possible bar starts.
+            const half =
+                !Number.isInteger(meter) &&
+                (factor === 0.5 || barsMatch(measured, detectedBpm, 2 * meter))
+            const step = ((useBars ? meter : half ? 0.5 : 1) * 60) / detectedBpm
+            // If the bar length changes, count back from the original downbeat.
+            const changed = meter !== event.meter || detectedBpm !== event.bpm
+            const head = changed && k === 0 ? detected.result.sections[0] : undefined
+            let origin = head?.first_bar_s ?? head?.start_s ?? detTimeS
+            if (changed && confirmed && measured) {
+                const pulse = Math.min(
+                    60 / event.bpm,
+                    (Number.isInteger(meter) ? 60 : 30) / detectedBpm,
+                )
+                origin = alignOffset(origin, pulse, measured.firstS)
+            }
+            const next = Math.min(draftTimes[1] ?? Infinity, nextS ?? Infinity)
+            const aligned = alignOffset(
+                origin,
+                step,
+                draft.offset,
+                useBars ? barLimit(draft, hasContent) : undefined,
+            )
+            // A pickup just before a change need not move back an entire bar.
+            targetTimeS = aligned < next - SUGGESTION_MATCH_TIME_S ? aligned : draft.offset
+        }
+
+        const t = draftTimes[index]
+        if (updatesSectionIndex !== undefined && index > 0 && t !== undefined) targetTimeS = t
+        // The beat numbers depend on which earlier suggestions were accepted.
+        // Count whole beats between the two times, tuning only for an adjacent end.
+        const match =
+            nextS === undefined
+                ? undefined
+                : nearestIndex(draftTimes, nextS, SUGGESTION_MATCH_TIME_S)
+        const endS = match === undefined ? undefined : draftTimes[match]
+        const alignedBpm =
+            endS !== undefined && nextS !== undefined && Math.abs(endS - nextS) > TIME_EPS
+                ? suggestedBpm(detectedBpm, targetTimeS, endS)
+                : detectedBpm
+        let bpm = match === index + 1 ? alignedBpm : detectedBpm
+        if (updatesSectionIndex !== undefined) {
+            if (t === undefined) continue
+            // Compare the same beats at both ends. A small tempo difference
+            // can put the last click well outside the tolerance of the first.
+            const until = Math.min(
+                draftTimes[index + 1] ?? Infinity,
+                nextS ?? detected.result.sections.at(-1)?.end_s ?? targetTimeS,
+            )
+            const span = Math.max(0, until - targetTimeS)
+            const shift = t - targetTimeS
+            const matches = (proposed: number) => {
+                const drift = proposed / existing.bpm - 1
+                return (
+                    Math.abs(drift) <= SUGGESTION_MATCH_BPM_REL_TOL &&
+                    Math.abs(shift + span * drift) <= SUGGESTION_MATCH_TIME_S
+                )
+            }
+            if (
+                Math.abs(shift) <= offsetTolerance &&
+                (matches(detectedBpm) || matches(alignedBpm))
+            ) {
+                if (existing.meter === meter) continue
+                // A meter correction should leave the user's tempo and offset alone.
+                bpm = existing.bpm
+                targetTimeS = t
             }
         }
 
-        const alreadyPresent = draft.anchors.some((existing, j) => {
-            const t = draftTimes[j]
-            if (t === undefined) return false
-            if (Math.abs(t - targetTimeS) > SUGGESTION_MATCH_TIME_TOL_S) return false
-            const relBpm = Math.abs(existing.bpm - detAnchor.bpm) / Math.max(1e-6, existing.bpm)
-            if (relBpm <= SUGGESTION_MATCH_BPM_REL_TOL) return true
-            const nextT = draftTimes[j + 1]
-            if (nextT !== undefined) {
-                const spanS = nextT - t
-                if (spanS > 0 && relBpm <= 0.02) {
-                    const spanDriftS =
-                        Math.abs(spanS * (existing.bpm - detAnchor.bpm)) / detAnchor.bpm
-                    if (spanDriftS <= WHOLE_BEAT_SNAP_MODEL_TOL_S + 1e-6) return true
-                }
-            }
-            return false
-        })
-        if (alreadyPresent) continue
-
-        let updatesSectionIndex: number | undefined
-        if (k === 0) {
-            updatesSectionIndex = 0
-        } else {
-            let bestDist = SUGGESTION_MATCH_TIME_TOL_S
-            for (let j = 0; j < draftTimes.length; j++) {
-                const d = Math.abs((draftTimes[j] ?? 0) - targetTimeS)
-                if (d <= bestDist) {
-                    bestDist = d
-                    updatesSectionIndex = j
-                }
-            }
-        }
-
+        if (t === undefined || lastTimeS === targetTimeS) continue
+        const insert = updatesSectionIndex === undefined
+        const start = insert
+            ? join(section, t, targetTimeS, detected.beatPeaks)
+            : { beat: section.beat }
+        if (!start) continue
+        const plan = completePlan(target, index, start, bpm, meter, targetTimeS, detected.beatPeaks)
+        if (typeof plan === 'string') continue
         const id = `sec-${k}-${Math.round(detTimeS * 1000)}`
-        emittedTimes.push(targetTimeS)
+        lastTimeS = targetTimeS
+        // Hiding this row must not change a later suggestion already playing.
+        previous = { ...section, bpm, meter }
         if (dismissedIds?.has(id)) continue
 
+        const current = target.indices?.[index] ?? index
         out.push({
             id,
-            source: 'section',
+            plan,
+            start: insert ? current + 1 : current,
+            selectedId: insert ? undefined : section.id,
             timeS: targetTimeS,
-            bpm: Number(detAnchor.bpm.toFixed(3)),
-            meter: detAnchor.meter,
-            confidence: detected.confidences[k] ?? model.result.confidence,
-            updatesSectionIndex,
-        })
-    }
-
-    for (const candidate of model.result.change_candidates) {
-        if (!Number.isFinite(candidate.t_s) || !isValidTimingBpm(candidate.new_bpm)) continue
-        if (draftTimes.some((t) => Math.abs(t - candidate.t_s) <= CANDIDATE_DUP_TOL_S)) continue
-        if (emittedTimes.some((t) => Math.abs(t - candidate.t_s) <= CANDIDATE_DUP_TOL_S)) continue
-
-        const id = `cand-${Math.round(candidate.t_s * 1000)}-${Math.round(candidate.new_bpm * 10)}`
-        if (dismissedIds?.has(id)) continue
-
-        const enclosingIdx = findSectionIndexAtAudioS(draft, candidate.t_s)
-        const enclosing = draft.anchors[enclosingIdx]
-        const meter = enclosing?.meter ?? 4
-
-        out.push({
-            id,
-            source: 'candidate',
-            timeS: candidate.t_s,
-            bpm: Number(candidate.new_bpm.toFixed(3)),
+            bpm,
             meter,
-            previousBpm: candidate.old_bpm,
-            confidence: candidate.score,
+            updatesSectionIndex: insert ? undefined : current,
         })
     }
-
-    out.sort((a, b) => a.timeS - b.timeS)
     return out
 }
 
-/**
- * Applies a model suggestion while always locking later section audio times, so accepting
- * multiple suggestions in any order yields consistent downstream audio alignment.
- */
-export const useTimingSuggestion = (
-    draft: TimingDraft,
-    suggestion: TimingSuggestion,
-): TimingEditResult => {
-    const cleanBpm = Number(suggestion.bpm.toFixed(3))
-    if (!isValidTimingBpm(cleanBpm) || !Number.isFinite(suggestion.timeS)) {
-        return { ok: false, reason: 'bpmRange' }
-    }
-
-    const times = getAnchorTimesS(draft)
-
-    // Check if this updates section 0 or an existing section within 50 ms.
-    let targetIdx: number | undefined
-    if (
-        suggestion.updatesSectionIndex !== undefined &&
-        suggestion.updatesSectionIndex >= 0 &&
-        suggestion.updatesSectionIndex < draft.anchors.length
-    ) {
-        const idx = suggestion.updatesSectionIndex
-        if (
-            idx === 0 ||
-            Math.abs((times[idx] ?? 0) - suggestion.timeS) <= SUGGESTION_MATCH_TIME_TOL_S
-        ) {
-            targetIdx = idx
-        }
-    }
-    if (targetIdx === undefined) {
-        let bestDist = SUGGESTION_MATCH_TIME_TOL_S
-        for (let j = 0; j < times.length; j++) {
-            const d = Math.abs((times[j] ?? 0) - suggestion.timeS)
-            if (d <= bestDist) {
-                bestDist = d
-                targetIdx = j
-            }
-        }
-    }
-
-    if (targetIdx === 0) {
-        return applySectionZeroUpdate(draft, suggestion.timeS, cleanBpm, suggestion.meter, true)
-    }
-
-    if (targetIdx !== undefined) {
-        let working = draft
-        if (isValidTimingMeter(suggestion.meter)) {
-            const meterRes = setMeter(working, targetIdx, suggestion.meter)
-            if (meterRes.ok) working = meterRes.draft
-        }
-        return setBpm(working, targetIdx, cleanBpm, true, {
-            snapWholeBeatTolS: WHOLE_BEAT_SNAP_MODEL_TOL_S,
-        })
-    }
-
-    const placement = snapSuggestionBeat(draft, suggestion.timeS, SUGGESTION_HALF_BEAT_TOL_S, times)
-    const added = addSection(draft, placement.beat)
-    if (!added.ok) {
-        if (added.reason === 'sameBeat') {
-            const existingIdx = draft.anchors.findIndex(
-                (a) => Math.abs(a.beat - placement.beat) < MIN_SECTION_BEAT_GAP,
-            )
-            if (existingIdx === 0) {
-                return applySectionZeroUpdate(
-                    draft,
-                    suggestion.timeS,
-                    cleanBpm,
-                    suggestion.meter,
-                    true,
-                )
-            }
-            if (existingIdx > 0) {
-                let working = draft
-                if (isValidTimingMeter(suggestion.meter)) {
-                    const meterRes = setMeter(working, existingIdx, suggestion.meter)
-                    if (meterRes.ok) working = meterRes.draft
-                }
-                return setBpm(working, existingIdx, cleanBpm, true, {
-                    snapWholeBeatTolS: WHOLE_BEAT_SNAP_MODEL_TOL_S,
-                })
-            }
-        }
-        return added
-    }
-
-    const newIdx = added.draft.anchors.findIndex((a) => a.id === added.selectedId)
-    if (newIdx < 0) return { ok: false, reason: 'beatRange' }
-
-    let working = added.draft
-    if (isValidTimingMeter(suggestion.meter)) {
-        const meterRes = setMeter(working, newIdx, suggestion.meter)
-        if (meterRes.ok) working = meterRes.draft
-    }
-    return setBpm(working, newIdx, cleanBpm, true, {
-        snapWholeBeatTolS: WHOLE_BEAT_SNAP_MODEL_TOL_S,
-    })
-}
+// Preview and Use share the placement computed for this draft.
+export const useTimingSuggestion = (draft: TimingDraft, suggestion: PlannedSuggestion) =>
+    applyPlan(
+        draft,
+        suggestion.plan,
+        suggestion.start,
+        suggestion.selectedId ?? createTimingAnchorId(),
+        suggestion.updatesSectionIndex === 0 ? suggestion.timeS : draft.offset,
+    )
 
 /**
  * Returns true when at least `minFraction` (default 50%) of `sectionIndex`'s audio span
@@ -823,29 +875,16 @@ export const isSectionInWeakRegion = (
     const spanS = endS - startS
     if (!(spanS > 0)) return false
 
-    const clipped: [number, number][] = []
-    for (const region of weakRegions) {
-        const lo = Math.max(startS, region.start_s)
-        const hi = Math.min(endS, region.end_s)
-        if (hi > lo) clipped.push([lo, hi])
-    }
-    if (clipped.length === 0) return false
-
-    clipped.sort((a, b) => a[0] - b[0])
     let covered = 0
-    let curLo = clipped[0]?.[0] ?? 0
-    let curHi = clipped[0]?.[1] ?? 0
-    for (let i = 1; i < clipped.length; i++) {
-        const nextLo = clipped[i]?.[0] ?? 0
-        const nextHi = clipped[i]?.[1] ?? 0
-        if (nextLo <= curHi) {
-            curHi = Math.max(curHi, nextHi)
-        } else {
-            covered += curHi - curLo
-            curLo = nextLo
-            curHi = nextHi
-        }
+    let through = startS
+    for (const region of [...weakRegions].sort((a, b) => a.start_s - b.start_s)) {
+        if (region.start_s >= endS) break
+        const lo = Math.max(through, region.start_s)
+        const hi = Math.min(endS, region.end_s)
+        if (hi <= lo) continue
+        covered += hi - lo
+        through = hi
     }
-    covered += curHi - curLo
+    if (!covered) return false
     return covered / spanS >= minFraction - 1e-9
 }

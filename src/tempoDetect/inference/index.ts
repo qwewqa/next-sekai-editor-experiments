@@ -1,5 +1,5 @@
 export { decompressBrotli, unpackModelBundle } from './brotli'
-export { createTempoDetectClient } from './client'
+export { detectTempo } from './client'
 export { TEMPO_DETECT_MANIFEST, parseModelConfig, sha256Hex, type ModelConfig } from './manifest'
 export { computeLogMel, downmixToMono, kaiserSincResample, logMelFrom22050 } from './mel'
 export {

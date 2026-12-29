@@ -15,15 +15,15 @@ const props = withDefaults(
         beside?: 'left' | 'right'
         /** Extra classes on the popup surface, e.g. width caps on desktop. */
         panelClass?: string
-        /** Move focus into the panel on open (default true). */
-        autoFocus?: boolean
+        /** Selector within the panel for the control to focus and scroll into view on open. */
+        initialFocus?: string
     }>(),
     {
         role: 'dialog',
         align: 'end',
         beside: undefined,
         panelClass: '',
-        autoFocus: true,
+        initialFocus: undefined,
     },
 )
 
@@ -128,9 +128,11 @@ onMounted(async () => {
     place()
     await nextTick()
     if (!isActive()) return
-    if (props.autoFocus) {
-        ;(firstFocusable() ?? panel.value)?.focus({ preventScroll: true })
-    }
+    const preferred = props.initialFocus
+        ? panel.value?.querySelector<HTMLElement>(props.initialFocus)
+        : undefined
+    const target = preferred ?? firstFocusable() ?? panel.value
+    target?.focus({ preventScroll: !preferred })
     window.addEventListener('pointerdown', onOutside, true)
     window.addEventListener('scroll', onScroll, true)
     window.addEventListener('resize', onDismiss)

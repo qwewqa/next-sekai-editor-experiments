@@ -16,7 +16,7 @@ const props = defineProps<{ pane: ToolModalPane; inset?: number }>()
 const sheet = computed(() => (props.pane === 'main' ? sheetBox.value : undefined))
 const top = computed(() => hasToolModal(props.pane) && !sheet.value)
 
-// A card sits above the floating toolbar, not where a tap on the chart lands; quick feedback is centred in the room above it.
+// Leave the toolbar and the next note clear. A card or the Open button takes the lower spot.
 const host = useTemplateRef<HTMLElement>('host')
 const clearance = ref(0)
 const gap = 8
@@ -96,7 +96,7 @@ const card = computed(() => {
             paddingBottom:
                 sheet?.side === 'bottom'
                     ? `${sheet.size + 2 * gap}px`
-                    : !top && card
+                    : !top
                       ? `${clearance + gap}px`
                       : undefined,
             paddingRight: sheet?.side === 'right' ? `${sheet.size + 2 * gap}px` : undefined,
@@ -104,11 +104,15 @@ const card = computed(() => {
     >
         <div
             v-if="quick"
-            class="flex min-h-0 justify-center"
-            :class="top ? '' : 'w-full flex-1 items-center'"
+            class="flex min-h-0 w-full justify-center"
+            :class="{ 'flex-1 items-center': !top && (card || sheet || $slots.default) }"
         >
             <QuickNotice :key="quick.id" :notice="quick" />
         </div>
         <NoticeCard v-if="card" :key="card.id" :notice="card" />
+        <slot
+            v-else-if="!top && !sheet && startupGate.phase === 'done'"
+            :clearance="clearance + gap"
+        />
     </div>
 </template>

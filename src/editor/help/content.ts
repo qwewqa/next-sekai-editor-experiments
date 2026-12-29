@@ -389,11 +389,26 @@ export const helpSections = [
                 commands: ['timing'],
                 lines: [
                     { text: () => i18n.value.help.timing.open },
+                    { text: () => i18n.value.help.timing.detect },
+                    { text: () => i18n.value.help.timing.fit },
+                    { text: () => i18n.value.help.timing.scaleBpm },
+                    { text: () => i18n.value.help.timing.tap },
                     {
                         tap: () => i18n.value.help.timing.edit,
                         click: () => i18n.value.help.timing.editClick,
                     },
-                    { text: () => i18n.value.help.timing.assist },
+                    {
+                        text: () => i18n.value.help.timing.waveformMenu,
+                        shown: () => isCoarsePointer.value && settings.touchLongPressContextMenu,
+                    },
+                    { text: () => i18n.value.help.timing.lockLater },
+                    { text: () => i18n.value.help.timing.beatTime },
+                    { text: () => i18n.value.help.timing.alignWholeBeat },
+                    { text: () => i18n.value.help.timing.alignBar },
+                    { text: () => i18n.value.help.timing.startBar },
+                    { text: () => i18n.value.help.timing.meter },
+                    { text: () => i18n.value.help.timing.ticks },
+                    { text: () => i18n.value.help.timing.snap },
                 ],
             },
             {

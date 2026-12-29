@@ -381,26 +381,22 @@ F: Text shortened for display
 
 #bpm.timing.withOffset en
 T: Updated timing
-R: BPM Sections [sections]: 3 BPM changes
-R: Replaced BPM Changes [replaced]: 2 BPM changes
+R: BPM Changes [sections]: 2 > 3
 R: Offset (ms) [offset]: 0 > -250
 
 #bpm.timing.withOffset fr
 T: Timing mis à jour
-R: Sections BPM [sections]: 3 changements de BPM
-R: Changements de BPM remplacés [replaced]: 2 changements de BPM
+R: Changements de BPM [sections]: 2 > 3
 R: Décalage (ms) [offset]: 0 > -250
 
 #bpm.timing.withOffset ja
 T: タイミングを更新しました
-R: BPM区間 [sections]: 3個のBPM
-R: 置き換えたBPM [replaced]: 2個のBPM
+R: BPM変更 [sections]: 2 > 3
 R: オフセット (ミリ秒) [offset]: 0 > -250
 
 #bpm.timing.noOffset en
 T: Updated timing
-R: BPM Sections [sections]: 1 BPM change
-R: Replaced BPM Changes [replaced]: 1 BPM change
+R: BPM Changes [sections]: 1
 
 #dynamicStages.enable en
 T: Enabled dynamic stages

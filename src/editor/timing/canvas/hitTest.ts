@@ -1,10 +1,12 @@
-import { formatBpm } from '../../../utils/format'
+import { barsInSection } from '../../../state/integrals/bpms'
 import {
     getAnchorTimesS as computeAnchorTimes,
     draftAudioSToBeat,
     draftBeatToAudioS,
+    formatSectionBpm,
+    formatTimingMeter,
 } from '../core/math'
-import { GRID_MIN_BAR_PX, GRID_MIN_BEAT_PX, GRID_MIN_DIVISION_PX } from '../core/snap'
+import { GRID_MIN_BAR_PX, GRID_MIN_BEAT_PX, GRID_MIN_DIVISION_PX, nearestIndex } from '../core/snap'
 import type {
     SnapDivision,
     TimingDraft,
@@ -22,8 +24,8 @@ export const TIMELINE_LOOP_BAR_HEIGHT = 12
 export const TIMELINE_RULER_HEIGHT = 36
 export const TIMELINE_NOTE_STRIP_HEIGHT = 10
 export const TIMELINE_NOTE_STRIP_COMPACT_HEIGHT = 8
-export const TIMELINE_DETECTED_LANE_HEIGHT = 10
-export const TIMELINE_DETECTED_LANE_COMPACT_HEIGHT = 8
+export const TIMELINE_DETECTED_LANE_HEIGHT = 24
+export const TIMELINE_DETECTED_LANE_COMPACT_HEIGHT = 16
 export const TIMELINE_OVERVIEW_HEIGHTS: Readonly<Record<TimingLayoutForm, number>> = {
     two: 32,
     one: 24,
@@ -31,7 +33,7 @@ export const TIMELINE_OVERVIEW_HEIGHTS: Readonly<Record<TimingLayoutForm, number
     short: 20,
 }
 
-export const WAVEFORM_RATIO = 0.35
+export const WAVEFORM_RATIO = 0.22
 export const TOUCH_HIT_RADIUS_PX = 22
 export const TOUCH_GRIP_HALF_HEIGHT_PX = 24
 export const MOUSE_FLAG_HIT_RADIUS_PX = 6
@@ -42,8 +44,10 @@ export const BARLINE_MIN_DRAG_GAP_PX = 24
 export const LABEL_PILL_HEIGHT_PX = 18
 export const LABEL_HIT_PAD_PX = 4
 export const SUGGESTION_TOUCH_HIT_PAD_PX = 8
-export const TOUCH_READOUT_OFFSET_Y_PX = 40
 export const MIN_OVERVIEW_BOX_WIDTH_PX = 10
+
+const defaultRulerLabels = { offsetShort: 'Offset', meterShort: 'Meter\u00a0{0}' }
+export type RulerLabels = typeof defaultRulerLabels
 
 export type TextMeasurer = (text: string) => number
 
@@ -60,6 +64,7 @@ export type TimelineLayout = {
     readonly noteStripHeight: number
     readonly audioTop: number
     readonly audioHeight: number
+    readonly gripY: number
     readonly waveformTop: number
     readonly waveformHeight: number
     readonly scalogramTop: number
@@ -79,9 +84,10 @@ export const computeTimelineLayout = (
 ): TimelineLayout => {
     const compact = form !== 'two'
     const noteTarget = compact ? TIMELINE_NOTE_STRIP_COMPACT_HEIGHT : TIMELINE_NOTE_STRIP_HEIGHT
-    const detectedTarget = compact
-        ? TIMELINE_DETECTED_LANE_COMPACT_HEIGHT
-        : TIMELINE_DETECTED_LANE_HEIGHT
+    const detectedTarget =
+        form === 'short' || form === 'land'
+            ? TIMELINE_DETECTED_LANE_COMPACT_HEIGHT
+            : TIMELINE_DETECTED_LANE_HEIGHT
 
     let remaining = Math.max(0, viewport.heightPx)
     const loopBarHeight = Math.min(TIMELINE_LOOP_BAR_HEIGHT, remaining)
@@ -117,6 +123,8 @@ export const computeTimelineLayout = (
         noteStripHeight,
         audioTop,
         audioHeight,
+        // Leave the waveform free for seeking and panning.
+        gripY: audioTop + Math.min(waveformHeight + TOUCH_GRIP_HALF_HEIGHT_PX, audioHeight * 0.5),
         waveformTop: audioTop,
         waveformHeight,
         scalogramTop,
@@ -149,13 +157,11 @@ export type LaidOutSectionLabel = {
     readonly index: number
     readonly anchorId: string
     readonly timeS: number
-    readonly lineX: number
     readonly x: number
     readonly y: number
     readonly width: number
     readonly height: number
     readonly text: string
-    readonly compact: boolean
 }
 
 export type LaidOutSuggestionLabel = {
@@ -163,7 +169,6 @@ export type LaidOutSuggestionLabel = {
     readonly index: number
     readonly timeS: number
     readonly bpm: number
-    readonly lineX: number
     readonly x: number
     readonly y: number
     readonly width: number
@@ -171,10 +176,7 @@ export type LaidOutSuggestionLabel = {
     readonly text: string
 }
 
-/**
- * Shared section pill layout consumed by both the Canvas2D renderer and pointer hit-tester
- * so the full drawn pill rectangle always matches its Beat-drag hit box.
- */
+/** Drawing and hit testing use the same label bounds. */
 export const layoutLabels = (
     draft: TimingDraft,
     anchorTimes: readonly number[],
@@ -183,52 +185,68 @@ export const layoutLabels = (
     options?: {
         readonly rulerTop?: number
         readonly rulerHeight?: number
-        readonly offsetLabel?: string
+        readonly rulerLabels?: RulerLabels
+        readonly draggingId?: string
+        readonly previewId?: string
     },
 ): LaidOutSectionLabel[] => {
     const rulerTop = options?.rulerTop ?? TIMELINE_LOOP_BAR_HEIGHT
     const rulerHeight = options?.rulerHeight ?? TIMELINE_RULER_HEIGHT
-    const offsetLabel = options?.offsetLabel ?? 'Offset'
+    const labels = options?.rulerLabels ?? defaultRulerLabels
     const pillH = LABEL_PILL_HEIGHT_PX
     const pillY = rulerTop + Math.max(14, rulerHeight - pillH - 2)
     const out: LaidOutSectionLabel[] = []
+    let occupiedUntil = -Infinity
 
     for (let i = 0; i < draft.anchors.length; i++) {
         const anchor = draft.anchors[i]
         if (!anchor) continue
         const timeS = anchorTimes[i] ?? draft.offset
         const fx = Math.round(timeToX(timeS, viewport))
-        if (fx > viewport.widthPx + 40) continue
+        if (fx > viewport.widthPx + 40) break
+        if (fx < occupiedUntil) continue
 
         const nextFx =
             i + 1 < draft.anchors.length
                 ? timeToX(anchorTimes[i + 1] ?? draft.offset, viewport)
                 : Infinity
-        const compact = nextFx - fx < 96
-        const text =
+        const bpm = formatSectionBpm(anchor.bpm)
+        const full =
             i === 0
-                ? compact
-                    ? formatBpm(anchor.bpm)
-                    : `${offsetLabel} · ${formatBpm(anchor.bpm)}`
-                : compact
-                  ? formatBpm(anchor.bpm)
-                  : `${formatBpm(anchor.bpm)} · ${formatBpm(anchor.meter)}/4`
-        const textW = Math.ceil(measure(text))
-        // 10px leading grip dots + 4px gap + text + 6px right pad.
-        const pillW = Math.max(28, textW + 20)
-        if (fx + pillW < -40) continue
+                ? `${labels.offsetShort} · ${bpm} BPM`
+                : `${bpm} · ${formatTimingMeter(anchor.meter, labels.meterShort)}`
+        // Keep the dragged label steady as it moves past a neighbor. When
+        // space is tight, show a grip instead of cutting a BPM in half.
+        const room = anchor.id === options?.draggingId ? Infinity : Math.round(nextFx) - fx - 2
+        if (room < 16 && anchor.id !== options?.previewId) continue
+        let text = full
+        let pillW = Math.ceil(measure(text)) + 20
+        if (pillW > room) {
+            text = bpm
+            pillW = Math.ceil(measure(text)) + 20
+        }
+        // If the preview would disappear behind the next marker, label it
+        // from the left. Editable labels always start on their drag target.
+        let x = fx
+        if (room < 16) {
+            x -= pillW
+            if (x < Math.max(0, occupiedUntil) || fx > viewport.widthPx) continue
+        } else if (pillW > room) {
+            text = ''
+            pillW = 16
+        }
+        occupiedUntil = x + pillW + 2
+        if (x + pillW < -40) continue
 
         out.push({
             index: i,
             anchorId: anchor.id,
             timeS,
-            lineX: fx,
-            x: fx,
+            x,
             y: pillY,
             width: pillW,
             height: pillH,
             text,
-            compact,
         })
     }
     return out
@@ -242,6 +260,7 @@ export const layoutSuggestionLabels = (
     options?: {
         readonly rulerTop?: number
         readonly rulerHeight?: number
+        readonly labels?: readonly LaidOutSectionLabel[]
     },
 ): LaidOutSuggestionLabel[] => {
     if (suggestions.length === 0) return []
@@ -256,15 +275,17 @@ export const layoutSuggestionLabels = (
         if (!s || !Number.isFinite(s.timeS)) continue
         const fx = Math.round(timeToX(s.timeS, viewport))
         if (fx > viewport.widthPx + 40) continue
-        const text = formatBpm(s.bpm)
+        const text = formatSectionBpm(s.bpm)
         const pillW = Math.max(26, Math.ceil(measure(text)) + 12)
         if (fx + pillW < -40) continue
+        const overlaps = (label: { x: number; width: number }) =>
+            label.x + label.width + 2 > fx && label.x < fx + pillW + 2
+        if (options?.labels?.some(overlaps) || out.some(overlaps)) continue
         out.push({
             id: s.id,
             index: i,
             timeS: s.timeS,
             bpm: s.bpm,
-            lineX: fx,
             x: fx,
             y: pillY,
             width: pillW,
@@ -276,6 +297,7 @@ export const layoutSuggestionLabels = (
 }
 
 export type VisibleBarline = {
+    readonly startsSection: boolean
     readonly sectionIndex: number
     readonly beat: number
     readonly barNumber: number
@@ -324,76 +346,18 @@ export const collectDrawnLines = (
         const barPx = barDur * viewport.pxPerSecond
 
         if (endT >= minS && startT <= maxS && barDur > 1e-6) {
-            const showBeats = beatPx >= GRID_MIN_BEAT_PX
-            const subStep = division
-            const showSubs = subStep > 1 && beatPx / subStep >= GRID_MIN_DIVISION_PX
-            const barStride =
-                barPx >= GRID_MIN_BAR_PX
-                    ? 1
-                    : Math.max(1, Math.ceil(GRID_MIN_BAR_PX / Math.max(1e-3, barPx)))
-
-            const sectionEndBeat = nextAnchor
-                ? nextAnchor.beat
-                : anchor.beat + Math.ceil((maxS - startT) / beatDur) + 1
-
-            if (showBeats) {
-                const minRelBeat = Math.max(0, Math.floor((minS - startT) / beatDur))
-                const maxRelBeat = Math.min(
-                    Math.ceil(sectionEndBeat - anchor.beat),
-                    Math.ceil((maxS - startT) / beatDur),
-                )
-
-                for (let b = minRelBeat; b <= maxRelBeat; b++) {
-                    const absBeat = anchor.beat + b
-                    if (nextAnchor && absBeat >= nextAnchor.beat - 1e-9) break
-                    const t = startT + b * beatDur
-                    if (t >= minS - 1e-6 && t <= maxS + 1e-6) {
-                        const isBar = b === 0 || Math.abs(b % meter) < 1e-9
-                        const xPx = timeToX(t, viewport)
-                        if (isBar) {
-                            if (b > 0) {
-                                const barIdx = Math.round(b / meter)
-                                bars.push({
-                                    sectionIndex: s,
-                                    beat: absBeat,
-                                    barNumber: barOffset + barIdx + 1,
-                                    timeS: t,
-                                    xPx,
-                                    barGapPx: barPx,
-                                })
-                            }
-                        } else {
-                            beats.push(xPx)
-                        }
-                    }
-
-                    if (showSubs) {
-                        for (let sub = 1; sub < subStep; sub++) {
-                            const frac = sub / subStep
-                            const subT = t + beatDur * frac
-                            const subBeat = absBeat + frac
-                            if (nextAnchor && subBeat >= nextAnchor.beat - 1e-9) break
-                            if (subT >= minS && subT <= maxS) {
-                                subdivisions.push(timeToX(subT, viewport))
-                            }
-                        }
-                    }
-                }
-            } else {
-                const firstBar = Math.max(1, Math.floor((minS - startT) / barDur))
-                const lastBar = nextAnchor
-                    ? Math.ceil((nextAnchor.beat - anchor.beat) / meter - 1e-9) - 1
-                    : Math.ceil((maxS - startT) / barDur)
-                const alignedStart = Math.max(
-                    barStride,
-                    Math.floor(firstBar / barStride) * barStride,
-                )
-                for (let k = alignedStart; k <= lastBar; k += barStride) {
-                    const beat = anchor.beat + k * meter
-                    if (nextAnchor && beat >= nextAnchor.beat - 1e-9) break
-                    const t = startT + k * barDur
-                    if (t < minS - 1e-6 || t > maxS + 1e-6) continue
+            const showBeats = beatPx >= GRID_MIN_BEAT_PX && barPx >= GRID_MIN_BEAT_PX
+            const steps = beatPx / division >= GRID_MIN_DIVISION_PX ? division : 1
+            const stride = showBeats ? 1 : Math.max(1, Math.ceil(GRID_MIN_BAR_PX / barPx))
+            const firstBar = Math.max(0, Math.floor((minS - startT) / barDur / stride) * stride)
+            const lastBar = Math.floor((Math.min(endT, maxS) - startT + 1e-6) / barDur)
+            for (let k = firstBar; k <= lastBar && Number.isSafeInteger(k); k += stride) {
+                const beat = anchor.beat + k * meter
+                if (nextAnchor && beat >= nextAnchor.beat - 1e-9) break
+                const t = startT + k * barDur
+                if (t >= minS - 1e-6 && t <= maxS + 1e-6) {
                     bars.push({
+                        startsSection: k === 0,
                         sectionIndex: s,
                         beat,
                         barNumber: barOffset + k + 1,
@@ -402,12 +366,22 @@ export const collectDrawnLines = (
                         barGapPx: barPx,
                     })
                 }
+                if (!showBeats) continue
+
+                // The beat grid restarts at the bar even when it ends on a partial beat.
+                const first = Math.max(1, Math.floor(((minS - t) / beatDur) * steps))
+                const end = Math.min(meter, (nextAnchor?.beat ?? Infinity) - beat)
+                for (let j = first; j / steps < end - 1e-9; j++) {
+                    const time = t + (j / steps) * beatDur
+                    if (time > maxS + 1e-6) break
+                    if (time < minS - 1e-6) continue
+                    const lines = j % steps === 0 ? beats : subdivisions
+                    lines.push(timeToX(time, viewport))
+                }
             }
         }
 
-        if (nextAnchor) {
-            barOffset += Math.max(1, Math.ceil((nextAnchor.beat - anchor.beat) / meter - 1e-9))
-        }
+        if (nextAnchor) barOffset += barsInSection(nextAnchor.beat - anchor.beat, meter)
     }
 
     return { bars, beats, subdivisions }
@@ -424,14 +398,17 @@ export type TimelineHitTestInput = {
     readonly yPx: number
     readonly pointerType: PointerKind
     readonly mode: TimelineHitMode
+    readonly division: SnapDivision
     readonly viewport: TimingViewport
     readonly draft: TimingDraft
     readonly form?: TimingLayoutForm
     readonly selection?: TimingSelection
+    readonly previewId?: string
     readonly loopRange?: TimingLoopRange | null
+    readonly beatPeakTimes?: ArrayLike<number>
     readonly suggestions?: readonly TimingSuggestion[]
     readonly measureText?: TextMeasurer
-    readonly offsetLabel?: string
+    readonly rulerLabels?: RulerLabels
 }
 
 const isPointInRect = (
@@ -486,11 +463,7 @@ export const resolveSelectedBarline = (
     return { sectionIndex: selection.sectionIndex, beat: selection.beat, timeS, barGapPx }
 }
 
-/**
- * Finds what is under the pointer. Earlier checks win: loop handles, selected grips,
- * section label pills (Beat edit), suggestion pills, ruler scrub, section vertical
- * lines (Time edit), drawn barlines (BPM edit), and lane pan/seek.
- */
+/** Loop handles and selected grips take priority over the ruler and grid. */
 export const hitTestTimeline = (input: TimelineHitTestInput): TimelineHitResult => {
     const {
         xPx,
@@ -504,18 +477,45 @@ export const hitTestTimeline = (input: TimelineHitTestInput): TimelineHitResult 
         loopRange,
         suggestions,
         measureText = defaultMeasureText,
-        offsetLabel,
+        rulerLabels,
     } = input
     const layout = computeTimelineLayout(viewport, form)
     const isCoarse = pointerType !== 'mouse'
-    const anchorTimes = computeAnchorTimes(draft)
     const timeS = xToTime(xPx, viewport)
 
-    // 1. Loop handle bar (top 12px on mouse; 28px tall touch target).
+    // The strip is a direct target. Pick a visible tick by distance on screen,
+    // independent of zoom and the time window used for snapping a marker.
+    if (yPx >= layout.detectedLaneTop && input.beatPeakTimes?.length) {
+        const radius = isCoarse ? TOUCH_HIT_RADIUS_PX : 12
+        const index = nearestIndex(input.beatPeakTimes, timeS, radius / viewport.pxPerSecond)
+        const tick = index === undefined ? undefined : input.beatPeakTimes[index]
+        if (
+            tick !== undefined &&
+            tick >= viewport.startS &&
+            tick <= xToTime(viewport.widthPx, viewport)
+        )
+            return { kind: 'tick', timeS: tick }
+        return { kind: mode === 'drag' ? 'pan' : 'playhead', timeS }
+    }
+
+    const anchorTimes = computeAnchorTimes(draft)
+
+    const labels = layoutLabels(draft, anchorTimes, viewport, measureText, {
+        rulerTop: layout.rulerTop,
+        rulerHeight: layout.rulerHeight,
+        rulerLabels,
+        previewId: input.previewId,
+    })
+
+    // A finger can reach a loop handle from the ruler unless a label is in the way.
     if (loopRange && loopRange.endS > loopRange.startS) {
         const loopMaxY = isCoarse ? TOUCH_LOOP_HANDLE_HEIGHT_PX : layout.loopBarHeight + 2
         const loopRadius = isCoarse ? TOUCH_HIT_RADIUS_PX : MOUSE_LOOP_HANDLE_RADIUS_PX
-        if (yPx >= 0 && yPx <= loopMaxY) {
+        const overLabel =
+            isCoarse &&
+            yPx > layout.loopBarHeight &&
+            labels.some((label) => isPointInRect(xPx, yPx, label, 6, 6))
+        if (yPx >= 0 && yPx <= loopMaxY && !overLabel) {
             const startX = timeToX(loopRange.startS, viewport)
             const endX = timeToX(loopRange.endS, viewport)
             const distStart = Math.abs(xPx - startX)
@@ -531,151 +531,79 @@ export const hitTestTimeline = (input: TimelineHitTestInput): TimelineHitResult 
         }
     }
 
-    const labels = layoutLabels(draft, anchorTimes, viewport, measureText, {
-        rulerTop: layout.rulerTop,
-        rulerHeight: layout.rulerHeight,
-        offsetLabel,
-    })
-    const drawn = collectDrawnLines(draft, anchorTimes, viewport)
-    const gripY = layout.audioTop + Math.min(28, layout.audioHeight * 0.5)
+    const touchDrag = isCoarse && mode === 'drag'
+    const onGrip = (time: number) =>
+        Math.abs(xPx - timeToX(time, viewport)) <= (touchDrag ? TOUCH_HIT_RADIUS_PX : 8) &&
+        Math.abs(yPx - layout.gripY) <= (touchDrag ? TOUCH_GRIP_HALF_HEIGHT_PX : 16)
 
-    // 2. Handles of selected section or barline get top priority (including touch drag).
-    if (selection) {
-        if (selection.kind === 'flag') {
-            const label = labels.find((l) => l.anchorId === selection.anchorId)
-            if (label) {
-                const padX = isCoarse
-                    ? Math.max(LABEL_HIT_PAD_PX, (44 - label.width) / 2)
-                    : LABEL_HIT_PAD_PX
-                const padY = isCoarse ? 8 : LABEL_HIT_PAD_PX
-                if (isPointInRect(xPx, yPx, label, padX, padY)) {
-                    return {
-                        kind: 'flag',
-                        anchorId: label.anchorId,
-                        index: label.index,
-                        timeS: label.timeS,
-                        part: 'label',
-                    }
-                }
-            }
-
-            const idx = draft.anchors.findIndex((a) => a.id === selection.anchorId)
-            const selectedAnchor = idx >= 0 ? draft.anchors[idx] : undefined
-            if (selectedAnchor) {
-                const flagTime = anchorTimes[idx] ?? draft.offset
-                const flagX = timeToX(flagTime, viewport)
-                const onTouchGrip =
-                    isCoarse &&
-                    Math.abs(xPx - flagX) <= TOUCH_HIT_RADIUS_PX &&
-                    Math.abs(yPx - gripY) <= TOUCH_GRIP_HALF_HEIGHT_PX
-                const onMouseGrip =
-                    !isCoarse &&
-                    Math.abs(xPx - flagX) <= 8 &&
-                    yPx >= gripY - 16 &&
-                    yPx <= gripY + 16
-                if (onTouchGrip || onMouseGrip) {
-                    return {
-                        kind: 'flag',
-                        anchorId: selectedAnchor.id,
-                        index: idx,
-                        timeS: flagTime,
-                        part: 'line',
-                    }
-                }
-            }
-        } else if (selection.kind === 'barline') {
-            const resolved = resolveSelectedBarline(draft, selection, anchorTimes, viewport)
-            if (resolved && (resolved.barGapPx ?? 0) >= BARLINE_MIN_DRAG_GAP_PX) {
-                const barX = timeToX(resolved.timeS, viewport)
-                const onTouchGrip =
-                    isCoarse &&
-                    Math.abs(xPx - barX) <= TOUCH_HIT_RADIUS_PX &&
-                    Math.abs(yPx - gripY) <= TOUCH_GRIP_HALF_HEIGHT_PX
-                const onMouseGrip =
-                    !isCoarse && Math.abs(xPx - barX) <= 8 && yPx >= gripY - 16 && yPx <= gripY + 16
-                if (onTouchGrip || onMouseGrip) {
-                    return {
-                        kind: 'barline',
-                        sectionIndex: resolved.sectionIndex,
-                        beat: resolved.beat,
-                        timeS: resolved.timeS,
-                    }
-                }
-            }
+    if (selection?.kind === 'flag') {
+        const index = draft.anchors.findIndex((a) => a.id === selection.anchorId)
+        const timeS = anchorTimes[index]
+        if (timeS !== undefined && onGrip(timeS)) return { ...selection, index, timeS }
+    } else if (selection?.kind === 'barline') {
+        const bar = resolveSelectedBarline(draft, selection, anchorTimes, viewport)
+        if (bar && (bar.barGapPx ?? 0) >= BARLINE_MIN_DRAG_GAP_PX && onGrip(bar.timeS)) {
+            return { ...selection, timeS: bar.timeS }
         }
     }
 
-    // 3. Section label pills (Beat edit; Offset on Section 1).
-    // Overlap breaks to selected, then later index.
-    let bestLabel: LaidOutSectionLabel | undefined
-    for (const label of labels) {
-        const hit = isPointInRect(
-            xPx,
-            yPx,
-            label,
-            isCoarse ? 6 : LABEL_HIT_PAD_PX,
-            isCoarse ? 6 : LABEL_HIT_PAD_PX,
-        )
-        if (!hit) continue
-        if (!bestLabel) {
-            bestLabel = label
-            continue
-        }
-        const curSelected = selection?.kind === 'flag' && selection.anchorId === label.anchorId
-        const bestSelected = selection?.kind === 'flag' && selection.anchorId === bestLabel.anchorId
-        if (curSelected && !bestSelected) bestLabel = label
-        else if (!bestSelected && label.index > bestLabel.index) bestLabel = label
-    }
-    if (bestLabel) {
-        // On touch, dragging an unselected label pans instead of editing.
-        if (isCoarse && mode === 'drag') {
-            return { kind: 'pan', timeS }
-        }
-        return {
-            kind: 'flag',
-            anchorId: bestLabel.anchorId,
-            index: bestLabel.index,
-            timeS: bestLabel.timeS,
-            part: 'label',
-        }
-    }
-
-    // 4. Model suggestions in ruler.
-    if (suggestions && suggestions.length > 0) {
-        const sugLabels = layoutSuggestionLabels(suggestions, viewport, measureText, {
+    // Extra touch area must not take a tap on a neighboring marker or suggestion.
+    const proposals =
+        suggestions &&
+        layoutSuggestionLabels(suggestions, viewport, measureText, {
+            labels,
             rulerTop: layout.rulerTop,
             rulerHeight: layout.rulerHeight,
         })
-        const sugPad = isCoarse ? SUGGESTION_TOUCH_HIT_PAD_PX : LABEL_HIT_PAD_PX
-        let bestSug: LaidOutSuggestionLabel | undefined
-        for (const sug of sugLabels) {
-            if (!isPointInRect(xPx, yPx, sug, sugPad, sugPad)) continue
-            if (!bestSug || sug.index > bestSug.index) bestSug = sug
-        }
-        if (bestSug) {
+    const direct = (pill: LaidOutSectionLabel | LaidOutSuggestionLabel) =>
+        isPointInRect(xPx, yPx, pill, 0, 0)
+    const sugPad = isCoarse ? SUGGESTION_TOUCH_HIT_PAD_PX : LABEL_HIT_PAD_PX
+    const label =
+        labels.find(direct) ??
+        proposals?.find(direct) ??
+        labels.find((l) => {
+            const padX = isCoarse ? Math.max(6, (44 - l.width) / 2) : LABEL_HIT_PAD_PX
+            return isPointInRect(xPx, yPx, l, padX, isCoarse ? 8 : LABEL_HIT_PAD_PX)
+        }) ??
+        proposals?.find((l) => isPointInRect(xPx, yPx, l, sugPad, sugPad))
+    if (label) {
+        if ('id' in label) {
             return {
                 kind: 'suggestion',
-                suggestionId: bestSug.id,
-                timeS: bestSug.timeS,
-                bpm: bestSug.bpm,
+                suggestionId: label.id,
+                timeS: label.timeS,
+                bpm: label.bpm,
             }
+        }
+        const selected = selection?.kind === 'flag' && selection.anchorId === label.anchorId
+        if (isCoarse && mode === 'drag' && !selected) return { kind: 'pan', timeS }
+        return {
+            kind: 'flag',
+            anchorId: label.anchorId,
+            index: label.index,
+            timeS: label.timeS,
         }
     }
 
-    // 5. Rest of ruler (or loop bar when no handle hit) scrubs playhead.
+    // The rest of the ruler scrubs the playhead.
     if (yPx < layout.rulerTop + layout.rulerHeight) {
         return { kind: 'playhead', timeS }
     }
 
-    // 6. Touch drag on main audio lane body ALWAYS pans (never edits).
+    // A touch drag away from the selected grip pans.
     if (isCoarse && mode === 'drag') {
         return { kind: 'pan', timeS }
     }
 
-    // 7 & 8. Section vertical lines (Time edit) and drawn barlines (BPM edit):
-    // clamp barline radius to `barGapPx / 4` for both mouse and touch, and pick the nearest line
-    // (ties break to currently selected target, then section line).
-    const lineRadius = isCoarse ? TOUCH_HIT_RADIUS_PX : MOUSE_FLAG_HIT_RADIUS_PX
+    // Leave room for the last beat of a short bar. A mouse must still be able to
+    // drag a section line close to a beat. Touch has a separate grip.
+    const drawn = collectDrawnLines(draft, anchorTimes, viewport, input.division)
+    let gridDistance = Infinity
+    for (const x of drawn.beats) gridDistance = Math.min(gridDistance, Math.abs(xPx - x))
+    for (const x of drawn.subdivisions) gridDistance = Math.min(gridDistance, Math.abs(xPx - x))
+    const lineRadius = isCoarse
+        ? Math.min(gridDistance, TOUCH_HIT_RADIUS_PX)
+        : MOUSE_FLAG_HIT_RADIUS_PX
     let bestLine: { readonly index: number; readonly dist: number } | undefined
     for (let i = 0; i < draft.anchors.length; i++) {
         const anchor = draft.anchors[i]
@@ -701,8 +629,8 @@ export const hitTestTimeline = (input: TimelineHitTestInput): TimelineHitResult 
     const baseBarRadius = isCoarse ? TOUCH_HIT_RADIUS_PX : MOUSE_BARLINE_HIT_RADIUS_PX
     let bestBar: { readonly bar: VisibleBarline; readonly dist: number } | undefined
     for (const bar of drawn.bars) {
-        if (bar.barGapPx < BARLINE_MIN_DRAG_GAP_PX) continue
-        const barRadius = Math.min(baseBarRadius, bar.barGapPx / 4)
+        if (bar.startsSection || bar.barGapPx < BARLINE_MIN_DRAG_GAP_PX) continue
+        const barRadius = Math.min(baseBarRadius, bar.barGapPx / 4, gridDistance)
         const dist = Math.abs(xPx - bar.xPx)
         if (dist <= barRadius && (!bestBar || dist < bestBar.dist)) {
             bestBar = { bar, dist }
@@ -720,24 +648,9 @@ export const hitTestTimeline = (input: TimelineHitTestInput): TimelineHitResult 
             Math.abs(bestLine.dist - bestBar.dist) <= 0.5
                 ? barSelected && !lineSelected
                 : bestBar.dist < bestLine.dist
-        if (pickBar) {
-            return {
-                kind: 'barline',
-                sectionIndex: bestBar.bar.sectionIndex,
-                beat: bestBar.bar.beat,
-                timeS: bestBar.bar.timeS,
-            }
-        }
-        if (lineAnchor) {
-            return {
-                kind: 'flag',
-                anchorId: lineAnchor.id,
-                index: bestLine.index,
-                timeS: anchorTimes[bestLine.index] ?? draft.offset,
-                part: 'line',
-            }
-        }
-    } else if (bestLine) {
+        if (pickBar) bestLine = undefined
+    }
+    if (bestLine) {
         const anchor = draft.anchors[bestLine.index]
         if (anchor) {
             return {
@@ -745,7 +658,6 @@ export const hitTestTimeline = (input: TimelineHitTestInput): TimelineHitResult 
                 anchorId: anchor.id,
                 index: bestLine.index,
                 timeS: anchorTimes[bestLine.index] ?? draft.offset,
-                part: 'line',
             }
         }
     } else if (bestBar) {
@@ -757,7 +669,6 @@ export const hitTestTimeline = (input: TimelineHitTestInput): TimelineHitResult 
         }
     }
 
-    // 9. Empty lane: drag pans, click/tap seeks.
     return mode === 'drag' ? { kind: 'pan', timeS } : { kind: 'playhead', timeS }
 }
 
@@ -766,24 +677,32 @@ export type OverviewHitResult = {
     readonly timeS: number
 }
 
+export const overviewBox = (
+    widthPx: number,
+    durationS: number,
+    viewport: Pick<TimingViewport, 'startS' | 'pxPerSecond' | 'widthPx'>,
+) => {
+    const span = viewport.pxPerSecond > 0 ? viewport.widthPx / viewport.pxPerSecond : durationS
+    const scale = widthPx / Math.max(1e-6, durationS)
+    const width = Math.min(widthPx, Math.max(MIN_OVERVIEW_BOX_WIDTH_PX, span * scale))
+    const center = (viewport.startS + span * 0.5) * scale
+    const left = Math.max(0, Math.min(widthPx - width, center - width * 0.5))
+    return { left, width }
+}
+
 export const hitTestOverview = (
     xPx: number,
     widthPx: number,
     durationS: number,
     viewport: Pick<TimingViewport, 'startS' | 'pxPerSecond' | 'widthPx'>,
+    pointerType: PointerKind = 'mouse',
 ): OverviewHitResult => {
-    const safeW = Math.max(1, widthPx)
-    const safeDur = Math.max(1e-6, durationS)
-    const timeS = Math.max(0, Math.min(durationS, (xPx / safeW) * safeDur))
-    const viewSpanS = viewport.pxPerSecond > 0 ? viewport.widthPx / viewport.pxPerSecond : safeDur
-    const rawLeft = (viewport.startS / safeDur) * safeW
-    const rawWidth = (viewSpanS / safeDur) * safeW
-    const boxWidth = Math.max(MIN_OVERVIEW_BOX_WIDTH_PX, rawWidth)
-    const boxLeft = Math.max(0, Math.min(safeW - boxWidth, rawLeft - (boxWidth - rawWidth) / 2))
-    const insideBox = xPx >= boxLeft && xPx <= boxLeft + boxWidth
+    const { left, width } = overviewBox(widthPx, durationS, viewport)
+    const pad = pointerType === 'mouse' ? 0 : Math.max(0, TOUCH_HIT_RADIUS_PX - width / 2)
     return {
-        kind: insideBox ? 'overview-viewport' : 'overview-track',
-        timeS,
+        kind:
+            xPx >= left - pad && xPx <= left + width + pad ? 'overview-viewport' : 'overview-track',
+        timeS: Math.max(0, Math.min(durationS, (xPx / Math.max(1, widthPx)) * durationS)),
     }
 }
 
@@ -792,28 +711,20 @@ export type ReadoutPosition = {
     readonly y: number
 }
 
-/**
- * Positions a floating drag/hover readout pill so touch thumbs never obscure transients
- * (`40 px` above finger on touch/pen) while staying clamped inside the canvas bounds.
- */
+/** Keep the label visible and stop at the edge instead of flipping as the text changes. */
 export const computeReadoutPosition = (
     anchorX: number,
     anchorY: number,
     pillWidth: number,
     pillHeight: number,
-    viewport: Pick<TimingViewport, 'widthPx' | 'heightPx'>,
-    pointerType: PointerKind,
+    layout: TimelineLayout,
 ): ReadoutPosition => {
     const pad = 4
-    const maxX = Math.max(pad, viewport.widthPx - pillWidth - pad)
-    const maxY = Math.max(pad, viewport.heightPx - pillHeight - pad)
-    if (pointerType !== 'mouse') {
-        const x = Math.max(pad, Math.min(maxX, anchorX - pillWidth / 2))
-        const y = Math.max(pad, Math.min(maxY, anchorY - TOUCH_READOUT_OFFSET_Y_PX - pillHeight))
-        return { x, y }
-    }
-    const preferRight = anchorX + 12 + pillWidth + pad <= viewport.widthPx
-    const x = preferRight ? Math.min(maxX, anchorX + 12) : Math.max(pad, anchorX - 12 - pillWidth)
-    const y = Math.max(pad, Math.min(maxY, anchorY - pillHeight - 10))
-    return { x, y }
+    const x = Math.min(anchorX + 12, layout.widthPx - pillWidth - pad)
+    const y = Math.min(
+        Math.max(layout.gripY + 18, anchorY - pillHeight - 10),
+        Math.max(layout.audioTop, layout.detectedLaneTop - pillHeight - pad),
+        layout.heightPx - pillHeight - pad,
+    )
+    return { x: Math.max(pad, Math.round(x)), y: Math.max(pad, Math.round(y)) }
 }

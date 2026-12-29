@@ -10,10 +10,12 @@ import { settings } from './settings'
 import type { State } from './state'
 import type { Bgm } from './state/bgm'
 import {
+    MIN_CLICK_INTERVAL_S,
     MIN_LOOP_DURATION_S,
     computeTimingMixGains,
     getTimingClickBuffers,
     planBpmPreviewClicks,
+    type PreviewBeat,
     type PreviewClickWatermark,
     type TimingLoopRange,
 } from './timingClicks'
@@ -377,13 +379,12 @@ export const startClipPlayer = (options: {
 const bpmPreviewLookAhead = 0.12
 const bpmPreviewScheduleInterval = 30
 const bpmPreviewInterruptGrace = 500
-const bpmPreviewClickDedupS = 0.02
 const bpmPreviewEofWrapS = 0.05
 
 export type BpmPreviewPlayerOptions = {
     buffer: AudioBuffer
     startTimeS: number
-    beats: () => readonly { readonly timeS: number; readonly isDownbeat: boolean }[]
+    beats: () => readonly PreviewBeat[]
     clicksEnabled: () => boolean
     /** Initial BGM volume (`0..100`), defaults to `settings.timingBgmVolume`. */
     bgmVolume?: () => number
@@ -505,10 +506,7 @@ export const startBpmPreviewPlayer = (options: BpmPreviewPlayerOptions) => {
         }
     }
 
-    const readPositions = (smoothed: boolean) => {
-        const ctxT = smoothed
-            ? clock.read(started.currentTime, performance.now() / 1000, started.state === 'running')
-            : started.currentTime
+    const readPositions = (ctxT = started.currentTime) => {
         const elapsedAudio = Math.max(0, ctxT - epochContextStart) * rate
         const unwrapped = unwrappedBase + elapsedAudio
         if (!loop) {
@@ -553,6 +551,7 @@ export const startBpmPreviewPlayer = (options: BpmPreviewPlayerOptions) => {
         const windowEndCtx = Math.max(windowStartCtx, now + bpmPreviewLookAhead)
         const planned = planBpmPreviewClicks({
             beats: options.beats(),
+            durationS: duration,
             epochContextStart,
             epochAudioStart,
             rate,
@@ -565,10 +564,10 @@ export const startBpmPreviewPlayer = (options: BpmPreviewPlayerOptions) => {
         for (const click of planned) {
             if (click.when < now - 0.005) continue
             const when = Math.max(click.when, now)
-            if (when - lastQueuedClickWhen < bpmPreviewClickDedupS - 1e-9) continue
+            if (when - lastQueuedClickWhen < MIN_CLICK_INTERVAL_S - 1e-9) continue
 
             const source = started.createBufferSource()
-            source.buffer = click.isDownbeat ? clickBuffers.downbeat : clickBuffers.beat
+            source.buffer = click.kind === 'beat' ? clickBuffers.beat : clickBuffers.downbeat
             source.playbackRate.value = 1
             source.connect(clickBus)
             const entry = { source, when }
@@ -606,10 +605,7 @@ export const startBpmPreviewPlayer = (options: BpmPreviewPlayerOptions) => {
     ) => {
         if (stopped) return
         const token = ++epochToken
-        if (bgmAudio) {
-            bgmAudio.stop()
-            bgmAudio = undefined
-        }
+        bgmAudio?.fadeOut()
         stopClicks(true)
         watermark.lap = -1
         watermark.beatIndex = -1
@@ -723,16 +719,24 @@ export const startBpmPreviewPlayer = (options: BpmPreviewPlayerOptions) => {
 
     return {
         /** Current wrapped audio time in seconds, smoothed for display. */
-        time: () => readPositions(true).wrapped,
-        /** Monotonically unwrapped audio time in seconds across loop wraps and speed changes. */
-        unwrappedTime: () => readPositions(false).unwrapped,
+        time: () =>
+            readPositions(
+                clock.read(
+                    started.currentTime,
+                    performance.now() / 1000,
+                    started.state === 'running',
+                ),
+            ).wrapped,
+        // Measure a tap when it arrived. Subtract the delay before applying speed or wrapping a loop.
+        tapPosition: (delayS: number) =>
+            readPositions(started.currentTime - (started.state === 'running' ? delayS : 0)),
         /** Restarts audio from the current position at a new playback rate. */
         setPlaybackRate(nextRate: number) {
             if (stopped) return
             const normalized = normalizePlaybackRate(nextRate)
             if (normalized === rate) return
             ensureRunning()
-            const pos = readPositions(false)
+            const pos = readPositions()
             unwrappedBase = pos.unwrapped
             startEpoch(pos.wrapped, normalized, loop, 0.015)
         },
@@ -744,18 +748,20 @@ export const startBpmPreviewPlayer = (options: BpmPreviewPlayerOptions) => {
                 return
             }
             ensureRunning()
-            const pos = readPositions(false)
+            const pos = readPositions()
             unwrappedBase = pos.unwrapped
             startEpoch(pos.wrapped, rate, normalized, 0.015)
         },
         /** Updates song and click volume percentages live without restarting the epoch. */
         setVolumes(nextBgmPct: number, nextClickPct: number) {
             if (stopped) return
+            const clicksWereSilent = mix.clickGain === 0
             bgmPct = nextBgmPct
             clickPct = nextClickPct
             mix = computeTimingMixGains(bgmPct, clickPct)
             if (!scrubbing) bgmAudio?.setVolume(mix.songGain * 100)
             applyClickBusGain()
+            if (clicksWereSilent && mix.clickGain > 0) scheduleClicks()
         },
         /** Smoothly mutes or unmutes click output during Tap Tempo while leaving song gain untouched. */
         setTapMuted(muted: boolean) {
@@ -763,48 +769,29 @@ export const startBpmPreviewPlayer = (options: BpmPreviewPlayerOptions) => {
             tapMuted = muted
             applyClickBusGain()
         },
-        /** Fades song and silences clicks while scrubbing without restarting audio epochs. */
-        setScrubbing(nextScrubbing: boolean) {
-            if (stopped || scrubbing === nextScrubbing) return
-            scrubbing = nextScrubbing
-            if (scrubbing) {
-                bgmAudio?.setVolume(0)
-                applyClickBusGain()
-                stopClicks(false)
-                watermark.lap = -1
-                watermark.beatIndex = -1
-            } else {
-                if (!bgmAudio) {
-                    const pos = readPositions(false)
-                    if (!loop && pos.wrapped >= duration - 1e-4) {
-                        stop(true)
-                        options.onEnded?.()
-                        return
-                    }
-                    unwrappedBase = pos.unwrapped
-                    startEpoch(
-                        pos.wrapped,
-                        rate,
-                        loop,
-                        started.state === 'running' ? 0.015 : startupDelay,
-                    )
-                    return
-                }
-                bgmAudio.setVolume(mix.songGain * 100)
-                applyClickBusGain()
-                scheduleClicks()
-            }
+        /** Silence the song and clicks until the seek at the end of the drag. */
+        beginScrub() {
+            if (stopped || scrubbing) return
+            scrubbing = true
+            bgmAudio?.setVolume(0)
+            applyClickBusGain()
+            stopClicks(false)
         },
         /** Exits any active scrub and starts a single clean epoch at `timeS`. */
-        seek(timeS: number) {
+        seek(timeS: number, nextLoop = loop) {
             if (stopped) return
             scrubbing = false
             setAudioSession()
             ensureRunning()
-            const pos = readPositions(false)
+            const pos = readPositions()
             unwrappedBase = pos.unwrapped
             applyClickBusGain()
-            startEpoch(timeS, rate, loop, started.state === 'running' ? 0.015 : startupDelay)
+            startEpoch(
+                timeS,
+                rate,
+                normalizeLoopRange(nextLoop, duration),
+                started.state === 'running' ? 0.015 : startupDelay,
+            )
         },
         stop,
         /**

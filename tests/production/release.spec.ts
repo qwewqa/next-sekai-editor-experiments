@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { gunzipSync } from 'node:zlib'
 import { noteStyles } from '../../src/chart/noteStyle'
 import { parseGzippedJson, parseScp } from '../../src/preview/scp'
+import { makeClickTrackWav } from '../helpers/wav'
 import { chart, editorReady, instrumentRendering, seedVersion, stereoWav } from './fixtures'
 
 const siteUrl = new URL(process.env.PRODUCTION_SITE_URL ?? 'https://nse.qwewqa.dev/').href
@@ -43,6 +44,28 @@ test('Preview Settings open by themselves at first load where they fit', async (
     await expect(
         page.getByRole('button', { name: 'Preview Settings', exact: true }),
     ).toHaveAttribute('aria-expanded', 'true')
+})
+
+// The release loads the model in a classic worker under the site's content security policy.
+test('Detect finds 120 BPM in the release build', async ({ page }) => {
+    await page.addInitScript(seedVersion)
+    await page.goto('/')
+    await editorReady(page)
+    await page.keyboard.press('m')
+    const bgm = page.getByRole('dialog', { name: 'BGM' })
+    const chooser = page.waitForEvent('filechooser')
+    await bgm.locator('input[type="button"]').click()
+    await (
+        await chooser
+    ).setFiles({
+        name: 'beat.wav',
+        mimeType: 'audio/wav',
+        buffer: makeClickTrackWav(),
+    })
+    await bgm.getByRole('button', { name: 'Confirm and Edit Timing' }).click()
+    await page.locator('[data-timing-detect]').click()
+    await expect(page.locator('[data-timing-apply]')).toBeEnabled({ timeout: 30_000 })
+    await expect(page.locator('[data-timing-bpm-input]')).toHaveValue('120')
 })
 
 test('the preview packages are served and answer ranges with 206', async ({ page }) => {

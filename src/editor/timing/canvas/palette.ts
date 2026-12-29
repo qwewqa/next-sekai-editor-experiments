@@ -16,6 +16,7 @@ export type TimingCanvasPalette = {
     readonly halo: string
     readonly playhead: string
     readonly barLine: string
+    readonly beatHalo: string
     readonly beatLine: string
     readonly subdivisionLine: string
     readonly selectedAccent: string
@@ -25,9 +26,7 @@ export type TimingCanvasPalette = {
     readonly flagPillSelectedBg: string
     readonly flagPillSelectedText: string
     readonly candidate: string
-    readonly fitPreviewLine: string
     readonly fitPreviewBarLine: string
-    readonly snapMagnetLine: string
     readonly contextGuideLine: string
     readonly waveformPeak: string
     readonly waveformRms: string
@@ -111,13 +110,13 @@ const SCALOGRAM_LUTS: Readonly<Record<Theme, Uint32Array>> = {
     light: buildLut(LIGHT_LUT_STOPS),
 }
 
-// Overlay hues are WCAG- and CVD-checked against both theme grounds (#404464 / #232539)
-// and avoid #ff9b42, which stays exclusive to History change marks.
+// Reserve #ff9b42 for History change marks.
 const SHARED_OVERLAYS = {
     halo: 'rgba(14, 15, 28, 0.85)',
     playhead: '#ffffff',
     barLine: 'rgba(255, 255, 255, 0.92)',
-    beatLine: 'rgba(255, 255, 255, 0.28)',
+    beatHalo: 'rgba(14, 15, 28, 0.48)',
+    beatLine: 'rgba(255, 255, 255, 0.46)',
     subdivisionLine: 'rgba(255, 255, 255, 0.11)',
     selectedAccent: '#67e8f9',
     flagLine: '#f472ff',
@@ -126,16 +125,14 @@ const SHARED_OVERLAYS = {
     flagPillSelectedBg: '#f472ff',
     flagPillSelectedText: '#1a0d24',
     candidate: '#c4b5fd',
-    fitPreviewLine: 'rgba(119, 239, 220, 0.55)',
     fitPreviewBarLine: '#77efdc',
-    snapMagnetLine: '#77efdc',
     contextGuideLine: 'rgba(255, 255, 255, 0.72)',
-    waveformPeak: '#a5b4fc',
-    waveformRms: 'rgba(165, 180, 252, 0.35)',
+    waveformPeak: 'rgba(165, 180, 252, 0.55)',
+    waveformRms: 'rgba(165, 180, 252, 0.88)',
     waveformCenterLine: 'rgba(255, 255, 255, 0.14)',
     waveformDivider: 'rgba(255, 255, 255, 0.16)',
     noteTick: '#7fffd3',
-    detectedBeatTick: 'rgba(196, 181, 253, 0.6)',
+    detectedBeatTick: '#c4b5fd',
     detectedBarTick: '#e9d5ff',
     loopHandleBg: '#67e8f9',
     loopFill: 'rgba(103, 232, 249, 0.12)',
@@ -169,6 +166,7 @@ const PALETTES: Readonly<Record<Theme, TimingCanvasPalette>> = {
         bg: '#404464',
         loopBarBg: '#4c5073',
         rulerBg: '#5b5c7c',
+        candidate: '#e9d5ff',
         rulerBorder: 'rgba(255, 255, 255, 0.18)',
         noteStripBg: '#363a58',
         detectedLaneBg: '#363a58',

@@ -135,7 +135,7 @@ export function circDist(c1: number, c2: number, k = TEMPO_CLASSES): number {
     return Math.min(d, k - d)
 }
 
-export function searchSorted(arr: Float64Array, target: number): number {
+export function searchSorted(arr: ArrayLike<number>, target: number): number {
     let lo = 0
     let hi = arr.length
     while (lo < hi) {
@@ -149,24 +149,43 @@ export function searchSorted(arr: Float64Array, target: number): number {
     return lo
 }
 
-export function sortedMedian(vals: Float64Array): number {
+// The line fit takes a median on every iteration. Partition a copy around the middle
+// instead of sorting every residual. Fall back to sorting if the pivots split poorly.
+export function sortedMedian(vals: ArrayLike<number>): number {
     const n = vals.length
-    if (n === 0) return 0.0
+    if (n === 0) return 0
     const s = new Float64Array(vals)
-    s.sort()
     const mid = n >>> 1
-    if ((n & 1) === 1) return s[mid] ?? 0
-    return 0.5 * ((s[mid - 1] ?? 0) + (s[mid] ?? 0))
-}
-
-export function sortedMedianList(vals: readonly number[]): number {
-    const n = vals.length
-    if (n === 0) return 0.0
-    const s = new Float64Array(vals)
-    s.sort()
-    const mid = n >>> 1
-    if ((n & 1) === 1) return s[mid] ?? 0
-    return 0.5 * ((s[mid - 1] ?? 0) + (s[mid] ?? 0))
+    let lo = 0
+    let hi = n - 1
+    let budget = 4 * n
+    while (hi - lo >= 24 && budget > 0) {
+        budget -= hi - lo + 1
+        const pivot = s[(lo + hi) >>> 1] ?? 0
+        let i = lo
+        let j = hi
+        while (i <= j) {
+            while ((s[i] ?? pivot) < pivot) i++
+            while ((s[j] ?? pivot) > pivot) j--
+            if (i > j) break
+            const temp = s[i] ?? 0
+            s[i++] = s[j] ?? 0
+            s[j--] = temp
+        }
+        if (mid <= j) hi = j
+        else if (mid >= i) lo = i
+        else break
+    }
+    if (lo === 0 && hi === n - 1) s.sort()
+    else s.subarray(lo, hi + 1).sort()
+    const upper = s[mid] ?? 0
+    if (n % 2) return upper
+    let lower = s[mid - 1] ?? 0
+    // An even sample can have its lower middle value in the unsorted left partition.
+    if (lo === mid) {
+        for (let i = 0; i < mid - 1; i++) lower = Math.max(lower, s[i] ?? 0)
+    }
+    return 0.5 * (lower + upper)
 }
 
 export function diffArray(arr: Float64Array): Float64Array {
@@ -444,38 +463,7 @@ export function findPeaks(
     latencyS: number,
     readout: 'centroid' | 'parabola' = 'centroid',
 ): Peaks {
-    const idx = maxima(z, PEAK_RADIUS)
-    if (idx.length === 0) {
-        const empty = new Float64Array(0)
-        return { times: empty, probs: empty, logits: empty }
-    }
-    const selIdx: number[] = []
-    const selProbs: number[] = []
-    const selLogits: number[] = []
-    for (const k of idx) {
-        const zk = z[k] ?? 0
-        const pk = cal.probScalar(zk)
-        if (pk > threshold) {
-            selIdx.push(k)
-            selProbs.push(pk)
-            selLogits.push(zk)
-        }
-    }
-    if (selIdx.length === 0) {
-        const empty = new Float64Array(0)
-        return { times: empty, probs: empty, logits: empty }
-    }
-    const idxArr = Int32Array.from(selIdx)
-    const pos = readout === 'centroid' ? subframeCentroid(z, idxArr) : subframeParabola(z, idxArr)
-    const times = new Float64Array(pos.length)
-    for (let i = 0; i < pos.length; i++) {
-        times[i] = (pos[i] ?? 0) / FPS - latencyS
-    }
-    return {
-        times,
-        probs: Float64Array.from(selProbs),
-        logits: Float64Array.from(selLogits),
-    }
+    return extractPeaks(z, cal, latencyS, readout, (_, probability) => probability > threshold)
 }
 
 export function findPeaksRawLogit(
@@ -485,19 +473,26 @@ export function findPeaksRawLogit(
     latencyS: number,
     readout: 'centroid' | 'parabola' = 'centroid',
 ): Peaks {
+    return extractPeaks(z, cal, latencyS, readout, (logit) => logit > logitCut)
+}
+
+function extractPeaks(
+    z: Float64Array,
+    cal: Platt,
+    latencyS: number,
+    readout: 'centroid' | 'parabola',
+    accept: (logit: number, probability: number) => boolean,
+): Peaks {
     const idx = maxima(z, PEAK_RADIUS)
-    if (idx.length === 0) {
-        const empty = new Float64Array(0)
-        return { times: empty, probs: empty, logits: empty }
-    }
     const selIdx: number[] = []
     const selProbs: number[] = []
     const selLogits: number[] = []
     for (const k of idx) {
         const zk = z[k] ?? 0
-        if (zk > logitCut) {
+        const pk = cal.probScalar(zk)
+        if (accept(zk, pk)) {
             selIdx.push(k)
-            selProbs.push(cal.probScalar(zk))
+            selProbs.push(pk)
             selLogits.push(zk)
         }
     }
