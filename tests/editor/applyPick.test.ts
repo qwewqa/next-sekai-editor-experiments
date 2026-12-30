@@ -130,7 +130,6 @@ test('another file is one BGM change, saying that it differs from the original',
     assert.deepEqual(outcome, {
         kind: 'changed',
         decision: { kind: 'change', named: true, original: 'coconut.mp3' },
-        text: 'Changed BGM file',
     })
     const bgm = liveState.value.bgm
     assert.equal(bgm.buffer, file.buffer)

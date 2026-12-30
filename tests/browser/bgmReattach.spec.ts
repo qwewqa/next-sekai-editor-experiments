@@ -269,10 +269,10 @@ test.describe('with a stored BGM', () => {
         await settled(page)
         expect(await liveBgm(page)).toEqual({ ...picked, offset: 0.025 })
         await expect.poll(() => storedCount(page, 'entries')).toBe(before + 1)
-        // The toast, not the live region, which reads it too once the page's region is back.
-        await expect(
-            page.locator('.notification').filter({ hasText: 'Set BGM Offset to 25 ms' }),
-        ).toBeVisible()
+        const step = await page.evaluate(
+            async () => (await import('/src/history/stack.ts')).headStep.value?.operation,
+        )
+        expect(step).toMatchObject({ id: 'nse.header.set', data: { field: 'bgmOffset' } })
     })
 
     test('Choose Audio… with the same file takes the Undo card away', async ({ page }) => {

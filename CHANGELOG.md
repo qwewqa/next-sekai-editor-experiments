@@ -9,7 +9,7 @@
 - Shortened Help and removed keyboard shortcuts from touch instructions.
 - Simplified Open, Save, Save As and file conflict dialogs.
 - Fixed a duplicate warning when opening files with unsupported values.
-- Removed Play, Stop and zoom notices.
+- Removed brief notices after Play, Stop, zoom and changes in BGM or the Timing Editor.
 
 ## 0.8.0 (2026-12-29)
 

@@ -48,7 +48,7 @@ const partsOf = (picked: PickedBgm): HeldParts => ({
 export type PickOutcome =
     | { kind: 'attached' }
     | { kind: 'unchanged' }
-    | { kind: 'changed'; decision: Extract<PickDecision, { kind: 'change' }>; text: string }
+    | { kind: 'changed'; decision: Extract<PickDecision, { kind: 'change' }> }
 
 /**
  * Applies a picked file to the live state of session `id`, which owns its waveform from here.
@@ -89,11 +89,10 @@ export const applyPick = (
         source: picked.source,
         meta: picked.meta,
     }
-    const described = operation(old, next)
-    if (!pushState(described, { ...liveState.value, bgm: next })) {
+    if (!pushState(operation(old, next), { ...liveState.value, bgm: next })) {
         releaseWaveform(picked.waveform)
         return { kind: 'unchanged' }
     }
     cacheBgm(next)
-    return { kind: 'changed', decision, text: described.fallback.text }
+    return { kind: 'changed', decision }
 }

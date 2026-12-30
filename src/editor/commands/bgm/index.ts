@@ -11,7 +11,6 @@ import { createAsyncEditGuard } from '../../asyncEditGuard'
 import { bgmOperation } from '../../headerLabels'
 import { applyPick, type PickedBgm } from '../../media/applyPick'
 import { cacheBgm } from '../../media/heldBgm'
-import { notify } from '../../notification'
 import { runCommand } from '../runCommand'
 import { timing } from '../timing'
 import BgmIcon from './BgmIcon.vue'
@@ -77,7 +76,6 @@ export const changeBgm = async (file?: File) => {
             }
             // Undo and Redo across this change land with its audio.
             cacheBgm(newBgm)
-            notify(() => operation.fallback.text)
         }
         if (result.openTiming && currentBgm.value.buffer) void runCommand(timing, 'button')
     } finally {

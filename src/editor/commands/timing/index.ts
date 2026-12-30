@@ -57,9 +57,7 @@ export const openTimingEditor = async () => {
                 return
             }
             const { nextState, input } = buildTimingState(liveState.value, draft)
-            const operation = createHistoryOperation(input)
-            const pushed = pushState(operation, nextState)
-            if (pushed) notify(() => operation.fallback.text)
+            pushState(createHistoryOperation(input), nextState)
         } finally {
             guard.dispose()
         }

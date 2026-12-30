@@ -30,13 +30,8 @@ import {
 } from '../../notification'
 import { loadPickedBgm } from './loadPicked'
 
-// Choose Audio…: the action of every "BGM not loaded" line.
-// It opens the system chooser at once, with no dialog and no change of the offset; `applyPick`
-// decides what the file is for.
-
 /** Picks an audio file for the live state's BGM. */
 export const chooseAudio = async () => {
-    // An edit: refused while peeking.
     if (isPeeking.value) {
         refuseWhilePeeking()
         return
@@ -45,7 +40,6 @@ export const chooseAudio = async () => {
     const generation = stackGeneration()
     const file = await pickFile()
     if (!file) return
-    // What the pick is for no longer holds when the session, the stack or the screen moved on.
     const current = () =>
         session.value.sessionId === id && stackGeneration() === generation && !isPeeking.value
 
@@ -63,11 +57,9 @@ export const chooseAudio = async () => {
         return
     }
     const outcome = applyPick(picked, id, bgmOperation)
-    // The audio is back: the line that offered it is not true any more.
     if (outcome.kind === 'attached') dropCardAction(chooseAudioAction)
     if (outcome.kind !== 'changed') return
     const { decision } = outcome
-    // A file for audio the state named and lacked says that it is another file.
     if (decision.named)
         notify(
             decision.original === undefined
@@ -75,7 +67,6 @@ export const chooseAudio = async () => {
                 : interpolate(() => i18n.value.notice.bgmDiffers, decision.original),
             { card: true, severity: 'info' },
         )
-    else notify(() => outcome.text)
 }
 
 export const chooseAudioAction: NoticeAction = {
