@@ -9,13 +9,8 @@ import {
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-// Makes flaky tests visible in a CI run. Playwright's JSON reporter writes flaky/raw.json (CI only);
-// a test that passes only on a retry is green, so nobody looks at it otherwise.
-//   node scripts/flaky-report.mjs shard <label> [--excluded]   one job: write flaky-list/<label>.json and a summary
-//   node scripts/flaky-report.mjs collect <dir>                the jobs' lists in <dir>: one summary
-// The summary goes to $GITHUB_STEP_SUMMARY, or to the output when that is not set. The script never fails
-// a job: an error prints one line and exits 0.
-
+// A test that passes on a retry still appears as a success in CI.
+// Each job writes its failures and retries to flaky-list for the combined summary.
 const rawFile = 'flaky/raw.json'
 const listDir = 'flaky-list'
 const maxRows = 100
@@ -58,12 +53,11 @@ export function listTests(report) {
     return tests
 }
 
-export function makeList(label, mode, report) {
+export function makeList(label, report) {
     const tests = listTests(report)
     const only = (status) => tests.filter((test) => test.status === status)
     return {
         label,
-        mode,
         counts: {
             passed: only('expected').length,
             flaky: only('flaky').length,
@@ -72,8 +66,6 @@ export function makeList(label, mode, report) {
         },
         flaky: only('flaky'),
         failed: only('unexpected'),
-        // The excluded tests are all listed, so a reader sees which ones pass now.
-        passed: mode === 'excluded' ? only('expected') : [],
     }
 }
 
@@ -108,7 +100,6 @@ const problemRows = (list, withLabel) =>
     ])
 
 export function shardSummary(list) {
-    if (list.mode === 'excluded') return excludedSummary([list])
     if (!list.flaky.length && !list.failed.length) return ''
     return [
         `### ${list.label}: ${list.flaky.length} flaky, ${list.failed.length} failed`,
@@ -121,41 +112,7 @@ export function shardSummary(list) {
     ].join('\n')
 }
 
-function excludedSummary(lists) {
-    const passed = lists.flatMap((list) => list.passed)
-    const failed = lists.flatMap((list) => [...list.failed, ...list.flaky])
-    const lines = [
-        '### Excluded tests',
-        '',
-        `${passed.length} pass now, ${failed.length} still fail. A test that passes can be dropped from \`ciExclusions\` in \`playwright.config.ts\`. Each test ran once, with no retry.`,
-        '',
-    ]
-    if (passed.length)
-        lines.push(
-            '**Pass now**',
-            '',
-            ...rowsTable(
-                ['Project', 'Test'],
-                passed.map((test) => [cell(test.project), testCell(test)]),
-            ),
-            '',
-        )
-    if (failed.length)
-        lines.push(
-            '**Still fail**',
-            '',
-            ...rowsTable(
-                ['Project', 'Test', 'First error'],
-                failed.map((test) => [cell(test.project), testCell(test), cell(test.error)]),
-            ),
-            '',
-        )
-    return lines.join('\n')
-}
-
-export function collectSummary(lists) {
-    const shards = lists.filter((list) => list.mode !== 'excluded')
-    const excluded = lists.filter((list) => list.mode === 'excluded')
+export function collectSummary(shards) {
     const flaky = shards.reduce((sum, list) => sum + list.flaky.length, 0)
     const failed = shards.reduce((sum, list) => sum + list.failed.length, 0)
     const ran = shards.reduce(
@@ -165,7 +122,7 @@ export function collectSummary(lists) {
     const lines = [
         '## Flaky tests',
         '',
-        `${flaky} flaky and ${failed} failed of ${ran} tests, from ${shards.length} reports. A report is missing when its job stopped before the end.`,
+        `${flaky} flaky and ${failed} failed of ${ran} tests, from ${shards.length} reports.`,
         '',
     ]
     const rows = shards.flatMap((list) => problemRows(list, true))
@@ -173,10 +130,7 @@ export function collectSummary(lists) {
         lines.push(
             ...rowsTable(['Job', 'Result', 'Project', 'Test', 'Retries', 'First error'], rows),
             '',
-            'A flaky test passed only on a retry. Fix it; do not leave it.',
-            '',
         )
-    if (excluded.length) lines.push(excludedSummary(excluded))
     return lines.join('\n')
 }
 
@@ -189,14 +143,13 @@ function write(text) {
 
 function main([command, ...args]) {
     if (command === 'shard') {
-        const label = args.find((arg) => !arg.startsWith('--'))
-        if (!label) throw new Error('Usage: flaky-report.mjs shard <label> [--excluded]')
-        const mode = args.includes('--excluded') ? 'excluded' : 'shard'
+        const [label] = args
+        if (!label) throw new Error('Usage: flaky-report.mjs shard <label>')
         if (!existsSync(rawFile)) {
             write(`### ${label}\n\nNo Playwright report was written.\n`)
             return
         }
-        const list = makeList(label, mode, JSON.parse(readFileSync(rawFile, 'utf8')))
+        const list = makeList(label, JSON.parse(readFileSync(rawFile, 'utf8')))
         mkdirSync(listDir, { recursive: true })
         writeFileSync(
             join(listDir, `${label.replace(/[^\w.-]+/g, '-')}.json`),

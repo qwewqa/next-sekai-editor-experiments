@@ -173,55 +173,9 @@ jobs:
                   if-no-files-found: ignore
                   retention-days: 7
 
-    # The tests that chromium leaves out (ciExclusions in playwright.config.ts), run once each, on every nightly and
-    # manual run. A failure here does not fail the run. The summary lists the ones that pass now, which can be dropped.
-    excluded:
-        needs: changed
-        if: ${{ needs.changed.outputs.run == 'true' && github.event_name != 'push' }}
-        continue-on-error: true
-        runs-on: ubuntu-latest
-        timeout-minutes: 30
-        container:
-            image: mcr.microsoft.com/playwright:v1.63.0-noble
-            options: --ipc=host
-        env:
-            HOME: /root
-            NSE_RUN_EXCLUDED: '1'
-            NSE_TEST_BUNDLE: '1'
-        steps:
-            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-              with:
-                  persist-credentials: false
-            - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-              with:
-                  node-version-file: .node-version
-                  cache: npm
-            - run: npm ci
-            # The same fonts as the chromium job, so a test here fails or passes as it would there.
-            - name: Install the test fonts
-              run: scripts/ci/install-test-fonts.sh
-            # The five locked preview packages, as build:release stages them. Without them the preview specs fall back to Built-in only.
-            - name: Fetch the preview assets
-              run: node --input-type=module -e "const { stagePreviewAssets } = await import('./scripts/release-assets.mjs'); await stagePreviewAssets(process.cwd(), 'public')"
-            - run: npx playwright test --project=chromium --project=chromium-worker --workers=2
-            # The tests that passed only on a retry, and each failure: a summary of this job, and a list for the flaky job.
-            - name: List flaky tests
-              if: ${{ !cancelled() }}
-              continue-on-error: true
-              run: node scripts/flaky-report.mjs shard "excluded" --excluded
-            - name: Upload the flaky test list
-              if: ${{ !cancelled() }}
-              continue-on-error: true
-              uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-              with:
-                  name: flaky-excluded
-                  path: flaky-list/*.json
-                  if-no-files-found: ignore
-                  retention-days: 7
-
     # One table of every flaky test and failure in this run, from the lists of the jobs above. It never fails the run.
     flaky:
-        needs: [changed, storage, chromium, excluded]
+        needs: [changed, storage, chromium]
         if: ${{ !cancelled() && needs.changed.outputs.run == 'true' }}
         runs-on: ubuntu-latest
         timeout-minutes: 5

@@ -60,9 +60,8 @@ test('the tests of a report get a describe-path title, a status, retries and the
 })
 
 test('a shard lists its flaky tests and failures, and says nothing when there are none', () => {
-    const list = makeList('chromium 3/16', 'shard', report)
+    const list = makeList('chromium 3/16', report)
     assert.deepEqual(list.counts, { passed: 1, flaky: 1, failed: 1, skipped: 1 })
-    assert.deepEqual(list.passed, [])
     const text = shardSummary(list)
     assert.match(text, /### chromium 3\/16: 1 flaky, 1 failed/)
     assert.match(
@@ -70,23 +69,17 @@ test('a shard lists its flaky tests and failures, and says nothing when there ar
         /\| Flaky \| chromium \| `a\.spec\.ts > group \\| one > needs a retry` \| 1 \| Timeout 15000ms \|/,
     )
     assert.match(text, /\| Failed \| chromium \|/)
-    const quiet = makeList('formats', 'shard', {
+    const quiet = makeList('formats', {
         suites: [{ title: 'a.spec.ts', specs: [report.suites[0].specs[0]] }],
     })
     assert.equal(shardSummary(quiet), '')
 })
 
-test('the collected summary has one table over every shard, and the excluded tests that pass', () => {
-    const lists = [
-        makeList('chromium 1/16', 'shard', report),
-        makeList('chromium 2/16', 'shard', { suites: [] }),
-        makeList('excluded', 'excluded', report),
-    ]
+test('the summary combines results from all shards', () => {
+    const lists = [makeList('chromium 1/16', report), makeList('chromium 2/16', { suites: [] })]
     const text = collectSummary(lists)
     assert.match(text, /1 flaky and 1 failed of 3 tests, from 2 reports/)
     assert.match(text, /\| chromium 1\/16 \| Flaky \|/)
-    assert.match(text, /### Excluded tests\n\n1 pass now, 2 still fail/)
-    assert.match(text, /\*\*Pass now\*\*[\s\S]*`a\.spec\.ts > plain`/)
     assert.match(collectSummary([]), /0 flaky and 0 failed of 0 tests, from 0 reports/)
 })
 

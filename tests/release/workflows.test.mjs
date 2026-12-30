@@ -240,7 +240,7 @@ test('a release needs a passed browsers-full run and says how to start one', () 
 test('every Playwright job lists its flaky tests, and a last job collects them into one summary', () => {
     for (const [text, names] of [
         [check, ['compatibility', 'formats', 'compatibility-storage']],
-        [full, ['storage', 'chromium', 'excluded']],
+        [full, ['storage', 'chromium']],
     ]) {
         for (const name of names) {
             const body = section(text, name)
@@ -295,32 +295,6 @@ test('the reporter writes the JSON report on CI, and the summary script reads th
     )
     assert.match(compatibility, /\.\.\.config,/)
     assert.doesNotMatch(compatibility, /reporter:/)
-})
-
-test('browsers-full runs the CI exclusions in a job that does not block, on a schedule and by hand', () => {
-    const excluded = section(full, 'excluded')
-    assert.ok(excluded)
-    assert.match(excluded, /continue-on-error: true/)
-    assert.match(excluded, /NSE_RUN_EXCLUDED: '1'/)
-    assert.match(excluded, /needs: changed\n/)
-    const expression = excluded.match(/^ {8}if: (.+)$/m)?.[1]
-    assert.ok(expression)
-    const runs = (event, output = 'true') =>
-        runInNewContext(expression.replace(/^\$\{\{\s*|\s*\}\}$/g, ''), {
-            github: { event_name: event },
-            needs: { changed: { outputs: { run: output } } },
-        })
-    assert.equal(runs('schedule'), true)
-    assert.equal(runs('workflow_dispatch'), true)
-    assert.equal(runs('push'), false)
-    assert.equal(runs('schedule', 'false'), false)
-    assert.match(excluded, /run: node scripts\/flaky-report\.mjs shard "excluded" --excluded/)
-    // The blocking jobs never set it, so they keep leaving the exclusions out.
-    assert.doesNotMatch(section(full, 'chromium'), /NSE_RUN_EXCLUDED/)
-    assert.doesNotMatch(check, /NSE_RUN_EXCLUDED/)
-    const config = readFileSync(new URL('../../playwright.config.ts', import.meta.url), 'utf8')
-    assert.match(config, /grep: runExcluded \? ciExcluded : undefined/)
-    assert.match(config, /grepInvert: ciExcluded\.length && !runExcluded \? ciExcluded : undefined/)
 })
 
 test('the release build lists its flaky tests in its summary without ever blocking the deploy', () => {

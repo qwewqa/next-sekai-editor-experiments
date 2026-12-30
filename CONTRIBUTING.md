@@ -149,7 +149,7 @@ Specs use the `en-US` locale and UTC. Selawik in `tests/fonts/` has the metrics 
 
 The [workflow](.github/workflows/browsers-full.yml) splits Chromium tests across runners every night and on manual runs. A push to a `ci/` branch runs only the storage tests. The nightly run skips a commit on `main` if a nightly or manual run has already passed on it.
 
-CI allows longer timeouts and retries a failure up to twice. [The summary](scripts/flaky-report.mjs) lists failures and tests that passed on a retry. See `ciExclusions` in `playwright.config.ts` for each test CI leaves out and why. These still run locally. A separate nightly job (`NSE_RUN_EXCLUDED=1`) runs them once each and lists the ones that now pass. Its result does not block the workflow.
+CI allows longer timeouts and retries a failure up to twice. [The summary](scripts/flaky-report.mjs) lists failures and tests that passed on a retry.
 
 ## Formats
 

@@ -27,31 +27,6 @@ const previewHostSpecs = [
     'scalingLiveFactor.spec.ts',
     'previewFilter.spec.ts',
 ]
-// Tests CI does not run, each with its reason; npm run test:browser still runs them. An entry names
-// a spec and, to leave the rest of the spec in, a pattern for the test's title and the project.
-type CiExclusion = { spec: string; title?: string; project?: string; reason: string }
-const ciExclusions: CiExclusion[] = [
-    {
-        spec: 'historyThemes.spec.ts',
-        title: 'a root size change with History open and peeking',
-        reason: 'a storage write fails on the runner (StoragePausedError on both attempts); the underlying error is not known',
-    },
-]
-const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-// NSE_RUN_EXCLUDED=1 runs only those tests, once each, and CI sets it in a job of its own (Browsers Full) that
-// does not block: its summary lists the ones that pass now, which can be dropped from the list.
-const runExcluded = process.env.NSE_RUN_EXCLUDED === '1'
-const ciExcluded =
-    process.env.CI || runExcluded
-        ? ciExclusions.map(
-              ({ spec, title, project }) =>
-                  new RegExp(
-                      [project && escapeRegExp(project), escapeRegExp(spec), title]
-                          .filter((part) => part !== undefined)
-                          .join('.*'),
-                  ),
-          )
-        : []
 export default defineConfig({
     testDir: './tests/browser',
     testMatch: '**/*.spec.ts',
@@ -63,9 +38,7 @@ export default defineConfig({
     // reported as flaky.
     timeout: process.env.CI ? 90_000 : 30_000,
     expect: { timeout: process.env.CI ? 15_000 : 5_000 },
-    retries: process.env.CI && !runExcluded ? 2 : 0,
-    grep: runExcluded ? ciExcluded : undefined,
-    grepInvert: ciExcluded.length && !runExcluded ? ciExcluded : undefined,
+    retries: process.env.CI ? 2 : 0,
     // On CI the JSON report feeds scripts/flaky-report.mjs, which lists the tests that passed only on a retry.
     reporter: process.env.CI ? [['list'], ['json', { outputFile: 'flaky/raw.json' }]] : 'list',
     outputDir,
@@ -95,8 +68,8 @@ export default defineConfig({
             name: 'chromium-worker',
             testMatch: previewHostSpecs,
             // The controls and layout stay on the page. Check them once, along with the
-            // cases that patch WebGL on the page. Keep the top-level CI exclusions too.
-            grepInvert: runExcluded ? undefined : [...ciExcluded, /@previewMain/],
+            // cases that patch WebGL on the page.
+            grepInvert: /@previewMain/,
             use: seeded('worker'),
         },
         // Measures real frame timing, so it runs alone after the parallel batch.
