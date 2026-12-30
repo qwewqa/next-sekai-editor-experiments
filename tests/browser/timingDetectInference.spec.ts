@@ -1,13 +1,13 @@
 import { expect, test } from '@playwright/test'
 import en from '../../src/i18n/en/index.json' with { type: 'json' }
 import { makeClickTrackWav, pcm16Wav } from '../helpers/wav'
+import { disableAutoDetect } from './bgmFixture'
 import { openEditor, waitForStartup } from './editorFixture'
 import { setLocale } from './localeFixture'
 import { devTest } from './server'
 import {
     cacheSteadyTempo,
     cancelDiscard,
-    disableAutoDetect,
     enterValue,
     openTimingEditor,
     openTimingWithSong,

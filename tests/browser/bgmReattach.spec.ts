@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { chooseBgmFile, closeBgm } from './bgmFixture'
+import { chooseBgmFile, confirmBgm, disableAutoDetect } from './bgmFixture'
 import { installTestPlatform, waitForStartup } from './editorFixture'
 import { wav } from './levelInfoFiles'
 import { pressSave, submitSave } from './saveFlows'
@@ -13,6 +13,7 @@ skipWhereTheEditorCannotStart()
 
 /** The storage hooks and a quiet layout in every page of the test, surviving reloads. */
 test.beforeEach(async ({ page }) => {
+    await page.addInitScript(disableAutoDetect)
     await page.addInitScript(() => {
         localStorage.setItem('nse.test.storage', '{}')
         localStorage.setItem('sonolus-next-sekai-editor.showPreview', 'false')
@@ -45,7 +46,7 @@ const settled = (page: Page) =>
         .toBe(true)
 
 const pickBgm = async (page: Page, name: string, buffer: Buffer) => {
-    await closeBgm(await chooseBgmFile(page, name, buffer))
+    await confirmBgm(await chooseBgmFile(page, name, buffer))
     await settled(page)
 }
 
@@ -248,7 +249,7 @@ test.describe('with a stored BGM', () => {
         const before = await storedCount(page, 'entries')
         const modal = await chooseBgmFile(page, 'renamed.wav', file)
         await modal.getByRole('spinbutton', { name: 'Offset (ms)' }).fill('25')
-        await closeBgm(modal)
+        await confirmBgm(modal)
         await settled(page)
         expect(await liveBgm(page)).toEqual({ ...picked, offset: 0.025 })
         await expect.poll(() => storedCount(page, 'entries')).toBe(before + 1)

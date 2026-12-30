@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { StorageStatus } from '../../src/local/worker/core'
-import { chooseBgmFile, closeBgm } from './bgmFixture'
+import { chooseBgmFile, confirmBgm, disableAutoDetect } from './bgmFixture'
 import { installCanvasCounters, installEditorFixture } from './editorFixture'
 import { wav } from './levelInfoFiles'
 import { pickWithClickInWebKit, skipWhereTheEditorCannotStart } from './webkitSupport'
@@ -190,9 +190,10 @@ test('a picked BGM is stored with its change, read back whole, and named in the 
     page,
     browserName,
 }) => {
+    await page.addInitScript(disableAutoDetect)
     await boot(page)
     const file = wav(0.5)
-    await closeBgm(await chooseBgmFile(page, 'pick.wav', file))
+    await confirmBgm(await chooseBgmFile(page, 'pick.wav', file))
     // The pick flushes at once.
     await expect
         .poll(() => page.evaluate(() => window.nseFlushTest!.reports.at(-1)?.strict))

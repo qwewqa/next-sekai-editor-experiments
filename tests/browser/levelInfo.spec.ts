@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { closeBgm, openBgmWithFile } from './bgmFixture'
+import { confirmBgm, disableAutoDetect, openBgmWithFile } from './bgmFixture'
 import { confirmWhenReady } from './confirmWhenReady'
 import { waitForStartup } from './editorFixture'
 import { png, wav } from './levelInfoFiles'
@@ -82,6 +82,7 @@ const cover = png(64, 64, [40, 120, 200])
 const clip = wav(1)
 
 test.beforeEach(async ({ page }) => {
+    await page.addInitScript(disableAutoDetect)
     await start(page)
 })
 
@@ -225,7 +226,7 @@ test('one Apply that changes the title and Initial Life is one step, and Undo re
 test("Play on the Preview Audio stops the chart's playback and keeps its position", async ({
     page,
 }) => {
-    await closeBgm(await openBgmWithFile(page, 'bgm.wav', wav(2)))
+    await confirmBgm(await openBgmWithFile(page, 'bgm.wav', wav(2)))
     await page.evaluate(async () => {
         const { settings } = await import('/src/settings.ts')
         const { view } = await import('/src/editor/view.ts')
@@ -316,7 +317,7 @@ test('Make from BGM… and Edit in Cover Editor return their result with the typ
     await expect(form.locator('[data-level-info-cover-edit]')).toBeDisabled()
     await page.keyboard.press('Escape')
     await expect(dialog(page)).toHaveCount(0)
-    await closeBgm(await openBgmWithFile(page, 'bgm.wav', wav(2)))
+    await confirmBgm(await openBgmWithFile(page, 'bgm.wav', wav(2)))
 
     await openLevelInfo(page)
     await type(field(form, 'Title'), 'Typed before')

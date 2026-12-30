@@ -36,13 +36,12 @@ export const changeBgm = async (file?: File) => {
     const guard = createAsyncEditGuard()
     const openingBgm = currentBgm.value
     try {
-        const result: { bgm: Bgm; openTiming: boolean } | undefined = await showModal(BgmModal, {
+        let newBgm: Bgm | undefined = await showModal(BgmModal, {
             bgm: openingBgm,
             file,
         })
         // A stale prompt cannot replace later edits.
-        if (!result) return
-        let newBgm = result.bgm
+        if (!newBgm) return
         if (!guard.isCurrent()) {
             if (newBgm.waveform !== openingBgm.waveform) releaseWaveform(newBgm.waveform)
             return
@@ -77,7 +76,7 @@ export const changeBgm = async (file?: File) => {
             // Undo and Redo across this change land with its audio.
             cacheBgm(newBgm)
         }
-        if (result.openTiming && currentBgm.value.buffer) void runCommand(timing, 'button')
+        if (currentBgm.value.buffer) void runCommand(timing, 'button')
     } finally {
         guard.dispose()
     }

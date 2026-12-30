@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { gunzipSync } from 'node:zlib'
 import { noteStyles } from '../../src/chart/noteStyle'
 import { parseGzippedJson, parseScp } from '../../src/preview/scp'
-import { chooseBgmFile, closeBgm } from '../browser/bgmFixture'
+import { chooseBgmFile, confirmBgm, disableAutoDetect } from '../browser/bgmFixture'
 import { makeClickTrackWav } from '../helpers/wav'
 import { chart, editorReady, instrumentRendering, seedVersion, stereoWav } from './fixtures'
 
@@ -118,6 +118,7 @@ test('release assets, preview, chart editing and FFT audio work in the productio
         errors.push(`${request.failure()?.errorText}: ${request.url()}`),
     )
     page.on('request', (request) => requests.push(request.url()))
+    await page.addInitScript(disableAutoDetect)
     await page.addInitScript(instrumentRendering)
     // Its preview counts are of the main thread's drawing, which Parallel Rendering off keeps;
     // csp.spec.ts and browserCompatibility.spec.ts check the preview's worker.
@@ -323,7 +324,7 @@ test('release assets, preview, chart editing and FFT audio work in the productio
 
         const modal = await chooseBgmFile(page, 'production-stereo.wav', stereoWav())
         await expect(modal.locator('input[type="button"]')).toHaveValue(/^00:02/)
-        await closeBgm(modal)
+        await confirmBgm(modal)
         await expect.poll(() => page.evaluate(() => window.productionSmoke.fftTiles)).toBe(1)
         await expect
             .poll(() => page.evaluate(() => window.productionSmoke.fftDraws))

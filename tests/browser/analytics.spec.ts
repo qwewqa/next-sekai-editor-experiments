@@ -1,7 +1,7 @@
 import { expect, type BrowserContext, type Page, type Request, type Route } from '@playwright/test'
 import { isValidEvent } from '../../src/analytics/catalogue'
 import type { Item } from '../../src/analytics/sender'
-import { closeBgm, openBgmWithFile } from './bgmFixture'
+import { confirmBgm, disableAutoDetect, openBgmWithFile } from './bgmFixture'
 import { confirmWhenReady } from './confirmWhenReady'
 import {
     installCanvasCounters,
@@ -536,6 +536,7 @@ test("no request names the chart, its files or the saved file's size, and every 
     page,
     context,
 }) => {
+    await page.addInitScript(disableAutoDetect)
     const CANARY = 'CANARY7731'
     const { batches, stray } = await mock(context)
     await installAnalytics(page)
@@ -552,7 +553,7 @@ test("no request names the chart, its files or the saved file's size, and every 
     }
     await confirmWhenReady(form.getByRole('button', { name: 'Confirm', exact: true }), form)
     await expect(form).toHaveCount(0)
-    await closeBgm(await openBgmWithFile(page, `${CANARY}.wav`, wav(1)))
+    await confirmBgm(await openBgmWithFile(page, `${CANARY}.wav`, wav(1)))
 
     await pressSave(page)
     await submitSave(page, CANARY)

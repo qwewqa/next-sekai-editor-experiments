@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { chooseBgmFile, closeBgm } from './bgmFixture'
+import { chooseBgmFile, confirmBgm, disableAutoDetect } from './bgmFixture'
 import { waitForStartup } from './editorFixture'
 import { wav } from './levelInfoFiles'
 import { skipWhereTheEditorCannotStart } from './webkitSupport'
@@ -15,6 +15,7 @@ const STORAGE_FLAGS = 'nse.test.storage'
 test.beforeEach(async ({ page, browserName }) => {
     // Playwright's WebKit contexts are private: IndexedDB refuses Blobs, so no BGM is stored.
     test.skip(browserName === 'webkit', 'WebKit private contexts store no media')
+    await page.addInitScript(disableAutoDetect)
     await page.addInitScript((key) => {
         // A test sets the worker's flags before a reload; the first visit has none.
         if (localStorage.getItem(key) === null) localStorage.setItem(key, '{}')
@@ -53,7 +54,7 @@ const settled = (page: Page) =>
         .toBe(true)
 
 const pickBgm = async (page: Page, name: string, buffer: Buffer) => {
-    await closeBgm(await chooseBgmFile(page, name, buffer))
+    await confirmBgm(await chooseBgmFile(page, name, buffer))
     await settled(page)
 }
 

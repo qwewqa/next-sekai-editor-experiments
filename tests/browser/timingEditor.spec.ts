@@ -1,13 +1,13 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { computeTimelineLayout } from '../../src/editor/timing/canvas/hitTest'
 import { makeClickTrackWav } from '../helpers/wav'
+import { disableAutoDetect } from './bgmFixture'
 import { openEditor, pauseClock, waitForStartup } from './editorFixture'
 import { locales, messagesFor, setLocale } from './localeFixture'
 import { prompts } from './saveFlows'
 import {
     cacheSteadyTempo,
     cancelDiscard,
-    disableAutoDetect,
     enterValue,
     openTimingEditor,
     openTimingWithSong,
@@ -152,8 +152,6 @@ test.describe('Timing Editor', () => {
         const offset = bgm.getByRole('spinbutton')
         await offset.fill('')
         await confirm.click()
-        await expect(offset).toBeVisible()
-        await bgm.getByRole('button', { name: 'Close', exact: true }).click()
         await expect(offset).toBeVisible()
         await offset.fill('137.25')
         await confirm.click()

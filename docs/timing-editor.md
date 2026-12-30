@@ -1,6 +1,6 @@
 # Timing Editor and tempo detection
 
-The [Timing Editor command](../src/editor/commands/timing/index.ts) edits a draft of the chart's BPM changes and BGM offset. Without BGM, the dialog shows **Choose Audio…**. In BGM, **Confirm** (or Enter) commits the song and offset first and opens Timing Editor when audio is loaded, so discarding the draft keeps them. Closing BGM with the close button commits without opening Timing Editor, and Escape cancels.
+The [Timing Editor command](../src/editor/commands/timing/index.ts) edits a draft of the chart's BPM changes and BGM offset. Without BGM, the dialog shows **Choose Audio…**. Confirming BGM with audio loaded opens the Timing Editor. The song and offset are committed first, so discarding the timing draft keeps them.
 
 ## Beats, seconds and locks
 
@@ -87,7 +87,7 @@ Before adding a short section, `suggestedBpm` can adjust the proposed BPM by up 
 
 ### Detect, Fit and previews
 
-With `settings.timingAutoDetect` on (the default), Timing Editor runs **Detect** automatically when it opens with BGM, or when BGM finishes decoding or is picked with **Choose Audio…** while the dialog is open. A cached model applies right away.
+With `settings.timingAutoDetect` on (the default), **Detect** runs automatically when you open the Timing Editor with BGM, when BGM finishes decoding or after **Choose Audio…**. If a result is already cached for the audio buffer, Detect reuses it without running inference.
 
 Before a chart has notes or events, Detect suggestions and Fit treat an opening tempo of 60 BPM as unset, even when the offset, meter or later markers are already set.
 

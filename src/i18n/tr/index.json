@@ -861,8 +861,7 @@
       "toggle": "Oynat, oynatmayı başlatır veya geçerli konumda durdurur."
     },
     "bgm": {
-      "load": "Müziği yükler ve zaman kaymasını ayarlar.",
-      "timing": "Ses yüklüyse Onayla, Zamanlama Editörü’nü açar. Kapat düğmesi, Zamanlama Editörü’nü açmadan değişiklikleri uygular."
+      "load": "Müziği yükler ve zaman kaymasını ayarlar."
     },
     "previewAssets": {
       "browser": "Bu tarayıcıda açtığınız tüm çizelgeler için önizlemenin görünümünü ve sesini değiştirir."
@@ -918,7 +917,7 @@
     },
     "timing": {
       "open": "Vuruş ızgarasını arka plan müziğine hizalar.",
-      "detect": "Algıla, tüm şarkının zamanlamasını tahmin eder ve Zamanlama Editörü açıldığında varsayılan olarak otomatik çalışır. Belirsiz kısımlar taralıdır. Tüm Zamanlamayı Değiştir, gizlenen önerileri de kapsar.",
+      "detect": "Algıla, tüm şarkının zamanlamasını tahmin eder. Zamanlama Editörü’nü açtığınızda varsayılan olarak çalışır. Belirsiz kısımlar taralıdır. Tüm Zamanlamayı Değiştir, gizlenen önerileri de kapsar.",
       "fit": "Uyarla, tek bir bölümün BPM’ini tahmin eder. Temponun değiştiği yerde önce Ekle’yi, ardından Uyarla’yı seçin.",
       "tap": "BPM’i ayarlamak için her vuruşta Vur’a basın. Oynatma sırasında ilk basış çalan bölümü seçer.",
       "tapClick": "BPM’i ayarlamak için her vuruşta Vur’a veya T tuşuna basın. Oynatma sırasında ilk basış çalan bölümü seçer.",

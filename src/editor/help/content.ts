@@ -181,10 +181,7 @@ export const helpSections = [
             {
                 id: 'bgm',
                 commands: ['bgm'],
-                lines: [
-                    { text: () => i18n.value.help.bgm.load },
-                    { text: () => i18n.value.help.bgm.timing },
-                ],
+                lines: [{ text: () => i18n.value.help.bgm.load }],
             },
             {
                 id: 'offset',

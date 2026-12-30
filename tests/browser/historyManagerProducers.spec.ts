@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { NativeOperation } from '../../src/history/operations'
 import type { Entity } from '../../src/state/entities'
-import { closeBgm, openBgmWithFile } from './bgmFixture'
+import { confirmBgm, disableAutoDetect, openBgmWithFile } from './bgmFixture'
 import { confirmKeyWhenReady, confirmWhenReady } from './confirmWhenReady'
 import { openEditor } from './editorFixture'
 import { wav } from './levelInfoFiles'
@@ -20,6 +20,7 @@ declare global {
 }
 
 test.beforeEach(async ({ page }) => {
+    await page.addInitScript(disableAutoDetect)
     await openEditor(page)
     await page.evaluate(async () => {
         const { history, fixtures } = window.editorTest
@@ -354,7 +355,7 @@ test('an Initial Life dialog keeps a chart edit made while it was open', async (
 test('same-basename BGM picks remain file operations and compound changes preserve offsets', async ({
     page,
 }) => {
-    await closeBgm(await pickBgm(page, 5))
+    await confirmBgm(await pickBgm(page, 5))
     const firstHash = await page.evaluate(
         () => window.editorTest.history.state.value.bgm.meta?.hash,
     )
@@ -362,7 +363,7 @@ test('same-basename BGM picks remain file operations and compound changes preser
     await second
         .getByRole('spinbutton', { name: 'Offset (ms)', exact: true })
         .fill('123.456789012345')
-    await closeBgm(second)
+    await confirmBgm(second)
     const result = await page.evaluate(() => ({
         hash: window.editorTest.history.state.value.bgm.meta?.hash,
         filename: window.editorTest.history.state.value.bgm.filename,
@@ -403,7 +404,7 @@ test('stale BGM submits release only newly picked waveforms and keep history-own
             revoked.call(URL, url)
         }
     })
-    await closeBgm(await pickBgm(page, 5))
+    await confirmBgm(await pickBgm(page, 5))
     const opening = await page.evaluate(() => ({
         images: [...window.editorTest.history.state.value.bgm.waveform!.images],
         hash: window.editorTest.history.state.value.bgm.meta!.hash,

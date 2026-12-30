@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { chooseBgmFile, closeBgm } from '../browser/bgmFixture'
+import { chooseBgmFile, confirmBgm, disableAutoDetect } from '../browser/bgmFixture'
 import { pickWithClickInWebKit, skipWhereTheEditorCannotStart } from '../browser/webkitSupport'
 import { chart, editorReady, instrumentRendering, stereoWav } from './fixtures'
 
@@ -42,6 +42,7 @@ test('the release build stores an import at once, a BGM pick with its bytes, and
     await page.addInitScript(() => {
         sessionStorage.setItem('nse.test.storage', '{}')
     })
+    await page.addInitScript(disableAutoDetect)
     await page.addInitScript(instrumentRendering)
     await page.goto('/')
     await editorReady(page)
@@ -62,7 +63,7 @@ test('the release build stores an import at once, a BGM pick with its bytes, and
     expect(stored.chains![0]!.value.sourceName).toBe('stored')
     expect(stored.entries!.map(({ value }) => value.kind)).toEqual(['init'])
 
-    await closeBgm(await chooseBgmFile(page, 'song.wav', stereoWav()))
+    await confirmBgm(await chooseBgmFile(page, 'song.wav', stereoWav()))
     await settled(page)
     stored = await rows(page, ['entries', 'media'])
     expect(stored.entries!.map(({ value }) => value.kind)).toEqual(['init', 'edit'])

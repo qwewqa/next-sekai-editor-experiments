@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { pcm16Wav } from '../helpers/wav'
-import { closeBgm, openBgmWithFile } from './bgmFixture'
+import { confirmBgm, disableAutoDetect, openBgmWithFile } from './bgmFixture'
 import { confirmWhenReady } from './confirmWhenReady'
 import { installCanvasCounters, installEditorFixture } from './editorFixture'
 import { en } from './messages'
@@ -18,6 +18,7 @@ test.beforeEach(async ({ page }) => {
     const errors: string[] = []
     runtimeErrors.set(page, errors)
     page.on('pageerror', (error) => errors.push(error.message))
+    await page.addInitScript(disableAutoDetect)
     await page.addInitScript(installCanvasCounters)
     await page.goto('/')
     await expect(page.locator('canvas.editor-chart')).toBeVisible()
@@ -795,7 +796,7 @@ const steppedWav = (gain: number) => {
 const pickBgm = async (page: Page, buffer: Buffer, offsetMs: string) => {
     const dialog = await openBgmWithFile(page, 'song.wav', buffer)
     await dialog.getByRole('spinbutton', { name: 'Offset (ms)', exact: true }).fill(offsetMs)
-    await closeBgm(dialog)
+    await confirmBgm(dialog)
 }
 
 /** The chart pane below the peek bars, notices masked, once two shots in a row agree. */

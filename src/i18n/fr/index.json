@@ -861,8 +861,7 @@
       "toggle": "Lire lance la lecture ou l’arrête à la position actuelle."
     },
     "bgm": {
-      "load": "Charge la musique et règle son décalage.",
-      "timing": "« Confirmer » ouvre l’Éditeur de timing lorsqu’un fichier audio est chargé. Le bouton de fermeture applique les modifications sans l’ouvrir."
+      "load": "Charge la musique et règle son décalage."
     },
     "previewAssets": {
       "browser": "Change l’apparence et le son de l’aperçu dans ce navigateur, pour toutes les partitions que vous ouvrez."
@@ -918,7 +917,7 @@
     },
     "timing": {
       "open": "Aligne la grille sur la musique.",
-      "detect": "« Détecter » estime le timing de tout le morceau et se lance par défaut à l’ouverture de l’Éditeur de timing. Les hachures signalent les passages incertains. « Remplacer tout le timing » inclut les suggestions ignorées.",
+      "detect": "« Détecter » estime le timing de tout le morceau. Par défaut, la détection se lance à l’ouverture de l’Éditeur de timing. Les hachures signalent les passages incertains. « Remplacer tout le timing » inclut les suggestions ignorées.",
       "fit": "« Ajuster » estime le BPM d’une section. À un changement de tempo, choisissez Ajouter, puis Ajuster.",
       "tap": "Appuyez sur Taper à chaque temps pour régler le BPM. En lecture, le premier appui sélectionne la section en cours.",
       "tapClick": "Appuyez sur Taper ou sur T à chaque temps pour régler le BPM. En lecture, le premier appui sélectionne la section en cours.",

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import en from '../../src/i18n/en/index.json' with { type: 'json' }
-import { chooseBgmFile, closeBgm } from './bgmFixture'
+import { chooseBgmFile, confirmBgm, disableAutoDetect } from './bgmFixture'
 import {
     installCanvasCounters,
     installEditorFixture,
@@ -52,13 +52,14 @@ test('the File group opens it, and Escape closes it', async ({ page }) => {
 
 test('a reload defaults to Whole BGM and uses Whole Chart after BGM removal', async ({ page }) => {
     test.slow()
+    await page.addInitScript(disableAutoDetect)
     await page.goto('/')
     await waitForStartup(page)
     await page.evaluate(installEditorFixture)
     await page.evaluate(() => window.editorTest.show(window.editorTest.fixtures.notes))
     const bgm = await chooseBgmFile(page, 'reload.wav', wav(12))
     await expect(bgm.locator('input[type="button"]')).toHaveValue(/^00:12/)
-    await closeBgm(bgm)
+    await confirmBgm(bgm)
 
     const flush = () =>
         page.evaluate(async () => {

@@ -22,7 +22,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-    close: [result?: { bgm: Bgm; openTiming: boolean }]
+    close: [result?: Bgm]
 }>()
 
 // Drops float noise: 0.0041 s shows as 4.1 ms, not 4.1000000000000005.
@@ -128,32 +128,24 @@ if (props.file) {
     onSelect(props.file)
 }
 
-const onSubmit = (openTiming: boolean) => {
+const onSubmit = () => {
     request?.abort()
+    // Ownership passes to chart history only after the user confirms this BGM.
     ownedWaveform = undefined
     emit('close', {
-        bgm: {
-            // eslint-disable-next-line @typescript-eslint/no-misused-spread
-            ...model,
-            // An untouched offset stays exact; 4.1 / 1000 would be 0.0040999999999999995.
-            offset:
-                model.offset === shownOffset
-                    ? props.bgm.offset
-                    : Number((model.offset / 1000).toPrecision(15)),
-        },
-        openTiming,
+        // eslint-disable-next-line @typescript-eslint/no-misused-spread
+        ...model,
+        // An untouched offset stays exact; 4.1 / 1000 would be 0.0040999999999999995.
+        offset:
+            model.offset === shownOffset
+                ? props.bgm.offset
+                : Number((model.offset / 1000).toPrecision(15)),
     })
 }
 </script>
 
 <template>
-    <FormModal
-        :title="i18n.commands.bgm.title"
-        :has-changes
-        submit-on-close
-        @close="onClose"
-        @submit="onSubmit($event === 'confirm')"
-    >
+    <FormModal :title="i18n.commands.bgm.title" :has-changes @close="onClose" @submit="onSubmit">
         <FileField :label="fileLabel" :value="shownFile" @select="onSelect" />
         <NumberField
             v-model="model.offset"
