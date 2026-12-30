@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { chooseBgmFile, closeBgm } from './bgmFixture'
 import { installTestPlatform, waitForStartup } from './editorFixture'
 import { wav } from './levelInfoFiles'
 import { pressSave, submitSave } from './saveFlows'
@@ -43,17 +44,8 @@ const settled = (page: Page) =>
         )
         .toBe(true)
 
-/** Picks a file in the BGM dialog, as a user does. */
 const pickBgm = async (page: Page, name: string, buffer: Buffer) => {
-    await page.keyboard.press('m')
-    const modal = page.getByRole('dialog')
-    const field = modal.locator('input[type="button"]')
-    const choosing = page.waitForEvent('filechooser')
-    await field.click()
-    await (await choosing).setFiles({ name, mimeType: 'audio/wav', buffer })
-    await expect(field).toHaveValue(/^00:/)
-    await modal.getByRole('button', { name: 'Confirm', exact: true }).click()
-    await expect(modal).toHaveCount(0)
+    await closeBgm(await chooseBgmFile(page, name, buffer))
     await settled(page)
 }
 
@@ -254,18 +246,9 @@ test.describe('with a stored BGM', () => {
         await reload(page)
         await expect(page.getByText('The BGM is not loaded.', { exact: true })).toBeVisible()
         const before = await storedCount(page, 'entries')
-        await page.keyboard.press('m')
-        const modal = page.getByRole('dialog')
-        const field = modal.locator('input[type="button"]')
-        const choosing = page.waitForEvent('filechooser')
-        await field.click()
-        await (
-            await choosing
-        ).setFiles({ name: 'renamed.wav', mimeType: 'audio/wav', buffer: file })
-        await expect(field).toHaveValue(/^00:/)
+        const modal = await chooseBgmFile(page, 'renamed.wav', file)
         await modal.getByRole('spinbutton', { name: 'Offset (ms)' }).fill('25')
-        await modal.getByRole('button', { name: 'Confirm', exact: true }).click()
-        await expect(modal).toHaveCount(0)
+        await closeBgm(modal)
         await settled(page)
         expect(await liveBgm(page)).toEqual({ ...picked, offset: 0.025 })
         await expect.poll(() => storedCount(page, 'entries')).toBe(before + 1)

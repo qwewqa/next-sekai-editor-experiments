@@ -130,7 +130,6 @@ if (props.file) {
 
 const onSubmit = (openTiming: boolean) => {
     request?.abort()
-    // Ownership passes to chart history only after the user confirms this BGM.
     ownedWaveform = undefined
     emit('close', {
         bgm: {
@@ -145,19 +144,15 @@ const onSubmit = (openTiming: boolean) => {
         openTiming,
     })
 }
-
-const onConfirmAndEditTiming = (event: MouseEvent) => {
-    const form = (event.currentTarget as HTMLButtonElement).form
-    if (form?.reportValidity()) onSubmit(true)
-}
 </script>
 
 <template>
     <FormModal
         :title="i18n.commands.bgm.title"
         :has-changes
+        submit-on-close
         @close="onClose"
-        @submit="onSubmit(false)"
+        @submit="onSubmit($event === 'confirm')"
     >
         <FileField :label="fileLabel" :value="shownFile" @select="onSelect" />
         <NumberField
@@ -166,22 +161,13 @@ const onConfirmAndEditTiming = (event: MouseEvent) => {
             :description="i18n.commands.bgm.modal.offsetDescription"
             step="any"
         />
-        <template v-if="showDownload || model.buffer" #actions>
+        <template v-if="showDownload" #actions>
             <button
-                v-if="showDownload"
                 class="btn btn-secondary min-h-9 max-w-full min-w-24 rounded-full px-4 py-1 leading-tight text-balance"
                 type="button"
                 @click="downloadBgm(liveState.bgm)"
             >
                 {{ i18n.commands.bgm.modal.download }}
-            </button>
-            <button
-                v-if="model.buffer"
-                class="btn btn-secondary min-h-9 max-w-full min-w-24 rounded-full px-4 py-1 leading-tight text-balance"
-                type="button"
-                @click="onConfirmAndEditTiming"
-            >
-                {{ i18n.commands.bgm.modal.confirmAndEditTiming }}
             </button>
         </template>
     </FormModal>

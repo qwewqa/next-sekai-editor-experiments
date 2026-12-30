@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Removed Confirm and Edit Timing from BGM. Confirm now opens Timing Editor when audio is loaded. The close button applies changes without opening Timing Editor.
+- Timing Editor now runs Detect automatically when it opens. To turn this off, use Settings › Editor › Auto-Detect in Timing Editor.
+
 ## 0.8.2 (2026-12-30)
 
 - In the Timing Editor, notes, time scales and animation events now keep their positions in the song when you change the tempo or offset. Lock Later Sections defaults to Times on all charts.

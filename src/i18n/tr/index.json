@@ -32,8 +32,7 @@
         "loading": "Dosya yükleniyor…",
         "decoding": "Ses çözümleniyor…",
         "generating": "Dalga formu oluşturuluyor…",
-        "download": "Arka Plan Müziğini İndir",
-        "confirmAndEditTiming": "Onayla ve Zamanlamayı Düzenle"
+        "download": "Arka Plan Müziğini İndir"
       },
       "fileChanged": "Arka plan müziği dosyası değiştirildi",
       "offsetSet": "Arka plan müziğinin zaman kayması {0} ms olarak ayarlandı"
@@ -862,7 +861,8 @@
       "toggle": "Oynat, oynatmayı başlatır veya geçerli konumda durdurur."
     },
     "bgm": {
-      "load": "Müziği yükler ve zaman kaymasını ayarlar."
+      "load": "Müziği yükler ve zaman kaymasını ayarlar.",
+      "timing": "Ses yüklüyse Onayla, Zamanlama Editörü’nü açar. Kapat düğmesi, Zamanlama Editörü’nü açmadan değişiklikleri uygular."
     },
     "previewAssets": {
       "browser": "Bu tarayıcıda açtığınız tüm çizelgeler için önizlemenin görünümünü ve sesini değiştirir."
@@ -918,7 +918,7 @@
     },
     "timing": {
       "open": "Vuruş ızgarasını arka plan müziğine hizalar.",
-      "detect": "Algıla, tüm şarkının zamanlamasını tahmin eder. Belirsiz kısımlar taralıdır. Tüm Zamanlamayı Değiştir, gizlenen önerileri de kapsar.",
+      "detect": "Algıla, tüm şarkının zamanlamasını tahmin eder ve Zamanlama Editörü açıldığında varsayılan olarak otomatik çalışır. Belirsiz kısımlar taralıdır. Tüm Zamanlamayı Değiştir, gizlenen önerileri de kapsar.",
       "fit": "Uyarla, tek bir bölümün BPM’ini tahmin eder. Temponun değiştiği yerde önce Ekle’yi, ardından Uyarla’yı seçin.",
       "tap": "BPM’i ayarlamak için her vuruşta Vur’a basın. Oynatma sırasında ilk basış çalan bölümü seçer.",
       "tapClick": "BPM’i ayarlamak için her vuruşta Vur’a veya T tuşuna basın. Oynatma sırasında ilk basış çalan bölümü seçer.",
@@ -1033,6 +1033,7 @@
       },
       "elevationSideBySide": "Yükseklik Editörü’nü Yan Yana Göster",
       "elevationConnectorArrows": "Yükseklik Editörü’nde Bağlayıcı Okları",
+      "timingAutoDetect": "Zamanlama Editörü’nde Otomatik Algıla",
       "minimap": "Mini Haritayı Göster",
       "minimapSide": {
         "title": "Mini Haritanın Konumu",
@@ -1244,6 +1245,7 @@
         }
       },
       "elevationConnectorArrows": "Seçili veya işaretçiyle üzerine gelinen kaydırmaların bağlayıcılarında okların gösterilmesi. Oklar kaydırmanın başlangıcından sonuna doğru yönelir.",
+      "timingAutoDetect": "Zamanlama Editörü açıldığında Algıla’nın otomatik olarak çalıştırılması.",
       "groupsStagesSideBySide": {
         "intro": "Gruplar ve Sahneler panellerinin Önizleme’nin altına yerleştirildiklerinde yan yana gösterilme koşulları.",
         "choices": {

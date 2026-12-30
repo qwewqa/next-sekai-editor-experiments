@@ -32,8 +32,7 @@
         "loading": "正在載入檔案…",
         "decoding": "正在解碼音訊…",
         "generating": "正在產生波形…",
-        "download": "下載 BGM",
-        "confirmAndEditTiming": "確認並編輯節拍"
+        "download": "下載 BGM"
       },
       "fileChanged": "已變更 BGM 檔案",
       "offsetSet": "已將 BGM 偏移設為 {0} 毫秒"
@@ -862,7 +861,8 @@
       "toggle": "「播放」開始播放，或在目前位置停止播放。"
     },
     "bgm": {
-      "load": "載入音樂並設定偏移。"
+      "load": "載入音樂並設定偏移。",
+      "timing": "已載入音訊時，「確認」會開啟節拍編輯器。關閉按鈕會套用變更，但不會開啟節拍編輯器。"
     },
     "previewAssets": {
       "browser": "變更此瀏覽器中預覽的外觀和聲音，套用至開啟的所有譜面。"
@@ -918,7 +918,7 @@
     },
     "timing": {
       "open": "將節拍網格與 BGM 對齊。",
-      "detect": "「偵測」會估算全曲的節拍。斜線標出節拍不確定的部分。「取代全部節拍」也會套用已忽略的建議。",
+      "detect": "「偵測」會估算全曲的節拍，預設在開啟節拍編輯器時自動執行。斜線標出節拍不確定的部分。「取代全部節拍」也會套用已忽略的建議。",
       "fit": "「匹配」會估算一個段落的 BPM。在變速處先選取「新增」，再選取「匹配」。",
       "tap": "每拍按一次「打拍」可設定 BPM。播放時，第一次按下會選取正在播放的段落。",
       "tapClick": "每拍按一次「打拍」或 T 鍵可設定 BPM。播放時，第一次按下會選取正在播放的段落。",
@@ -1033,6 +1033,7 @@
       },
       "elevationSideBySide": "高度編輯器並排顯示",
       "elevationConnectorArrows": "高度編輯器連接線箭頭",
+      "timingAutoDetect": "節拍編輯器自動偵測",
       "minimap": "顯示小地圖",
       "minimapSide": {
         "title": "小地圖位置",
@@ -1244,6 +1245,7 @@
         }
       },
       "elevationConnectorArrows": "是否在選取或指標停留的滑條的連接線上顯示箭頭。箭頭從滑條的起點指向終點。",
+      "timingAutoDetect": "開啟節拍編輯器時是否自動執行「偵測」。",
       "groupsStagesSideBySide": {
         "intro": "「圖層」和「舞台」停靠在「預覽」下方時並排顯示的條件。",
         "choices": {

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { chooseBgmFile, closeBgm } from './bgmFixture'
 import { waitForStartup } from './editorFixture'
 import { wav } from './levelInfoFiles'
 import { skipWhereTheEditorCannotStart } from './webkitSupport'
@@ -51,17 +52,8 @@ const settled = (page: Page) =>
         )
         .toBe(true)
 
-/** Picks a file in the BGM dialog, as a user does. */
 const pickBgm = async (page: Page, name: string, buffer: Buffer) => {
-    await page.keyboard.press('m')
-    const modal = page.getByRole('dialog')
-    const field = modal.locator('input[type="button"]')
-    const choosing = page.waitForEvent('filechooser')
-    await field.click()
-    await (await choosing).setFiles({ name, mimeType: 'audio/wav', buffer })
-    await expect(field).toHaveValue(/^00:/)
-    await modal.getByRole('button', { name: 'Confirm', exact: true }).click()
-    await expect(modal).toHaveCount(0)
+    await closeBgm(await chooseBgmFile(page, name, buffer))
     await settled(page)
 }
 

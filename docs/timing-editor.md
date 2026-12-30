@@ -1,6 +1,6 @@
 # Timing Editor and tempo detection
 
-The [Timing Editor command](../src/editor/commands/timing/index.ts) edits a draft of the chart's BPM changes and BGM offset. Without BGM, the dialog shows **Choose Audio…**. Choosing **Confirm and Edit Timing** in BGM commits the song and offset first, so discarding the draft keeps them.
+The [Timing Editor command](../src/editor/commands/timing/index.ts) edits a draft of the chart's BPM changes and BGM offset. Without BGM, the dialog shows **Choose Audio…**. In BGM, **Confirm** (or Enter) commits the song and offset first and opens Timing Editor when audio is loaded, so discarding the draft keeps them. Closing BGM with the close button commits without opening Timing Editor, and Escape cancels.
 
 ## Beats, seconds and locks
 
@@ -86,6 +86,8 @@ When **Use** or **Fit** preserves later times, markers on whole beats stay on wh
 Before adding a short section, `suggestedBpm` can adjust the proposed BPM by up to 2% within the valid BPM range. Under **Times**, **Fit** can bring the next marker to a whole beat if the difference is within 20 ms, capped at a tenth of the section span and a quarter of a beat (or a quarter of the meter below 1). When the BPM and start time stay the same, **Fit** keeps the draft unchanged so an existing adjustment is not rebuilt with different rounding. Scaling a fitted preview keeps the chosen BPM exact. **Use** counts whole beats between the two times independently of earlier beat positions. It allows a 10 ms adjustment for an adjacent marker within 50 ms of the next detected change. If the times already coincide, **Use** keeps the detected BPM.
 
 ### Detect, Fit and previews
+
+With `settings.timingAutoDetect` on (the default), Timing Editor runs **Detect** automatically when it opens with BGM, or when BGM finishes decoding or is picked with **Choose Audio…** while the dialog is open. A cached model applies right away.
 
 Before a chart has notes or events, Detect suggestions and Fit treat an opening tempo of 60 BPM as unset, even when the offset, meter or later markers are already set.
 

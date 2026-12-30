@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { pcm16Wav } from '../helpers/wav'
+import { closeBgm, openBgmWithFile } from './bgmFixture'
 import { confirmWhenReady } from './confirmWhenReady'
 import { installCanvasCounters, installEditorFixture } from './editorFixture'
 import { en } from './messages'
@@ -788,23 +789,13 @@ const steppedWav = (gain: number) => {
     return pcm16Wav(rate, 12 * rate, (index) => {
         const level = [0.9, 0.1, 0.5][Math.floor(index / (rate / 4)) % 3]!
         return Math.sin(index / 3) * level * gain * 32767
-    }).toString('base64')
+    })
 }
 
-/** Picks a BGM with an offset in the BGM dialog. */
-const pickBgm = async (page: Page, base64: string, offsetMs: string) => {
-    await page.evaluate(async (base64) => {
-        const bytes = Uint8Array.from(atob(base64), (value) => value.charCodeAt(0))
-        const { changeBgm } = await import('/src/editor/commands/bgm/index.ts')
-        void changeBgm(new File([bytes], 'song.wav', { type: 'audio/wav' }))
-    }, base64)
-    // Once the file is read: the loading dialog has closed.
-    const dialog = page.getByRole('dialog')
-    await expect(dialog).toHaveCount(1)
-    await expect(dialog.locator('input[type="button"]')).toHaveValue(/\d/)
+const pickBgm = async (page: Page, buffer: Buffer, offsetMs: string) => {
+    const dialog = await openBgmWithFile(page, 'song.wav', buffer)
     await dialog.getByRole('spinbutton', { name: 'Offset (ms)', exact: true }).fill(offsetMs)
-    await dialog.getByRole('button', { name: 'Confirm', exact: true }).click()
-    await expect(dialog).toHaveCount(0)
+    await closeBgm(dialog)
 }
 
 /** The chart pane below the peek bars, notices masked, once two shots in a row agree. */

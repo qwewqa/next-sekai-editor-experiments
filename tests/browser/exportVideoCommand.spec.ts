@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import en from '../../src/i18n/en/index.json' with { type: 'json' }
+import { chooseBgmFile, closeBgm } from './bgmFixture'
 import {
     installCanvasCounters,
     installEditorFixture,
@@ -55,21 +56,9 @@ test('a reload defaults to Whole BGM and uses Whole Chart after BGM removal', as
     await waitForStartup(page)
     await page.evaluate(installEditorFixture)
     await page.evaluate(() => window.editorTest.show(window.editorTest.fixtures.notes))
-    await page.keyboard.press('m')
-    const bgm = page.getByRole('dialog', { name: 'BGM', exact: true })
-    const audio = bgm.locator('input[type="button"]')
-    const choosing = page.waitForEvent('filechooser')
-    await audio.click()
-    await (
-        await choosing
-    ).setFiles({
-        name: 'reload.wav',
-        mimeType: 'audio/wav',
-        buffer: wav(12),
-    })
-    await expect(audio).toHaveValue(/^00:12/)
-    await bgm.getByRole('button', { name: 'Confirm', exact: true }).click()
-    await expect(bgm).toHaveCount(0)
+    const bgm = await chooseBgmFile(page, 'reload.wav', wav(12))
+    await expect(bgm.locator('input[type="button"]')).toHaveValue(/^00:12/)
+    await closeBgm(bgm)
 
     const flush = () =>
         page.evaluate(async () => {

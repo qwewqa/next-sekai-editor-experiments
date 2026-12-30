@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { BGM_MAX_MINUTES } from '../../src/utils/bgmLimit'
 import { pcm16Wav } from '../helpers/wav'
+import { chooseBgmFile, closeBgm } from './bgmFixture'
 import { installCanvasCounters, installEditorFixture } from './editorFixture'
 import { en, said } from './messages'
 
@@ -109,23 +110,7 @@ for (const { mode, duration, missingSuspend } of [
         await page.evaluate(installEditorFixture)
         await page.evaluate((mode) => (window.editorTest.settings.waveform = mode), mode)
 
-        await page.keyboard.press('m')
-        const modal = page.getByRole('dialog')
-        await expect(modal).toHaveCount(1)
-        const file = modal.locator('input[type="button"]')
-        const choosing = page.waitForEvent('filechooser')
-        await file.click()
-        await (
-            await choosing
-        ).setFiles({
-            name: 'bgm-regression.wav',
-            mimeType: 'audio/wav',
-            buffer: wav(duration),
-        })
-        await expect(file).toHaveValue(/^00:/)
-        await expect(modal).toHaveCount(1)
-        await modal.getByRole('button', { name: 'Confirm', exact: true }).click()
-        await expect(modal).toHaveCount(0)
+        await closeBgm(await chooseBgmFile(page, 'bgm-regression.wav', wav(duration)))
 
         const result = await page.evaluate(async () => {
             const { buffer, filename, waveform } = window.editorTest.history.state.value.bgm
@@ -404,8 +389,7 @@ test('cancelled BGM import cannot overwrite a replacement or leak partial FFT ti
     await expect(file).toHaveValue(replacementDuration)
     await expect(dialogs).toContainText('replacement.wav')
     expect(await page.evaluate(() => window.bgmImportGate.created.length)).toBe(2)
-    await dialogs.getByRole('button', { name: 'Confirm', exact: true }).click()
-    await expect(dialogs).toHaveCount(0)
+    await closeBgm(dialogs)
     const result = await page.evaluate(() => {
         const { filename, buffer, waveform } = window.editorTest.history.state.value.bgm
         return {
@@ -509,20 +493,9 @@ test('closing completed BGM drafts releases only URLs that were never committed'
     const dialogs = page.getByRole('dialog')
 
     for (const commit of [false, true]) {
-        await page.keyboard.press('m')
-        const file = dialogs.locator('input[type="button"]')
-        const chooser = page.waitForEvent('filechooser')
-        await file.click()
-        await (
-            await chooser
-        ).setFiles({ name: 'draft.wav', mimeType: 'audio/wav', buffer: wav(0.021) })
-        await expect(file).toHaveValue(/^00:/)
-        await expect(dialogs).toHaveCount(1)
-        if (commit) {
-            await dialogs.getByRole('button', { name: 'Confirm', exact: true }).click()
-        } else {
-            await dialogs.locator('button').first().click()
-        }
+        const bgm = await chooseBgmFile(page, 'draft.wav', wav(0.021))
+        if (commit) await closeBgm(bgm)
+        else await page.keyboard.press('Escape')
         await expect(dialogs).toHaveCount(0)
     }
 
@@ -566,19 +539,8 @@ test('the file picked again is no step until the setting draws another waveform,
     await expect(page.locator('canvas.editor-chart')).toBeVisible()
     await page.evaluate(installEditorFixture)
     await page.evaluate(trackWaveformTiles, 0)
-    const dialogs = page.getByRole('dialog')
     const pick = async () => {
-        await page.keyboard.press('m')
-        const file = dialogs.locator('input[type="button"]')
-        const chooser = page.waitForEvent('filechooser')
-        await file.click()
-        await (
-            await chooser
-        ).setFiles({ name: 'again.wav', mimeType: 'audio/wav', buffer: wav(0.021) })
-        await expect(file).toHaveValue(/^00:/)
-        await expect(dialogs).toHaveCount(1)
-        await dialogs.getByRole('button', { name: 'Confirm', exact: true }).click()
-        await expect(dialogs).toHaveCount(0)
+        await closeBgm(await chooseBgmFile(page, 'again.wav', wav(0.021)))
         return page.evaluate(() => {
             const { history } = window.editorTest
             const { bgm } = history.state.value
@@ -621,12 +583,11 @@ test('a loaded BGM offset shows in milliseconds without floating point noise', a
         }, seconds)
         await page.keyboard.press('m')
         await expect(dialogs.getByRole('spinbutton', { name: 'Offset (ms)' })).toHaveValue(shown)
-        await dialogs.locator('button').first().click()
-        await expect(dialogs).toHaveCount(0)
+        await closeBgm(dialogs)
     }
 })
 
-test('confirming the BGM dialog keeps a loaded offset exactly', async ({ page }) => {
+test('BGM keeps the exact offset on Confirm and commits typing on Close', async ({ page }) => {
     await page.goto('/')
     await expect(page.locator('canvas.editor-chart')).toBeVisible()
     await page.evaluate(installEditorFixture)
@@ -651,6 +612,13 @@ test('confirming the BGM dialog keeps a loaded offset exactly', async ({ page })
     await dialogs.getByRole('button', { name: 'Confirm' }).click()
     await expect(dialogs).toHaveCount(0)
     expect(await page.evaluate(() => window.editorTest.history.state.value.bgm.offset)).toBe(0.0041)
+
+    // Activate Close without moving focus out of the field first.
+    await page.keyboard.press('m')
+    await dialogs.getByRole('spinbutton').fill('250')
+    await dialogs.getByRole('button', { name: 'Close', exact: true }).dispatchEvent('click')
+    await expect(dialogs).toHaveCount(0)
+    expect(await page.evaluate(() => window.editorTest.history.state.value.bgm.offset)).toBe(0.25)
 })
 
 test('a BGM longer than 90 minutes is refused before decoding, and the BGM is unchanged', async ({

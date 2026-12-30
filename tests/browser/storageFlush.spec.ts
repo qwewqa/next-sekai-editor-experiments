@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { StorageStatus } from '../../src/local/worker/core'
+import { chooseBgmFile, closeBgm } from './bgmFixture'
 import { installCanvasCounters, installEditorFixture } from './editorFixture'
 import { wav } from './levelInfoFiles'
 import { pickWithClickInWebKit, skipWhereTheEditorCannotStart } from './webkitSupport'
@@ -191,15 +192,7 @@ test('a picked BGM is stored with its change, read back whole, and named in the 
 }) => {
     await boot(page)
     const file = wav(0.5)
-    await page.keyboard.press('m')
-    const modal = page.getByRole('dialog')
-    const field = modal.locator('input[type="button"]')
-    const choosing = page.waitForEvent('filechooser')
-    await field.click()
-    await (await choosing).setFiles({ name: 'pick.wav', mimeType: 'audio/wav', buffer: file })
-    await expect(field).toHaveValue(/^00:/)
-    await modal.getByRole('button', { name: 'Confirm', exact: true }).click()
-    await expect(modal).toHaveCount(0)
+    await closeBgm(await chooseBgmFile(page, 'pick.wav', file))
     // The pick flushes at once.
     await expect
         .poll(() => page.evaluate(() => window.nseFlushTest!.reports.at(-1)?.strict))

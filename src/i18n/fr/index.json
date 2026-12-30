@@ -32,8 +32,7 @@
         "loading": "Chargement du fichier…",
         "decoding": "Décodage audio…",
         "generating": "Génération de forme d’onde…",
-        "download": "Télécharger la musique",
-        "confirmAndEditTiming": "Confirmer et modifier le timing"
+        "download": "Télécharger la musique"
       },
       "fileChanged": "Fichier de la musique modifié",
       "offsetSet": "Décalage de la musique défini sur {0} ms"
@@ -862,7 +861,8 @@
       "toggle": "Lire lance la lecture ou l’arrête à la position actuelle."
     },
     "bgm": {
-      "load": "Charge la musique et règle son décalage."
+      "load": "Charge la musique et règle son décalage.",
+      "timing": "« Confirmer » ouvre l’Éditeur de timing lorsqu’un fichier audio est chargé. Le bouton de fermeture applique les modifications sans l’ouvrir."
     },
     "previewAssets": {
       "browser": "Change l’apparence et le son de l’aperçu dans ce navigateur, pour toutes les partitions que vous ouvrez."
@@ -918,7 +918,7 @@
     },
     "timing": {
       "open": "Aligne la grille sur la musique.",
-      "detect": "« Détecter » estime le timing de tout le morceau. Les hachures signalent les passages incertains. « Remplacer tout le timing » inclut les suggestions ignorées.",
+      "detect": "« Détecter » estime le timing de tout le morceau et se lance par défaut à l’ouverture de l’Éditeur de timing. Les hachures signalent les passages incertains. « Remplacer tout le timing » inclut les suggestions ignorées.",
       "fit": "« Ajuster » estime le BPM d’une section. À un changement de tempo, choisissez Ajouter, puis Ajuster.",
       "tap": "Appuyez sur Taper à chaque temps pour régler le BPM. En lecture, le premier appui sélectionne la section en cours.",
       "tapClick": "Appuyez sur Taper ou sur T à chaque temps pour régler le BPM. En lecture, le premier appui sélectionne la section en cours.",
@@ -1033,6 +1033,7 @@
       },
       "elevationSideBySide": "Éditeur d’élévation côte à côte",
       "elevationConnectorArrows": "Flèches des connecteurs dans l’éditeur d’élévation",
+      "timingAutoDetect": "Détection automatique dans l’éditeur de timing",
       "minimap": "Afficher la minicarte",
       "minimapSide": {
         "title": "Côté de la minicarte",
@@ -1244,6 +1245,7 @@
         }
       },
       "elevationConnectorArrows": "Affichage de flèches sur les connecteurs des slides sélectionnés ou survolés. Les flèches pointent du début vers la fin.",
+      "timingAutoDetect": "Lancement automatique de « Détecter » à l’ouverture de l’Éditeur de timing.",
       "groupsStagesSideBySide": {
         "intro": "Conditions d’affichage de Groupes et Scènes côte à côte lorsqu’ils sont ancrés sous Aperçu.",
         "choices": {

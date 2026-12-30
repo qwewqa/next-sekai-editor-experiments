@@ -406,6 +406,8 @@ const settingsProperties = {
 
     playSfxVolume: number(100, 0, 100),
 
+    timingAutoDetect: Type.Boolean({ default: true }),
+
     timingBgmVolume: number(40, 0, 100),
 
     timingClickVolume: number(80, 0, 100),

@@ -7,6 +7,7 @@ import { prompts } from './saveFlows'
 import {
     cacheSteadyTempo,
     cancelDiscard,
+    disableAutoDetect,
     enterValue,
     openTimingEditor,
     openTimingWithSong,
@@ -90,7 +91,7 @@ const readVolumes = (page: Page) =>
     })
 
 test.describe('Timing Editor', () => {
-    test('Choose Audio loads the song without fetching the detection model', async ({ page }) => {
+    test('Detect waits for Choose Audio before loading the model', async ({ page }) => {
         const modelRequests: string[] = []
         page.on('request', (req) => {
             if (req.url().includes('/tempo-detect/')) modelRequests.push(req.url())
@@ -112,6 +113,8 @@ test.describe('Timing Editor', () => {
             }
         })
 
+        expect(modelRequests).toEqual([])
+        await page.route('**/tempo-detect/**', (route) => route.abort())
         const chooser = page.waitForEvent('filechooser')
         await dialog.locator('[data-timing-choose-audio]').click()
         await (
@@ -124,14 +127,18 @@ test.describe('Timing Editor', () => {
 
         await expect(dialog.locator('[data-timing-timeline]')).toBeVisible({ timeout: 15_000 })
         await expect(dialog.locator('[data-timing-overview]')).toBeVisible()
+        await expect(dialog.locator('[data-timing-detect-error]')).toBeVisible()
         await expect(dialog.locator('[data-timing-apply]')).toBeDisabled()
-        expect(modelRequests).toEqual([])
     })
 
     test('Undo restores the offset confirmed in BGM before removing the song', async ({ page }) => {
         await page.addInitScript(() => Reflect.deleteProperty(window, 'showOpenFilePicker'))
         await page.goto('/')
         await waitForStartup(page)
+        await page.evaluate(async () => {
+            const { settings } = await import('/src/settings.ts')
+            settings.timingAutoDetect = false
+        })
         const open = page.getByRole('button', { name: 'Open Audio or Chart…' })
         await expect(open).toBeVisible()
         const bgm = page.getByRole('dialog', { name: 'BGM' })
@@ -140,14 +147,16 @@ test.describe('Timing Editor', () => {
         await (
             await chooser
         ).setFiles({ name: 'beat.wav', mimeType: 'audio/wav', buffer: makeClickTrackWav(3) })
-        const edit = bgm.getByRole('button', { name: 'Confirm and Edit Timing' })
-        await expect(edit).toBeVisible()
+        const confirm = bgm.getByRole('button', { name: 'Confirm', exact: true })
+        await expect(bgm.locator('input[type="button"]')).toHaveValue(/^00:03/)
         const offset = bgm.getByRole('spinbutton')
         await offset.fill('')
-        await edit.click()
+        await confirm.click()
+        await expect(offset).toBeVisible()
+        await bgm.getByRole('button', { name: 'Close', exact: true }).click()
         await expect(offset).toBeVisible()
         await offset.fill('137.25')
-        await edit.click()
+        await confirm.click()
 
         const time = page.locator('[data-timing-time-input]')
         await expect(time).toHaveValue('137.25')
@@ -166,6 +175,12 @@ test.describe('Timing Editor', () => {
         await expect.poll(read).toBe(0.13725)
         await page.keyboard.press('ControlOrMeta+z')
         await expect.poll(read).toBeNull()
+    })
+})
+
+test.describe('Manual timing', () => {
+    test.beforeEach(async ({ page }) => {
+        await page.addInitScript(disableAutoDetect)
     })
 
     test('closing the page warns for pending and committed draft edits until Undo', async ({

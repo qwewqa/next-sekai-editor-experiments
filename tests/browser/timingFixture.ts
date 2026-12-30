@@ -5,6 +5,9 @@ import { makeClickTrackWav } from '../helpers/wav'
 import { confirmWhenReady } from './confirmWhenReady'
 import { openEditor } from './editorFixture'
 
+export const disableAutoDetect = () =>
+    localStorage.setItem('sonolus-next-sekai-editor.timingAutoDetect', 'false')
+
 export const seedBgm = async (page: Page, wav: Buffer, offset = 0) =>
     page.evaluate(
         async ({ bytes, offset }) => {

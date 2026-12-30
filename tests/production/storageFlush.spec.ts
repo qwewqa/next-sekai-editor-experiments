@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { chooseBgmFile, closeBgm } from '../browser/bgmFixture'
 import { pickWithClickInWebKit, skipWhereTheEditorCannotStart } from '../browser/webkitSupport'
 import { chart, editorReady, instrumentRendering, stereoWav } from './fixtures'
 
@@ -61,17 +62,7 @@ test('the release build stores an import at once, a BGM pick with its bytes, and
     expect(stored.chains![0]!.value.sourceName).toBe('stored')
     expect(stored.entries!.map(({ value }) => value.kind)).toEqual(['init'])
 
-    await page.keyboard.press('m')
-    const modal = page.getByRole('dialog')
-    const field = modal.locator('input[type="button"]')
-    const choosing = page.waitForEvent('filechooser')
-    await field.click()
-    await (
-        await choosing
-    ).setFiles({ name: 'song.wav', mimeType: 'audio/wav', buffer: stereoWav() })
-    await expect(field).toHaveValue(/^00:/)
-    await modal.getByRole('button', { name: 'Confirm', exact: true }).click()
-    await expect(modal).toHaveCount(0)
+    await closeBgm(await chooseBgmFile(page, 'song.wav', stereoWav()))
     await settled(page)
     stored = await rows(page, ['entries', 'media'])
     expect(stored.entries!.map(({ value }) => value.kind)).toEqual(['init', 'edit'])

@@ -1,6 +1,7 @@
 import { expect, type BrowserContext, type Page, type Request, type Route } from '@playwright/test'
 import { isValidEvent } from '../../src/analytics/catalogue'
 import type { Item } from '../../src/analytics/sender'
+import { closeBgm, openBgmWithFile } from './bgmFixture'
 import { confirmWhenReady } from './confirmWhenReady'
 import {
     installCanvasCounters,
@@ -551,18 +552,7 @@ test("no request names the chart, its files or the saved file's size, and every 
     }
     await confirmWhenReady(form.getByRole('button', { name: 'Confirm', exact: true }), form)
     await expect(form).toHaveCount(0)
-    await page.evaluate(
-        async ({ name, base64 }) => {
-            const bytes = Uint8Array.from(atob(base64), (value) => value.charCodeAt(0))
-            const { changeBgm } = await import('/src/editor/commands/bgm/index.ts')
-            void changeBgm(new File([bytes], name, { type: 'audio/wav' }))
-        },
-        { name: `${CANARY}.wav`, base64: wav(1).toString('base64') },
-    )
-    const bgm = page.getByRole('dialog', { name: 'BGM', exact: true })
-    await expect(bgm.locator('input[type="button"]')).toHaveValue(/\d/)
-    await bgm.getByRole('button', { name: 'Confirm', exact: true }).click()
-    await expect(bgm).toHaveCount(0)
+    await closeBgm(await openBgmWithFile(page, `${CANARY}.wav`, wav(1)))
 
     await pressSave(page)
     await submitSave(page, CANARY)

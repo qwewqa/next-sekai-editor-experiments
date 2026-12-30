@@ -506,6 +506,9 @@ const runDetect = async (forFitOnly = false) => {
     }
 }
 
+// The inspector mounts when the audio is ready, including after Choose Audio.
+if (settings.timingAutoDetect) watch(inspectorRef, () => void runDetect(), { once: true })
+
 const triggerFitPreview = (model: CachedTimingModel) => {
     const preview = previewFitSectionWithModel(
         draft.value,

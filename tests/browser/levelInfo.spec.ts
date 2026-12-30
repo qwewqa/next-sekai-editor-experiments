@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
+import { closeBgm, openBgmWithFile } from './bgmFixture'
 import { confirmWhenReady } from './confirmWhenReady'
 import { waitForStartup } from './editorFixture'
 import { png, wav } from './levelInfoFiles'
@@ -55,19 +56,6 @@ const levelInfoOf = (page: Page) =>
         const { levelInfo, initialLife } = liveState.value
         return JSON.parse(JSON.stringify({ ...levelInfo, initialLife })) as Record<string, unknown>
     })
-
-/** The live state's BGM, picked as the BGM dialog does. */
-const pickBgm = async (page: Page, buffer: Buffer) => {
-    await page.evaluate(async (base64) => {
-        const bytes = Uint8Array.from(atob(base64), (value) => value.charCodeAt(0))
-        const { changeBgm } = await import('/src/editor/commands/bgm/index.ts')
-        void changeBgm(new File([bytes], 'bgm.wav', { type: 'audio/wav' }))
-    }, buffer.toString('base64'))
-    const bgmDialog = page.getByRole('dialog', { name: 'BGM', exact: true })
-    await expect(bgmDialog.locator('input[type="button"]')).toHaveValue(/\d/)
-    await bgmDialog.getByRole('button', { name: 'Confirm', exact: true }).click()
-    await expect(bgmDialog).toHaveCount(0)
-}
 
 /** Steps the stack holds: Undo reaches each one. */
 const undoable = (page: Page) =>
@@ -237,7 +225,7 @@ test('one Apply that changes the title and Initial Life is one step, and Undo re
 test("Play on the Preview Audio stops the chart's playback and keeps its position", async ({
     page,
 }) => {
-    await pickBgm(page, wav(2))
+    await closeBgm(await openBgmWithFile(page, 'bgm.wav', wav(2)))
     await page.evaluate(async () => {
         const { settings } = await import('/src/settings.ts')
         const { view } = await import('/src/editor/view.ts')
@@ -328,7 +316,7 @@ test('Make from BGM… and Edit in Cover Editor return their result with the typ
     await expect(form.locator('[data-level-info-cover-edit]')).toBeDisabled()
     await page.keyboard.press('Escape')
     await expect(dialog(page)).toHaveCount(0)
-    await pickBgm(page, wav(2))
+    await closeBgm(await openBgmWithFile(page, 'bgm.wav', wav(2)))
 
     await openLevelInfo(page)
     await type(field(form, 'Title'), 'Typed before')

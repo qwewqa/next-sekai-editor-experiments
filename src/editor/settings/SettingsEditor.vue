@@ -183,5 +183,11 @@ watch(
             :label="i18n.settings.editor.elevationConnectorArrows"
             :description="i18n.settings.descriptions.elevationConnectorArrows"
         />
+
+        <ToggleField
+            v-model="settings.timingAutoDetect"
+            :label="i18n.settings.editor.timingAutoDetect"
+            :description="i18n.settings.descriptions.timingAutoDetect"
+        />
     </SettingsSection>
 </template>

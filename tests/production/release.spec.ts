@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { gunzipSync } from 'node:zlib'
 import { noteStyles } from '../../src/chart/noteStyle'
 import { parseGzippedJson, parseScp } from '../../src/preview/scp'
+import { chooseBgmFile, closeBgm } from '../browser/bgmFixture'
 import { makeClickTrackWav } from '../helpers/wav'
 import { chart, editorReady, instrumentRendering, seedVersion, stereoWav } from './fixtures'
 
@@ -51,19 +52,8 @@ test('Detect finds 120 BPM in the release build', async ({ page }) => {
     await page.addInitScript(seedVersion)
     await page.goto('/')
     await editorReady(page)
-    await page.keyboard.press('m')
-    const bgm = page.getByRole('dialog', { name: 'BGM' })
-    const chooser = page.waitForEvent('filechooser')
-    await bgm.locator('input[type="button"]').click()
-    await (
-        await chooser
-    ).setFiles({
-        name: 'beat.wav',
-        mimeType: 'audio/wav',
-        buffer: makeClickTrackWav(),
-    })
-    await bgm.getByRole('button', { name: 'Confirm and Edit Timing' }).click()
-    await page.locator('[data-timing-detect]').click()
+    const bgm = await chooseBgmFile(page, 'beat.wav', makeClickTrackWav())
+    await bgm.getByRole('button', { name: 'Confirm', exact: true }).click()
     await expect(page.locator('[data-timing-apply]')).toBeEnabled({ timeout: 30_000 })
     await expect(page.locator('[data-timing-bpm-input]')).toHaveValue('120')
 })
@@ -331,22 +321,9 @@ test('release assets, preview, chart editing and FFT audio work in the productio
         await page.keyboard.press('Escape')
         await expect(settings).toHaveCount(0)
 
-        await page.keyboard.press('m')
-        const modal = page.getByRole('dialog')
-        await expect(modal).toHaveCount(1)
-        const file = modal.locator('input[type="button"]')
-        const choosing = page.waitForEvent('filechooser')
-        await file.click()
-        await (
-            await choosing
-        ).setFiles({
-            name: 'production-stereo.wav',
-            mimeType: 'audio/wav',
-            buffer: stereoWav(),
-        })
-        await expect(file).toHaveValue(/^00:02/)
-        await modal.getByRole('button', { name: 'Confirm', exact: true }).click()
-        await expect(modal).toHaveCount(0)
+        const modal = await chooseBgmFile(page, 'production-stereo.wav', stereoWav())
+        await expect(modal.locator('input[type="button"]')).toHaveValue(/^00:02/)
+        await closeBgm(modal)
         await expect.poll(() => page.evaluate(() => window.productionSmoke.fftTiles)).toBe(1)
         await expect
             .poll(() => page.evaluate(() => window.productionSmoke.fftDraws))

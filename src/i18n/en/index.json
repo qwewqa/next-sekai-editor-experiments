@@ -32,8 +32,7 @@
                 "loading": "Loading file…",
                 "decoding": "Decoding audio…",
                 "generating": "Generating waveform…",
-                "download": "Download BGM",
-                "confirmAndEditTiming": "Confirm and Edit Timing"
+                "download": "Download BGM"
             },
             "fileChanged": "Changed BGM file",
             "offsetSet": "Set BGM Offset to {0} ms"
@@ -862,7 +861,8 @@
             "toggle": "Play starts playback, or stops it at the current position."
         },
         "bgm": {
-            "load": "Loads the music and sets its offset."
+            "load": "Loads the music and sets its offset.",
+            "timing": "Confirm opens Timing Editor when audio is loaded. The close button applies changes without opening it."
         },
         "previewAssets": {
             "browser": "Changes how the preview looks and sounds in this browser, for every chart you open."
@@ -918,7 +918,7 @@
         },
         "timing": {
             "open": "Aligns the beat grid with the BGM.",
-            "detect": "Detect estimates timing for the whole song. Stripes mark uncertain passages. Replace All Timing includes dismissed suggestions.",
+            "detect": "Detect estimates timing for the whole song and runs by default when Timing Editor opens. Stripes mark uncertain passages. Replace All Timing includes dismissed suggestions.",
             "fit": "Fit estimates one section’s BPM. At a tempo change, choose Add, then Fit.",
             "tap": "Press Tap on each beat to set the BPM. During playback, the first press selects the current section.",
             "tapClick": "Press Tap or T on each beat to set the BPM. During playback, the first press selects the current section.",
@@ -1033,6 +1033,7 @@
             },
             "elevationSideBySide": "Elevation Editor Side by Side",
             "elevationConnectorArrows": "Elevation Editor Connector Arrows",
+            "timingAutoDetect": "Auto-Detect in Timing Editor",
             "minimap": "Show Minimap",
             "minimapSide": {
                 "title": "Minimap Side",
@@ -1244,6 +1245,7 @@
                 }
             },
             "elevationConnectorArrows": "Whether to show arrows on the connectors of selected or hovered slides. Arrows point from start to end.",
+            "timingAutoDetect": "Whether to run Detect automatically when Timing Editor opens.",
             "groupsStagesSideBySide": {
                 "intro": "When to show Groups and Stages side by side while they are docked below Preview.",
                 "choices": {

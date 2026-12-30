@@ -1,11 +1,13 @@
 import { expect, test } from '@playwright/test'
+import en from '../../src/i18n/en/index.json' with { type: 'json' }
 import { makeClickTrackWav, pcm16Wav } from '../helpers/wav'
-import { openEditor } from './editorFixture'
+import { openEditor, waitForStartup } from './editorFixture'
 import { setLocale } from './localeFixture'
 import { devTest } from './server'
 import {
     cacheSteadyTempo,
     cancelDiscard,
+    disableAutoDetect,
     enterValue,
     openTimingEditor,
     openTimingWithSong,
@@ -104,10 +106,6 @@ devTest(
     'Detect recovers after cancellation or a failed download and shares its result with Fit',
     async ({ page }) => {
         devTest.setTimeout(90_000)
-        const requested: string[] = []
-        page.on('request', (request) => {
-            if (request.url().includes('/tempo-detect/')) requested.push(request.url())
-        })
         await page.setViewportSize({ width: 1280, height: 800 })
         await openEditor(page)
         await page.evaluate(useWasm)
@@ -116,11 +114,6 @@ devTest(
 
         await page.route('**/tempo-detect/**', (route) => route.abort())
         const dialog = await openTimingEditor(page)
-        await expect(dialog).toBeVisible()
-        await expect(dialog.locator('[data-timing-fit]')).toBeEnabled()
-        expect(requested).toEqual([])
-
-        await dialog.locator('[data-timing-detect]').click()
         const error = dialog.locator('[data-timing-detect-error]')
         await expect(error).toBeVisible({ timeout: 15_000 })
         await expect(dialog.locator('[data-severity="error"]')).toBeVisible()
@@ -225,6 +218,17 @@ devTest(
 test('Detect fills a blank chart and keeps manual timing until the user accepts a suggestion', async ({
     page,
 }) => {
+    await page.goto('/')
+    await waitForStartup(page)
+    await page.keyboard.press(',')
+    const toggle = page.getByRole('dialog').getByRole('switch', {
+        name: en.settings.editor.timingAutoDetect,
+    })
+    await expect(toggle).toBeChecked()
+    await toggle.click()
+    await expect(toggle).not.toBeChecked()
+
+    // Open a fresh page with the saved preference.
     const dialog = await openTimingWithSong(page, { blank: true, analysis: 'steady' })
     const bpm = dialog.locator('[data-timing-bpm-input]')
     const detect = dialog.locator('[data-timing-detect]')
@@ -383,6 +387,7 @@ test('halving the BPM before or after accepting a fit respects the chosen lock',
 })
 
 test('Fit keeps a pickup and reports a mismatch with the detected downbeats', async ({ page }) => {
+    await page.addInitScript(disableAutoDetect)
     const dialog = await openTimingWithSong(page, { blank: true, analysis: 'steady' })
     const bpm = dialog.locator('[data-timing-bpm-input]')
     const fit = dialog.locator('[data-timing-fit]')
@@ -412,6 +417,7 @@ test('Fit keeps a pickup and reports a mismatch with the detected downbeats', as
 test('Fit reports 8 of 16 matching clicks after a timing shift', async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 568 })
     const beatTimesS = Array.from({ length: 16 }, (_, i) => i * 0.5 + (i >= 8 ? 0.18 : 0))
+    await page.addInitScript(disableAutoDetect)
     await openTimingWithSong(page, { blank: true, analysis: { beatTimesS } })
     const dialog = page.locator('dialog[open]').last()
     await dialog.locator('[data-timing-fit]').click()
@@ -432,6 +438,7 @@ test('Fit reports 8 of 16 matching clicks after a timing shift', async ({ page }
 
 test('a pending Fit does not move to a different section', async ({ page }) => {
     test.setTimeout(60_000)
+    await page.addInitScript(disableAutoDetect)
     const dialog = await openTimingWithSong(page, { seconds: 12 })
     await page.evaluate(useWasm)
     const timeline = dialog.locator('[data-timing-timeline]')
@@ -466,9 +473,8 @@ test('Detect keeps the current BPM when the audio is silent', async ({ page }) =
     await openEditor(page)
     await startBlankChart(page)
     await seedBgm(page, pcm16Wav(22050, 6 * 22050))
-    const dialog = await openTimingEditor(page)
     await page.evaluate(useWasm)
-    await dialog.locator('[data-timing-detect]').click()
+    const dialog = await openTimingEditor(page)
     await expect(dialog.locator('[data-timing-detect]')).toBeEnabled({ timeout: 20_000 })
     await expect(dialog.locator('[data-timing-bpm-input]')).toHaveValue('60')
     await expect(dialog.locator('[data-timing-apply]')).toBeDisabled()
@@ -476,7 +482,7 @@ test('Detect keeps the current BPM when the audio is silent', async ({ page }) =
     await expect(dialog.locator('[data-timing-feedback]')).toContainText('Not enough beats')
 })
 
-test('Detect and reopening preserve the cue', async ({ page }) => {
+test('Detect runs on opening and preserves the cue', async ({ page }) => {
     await openEditor(page)
     await startBlankChart(page)
     await seedBgm(page, makeClickTrackWav())
@@ -495,8 +501,9 @@ test('Detect and reopening preserve the cue', async ({ page }) => {
     const clock = dialog.locator('[data-timing-readout]')
     const bpm = dialog.locator('[data-timing-bpm-input]')
     await expect(clock).toContainText('00:06.750')
-    await dialog.locator('[data-timing-detect]').click()
     await expect(bpm).toHaveValue('144')
+    await expect(dialog.locator('[data-timing-apply]')).toBeEnabled()
+    expect((await readChartTempoState(page)).bpms[0]?.bpm).toBe(60)
     const status = dialog.locator('[data-timing-status-line]')
     const announcement = status.getByRole('status')
     await expect(announcement).toHaveText('144 BPM')
@@ -658,7 +665,6 @@ test('a suggestion can be inspected before Use and undone afterward', async ({ p
     const dialog = await openTimingEditor(page)
     const bpm = dialog.locator('[data-timing-bpm-input]')
     const clock = dialog.locator('[data-timing-readout]')
-    await dialog.locator('[data-timing-detect]').click()
     const row = dialog.locator('[data-timing-suggestion-row]').filter({ hasText: '144' })
     await dialog.locator('[data-timing-section-row="21"] button').first().click()
     await row.getByText(/144/).click()

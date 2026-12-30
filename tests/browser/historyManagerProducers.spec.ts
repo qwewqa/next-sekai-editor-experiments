@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { NativeOperation } from '../../src/history/operations'
 import type { Entity } from '../../src/state/entities'
+import { closeBgm, openBgmWithFile } from './bgmFixture'
 import { confirmKeyWhenReady, confirmWhenReady } from './confirmWhenReady'
 import { openEditor } from './editorFixture'
 import { wav } from './levelInfoFiles'
@@ -43,17 +44,7 @@ test.beforeEach(async ({ page }) => {
 
 const operations = (page: Page) => page.evaluate(() => window.managerOperations)
 
-const pickBgm = async (page: Page, tone: number) => {
-    await page.evaluate(async (base64) => {
-        const bytes = Uint8Array.from(atob(base64), (value) => value.charCodeAt(0))
-        const { changeBgm } = await import('/src/editor/commands/bgm/index.ts')
-        void changeBgm(new File([bytes], 'same.wav', { type: 'audio/wav' }))
-    }, wav(0.05, tone).toString('base64'))
-    const dialog = page.getByRole('dialog')
-    await expect(dialog).toHaveCount(1)
-    await expect(dialog.locator('input[type="button"]')).toHaveValue(/\d/)
-    return dialog
-}
+const pickBgm = (page: Page, tone: number) => openBgmWithFile(page, 'same.wav', wav(0.05, tone))
 
 for (const domain of ['group', 'stage'] as const) {
     test(`${domain}: creation captures the actual destination and valid gathered count`, async ({
@@ -363,7 +354,7 @@ test('an Initial Life dialog keeps a chart edit made while it was open', async (
 test('same-basename BGM picks remain file operations and compound changes preserve offsets', async ({
     page,
 }) => {
-    await (await pickBgm(page, 5)).getByRole('button', { name: 'Confirm', exact: true }).click()
+    await closeBgm(await pickBgm(page, 5))
     const firstHash = await page.evaluate(
         () => window.editorTest.history.state.value.bgm.meta?.hash,
     )
@@ -371,7 +362,7 @@ test('same-basename BGM picks remain file operations and compound changes preser
     await second
         .getByRole('spinbutton', { name: 'Offset (ms)', exact: true })
         .fill('123.456789012345')
-    await second.getByRole('button', { name: 'Confirm', exact: true }).click()
+    await closeBgm(second)
     const result = await page.evaluate(() => ({
         hash: window.editorTest.history.state.value.bgm.meta?.hash,
         filename: window.editorTest.history.state.value.bgm.filename,
@@ -389,7 +380,8 @@ test('same-basename BGM picks remain file operations and compound changes preser
         },
     })
     await page.keyboard.press('m')
-    await page.getByRole('dialog').getByRole('button', { name: 'Confirm', exact: true }).click()
+    await page.getByRole('dialog').getByRole('spinbutton').press('Enter')
+    await expect(page.getByRole('dialog', { name: 'Timing Editor' })).toBeVisible()
     expect((await operations(page)).length).toBe(2)
 })
 
@@ -411,7 +403,7 @@ test('stale BGM submits release only newly picked waveforms and keep history-own
             revoked.call(URL, url)
         }
     })
-    await (await pickBgm(page, 5)).getByRole('button', { name: 'Confirm', exact: true }).click()
+    await closeBgm(await pickBgm(page, 5))
     const opening = await page.evaluate(() => ({
         images: [...window.editorTest.history.state.value.bgm.waveform!.images],
         hash: window.editorTest.history.state.value.bgm.meta!.hash,
