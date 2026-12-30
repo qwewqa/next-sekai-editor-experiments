@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.8.3 (2026-12-30)
+
 - Removed Confirm and Edit Timing from BGM. Confirm now opens the Timing Editor when audio is loaded.
 - Detect now runs automatically when you open the Timing Editor. To turn this off, use Settings › Editor › Auto-Detect in Timing Editor.
 
