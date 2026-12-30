@@ -15,7 +15,6 @@ const props = defineProps<{
     mode: 'inline' | 'popup'
     draft: TimingDraft
     selectedRowId: string
-    shiftId?: string
     previewing: boolean
     suggestions: readonly TimingSuggestion[]
     lockButton: { locked: boolean; disabled: boolean }
@@ -181,11 +180,7 @@ watch(
                 <button
                     type="button"
                     class="btn btn-secondary focus-out relative h-6.5 shrink-0 rounded-full px-2 text-xs before:absolute before:-inset-x-1 before:-inset-y-1.5"
-                    :aria-describedby="
-                        sug.id === selectedRowId && shiftId
-                            ? `${id}-suggestion-${idx} ${shiftId}`
-                            : `${id}-suggestion-${idx}`
-                    "
+                    :aria-describedby="`${id}-suggestion-${idx}`"
                     :data-timing-suggestion-use="idx"
                     :disabled="previewing && selectedRowId !== sug.id"
                     @click="emit('useSuggestion', sug)"

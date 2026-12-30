@@ -1,5 +1,6 @@
 import { robustLine } from '../../../tempoDetect/reader/fit'
 import { diffArray, roundHalfUp, sortedMedian } from '../../../tempoDetect/reader/primitives'
+import type { TimingPlaybackSpeed } from '../../../timingClicks'
 import { MAX_TIMING_BPM, MIN_TIMING_BPM } from './math'
 
 export const MAX_TAP_SAMPLES = 24
@@ -21,6 +22,7 @@ export type TapTimestamp = {
      * `deltaWall * playbackRate` across loop wraps), or `null` when stopped.
      */
     readonly unwrappedAudioS: number | null
+    readonly playbackRate?: TimingPlaybackSpeed
 }
 
 export type TapTempoEstimate = {
@@ -44,25 +46,22 @@ export type TapTempoResult = {
     readonly tapCount: number
     /** Wall-clock delay in seconds before clicks fade back in after this tap. */
     readonly clickReturnDelayS: number
+    /** Wall-clock delay in seconds before the tap sequence ends. */
+    readonly resetDelayS: number
 }
 
 const clampBpm = (bpm: number): number => Math.min(MAX_TIMING_BPM, Math.max(MIN_TIMING_BPM, bpm))
 
-/**
- * Computes the adaptive wall-clock delay before clicks return after tapping stops:
- * `clamp(2.5 * medianInterval, 0.6 s, 2.4 s)`, or `1.5 s` after a single tap.
- */
-export const computeTapClickReturnDelayS = (wallIntervals: readonly number[]): number => {
-    const pos: number[] = []
-    for (const d of wallIntervals) {
-        if (Number.isFinite(d) && d > 1e-4) pos.push(d)
-    }
-    if (pos.length === 0) return TAP_CLICK_RETURN_SINGLE_S
-    const med = sortedMedian(Float64Array.from(pos))
-    return Math.min(
-        TAP_CLICK_RETURN_MAX_S,
-        Math.max(TAP_CLICK_RETURN_MIN_S, TAP_CLICK_RETURN_INTERVAL_MULT * med),
-    )
+// Intervals and the upper limit use song time. The minimum is always 0.6 s of wall time.
+export const computeTapClickReturnDelayS = (
+    intervals: readonly number[],
+    rate: TimingPlaybackSpeed = 1,
+): number => {
+    const positive = intervals.filter((d) => Number.isFinite(d) && d > 1e-4)
+    if (!positive.length) return TAP_CLICK_RETURN_SINGLE_S / rate
+    const median = sortedMedian(positive)
+    const delay = Math.min(TAP_CLICK_RETURN_MAX_S, TAP_CLICK_RETURN_INTERVAL_MULT * median)
+    return Math.max(TAP_CLICK_RETURN_MIN_S, delay / rate)
 }
 
 const snapTapBpmHint = (
@@ -165,74 +164,45 @@ export const computeTapTempoEstimate = (times: readonly number[]): TapTempoEstim
     }
 }
 
-// Use unwrapped song time through speed changes and loops. With playback
-// stopped, estimate from the wall clock instead.
+// Measure both taps and gaps in unwrapped song time, or wall time while paused.
 export const createTapTempoSession = (
     maxSamples = MAX_TAP_SAMPLES,
     resetGapS = TAP_RESET_GAP_S,
 ) => {
     const cap = Math.max(2, Math.trunc(maxSamples))
-    let samples: number[] = []
-    let wallSamples: number[] = []
-    let lastWallS: number | null = null
-    let lastMode: 'audio' | 'wall' | null = null
+    const samples: number[] = []
+    let wasPlaying = false
 
     const reset = (): void => {
-        samples = []
-        wallSamples = []
-        lastWallS = null
-        lastMode = null
-    }
-
-    const currentClickReturnDelayS = (): number => {
-        if (wallSamples.length < 2) return TAP_CLICK_RETURN_SINGLE_S
-        const intervals: number[] = []
-        for (let i = 1; i < wallSamples.length; i++) {
-            intervals.push((wallSamples[i] ?? 0) - (wallSamples[i - 1] ?? 0))
-        }
-        return computeTapClickReturnDelayS(intervals)
+        samples.length = 0
     }
 
     return {
         tap(input: TapTimestamp): TapTempoResult {
-            const { wallTimeS, unwrappedAudioS } = input
-            if (!Number.isFinite(wallTimeS)) {
-                return {
-                    estimate: null,
-                    isNewSession: false,
-                    tapCount: samples.length,
-                    clickReturnDelayS: currentClickReturnDelayS(),
-                }
+            const { wallTimeS, unwrappedAudioS, playbackRate = 1 } = input
+            const playing = unwrappedAudioS !== null && Number.isFinite(unwrappedAudioS)
+            const rate = playing ? playbackRate : 1
+            const valid = Number.isFinite(wallTimeS)
+            if (valid) {
+                const time = playing ? unwrappedAudioS : wallTimeS
+                const last = samples.at(-1)
+                if (
+                    last !== undefined &&
+                    (playing !== wasPlaying || time <= last || time - last > resetGapS)
+                )
+                    reset()
+                samples.push(time)
+                if (samples.length > cap) samples.shift()
+                wasPlaying = playing
             }
-            const sampleTime =
-                unwrappedAudioS !== null && Number.isFinite(unwrappedAudioS)
-                    ? unwrappedAudioS
-                    : wallTimeS
-            const mode: 'audio' | 'wall' =
-                unwrappedAudioS !== null && Number.isFinite(unwrappedAudioS) ? 'audio' : 'wall'
 
-            const timedOut = lastWallS !== null && wallTimeS - lastWallS > resetGapS
-            const modeChanged = lastMode !== null && lastMode !== mode
-            const nonMonotonic =
-                samples.length > 0 && sampleTime <= (samples[samples.length - 1] ?? 0)
-
-            const isNewSession = samples.length === 0 || timedOut || modeChanged || nonMonotonic
-            if (isNewSession) reset()
-
-            samples.push(sampleTime)
-            wallSamples.push(wallTimeS)
-            if (samples.length > cap) {
-                samples.shift()
-                wallSamples.shift()
-            }
-            lastWallS = wallTimeS
-            lastMode = mode
-
+            const intervals = samples.slice(1).map((time, i) => time - (samples[i] ?? time))
             return {
-                estimate: computeTapTempoEstimate(samples),
-                isNewSession,
+                estimate: valid ? computeTapTempoEstimate(samples) : null,
+                isNewSession: valid && samples.length === 1,
                 tapCount: samples.length,
-                clickReturnDelayS: currentClickReturnDelayS(),
+                clickReturnDelayS: computeTapClickReturnDelayS(intervals, rate),
+                resetDelayS: resetGapS / rate,
             }
         },
         reset,

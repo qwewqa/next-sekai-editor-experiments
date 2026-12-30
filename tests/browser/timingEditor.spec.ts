@@ -338,11 +338,11 @@ test.describe('Timing Editor', () => {
 
         // Arrow keys on a speed control should only change playback speed.
         const speed1 = dialog.locator('[data-timing-speed="1"]')
-        const speed075 = dialog.locator('[data-timing-speed="0.75"]')
+        const speedHalf = dialog.locator('[data-timing-speed="0.5"]')
         const readoutBeforeSpeed = await readout.textContent()
         await speed1.focus()
         await page.keyboard.press('ArrowLeft')
-        await expect(speed075).toBeChecked()
+        await expect(speedHalf).toBeChecked()
         await expect(readout).toHaveText(readoutBeforeSpeed ?? '')
         await page.keyboard.press('ArrowRight')
         await expect(speed1).toBeChecked()
@@ -366,6 +366,16 @@ test.describe('Timing Editor', () => {
             .click()
         await expectArrowSeek(dialog)
 
+        // Beat 1 can move up to the first note, including while the field has focus.
+        const offset = dialog.locator('[data-timing-time-input]')
+        const apply = dialog.locator('[data-timing-apply]')
+        await offset.fill('1501')
+        await expect(apply).toBeDisabled()
+        await expect(apply).toHaveAccessibleDescription(/1,?500\s*ms/)
+        await offset.fill('1500')
+        await expect(apply).toBeEnabled()
+        await offset.press('Escape')
+
         // A pending field edit counts when closing the dialog.
         const bpmInput = dialog.locator('[data-timing-bpm-input]')
         await bpmInput.click()
@@ -382,6 +392,13 @@ test.describe('Timing Editor', () => {
         await dialog.locator('[data-timing-apply]').click()
         await expect(dialog).toHaveCount(0)
         expect((await readChartTempoState(page)).bpms[0]?.bpm).toBe(144)
+        const times = await page.evaluate(() => {
+            const { store, bgm, bpms } = window.editorTest.history.liveState.value
+            return [...store.slides.note.values()]
+                .flat()
+                .map((note) => bgm.offset + note.beat * bpms[0]!.s)
+        })
+        expect(times).toEqual([1.5, 2.5, 3.5, 4.5].map((time) => expect.closeTo(time, 9)))
     })
 
     test(
@@ -420,7 +437,6 @@ test.describe('Timing Editor', () => {
             await dialog.locator('[data-timing-nudge="10"]').click()
             await dialog.locator('[data-timing-nudge="1"]').click()
             await expect(timeInput).toHaveValue('111')
-            await expect(dialog.locator('[data-timing-warning]')).toBeVisible()
 
             await timeInput.fill('+111')
             await dialog.locator('[data-timing-offset-sign]').click()
@@ -610,6 +626,59 @@ test.describe('Timing Editor', () => {
         },
     )
 
+    test('Quantize can include off-grid notes and keeps their new times through an offset change', async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 320, height: 568 })
+        await openEditor(page)
+        await page.evaluate(() => {
+            const {
+                fixtures: { interaction },
+                show,
+            } = window.editorTest
+            show(
+                {
+                    ...interaction,
+                    bpms: [
+                        { beat: 0, bpm: 120 },
+                        { beat: 8, bpm: 120 },
+                    ],
+                    slides: interaction.slides.map((slide) =>
+                        slide.map((note) =>
+                            note.beat < 7 ? note : { ...note, beat: note.beat + 1 / 3 },
+                        ),
+                    ),
+                },
+                0,
+            )
+        })
+        await seedBgm(page, makeClickTrackWav())
+        const dialog = await openTimingEditor(page)
+        const apply = dialog.locator('[data-timing-apply]')
+        await dialog.locator('[data-timing-more]').click()
+        await dialog.getByRole('menuitem', { name: 'Quantize…' }).click()
+        const modal = page.getByRole('dialog', { name: 'Quantize', exact: true })
+        const button = modal.getByRole('button', { name: 'Quantize', exact: true })
+        await expect(button).toBeDisabled()
+        await modal.getByRole('checkbox').check()
+        await expect(modal).toContainText('1 object')
+        await modal.getByRole('combobox', { name: 'Range' }).selectOption({ label: 'Whole Song' })
+        await modal.getByRole('combobox', { name: 'Grid' }).selectOption({ label: '1/2 Beat' })
+        await expect(modal).toContainText('2 objects')
+        await button.click()
+        await expect(apply).toBeEnabled()
+        await dialog.locator('[data-timing-undo]').click()
+        await expect(apply).toBeDisabled()
+        await dialog.locator('[data-timing-redo]').click()
+        // The half-beat grid gives 3, 5, 7.5 and 9.5. Starting 125 ms later subtracts a quarter beat.
+        await enterValue(dialog.locator('[data-timing-time-input]'), '125')
+        await apply.click()
+        await expect(dialog).toHaveCount(0)
+        expect(
+            await page.evaluate(() => window.editorTest.snapshot().notes.map((note) => note.beat)),
+        ).toEqual([2.75, 4.75, 7.25, 9.25])
+    })
+
     test('Pause stops a loop when Meter rejects a time signature', async ({ page }) => {
         const dialog = await openTimingWithSong(page)
         const play = dialog.locator('[data-timing-play]')
@@ -761,25 +830,15 @@ test.describe('Timing Editor', () => {
         const dialog = await openTimingEditor(page)
         const bpm = dialog.locator('[data-timing-bpm-input]')
         const status = dialog.locator('[data-timing-status-line]')
-        const shift = '24 objects · 1,000–9,750 ms earlier'
-        await bpm.fill('120')
-        await expect(dialog.locator('[data-timing-warning]')).toHaveText(shift)
-        await expect(dialog.locator('[data-timing-apply]')).toHaveAccessibleDescription(shift)
-        await bpm.press('Enter')
-        await expect(status.getByRole('status')).toHaveText(shift)
-        await dialog.locator('[data-timing-undo]').click()
         await dialog.locator('[data-timing-detect]').click()
         await expect(bpm).toHaveValue('60')
         await dialog.locator('[data-timing-suggestion-jump="0"]').click()
-        await expect(dialog.locator('[data-timing-warning]')).toHaveText(shift)
-        await expect(
-            dialog.locator('[data-timing-suggestion-use="0"]'),
-        ).toHaveAccessibleDescription(/1,000–9,750\s*ms earlier/)
+        await expect(bpm).toHaveValue('120')
         await dialog.locator('[data-timing-cancel-preview]').click()
         await expect(status.getByRole('status')).toHaveText('1 suggestion')
         await dialog.locator('[data-timing-add-section]').click()
         await expect(status.locator('[data-timing-feedback]')).toHaveText(
-            'Too close to another section start.',
+            'Too close to another marker.',
         )
         await clickWaveform(dialog.locator('[data-timing-timeline]'), 1.5)
         await expect(status.getByRole('button', { name: '1 suggestion' })).toBeVisible()
@@ -1252,8 +1311,10 @@ test.describe('Timing Editor', () => {
         }
 
         const speed = dialog.locator('[data-timing-speed-cycle]')
-        await speed.click()
-        await expect(speed).toHaveAccessibleName(/Speed .*×/)
+        for (const value of [0.5, 0.25, 1]) {
+            await speed.click()
+            await expect(speed).toHaveAccessibleName(`Speed ${value}×`)
+        }
     })
 
     test('the dialog fits in portrait and landscape in all seven languages', async ({ page }) => {
@@ -1406,13 +1467,13 @@ test.describe('Timing Editor', () => {
         expect(await readPlayheadS(readout)).toBeGreaterThanOrEqual(6.3)
 
         // Pointer input on a speed control should leave the shortcuts available.
-        await dialog.locator('[data-timing-speed="0.75"]').click()
-        await expect(dialog.locator('[data-timing-speed="0.75"]')).toBeChecked()
+        await dialog.locator('[data-timing-speed="0.25"]').click()
+        await expect(dialog.locator('[data-timing-speed="0.25"]')).toBeChecked()
         await expect(root).toBeFocused()
         const beforeSpeedArrow = await readPlayheadS(readout)
         await page.keyboard.press('ArrowRight')
         expect(await readPlayheadS(readout)).toBeGreaterThan(beforeSpeedArrow + 0.05)
-        await expect(dialog.locator('[data-timing-speed="0.75"]')).toBeChecked()
+        await expect(dialog.locator('[data-timing-speed="0.25"]')).toBeChecked()
         await pressSpace('Pause')
         await pressSpace('Play')
         await dialog.locator('[data-timing-speed="1"]').click()
@@ -1476,7 +1537,7 @@ test.describe('Timing Editor', () => {
 
         // The same passage stays selected after scaling the whole song.
         await moreBtn.click()
-        await more.getByRole('menuitem', { name: 'All BPMs × 2', exact: true }).click()
+        await more.getByRole('menuitem', { name: 'Double All BPMs', exact: true }).click()
         await expect(rows.nth(1)).toHaveAttribute('data-selected', 'true')
         await expect(bpmInput).toHaveValue('240')
         await dialog.locator('[data-timing-undo]').click()

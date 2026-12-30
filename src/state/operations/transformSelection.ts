@@ -32,7 +32,7 @@ import { editSelectedTimeScale } from './timeScale'
 
 type TimingEntity = Exclude<EditableEntity, { type: 'note' }>
 
-const remove = (transaction: Transaction, entity: TimingEntity) => {
+export const removeTimingEntity = (transaction: Transaction, entity: TimingEntity) => {
     switch (entity.type) {
         case 'bpm':
             removeBpm(transaction, entity)
@@ -80,7 +80,7 @@ export const edit = (
             return editSelectedStageTransformEvent(transaction, entity, object)
     }
 }
-const add = (transaction: Transaction, entity: TimingEntity) => {
+export const addTimingEntity = (transaction: Transaction, entity: TimingEntity) => {
     switch (entity.type) {
         case 'bpm':
             return addBpm(transaction, entity)
@@ -192,7 +192,8 @@ export const transformSelectionWithReceipt = (
     )
     const replacements = new Map<Entity, Entity[]>()
     for (const [entity, object] of changed) {
-        if (entity.type !== 'note' && !stays(entity, object)) remove(transaction, entity)
+        if (entity.type !== 'note' && !stays(entity, object))
+            removeTimingEntity(transaction, entity)
     }
     const ordered = inLandingOrder(source, changed, ([entity]) => entity)
     // The operands, and what this transform puts in their place, are never replaced.
@@ -229,11 +230,11 @@ export const transformSelectionWithReceipt = (
                         ('groupId' in other && other.groupId === entity.groupId))
                 ) {
                     displaced.add(other)
-                    remove(transaction, other)
+                    removeTimingEntity(transaction, other)
                 }
             }
         }
-        const added = add(transaction, { ...entity, ...object })
+        const added = addTimingEntity(transaction, { ...entity, ...object })
         for (const other of added) kept.add(other)
         replacements.set(entity, added)
     }

@@ -10,6 +10,7 @@ import {
     computeTimingMixGains,
     getTimingClickBuffers,
     renderTimingClickSamples,
+    TIMING_PLAYBACK_SPEEDS,
     type PreviewBeat,
 } from '../../src/timingClicks'
 
@@ -329,7 +330,7 @@ test('editing the grid lets sounding clicks decay and replaces only future click
     )
 })
 
-for (const playbackRate of [1, 0.75, 0.5]) {
+for (const playbackRate of TIMING_PLAYBACK_SPEEDS) {
     test(`a delayed tap crosses a loop at ${playbackRate}x`, (t) => {
         const { start, ctx, songs } = preview(t, 12, 5)
         const handle = start({
@@ -346,11 +347,32 @@ for (const playbackRate of [1, 0.75, 0.5]) {
         const beforeWrap = handle.tapPosition(0.75 / playbackRate)
         assert.ok(Math.abs(beforeWrap.wrapped - 1.5) < 1e-9)
         assert.ok(Math.abs(beforeWrap.unwrapped - 0.5) < 1e-9)
-        assert.deepEqual(handle.tapPosition(3), { wrapped: 1, unwrapped: 0 })
+        assert.deepEqual(handle.tapPosition(1.5 / playbackRate), { wrapped: 1, unwrapped: 0 })
         handle.seek(1.75)
         assert.deepEqual(handle.tapPosition(0.5), { wrapped: 1.75, unwrapped: now.unwrapped })
     })
 }
+
+test('a speed change near the end of a loop keeps the cue and retimes the next downbeat', (t) => {
+    const { start, ctx, songs, clicks } = preview(t)
+    const handle = start({
+        startTimeS: 1.96,
+        playbackRate: 0.25,
+        loopRange: { startS: 1, endS: 2 },
+        beats: () => [{ timeS: 1, kind: 'section' }],
+    })
+    const initial = songs()[0]!.starts[0]!
+    assert.equal(initial[1], 1.96)
+    ctx.currentTime = initial[0]! + 0.08
+    handle.setPlaybackRate(0.5)
+    const resumed = songs()[1]!.starts[0]!
+    assert.ok(Math.abs(resumed[1]! - 1.98) < 1e-9)
+    assert.ok(Math.abs(clicks()[0]!.starts[0]![0]! - resumed[0]! - 0.04) < 1e-9)
+    ctx.currentTime = resumed[0]! + 0.08
+    const now = handle.tapPosition(0)
+    assert.ok(Math.abs(now.wrapped - 1.02) < 1e-9)
+    assert.ok(Math.abs(now.unwrapped - 0.06) < 1e-9)
+})
 
 test('raising click volume schedules the next beat immediately and seeking fades the song', (t) => {
     const { start, ctx, songs, clicks } = preview(t, 12, 5)
@@ -420,10 +442,13 @@ test('a brief suspension recovers and the next interruption gets a fresh 500 ms'
     assert.equal(interrupted, 1)
 })
 
-test('first Play keeps the song attack while the audio context resumes', async (t) => {
-    const { start, ctx, gains, clicks } = preview(t)
+test('volume, speed and loop changes during startup preserve the attack and first click', async (t) => {
+    const { start, ctx, gains, songs, clicks } = preview(t)
     ctx.state = 'closed'
     let resolveResume!: () => void
+    const resumed = new Promise<void>((resolve) => {
+        resolveResume = resolve
+    })
     let created = 0
     class SuspendedStartContext extends PlaybackContext {
         constructor() {
@@ -433,12 +458,7 @@ test('first Play keeps the song attack while the audio context resumes', async (
             this.currentTime = 0
         }
         override resume() {
-            return new Promise<void>((resolve) => {
-                resolveResume = () => {
-                    this.changeState('running')
-                    resolve()
-                }
-            })
+            return resumed
         }
     }
     Object.assign(globalThis, { AudioContext: SuspendedStartContext })
@@ -465,8 +485,14 @@ test('first Play keeps the song attack while the audio context resumes', async (
         { method: 'set', value: 0, time: 0.2 },
         { method: 'ramp', value: 0.6, time: 0.2 + 0.005 },
     ])
+    handle.setPlaybackRate(0.25)
+    // Audio rendering can start before the main thread receives statechange.
+    fresh.currentTime = 0.05
+    fresh.changeState('running')
     resolveResume()
     await Promise.resolve()
+    handle.setLoopRange({ startS: 0, endS: 1 })
+    assert.equal(songs().at(-1)?.starts[0]?.[0], 0.2)
     fresh.currentTime = 0.15
     t.mock.timers.tick(150)
     assert.deepEqual(

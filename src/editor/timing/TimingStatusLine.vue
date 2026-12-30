@@ -13,10 +13,9 @@ const props = defineProps<{
     form: TimingLayoutForm
     detailOpen: boolean
     sectionsOpen: boolean
-    leftStatus: TimingStatusState | null
-    rightStatus: TimingStatusState | null
+    status: TimingStatusState | null
+    error?: string | null
     errorId: string
-    warningId: string
     errorDetail?: string
     liveAnnouncement: string
 }>()
@@ -30,11 +29,6 @@ const emit = defineEmits<{
 }>()
 
 const statusLabelId = `${useId()}-status`
-const previewDescription = computed(() =>
-    props.rightStatus?.kind === 'timingShift'
-        ? `${statusLabelId} ${props.warningId}`
-        : statusLabelId,
-)
 const statusEl = useTemplateRef<HTMLDivElement>('statusEl')
 const detailTrigger = useTemplateRef<HTMLButtonElement>('detailTrigger')
 
@@ -48,17 +42,10 @@ watch(
     },
 )
 
-const primary = computed(() => props.leftStatus ?? props.rightStatus)
-const secondary = computed(() => props.leftStatus && props.rightStatus)
-
 const previewing = computed(
-    () => primary.value?.kind === 'fitPreview' || primary.value?.kind === 'suggestionPreview',
+    () => props.status?.kind === 'fitPreview' || props.status?.kind === 'suggestionPreview',
 )
-const grouped = computed(() => previewing.value || primary.value?.message.includes(' · '))
-
-const activeFieldError = computed(() =>
-    props.rightStatus?.kind === 'fieldError' ? props.rightStatus.message : '',
-)
+const grouped = computed(() => previewing.value || props.status?.message.includes(' · '))
 </script>
 
 <template>
@@ -68,28 +55,25 @@ const activeFieldError = computed(() =>
         data-timing-status-line
     >
         <div
-            v-if="primary?.kind === 'analyzing'"
+            v-if="status?.kind === 'analyzing'"
             class="pointer-events-none absolute inset-x-0 top-0 h-0.75 overflow-hidden"
             data-timing-detect-progress
         >
-            <WaitBar :value="primary.progressPercent" :labelledby="statusLabelId" />
+            <WaitBar :value="status.progressPercent" :labelledby="statusLabelId" />
         </div>
 
         <div
-            v-if="primary"
+            v-if="status || error"
             class="flex min-h-9 flex-wrap items-center gap-x-2 gap-y-1 border-t border-fg/15 px-1.5 py-1"
         >
-            <div
-                class="flex min-w-0 items-center gap-1"
-                :class="secondary && primary.kind === 'suggestions' ? 'max-w-[45%]' : 'flex-1'"
-            >
+            <div v-if="status" class="flex min-w-0 flex-1 items-center gap-1">
                 <SeverityIcon
-                    v-if="primary.severity"
-                    :severity="primary.severity"
+                    v-if="status.severity"
+                    :severity="status.severity"
                     class="size-3.5 shrink-0"
                 />
                 <button
-                    v-if="primary.kind === 'analysisError' && errorDetail"
+                    v-if="status.kind === 'analysisError' && errorDetail"
                     ref="detailTrigger"
                     v-focus-rescue="dialogRoot"
                     type="button"
@@ -100,11 +84,11 @@ const activeFieldError = computed(() =>
                     data-timing-detect-error
                     @click="emit('togglePopup', 'detail', $event)"
                 >
-                    <span class="leading-tight text-balance">{{ primary.message }}</span>
+                    <span class="leading-tight text-balance">{{ status.message }}</span>
                     <ChevronIcon direction="right" class="size-2.5 shrink-0" />
                 </button>
                 <button
-                    v-else-if="primary.kind === 'suggestions'"
+                    v-else-if="status.kind === 'suggestions'"
                     v-focus-rescue="dialogRoot"
                     type="button"
                     class="ghost focus-edge flex min-h-7 min-w-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-left text-fg"
@@ -113,70 +97,37 @@ const activeFieldError = computed(() =>
                     @mousedown.prevent
                     @click="emit('reviewSuggestions', $event)"
                 >
-                    <span class="leading-tight text-balance">{{ primary.message }}</span>
+                    <span class="leading-tight text-balance">{{ status.message }}</span>
                     <ChevronIcon direction="right" class="size-2.5 shrink-0" />
                 </button>
                 <span
                     v-else
-                    :id="
-                        primary.kind === 'fieldError'
-                            ? errorId
-                            : primary.kind === 'timingShift'
-                              ? warningId
-                              : statusLabelId
-                    "
+                    :id="statusLabelId"
                     class="min-w-0 flex-1 leading-tight text-balance tabular-nums"
-                    :class="
-                        primary.kind === 'fieldError'
-                            ? 'text-danger'
-                            : grouped || primary.kind === 'analysisError'
-                              ? 'text-fg'
-                              : 'text-fg/80'
-                    "
-                    :data-timing-error="primary.kind === 'fieldError' ? '' : undefined"
-                    :data-timing-warning="primary.kind === 'timingShift' ? '' : undefined"
-                    :data-timing-detect-error="primary.kind === 'analysisError' ? '' : undefined"
-                    :data-timing-tap-status="primary.kind === 'tapping' ? '' : undefined"
+                    :class="grouped || status.kind === 'analysisError' ? 'text-fg' : 'text-fg/80'"
+                    :data-timing-detect-error="status.kind === 'analysisError' ? '' : undefined"
+                    :data-timing-tap-status="status.kind === 'tapping' ? '' : undefined"
                     :data-timing-suggestion-preview="
-                        primary.kind === 'suggestionPreview' ? '' : undefined
+                        status.kind === 'suggestionPreview' ? '' : undefined
                     "
-                    :data-timing-feedback="primary.kind === 'feedback' ? '' : undefined"
-                    :data-timing-fit-summary="primary.kind === 'fitPreview' ? '' : undefined"
+                    :data-timing-feedback="status.kind === 'feedback' ? '' : undefined"
+                    :data-timing-fit-summary="status.kind === 'fitPreview' ? '' : undefined"
                 >
-                    <SeparatedText
-                        :text="grouped ? primary.message.split(' · ') : primary.message"
-                    />
+                    <SeparatedText :text="grouped ? status.message.split(' · ') : status.message" />
                 </span>
             </div>
 
-            <div
-                v-if="secondary"
-                class="flex min-w-0 items-center gap-1.5"
+            <span
+                v-if="error"
+                :id="errorId"
+                class="min-w-0 leading-tight text-balance text-danger tabular-nums"
                 :class="
-                    primary.kind === 'suggestions'
-                        ? 'flex-1'
-                        : 'order-last basis-full @[38rem]:order-none @[38rem]:max-w-[42%] @[38rem]:basis-auto'
+                    status &&
+                    'order-last basis-full @[38rem]:order-none @[38rem]:max-w-[42%] @[38rem]:basis-auto'
                 "
+                data-timing-error
+                >{{ error }}</span
             >
-                <SeverityIcon
-                    v-if="secondary.severity"
-                    :severity="secondary.severity"
-                    class="size-3.5 shrink-0"
-                />
-                <span
-                    :id="secondary.kind === 'fieldError' ? errorId : warningId"
-                    class="min-w-0 leading-tight text-balance tabular-nums"
-                    :class="secondary.kind === 'fieldError' ? 'text-danger' : 'text-fg/80'"
-                    :data-timing-error="secondary.kind === 'fieldError' ? '' : undefined"
-                    :data-timing-warning="secondary.kind === 'timingShift' ? '' : undefined"
-                >
-                    <SeparatedText
-                        v-if="secondary.kind === 'timingShift'"
-                        :text="secondary.message.split(' · ')"
-                    />
-                    <template v-else>{{ secondary.message }}</template>
-                </span>
-            </div>
             <button
                 v-if="previewing"
                 v-focus-rescue="dialogRoot"
@@ -191,25 +142,25 @@ const activeFieldError = computed(() =>
                 {{ i18n.modals.confirm.cancel }}
             </button>
             <button
-                v-if="primary.actionLabel"
+                v-if="status?.actionLabel"
                 v-focus-rescue="dialogRoot"
                 type="button"
                 :class="previewing ? 'btn-primary' : 'btn-secondary'"
                 class="btn focus-out relative h-6.5 shrink-0 rounded-full px-1.5 text-xs before:absolute before:-inset-x-1 before:-inset-y-1.5"
-                :aria-describedby="previewing ? previewDescription : undefined"
-                :data-timing-detect-cancel="primary.kind === 'analyzing' ? '' : undefined"
-                :data-timing-try-again="primary.kind === 'analysisError' ? '' : undefined"
-                :data-timing-use-fit="primary.kind === 'fitPreview' ? '' : undefined"
+                :aria-describedby="previewing ? statusLabelId : undefined"
+                :data-timing-detect-cancel="status.kind === 'analyzing' ? '' : undefined"
+                :data-timing-try-again="status.kind === 'analysisError' ? '' : undefined"
+                :data-timing-use-fit="status.kind === 'fitPreview' ? '' : undefined"
                 @mousedown.prevent
-                @click="emit('action', primary.kind)"
+                @click="emit('action', status.kind)"
             >
-                {{ primary.actionLabel }}
+                {{ status.actionLabel }}
             </button>
         </div>
 
         <!-- Permanently mounted live regions so screen readers announce updates reliably -->
         <span class="sr-only" role="status" aria-live="polite">{{ liveAnnouncement }}</span>
-        <span class="sr-only" role="alert">{{ activeFieldError }}</span>
+        <span class="sr-only" role="alert">{{ error }}</span>
 
         <PopupPanel
             v-if="detailOpen && detailTrigger && errorDetail"

@@ -1,9 +1,7 @@
 import { i18n } from '../../i18n'
 import { formatTime } from '../../utils/format'
 import { interpolateRaw } from '../../utils/interpolate'
-import { formatDecimal } from '../../utils/size'
 import {
-    draftBeatToAudioS,
     formatOffsetMs,
     formatSectionBpm,
     formatTimingMeter,
@@ -12,71 +10,7 @@ import {
     isTimingDraftEqual,
     MIN_FIT_COVERAGE,
 } from './core'
-import type { TimingDraft, TimingPreview, TimingShift, TimingStatusState } from './types'
-
-// A preview can insert or replace a short section. Compare the remaining
-// markers by identity, even when their indices change.
-export const formatLaterImpact = (before: TimingDraft, after: TimingDraft, index: number) => {
-    if (index + 1 >= after.anchors.length) return ''
-    const original = new Map(before.anchors.map((a) => [a.id, a]))
-    let count = 0
-    let min = Infinity
-    let max = -Infinity
-    let ms = 0
-    for (let i = index + 1; i < after.anchors.length; i++) {
-        const marker = after.anchors[i]
-        if (!marker) continue
-        const from = original.get(marker.id)
-        if (!from) continue
-        // With Beats the later audio times all shift by the same amount.
-        if (!count)
-            ms =
-                (draftBeatToAudioS(after, marker.beat) - draftBeatToAudioS(before, from.beat)) *
-                1000
-        const delta = marker.beat - from.beat
-        min = Math.min(min, delta)
-        max = Math.max(max, delta)
-        count++
-    }
-    if (!count) return ''
-    const t = i18n.value.commands.timing
-    const later = interpolateRaw(t.laterSections, count)
-    const sign = (delta: number) => (delta > 0 ? '+' : delta < 0 ? '−' : '')
-    if (Math.abs(ms) >= 0.05) {
-        const value = formatDecimal(Math.round(Math.abs(ms) * 10) / 10)
-        return `${later} · ${sign(ms)}${value}\u00a0ms`
-    }
-    const round = (beats: number) => (Math.sign(beats) * Math.round(Math.abs(beats) * 100)) / 100
-    const first = round(min)
-    const last = round(max)
-    if (!first && !last) return ''
-    if (first === last)
-        return `${later} · ${sign(first)}${interpolateRaw(t.beatShift, Math.abs(first))}`
-    const signed = (n: number) => sign(n) + formatDecimal(Math.abs(n))
-    return `${later} · ${interpolateRaw(t.beatShift, signed(first) + '…' + signed(last))}`
-}
-
-export const shiftStatus = (summary: TimingShift): TimingStatusState | null => {
-    const { affectedCount, minShiftMs, maxShiftMs } = summary
-    if (!affectedCount) return null
-    const t = i18n.value.commands.timing
-    const text = summary.notesOnly ? t.noteShiftWarning : t.objectShiftWarning
-    const magnitude = (ms: number) => formatDecimal(Math.round(Math.abs(ms) * 10) / 10)
-    const first = magnitude(minShiftMs)
-    const last = magnitude(maxShiftMs)
-    const span = (a: string, b: string) => (a === b ? a : `${a}–${b}`)
-    const when =
-        maxShiftMs < 0
-            ? interpolateRaw(t.shiftEarlier, span(last, first))
-            : minShiftMs > 0
-              ? interpolateRaw(t.shiftLater, span(first, last))
-              : interpolateRaw(t.shiftBoth, first, last)
-    return {
-        kind: 'timingShift',
-        message: interpolateRaw(text, affectedCount, when),
-        severity: 'warning',
-    }
-}
+import type { TimingDraft, TimingPreview, TimingStatusState } from './types'
 
 export const previewBpm = (bpm: number, previous?: number) => {
     const next = formatSectionBpm(bpm)
@@ -102,23 +36,14 @@ export const previewStatus = (
         if (!draft.bridges?.has(id)) added++
     }
     const alignment = added ? interpolateRaw(t.shortSectionsAdded, added) : ''
-    const laterText = formatLaterImpact(draft, preview.previewDraft, preview.sectionIndex)
     if (preview.kind === 'suggestion') {
         const { bpm, meter, updatesSectionIndex } = preview.suggestion
         const previous =
             updatesSectionIndex === undefined ? undefined : draft.anchors[updatesSectionIndex]?.bpm
         const parts = [previewBpm(bpm, previous)]
         if (preview.suggestion.meterChanged) parts.push(formatTimingMeter(meter, t.meterShort))
-        if (preview.sectionIndex === 0) {
-            if (offsetChange) parts.push(offsetChange)
-        } else {
-            const times = getAnchorTimesS(preview.previewDraft)
-            const start = formatTime(preview.suggestion.timeS)
-            const end = times[preview.sectionIndex + 1]
-            parts.push(end === undefined ? start : `${start}–${formatTime(end)}`)
-        }
+        if (preview.sectionIndex === 0 && offsetChange) parts.push(offsetChange)
         if (alignment) parts.push(alignment)
-        if (laterText) parts.push(laterText)
         return {
             kind: 'suggestionPreview',
             message: parts.join(' · '),
@@ -143,7 +68,6 @@ export const previewStatus = (
             parts.push(`${formatTime(from)} → ${formatTime(to)}`)
     }
     if (alignment) parts.push(alignment)
-    if (laterText) parts.push(laterText)
 
     // At half or double tempo, every matched click can be exact.
     const total = Math.max(clickCount, peakCount)

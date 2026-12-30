@@ -405,6 +405,7 @@ export const helpSections = [
                         shown: () => isCoarsePointer.value && settings.touchLongPressContextMenu,
                     },
                     { text: () => i18n.value.help.timing.lockLater },
+                    { text: () => i18n.value.help.timing.quantize },
                     { text: () => i18n.value.help.timing.time },
                     { text: () => i18n.value.help.timing.alignWholeBeat },
                     { text: () => i18n.value.help.timing.bars },

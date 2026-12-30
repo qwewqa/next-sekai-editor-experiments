@@ -74,6 +74,7 @@ export const SUGGESTION_MATCH_BPM_REL_TOL = 0.0005
 const LEVEL_MATCH_TOLERANCE = 0.02
 const BEAT_EPS = 1e-9
 const TIME_EPS = 1e-12
+const HALF_MS = 0.0005
 const SUGGESTION_MATCH_TIME_S = BEAT_MATCH_WINDOW_S + TIME_EPS
 
 const beatCal = new Platt(DEFAULT_FROZEN_BEAT_A, DEFAULT_FROZEN_BEAT_B)
@@ -155,6 +156,7 @@ type DetectedEvent = {
 
 export type DetectedTiming = {
     readonly beatPeaks?: ArrayLike<number>
+    readonly firstObjectS: number
     readonly result: ReaderV2Result
     readonly draft: TimingDraft
     readonly events: readonly DetectedEvent[]
@@ -168,6 +170,7 @@ export const mapDetectedTiming = (
     }: Pick<CachedTimingModel, 'result' | 'barPeakTimes'> &
         Partial<Pick<CachedTimingModel, 'beatPeakTimes'>>,
     durationS: number,
+    firstObjectS = Infinity,
 ): DetectedTiming => {
     const source = readerTimingEvents(result, durationS, 60 / MAX_TIMING_BPM - TIME_EPS)
     const events = source.map(({ timeS, bpm, meter, measureFromS, measureToS }, i) => {
@@ -191,9 +194,16 @@ export const mapDetectedTiming = (
             ),
         }
     })
+    // Extend the opening section by whole bars to cover an existing pickup.
+    const first = events[0]
+    if (first && first.timeS > firstObjectS) {
+        const barS = (60 * first.meter) / first.bpm
+        first.timeS = alignOffset(first.timeS, barS, firstObjectS, firstObjectS)
+    }
     return {
         result,
         events,
+        firstObjectS,
         beatPeaks: beatPeakTimes,
         draft: connectSections(events, beatPeakTimes),
     }
@@ -380,9 +390,19 @@ const barLimit = (draft: TimingDraft, hasContent: boolean) =>
     !hasContent && draft.offset === 0 ? MAX_LEAD_PAD_S : Infinity
 
 // Choose the nearest repetition without crossing the limit.
-const alignOffset = (origin: number, step: number, reference: number, limit?: number) => {
+const alignOffset = (
+    origin: number,
+    step: number,
+    reference: number,
+    limit = Infinity,
+    tolerance = HALF_MS,
+) => {
     let time = origin + Math.round((reference - origin) / step) * step
-    if (limit !== undefined && time > limit) time -= Math.ceil((time - limit) / step) * step
+    if (time > limit + TIME_EPS) {
+        // Keep a matching offset before counting back a whole beat or bar.
+        if (reference <= limit && time - reference < tolerance) return reference
+        time -= Math.ceil((time - limit - TIME_EPS) / step) * step
+    }
     // Counting back by beats and by bars can differ by a rounding error on the second Fit.
     return Math.abs(time - reference) <= TIME_EPS ? reference : normalizeOffset(time)
 }
@@ -503,9 +523,10 @@ export const previewFitSectionWithModel = (
     durationS: number,
     {
         lockLaterSections = false,
-        hasContent = false,
-    }: { lockLaterSections?: boolean; hasContent?: boolean } = {},
+        firstObjectS = Infinity,
+    }: { lockLaterSections?: boolean; firstObjectS?: number } = {},
 ): FitResult => {
+    const hasContent = Number.isFinite(firstObjectS)
     const anchor = draft.anchors[sectionIndex]
     if (!anchor) return noPeaks
 
@@ -564,7 +585,7 @@ export const previewFitSectionWithModel = (
     let offset = draft.offset
     if (first) {
         const next = lockLaterSections ? times[1] : undefined
-        const limit = next !== undefined ? next - MIN_SECTION_TIME_GAP_S : Infinity
+        const limit = Math.min(firstObjectS, (next ?? Infinity) - MIN_SECTION_TIME_GAP_S)
         offset = solveAlignedSingleOffset(
             model,
             origin,
@@ -583,7 +604,7 @@ export const previewFitSectionWithModel = (
         // Detect sets the offset in whole milliseconds. Keep an existing fine
         // adjustment when Fit would move it by less than half a millisecond.
         const rounded = normalizeOffset(Math.round(offset * 1000) / 1000)
-        if (Math.abs(offset - draft.offset) < 0.0005) offset = draft.offset
+        if (Math.abs(offset - draft.offset) < HALF_MS) offset = draft.offset
         else if (rounded <= limit) offset = rounded
     } else {
         const period = 60 / bpm
@@ -680,15 +701,12 @@ type PlannedSuggestion = TimingSuggestion & {
 export const buildTimingSuggestions = (
     detected: DetectedTiming,
     draft: TimingDraft,
-    {
-        dismissedIds,
-        hasContent = false,
-    }: { dismissedIds?: ReadonlySet<string>; hasContent?: boolean } = {},
+    { dismissedIds }: { dismissedIds?: ReadonlySet<string> } = {},
 ): PlannedSuggestion[] => {
-    const { events } = detected
+    const { events, firstObjectS } = detected
+    const hasContent = Number.isFinite(firstObjectS)
     const target = targets(draft)
     const draftTimes = target.times
-    // Allow one frame of offset error until there are notes or events to move.
     const offsetTolerance = hasContent ? SUGGESTION_MATCH_TIME_S : 1 / FPS + TIME_EPS
 
     const out: PlannedSuggestion[] = []
@@ -740,8 +758,8 @@ export const buildTimingSuggestions = (
         let targetTimeS = detTimeS
         if (k === first && Number.isFinite(draft.offset)) {
             const confirmed = barsMatch(measured, detectedBpm, meter)
-            // Moving beat zero by a whole beat moves every note. In a fractional
-            // meter the bar phase also determines where the short beat falls.
+            // Follow the nearest beat on an existing chart. In a fractional
+            // meter the bar phase determines where the short beat falls.
             const useBars = confirmed && (!hasContent || !Number.isInteger(meter))
             // Missing alternate downbeats can leave two possible bar starts.
             const half =
@@ -764,7 +782,8 @@ export const buildTimingSuggestions = (
                 origin,
                 step,
                 draft.offset,
-                useBars ? barLimit(draft, hasContent) : undefined,
+                useBars ? Math.min(firstObjectS, barLimit(draft, hasContent)) : firstObjectS,
+                offsetTolerance,
             )
             // A pickup just before a change need not move back an entire bar.
             targetTimeS = aligned < next - SUGGESTION_MATCH_TIME_S ? aligned : draft.offset

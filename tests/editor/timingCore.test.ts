@@ -6,18 +6,15 @@ import {
     addSection,
     alignBar,
     alignWholeBeat,
-    beatToAudioSSafe,
     buildCachedTimingModel,
     buildTimingSuggestions,
     canAutoReplaceDraftOnDetect,
     checkFitWithModel,
     clearCachedTimingModel,
-    collectChartNoteBeats,
     computeActiveGridStepBeats,
     computeLoopRangeForAnchor,
     computeTapClickReturnDelayS,
     computeTapTempoEstimate,
-    computeTimingShift,
     createTapTempoSession,
     createTimingDraftHistory,
     deleteSection,
@@ -56,6 +53,7 @@ import {
     type DetectedTiming,
     type PreviewClickWatermark,
 } from '../../src/editor/timing/core'
+import { readTimingPositions, summarizePositions } from '../../src/editor/timing/core/positions'
 import type { TimingDraft, TimingEditResult } from '../../src/editor/timing/types'
 import { createState } from '../../src/state'
 import { DEFAULT_FROZEN_LATENCY_S } from '../../src/tempoDetect/reader/calibration'
@@ -155,12 +153,6 @@ function assertClose(actual: number, expected: number, tol = 1e-5, label = ''): 
 
 test('audio times extrapolate before beat zero and land on the exact beat at a marker', () => {
     const draft = singleSection(0.5, 120)
-    const integrals = draftToBpmIntegrals(draft)
-
-    assert.equal(beatToAudioSSafe(integrals, draft.offset, 0), 0.5)
-    assert.equal(beatToAudioSSafe(integrals, draft.offset, -1), 0)
-    assert.equal(beatToAudioSSafe(integrals, draft.offset, -2), -0.5)
-
     assert.equal(draftBeatToAudioS(draft, -1), 0)
     assert.equal(draftAudioSToBeat(draft, 0.5), 0)
     assert.equal(draftAudioSToBeat(draft, 0), -1)
@@ -424,11 +416,32 @@ test('Align to Whole Beat keeps the marker time and changes only the preceding B
         assertClose(result.anchors[1]!.bpm, 75)
         assert.equal(result.anchors[2]!.bpm, 150)
     }
+})
 
-    const short = makeDraft(0, [0, 120], [8, 120], [8.2, 150])
-    assert.deepEqual(alignWholeBeat(short, 2, true), { ok: false, reason: 'previousSection' })
-    const tied = makeDraft(0, [0, 120], [7.5, 150], [8, 90])
-    assert.equal(edited(alignWholeBeat(tied, 1, false)).anchors[1]?.beat, 7)
+test('Align to Whole Beat uses the closest beat with room for the marker', () => {
+    const short = makeDraft(0, [0, 120], [8, 120], [8.2, 150], [9, 90])
+    const aligned = edited(alignWholeBeat(short, 2, true))
+    assert.deepEqual(
+        aligned.anchors.map((a) => a.beat),
+        [0, 8, 9, 9.8],
+    )
+    assertClose(aligned.anchors[1]!.bpm, 600)
+    assertClose(getAnchorTimesS(aligned)[2]!, getAnchorTimesS(short)[2]!)
+    assert.equal(alignWholeBeat(short, 2, false).ok, false)
+
+    const close = makeDraft(0, [0, 120], [7.99, 120], [8.15, 150])
+    assert.equal(edited(alignWholeBeat(close, 2, false)).anchors[2]?.beat, 9)
+    const before = makeDraft(0, [0, 120], [7.8, 150], [8, 90])
+    assert.equal(edited(alignWholeBeat(before, 1, false)).anchors[1]?.beat, 7)
+
+    const tiny = makeDraft(0, [0, 120], [4.99, 60], [4.999, 150])
+    assert.equal(edited(alignWholeBeat(tiny, 2, false)).anchors[2]?.beat, 6)
+    const end = makeDraft(0, [0, 120], [maxBeat - 0.02, 60], [maxBeat - 0.01, 150])
+    assert.equal(alignWholeBeat(end, 2, false).ok, false)
+    assert.deepEqual(alignWholeBeat(makeDraft(0, [0, 9000], [0.6, 150]), 1, false), {
+        ok: false,
+        reason: 'bpmRange',
+    })
 })
 
 test('Align Bar moves the nearest barline to the playhead and keeps every beat', () => {
@@ -581,27 +594,17 @@ test('Add uses only the selected targets and keeps a restart between them', () =
     assert.equal(snapForBeatEdit({ ...detected, bypass: true }).timeS, input.timeS)
 })
 
-test('the shift count includes notes that move by more than 0.5 ms', () => {
-    const state = chartState([[note(0), note(4)]], { bpms: [{ beat: 0, bpm: 120, meter: 4 }] })
-    assert.deepEqual(collectChartNoteBeats(state), [0, 4])
-
-    const shifted = singleSection(0.01, 120)
-    const summary = computeTimingShift(state, shifted)
-    assert.equal(summary.affectedCount, 2)
-    assert.equal(summary.notesOnly, true)
-    assertClose(summary.maxShiftMs, 10, 1e-6)
-
-    const both = computeTimingShift(state, singleSection(-0.05, 100))
-    assertClose(both.minShiftMs, -50)
-    assertClose(both.maxShiftMs, 350)
-
-    for (const offset of [0.0005, -0.0005])
-        assert.equal(computeTimingShift(state, singleSection(offset, 120)).affectedCount, 0)
+test('the note strip shows chords once at their original audio times', () => {
+    const state = chartState([[note(0), note(4)], [note(4)]], {
+        bpms: [{ beat: 0, bpm: 120, meter: 4 }],
+    })
+    state.bgm.offset = 0.2
+    assert.deepEqual(summarizePositions(readTimingPositions(state)).noteTimesS, [0.2, 2.2])
 })
 
 test('Undo and Redo select the affected section, even after a selection change', () => {
     const d0 = singleSection(0, 120)
-    const history = createTimingDraftHistory(d0, 'a0', 3)
+    const history = createTimingDraftHistory(d0, [], 'a0', 3)
     const added = addSection(d0, 8)
     assert.ok(added.ok)
     const id = added.selectedId
@@ -609,11 +612,11 @@ test('Undo and Redo select the affected section, even after a selection change',
     assert.equal(history.commit(added.draft, id), false)
     const faster = edited(setBpm(added.draft, 0, 140, false))
     history.commit(faster, 'a0', 'a0')
-    assert.deepEqual(history.undo(), { draft: added.draft, selectedId: 'a0' })
-    assert.deepEqual(history.undo(), { draft: d0, selectedId: 'a0' })
+    assert.deepEqual(history.undo(), { draft: added.draft, selectedId: 'a0', positions: [] })
+    assert.deepEqual(history.undo(), { draft: d0, selectedId: 'a0', positions: [] })
     assert.equal(history.canUndo(), false)
-    assert.deepEqual(history.redo(), { draft: added.draft, selectedId: id })
-    assert.deepEqual(history.redo(), { draft: faster, selectedId: 'a0' })
+    assert.deepEqual(history.redo(), { draft: added.draft, selectedId: id, positions: [] })
+    assert.deepEqual(history.redo(), { draft: faster, selectedId: 'a0', positions: [] })
     const slow = edited(setBpm(faster, 1, 100, false))
     history.commit(slow, id, id)
     assert.equal(history.undo()?.selectedId, id)
@@ -630,7 +633,6 @@ test('Tap estimates BPM and sets the delay before clicks resume', () => {
     assertClose(est.bpm, 150, 0.5)
     assert.equal(est.snappedBpm, 150)
 
-    // Adaptive click return delay: 1.5 s single tap, clamp(2.5 * median, 0.6, 2.4)
     assert.equal(computeTapClickReturnDelayS([]), 1.5)
     assertClose(computeTapClickReturnDelayS([60 / 140, 60 / 140]), (2.5 * 60) / 140, 1e-6)
     assert.equal(computeTapClickReturnDelayS([0.1, 0.1]), 0.6)
@@ -647,20 +649,35 @@ test('Tap estimates BPM and sets the delay before clicks resume', () => {
 
     session.reset()
     assert.equal(session.isActive(), false)
+})
 
-    // At half speed a second between taps is half a second of audio.
-    let lastEst = null
-    for (let i = 0; i < 10; i++) {
-        const audioBeatT = i * 0.5
-        const res = session.tap({ wallTimeS: audioBeatT / 0.5, unwrappedAudioS: audioBeatT })
-        lastEst = res.estimate
-    }
-    assert.ok(lastEst)
-    assertClose(lastEst.bpm, 120, 0.1)
+test('Tap keeps 80 BPM at quarter speed and uses wall time while paused', () => {
+    const session = createTapTempoSession()
+    const tap = (wallTimeS: number, playing = true) =>
+        session.tap({
+            wallTimeS,
+            unwrappedAudioS: playing ? wallTimeS / 4 : null,
+            playbackRate: 0.25,
+        })
 
-    const afterPause = session.tap({ wallTimeS: 20, unwrappedAudioS: 10 })
-    assert.equal(afterPause.isNewSession, true)
-    assert.equal(afterPause.tapCount, 1)
+    const first = tap(0)
+    assert.equal(first.clickReturnDelayS, 6)
+    assert.equal(first.resetDelayS, 10)
+    const second = tap(3)
+    assert.equal(second.estimate?.snappedBpm, 80)
+    assert.equal(second.clickReturnDelayS, 7.5)
+    assert.equal(tap(6).tapCount, 3)
+    assert.equal(tap(17).isNewSession, true)
+
+    const paused = tap(18, false)
+    assert.equal(paused.isNewSession, true)
+    assert.equal(paused.clickReturnDelayS, 1.5)
+    assert.equal(paused.resetDelayS, 2.5)
+    assert.equal(tap(18.5, false).estimate?.snappedBpm, 120)
+    assert.equal(tap(21.5, false).isNewSession, true)
+
+    assert.equal(computeTapClickReturnDelayS([0.04], 0.25), 0.6)
+    assert.equal(computeTapClickReturnDelayS([1.5], 0.25), 9.6)
 })
 
 // 120 BPM for 24 beats followed by 150 BPM for 30 beats.
@@ -933,14 +950,14 @@ test('Detect checks the opening offset and the drift at the end of the section',
     assert.deepEqual(buildTimingSuggestions(short, singleSection(0.17, 120)), [])
     assert.equal(buildTimingSuggestions(short, singleSection(0.19, 120))[0]?.timeS, 0.15)
 
-    const withNotes = { hasContent: true }
-    assert.deepEqual(buildTimingSuggestions(short, entered, withNotes), [])
-    const long = map(180)
-    const [fix] = buildTimingSuggestions(long, entered, withNotes)
+    const withNotes = { ...short, firstObjectS: 1 }
+    assert.deepEqual(buildTimingSuggestions(withNotes, entered), [])
+    const long = { ...map(180), firstObjectS: 1 }
+    const [fix] = buildTimingSuggestions(long, entered)
     assert.ok(fix)
     const accepted = edited(useTimingSuggestion(entered, fix))
     assertClose(draftBeatToAudioS(accepted, 358), 179.15)
-    assert.deepEqual(buildTimingSuggestions(long, accepted, withNotes), [])
+    assert.deepEqual(buildTimingSuggestions(long, accepted), [])
 })
 
 test('Detect skips changes before beat zero until the offset moves earlier', () => {
@@ -1139,7 +1156,7 @@ test('computeLoopRangeForAnchor clamps strictly to [0, durationS] and disables b
 test('overlapping scheduler windows play each click once across three laps', () => {
     const beats = generateDraftPreviewBeats(singleSection(0, 120), 10)
     beats.splice(12, 0, { timeS: 5.985, kind: 'beat' })
-    for (const rate of [0.5, 1]) {
+    for (const rate of [0.25, 1]) {
         const watermark = { lap: -1, beatIndex: -1 }
         const end = 10 + 12 / rate
         const clicks = []
@@ -1159,7 +1176,7 @@ test('overlapping scheduler windows play each click once across three laps', () 
             )
         }
 
-        // A final quiet click 15 ms before the wrap is audible only at half speed.
+        // At quarter speed the last click sounds 60 ms before the loop repeats.
         const perLap = rate === 1 ? 8 : 9
         assert.equal(clicks.length, perLap * 3, `${rate}×`)
         for (const [i, click] of clicks.entries()) {
@@ -1243,10 +1260,16 @@ test('Fit and Detect keep the pickup of a chart with notes', () => {
         sections: [makeSection({ start_s: 1, end_s: 23, bar_starts_s: bars })],
     })
 
-    const alignedDraft = singleSection(9.0002, 120)
-    const fit = previewFitSectionWithModel(alignedDraft, 0, model, 24)
+    // A note on Beat 1 must not push the offset back a beat over a rounding error.
+    const alignedDraft = singleSection(8.9997, 120)
+    const firstObjectS = alignedDraft.offset
+    const fit = previewFitSectionWithModel(alignedDraft, 0, model, 24, { firstObjectS })
     assert.ok(fit.ok)
     assert.equal(fit.previewDraft.offset, alignedDraft.offset)
+    assert.deepEqual(
+        buildTimingSuggestions(mapDetectedTiming(model, 24, firstObjectS), alignedDraft),
+        [],
+    )
 
     const pickup = previewFitSectionWithModel(singleSection(8.53, 120), 0, model, 24)
     assert.ok(pickup.ok)
@@ -1257,12 +1280,13 @@ test('Fit and Detect keep the pickup of a chart with notes', () => {
 
     const late = singleSection(8.58, 120)
     const [blank] = buildTimingSuggestions(map, late)
-    const [populated] = buildTimingSuggestions(map, late, { hasContent: true })
+    const withNotes = mapDetectedTiming(model, 24, 10)
+    const [populated] = buildTimingSuggestions(withNotes, late)
     assert.ok(blank && populated)
     assertClose(blank.timeS, 9)
     assertClose(populated.timeS, 8.5)
     const used = edited(useTimingSuggestion(late, populated))
-    assert.deepEqual(buildTimingSuggestions(map, used, { hasContent: true }), [])
+    assert.deepEqual(buildTimingSuggestions(withNotes, used), [])
 })
 
 test('Fit leaves room for a pickup and checks the accent after a change', () => {
@@ -1290,9 +1314,19 @@ test('Fit leaves room for a pickup and checks the accent after a change', () => 
         [],
     )
 
-    const withNotes = previewFitSectionWithModel(single, 0, model, 12.5, { hasContent: true })
+    const withNotes = previewFitSectionWithModel(single, 0, model, 12.5, { firstObjectS: 1 })
     assert.ok(withNotes.ok)
     assertClose(withNotes.previewDraft.offset, 0.08, 0.005)
+
+    // A note at the start needs the earlier beat. Replace All keeps the downbeat too.
+    const early = previewFitSectionWithModel(single, 0, model, 12.5, { firstObjectS: 0 })
+    assert.ok(early.ok)
+    assertClose(early.previewDraft.offset, -0.42, 0.005)
+    const detected = mapDetectedTiming(model, 12.5, 0)
+    assertClose(detected.draft.offset, -1.42)
+    const [first] = buildTimingSuggestions(detected, single)
+    assert.ok(first)
+    assertClose(first.timeS, -0.42)
 
     const later = checkFitWithModel(makeDraft(0.08, [0, 120], [4, 120]), 1, model, 12.5)
     assert.equal(later.matchedBeats, later.clickCount)
@@ -1607,7 +1641,9 @@ test('Fit distinguishes the default BPM from a chart timed at 60', () => {
     for (const offset of [0, 0.1]) {
         const draft = singleSection(offset, 60)
         for (const hasContent of [false, true]) {
-            const fit = previewFitSectionWithModel(draft, 0, model, 32.1, { hasContent })
+            const fit = previewFitSectionWithModel(draft, 0, model, 32.1, {
+                firstObjectS: hasContent ? 1 : Infinity,
+            })
             assert.ok(fit.ok)
             assertClose(fit.fittedBpm, hasContent ? 60 : 120, 0.1)
             assertClose(fit.previewDraft.offset, 0.1, 0.001)
@@ -1618,11 +1654,12 @@ test('Fit distinguishes the default BPM from a chart timed at 60', () => {
 test('Detect keeps a correction to 60 BPM when the chart already has notes', () => {
     const map = mapResult(makeResult([makeSection({ bpm: 120 })]), pulses(8, 0, 4))
     const draft = singleSection(0, 59.4)
-    const [change] = buildTimingSuggestions(map, draft, { hasContent: true })
+    const withNotes = { ...map, firstObjectS: 1 }
+    const [change] = buildTimingSuggestions(withNotes, draft)
     assert.ok(change)
     assert.equal(change.bpm, 60)
     const accepted = edited(useTimingSuggestion(draft, change))
-    assert.deepEqual(buildTimingSuggestions(map, accepted, { hasContent: true }), [])
+    assert.deepEqual(buildTimingSuggestions(withNotes, accepted), [])
 })
 
 test('an earlier correction keeps the measured meter and leaves the next change alone', () => {
@@ -1743,7 +1780,8 @@ test('a short meter snaps to the visible barlines and limits the number of click
     for (const meter of [Number.MIN_VALUE, 1e-8]) {
         const tiny = makeDraft(0, [0, 120, meter], [2, 120])
         const clicks = generateDraftPreviewBeats(tiny, 1.5)
-        assert.ok(clicks.length <= 103)
+        // In the first second, even quarter speed leaves room for at most 200 clicks.
+        assert.ok(clicks.length <= 202)
         assert.equal(clicks.at(-1)?.timeS, 1.5)
         assert.ok(Number.isFinite(findNearestGridPoint(tiny, 0, 0.48, 1, 100).timeS))
     }

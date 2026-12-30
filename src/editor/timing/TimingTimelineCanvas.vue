@@ -55,7 +55,6 @@ import {
     snapForBeatEdit,
     snapForTimeEdit,
 } from './core'
-import { formatLaterImpact } from './status'
 import type {
     CachedTimingModel,
     CanvasContextMenuRequest,
@@ -84,7 +83,7 @@ const props = defineProps<{
     lockLater: boolean
     model?: CachedTimingModel
     suggestions: readonly TimingSuggestion[]
-    noteBeats: readonly number[]
+    noteTimesS: readonly number[]
     previewing: boolean
     contextGuideTimeS?: number | null
     beforeInteract?: () => TimingDraft | null
@@ -217,7 +216,7 @@ const drawTimeline = () => {
         loopRange: visibleLoop.value,
         suggestions: props.suggestions,
         weakRegions: props.model?.result.weak_regions,
-        noteBeats: props.noteBeats,
+        noteTimesS: props.noteTimesS,
         beatPeakTimes: props.model?.beatPeakTimes,
         barPeakTimes: props.model?.barPeakTimes,
         previewing: props.previewing,
@@ -293,7 +292,7 @@ watch(
         () => props.model,
         () => props.suggestions,
         () => i18n.value.commands.timing,
-        () => props.noteBeats,
+        () => props.noteTimesS,
         () => props.previewing,
         () => props.contextGuideTimeS,
         hoveredTarget,
@@ -902,8 +901,6 @@ const onMainPointerMove = (event: PointerEvent) => {
             `${formatTime(timeS)} · ${delta}`,
         )
     }
-    const later = formatLaterImpact(baseDraft, res.draft, index)
-    if (later) lines.push(later)
     updateDragVisuals(activeGesture, pt, timeS, lines)
     emit('previewDraft', res.draft, activeGesture.baseSelection)
     if (activeGesture.trackPlayhead) emit('trackMarker', timeS)

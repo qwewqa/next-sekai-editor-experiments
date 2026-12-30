@@ -19,8 +19,6 @@ import {
     computeAnchorTimes,
     computeReadoutPosition,
     computeTimelineLayout,
-    draftAudioSToBeat,
-    draftBeatToAudioS,
     layoutLabels,
     layoutSuggestionLabels,
     resolveSelectedBarline,
@@ -60,8 +58,8 @@ export type TimelineRenderState = {
     readonly suggestions?: readonly TimingSuggestion[]
     /** Diagonal stripes behind the detected beats. */
     readonly weakRegions?: readonly ReaderV2WeakRegion[]
-    /** Sorted ascending chart note beats rendered in the reserved note strip. */
-    readonly noteBeats?: readonly number[]
+    /** Note times in the song, in ascending order. */
+    readonly noteTimesS?: readonly number[]
     /** Detected beats in seconds, in ascending order. */
     readonly beatPeakTimes?: ArrayLike<number>
     /** Detected downbeats in seconds, in ascending order. */
@@ -331,9 +329,7 @@ const drawBeatGrid = (
 const drawNoteStrip = (
     ctx: CanvasRenderingContext2D,
     viewport: TimingViewport,
-    draft: TimingDraft,
-    anchorTimes: readonly number[],
-    noteBeats: readonly number[] | undefined,
+    noteTimesS: readonly number[] | undefined,
     top: number,
     height: number,
     palette: TimingCanvasPalette,
@@ -341,21 +337,16 @@ const drawNoteStrip = (
     if (height <= 0) return
     ctx.fillStyle = palette.noteStripBg
     ctx.fillRect(0, top, viewport.widthPx, height)
-    if (!noteBeats || noteBeats.length === 0) return
+    if (!noteTimesS || noteTimesS.length === 0) return
 
-    const minS = viewport.startS
-    const maxS = xToTime(viewport.widthPx, viewport)
-    const minBeat = draftAudioSToBeat(draft, minS, anchorTimes) - 0.1
-    const maxBeat = draftAudioSToBeat(draft, maxS, anchorTimes) + 0.1
-    const startIdx = searchSorted(noteBeats, minBeat)
-
+    const startIdx = searchSorted(noteTimesS, xToTime(-1, viewport))
+    const maxS = xToTime(viewport.widthPx + 1, viewport)
     ctx.fillStyle = palette.noteTick
     let lastDrawnX = -Infinity
-    for (let i = startIdx; i < noteBeats.length; i++) {
-        const beat = noteBeats[i]
-        if (beat === undefined || beat > maxBeat) break
-        const x = Math.round(timeToX(draftBeatToAudioS(draft, beat, anchorTimes), viewport))
-        if (x < -2 || x > viewport.widthPx + 2) continue
+    for (let i = startIdx; i < noteTimesS.length; i++) {
+        const timeS = noteTimesS[i]
+        if (timeS === undefined || timeS > maxS) break
+        const x = Math.round(timeToX(timeS, viewport))
         if (x === lastDrawnX) continue
         lastDrawnX = x
         ctx.fillRect(x - 1, top + 1, 2, Math.max(2, height - 2))
@@ -393,9 +384,9 @@ const drawDetectedBeatsLane = (
         lastX = x
         if (t === selected || t === hover) {
             ctx.fillStyle = palette.halo
-            ctx.fillRect(x - 3, gridBottom + 1, 7, bottom - gridBottom - 1)
+            ctx.fillRect(x - 4, gridBottom + 1, 8, bottom - gridBottom - 1)
             ctx.fillStyle = t === selected ? palette.selectedAccent : palette.playhead
-            ctx.fillRect(x - 2, gridBottom + 3, 5, bottom - gridBottom - 3)
+            ctx.fillRect(x - 3, gridBottom + 3, 6, bottom - gridBottom - 3)
         } else {
             ctx.fillStyle = palette.detectedBeatTick
             ctx.fillRect(x, gridBottom + 3, 1, bottom - gridBottom - 3)
@@ -739,7 +730,7 @@ export const renderTimeline = (ctx: CanvasRenderingContext2D, state: TimelineRen
         hoveredTarget,
         loopRange,
         suggestions,
-        noteBeats,
+        noteTimesS,
         previewing = false,
         contextGuideTimeS,
         loupe,
@@ -769,13 +760,13 @@ export const renderTimeline = (ctx: CanvasRenderingContext2D, state: TimelineRen
     const gridBottom = drawDetectedBeatsLane(ctx, state, layout, palette)
 
     if (loopRange && loopRange.endS > loopRange.startS) {
-        const lx0 = Math.max(0, timeToX(loopRange.startS, viewport))
-        const lx1 = Math.min(viewport.widthPx, timeToX(loopRange.endS, viewport))
-        if (lx1 > lx0) {
+        const lx0 = timeToX(loopRange.startS, viewport)
+        const lx1 = timeToX(loopRange.endS, viewport)
+        if (lx1 > 0 && lx0 < viewport.widthPx) {
             ctx.fillStyle = palette.loopFill
             ctx.fillRect(lx0, layout.audioTop, lx1 - lx0, layout.audioHeight)
             ctx.fillStyle = palette.loopEdge
-            ctx.fillRect(Math.round(lx0), layout.audioTop, 2, layout.audioHeight)
+            ctx.fillRect(Math.round(lx0) - 1, layout.audioTop, 2, layout.audioHeight)
             ctx.fillRect(Math.round(lx1) - 1, layout.audioTop, 2, layout.audioHeight)
         }
     }
@@ -829,16 +820,7 @@ export const renderTimeline = (ctx: CanvasRenderingContext2D, state: TimelineRen
         }
     }
 
-    drawNoteStrip(
-        ctx,
-        viewport,
-        draft,
-        anchorTimes,
-        noteBeats,
-        layout.noteStripTop,
-        layout.noteStripHeight,
-        palette,
-    )
+    drawNoteStrip(ctx, viewport, noteTimesS, layout.noteStripTop, layout.noteStripHeight, palette)
     drawLoopBar(ctx, viewport, loopRange, layout.loopBarTop, layout.loopBarHeight, palette)
 
     drawRulerAndFlags(ctx, state, anchorTimes, layout, playheadX, palette, fontFamily)

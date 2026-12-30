@@ -390,7 +390,7 @@ export type BpmPreviewPlayerOptions = {
     bgmVolume?: () => number
     /** Initial click volume (`0..100`), defaults to `settings.timingClickVolume`. */
     clickVolume?: () => number
-    /** Playback speed multiplier (`0.5 | 0.75 | 1`), defaults to `1`. */
+    /** Playback speed multiplier. Defaults to 1. */
     playbackRate?: number
     /** Clamped audio loop range `{ startS, endS } | null`, frozen while armed. */
     loopRange?: TimingLoopRange | null
@@ -416,8 +416,7 @@ const normalizePlaybackRate = (rate: number | undefined): number =>
 
 /**
  * Plays a BGM buffer from `startTimeS` with pre-rendered beat and downbeat clicks on Play's
- * audio context. Supports `0.5x`/`0.75x`/`1x` speed, clamped loop playback, live volume mixing
- * without clipping, silent scrubbing, tap click muting, and interruption recovery.
+ * audio context.
  */
 export const startBpmPreviewPlayer = (options: BpmPreviewPlayerOptions) => {
     setAudioSession()
@@ -440,7 +439,7 @@ export const startBpmPreviewPlayer = (options: BpmPreviewPlayerOptions) => {
     let tapMuted = false
     let scrubbing = false
     let epochToken = 0
-    let epochContextStart = startTime + startupDelay
+    let epochContextStart = startTime
     let epochAudioStart = Math.max(0, Math.min(duration, options.startTimeS))
     let unwrappedBase = 0
     let bgmAudio: PlayerAudio | undefined
@@ -584,8 +583,7 @@ export const startBpmPreviewPlayer = (options: BpmPreviewPlayerOptions) => {
 
     const resolveStartOffset = (desiredAudioOffset: number, wrapEof: boolean) => {
         if (loop) {
-            const upper = wrapEof ? loop.endS - bpmPreviewEofWrapS : loop.endS - 1e-4
-            return desiredAudioOffset >= loop.startS && desiredAudioOffset < upper
+            return desiredAudioOffset >= loop.startS && desiredAudioOffset < loop.endS
                 ? desiredAudioOffset
                 : loop.startS
         }
@@ -600,8 +598,7 @@ export const startBpmPreviewPlayer = (options: BpmPreviewPlayerOptions) => {
         desiredAudioOffset: number,
         nextRate: number,
         nextLoop: TimingLoopRange | null,
-        delay: number,
-        wrapEof = false,
+        firstPlay = false,
     ) => {
         if (stopped) return
         const token = ++epochToken
@@ -613,8 +610,10 @@ export const startBpmPreviewPlayer = (options: BpmPreviewPlayerOptions) => {
 
         rate = nextRate
         loop = nextLoop
-        epochAudioStart = resolveStartOffset(desiredAudioOffset, wrapEof)
-        epochContextStart = started.currentTime + delay
+        epochAudioStart = resolveStartOffset(desiredAudioOffset, firstPlay)
+        // Keep enough time to schedule the first click if the controls change during startup.
+        const delay = firstPlay || started.state !== 'running' ? startupDelay : 0.015
+        epochContextStart = Math.max(epochContextStart, started.currentTime + delay)
 
         const sourceOptions: AudioBufferSourceOptions = {
             buffer: options.buffer,
@@ -715,7 +714,7 @@ export const startBpmPreviewPlayer = (options: BpmPreviewPlayerOptions) => {
     resumeContext(() => {
         if (!stopped) fail()
     })
-    startEpoch(options.startTimeS, rate, loop, startupDelay, true)
+    startEpoch(options.startTimeS, rate, loop, true)
 
     return {
         /** Current wrapped audio time in seconds, smoothed for display. */
@@ -738,7 +737,7 @@ export const startBpmPreviewPlayer = (options: BpmPreviewPlayerOptions) => {
             ensureRunning()
             const pos = readPositions()
             unwrappedBase = pos.unwrapped
-            startEpoch(pos.wrapped, normalized, loop, 0.015)
+            startEpoch(pos.wrapped, normalized, loop)
         },
         /** Updates loop range and restarts audio at the clamped current position. */
         setLoopRange(nextLoop: TimingLoopRange | null) {
@@ -750,7 +749,7 @@ export const startBpmPreviewPlayer = (options: BpmPreviewPlayerOptions) => {
             ensureRunning()
             const pos = readPositions()
             unwrappedBase = pos.unwrapped
-            startEpoch(pos.wrapped, rate, normalized, 0.015)
+            startEpoch(pos.wrapped, rate, normalized)
         },
         /** Updates song and click volume percentages live without restarting the epoch. */
         setVolumes(nextBgmPct: number, nextClickPct: number) {
@@ -786,12 +785,7 @@ export const startBpmPreviewPlayer = (options: BpmPreviewPlayerOptions) => {
             const pos = readPositions()
             unwrappedBase = pos.unwrapped
             applyClickBusGain()
-            startEpoch(
-                timeS,
-                rate,
-                normalizeLoopRange(nextLoop, duration),
-                started.state === 'running' ? 0.015 : startupDelay,
-            )
+            startEpoch(timeS, rate, normalizeLoopRange(nextLoop, duration))
         },
         stop,
         /**

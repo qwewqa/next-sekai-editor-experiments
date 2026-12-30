@@ -288,7 +288,7 @@ test(
         // Two bars at the proposed 120 BPM. Cancel keeps the same stretch of audio.
         expect(await starts.evaluate(({ songLoops }) => songLoops)).toEqual([4])
         await dialog.locator('[data-timing-more]').click()
-        await dialog.getByRole('menuitem', { name: '0.5× BPM' }).click()
+        await dialog.getByRole('menuitem', { name: 'Halve BPM' }).click()
         await expect.poll(lastInterval).toBeCloseTo(1, 2)
         await expect(bpm).toHaveValue('60')
         await expect(dialog.locator('[data-timing-fit]')).toBeDisabled()
@@ -341,7 +341,9 @@ test('halving the BPM before or after accepting a fit respects the chosen lock',
     const bpm = dialog.locator('[data-timing-bpm-input]')
     const use = dialog.locator('[data-timing-use-fit]')
     const undo = dialog.locator('[data-timing-undo]')
-    await expect(dialog.getByRole('radio', { name: 'Beats', exact: true })).toBeChecked()
+    await expect(dialog.getByRole('radio', { name: 'Times', exact: true })).toBeChecked()
+    // With Beats locked the proposed 120 BPM puts the next marker at 4 s.
+    await dialog.getByRole('radio', { name: 'Beats', exact: true }).check()
     for (const locked of [true, false]) {
         await dialog.locator('[data-timing-fit]').click()
         if (locked) {
@@ -355,14 +357,13 @@ test('halving the BPM before or after accepting a fit respects the chosen lock',
         await dialog.locator('[data-timing-more]').click()
         const half = dialog
             .getByRole('group', { name: 'Section 1', exact: true })
-            .getByRole('menuitem', { name: '0.5× BPM' })
-        await expect(half).toHaveAccessibleDescription('120 → 60 BPM')
+            .getByRole('menuitem', { name: 'Halve BPM' })
         await half.click()
         await dialog.getByRole('radio', { name: locked ? 'Times' : 'Beats' }).check()
         const start = locked ? '07.869' : '08.000'
         await expect(bpm).toHaveValue('60')
         await expect(later).toContainText('07.869')
-        await expect(use).toHaveAccessibleDescription(/notes · .*ms later/)
+        await expect(use).toHaveAccessibleDescription(/61 → 60 BPM/)
         await use.click()
         await expect(later).toContainText(start)
         await undo.click()
@@ -686,9 +687,7 @@ test('a suggestion can be inspected before Use and undone afterward', async ({ p
     await expect(dialog.locator('[data-timing-use-fit]')).toHaveCount(0)
     const summary = dialog.locator('[data-timing-suggestion-preview]')
     await expect(summary).toContainText('144 BPM')
-    await expect(summary).toContainText('00:06.000–00:07.250')
     await expect(summary).toContainText('+2 short sections')
-    await expect(summary).toContainText('21 later sections · +1 beat')
     const audio = await recordPlayback(page)
     const play = dialog.locator('[data-timing-play]')
     await play.click()
@@ -710,30 +709,6 @@ test('a suggestion can be inspected before Use and undone afterward', async ({ p
     await dialog.locator('[data-timing-undo]').click()
     await expect(dialog.locator('[data-timing-section-row]')).toHaveCount(22)
     await expect(row).toBeVisible()
-})
-
-test('a phone shows the note shift while another suggestion is available', async ({ page }) => {
-    await page.setViewportSize({ width: 320, height: 568 })
-    const dialog = await openTimingWithSong(page, { offset: 0.1, analysis: { stepBpm: 144 } })
-    const bpm = dialog.locator('[data-timing-bpm-input]')
-    const status = dialog.locator('[data-timing-status-line]')
-    const review = status.getByRole('button', { name: /suggestion/i })
-    await enterValue(bpm, '118')
-    await dialog.locator('[data-timing-detect]').click()
-    await review.click()
-    const row = dialog.locator('[data-timing-suggestion-row]').filter({ hasText: '144' })
-    await row.locator('[data-timing-suggestion-jump]').click()
-    await status.getByRole('button', { name: 'Use', exact: true }).click()
-    await expect(bpm).toHaveValue('144')
-    await expect(dialog.locator('[data-timing-apply]')).toBeEnabled()
-    await expect(status.locator('[data-timing-warning]')).toBeInViewport({ ratio: 1 })
-    await expect(review).toBeInViewport({ ratio: 1 })
-    await review.click()
-    await expect(dialog.locator('[data-timing-suggestion-row]')).toHaveCount(1)
-    await dialog.locator('[data-timing-suggestion-use]').click()
-    await dialog.locator('[data-timing-detect]').click()
-    await expect(status.locator('[data-timing-feedback]')).toHaveText('No suggestions')
-    await expect(status.locator('[data-timing-warning]')).toBeInViewport({ ratio: 1 })
 })
 
 test('reviewing suggestions on a phone keeps keyboard focus on the next one', async ({ page }) => {

@@ -97,8 +97,8 @@ export const renderOverview = (ctx: CanvasRenderingContext2D, state: OverviewRen
             ctx.fillStyle = palette.loopFill
             ctx.fillRect(lx0, 0, lx1 - lx0, heightPx)
             ctx.fillStyle = palette.loopEdge
-            ctx.fillRect(Math.round(lx0), 0, 1.5, heightPx)
-            ctx.fillRect(Math.round(lx1) - 1, 0, 1.5, heightPx)
+            ctx.fillRect(Math.round(lx0) - 1, 0, 2, heightPx)
+            ctx.fillRect(Math.round(lx1) - 1, 0, 2, heightPx)
         }
     }
 

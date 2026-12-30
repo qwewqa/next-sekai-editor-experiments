@@ -464,7 +464,7 @@ Guarded by `tests/editor/noOpSteps.test.ts`.
 | `nse.note.vertical` | `edit` | Make Vertical | `{targets}` |
 | `nse.object.add` | `edit` | BPM, Time Scale and the five event tools | `{subject, created}` |
 | `nse.object.edit` | `edit` | A tool edit in place; Elevation Editor width change | `{subject, changed, displaced?, retainedInitialBpm?}` |
-| `nse.object.move` | `edit` | A tool or Select drag; Elevation Editor lane change | as `edit`, plus `resized?` |
+| `nse.object.move` | `edit` | A tool or Select drag, Elevation Editor lane change or Quantize alone in the Timing Editor | as `edit`, plus `resized?` |
 | `nse.object.replace` | `edit` | A BPM or time scale moved onto an occupied beat | `{subject, changed, displaced, retainedInitialBpm?}` |
 | `nse.object.paste` | `edit` | Paste tool, context menu, Elevation Editor | `{placed, variant, flipped, at, displaced?}` |
 | `nse.object.brush` | `edit` | Brush tool | property data |
@@ -473,9 +473,9 @@ Guarded by `tests/editor/noOpSteps.test.ts`.
 | `nse.object.flip` | `edit` | Flip, Flip Vertical | `{axis, subject, changed, displaced?, retainedInitialBpm?}` |
 | `nse.object.scale` | `edit` | Scale Beat, Width, Elevation | `{axis, subject, changed, transform, displaced?, retainedInitialBpm?}` |
 | `nse.property.set` | `edit` | Properties panel, quick edits, Move to Group or Stage | property data |
-| `nse.header.set` | `edit` | Level Info (Initial Life alone), Offset tool, BGM dialog and Timing Editor (offset alone) | `{field, before, after}` |
+| `nse.header.set` | `edit` | Level Info (Initial Life alone), Offset tool, BGM dialog and Timing Editor (offset change with no moved objects) | `{field, before, after}` |
 | `nse.bgm.change` | `edit` | BGM dialog, audio open | `{file, offset?}` |
-| `nse.bpm.timing` | `edit` | Timing Editor (BPM or meter changes) | `{sections, replaced, offset?}` |
+| `nse.bpm.timing` | `edit` | Timing Editor (tempo map changes or an offset change that moves objects) | `{sections, replaced, offset?}` |
 | `nse.levelInfo.set` | `edit` | Level Info dialog (one Apply) | `{changes}` |
 | `nse.dynamicStages.enable` | `edit` | Enabling dynamic stages | `{created}` |
 | `nse.owner.create` | `edit` | Add Group, Add Stage, New Folder | `{target, destination, gathered}` |
@@ -582,13 +582,13 @@ The builders are in `src/editor/headerLabelText.ts`, wrapped by `src/editor/head
 
 **`nse.header.set`** `{field: initialLife | bgmOffset, before, after}` (finite numbers; `bgmOffset` in seconds).
 
-- *Produced by:* Level Info for Initial Life alone (`applyLevelInfo`, `src/editor/levelInfo/apply.ts`), the Offset tool drop, the BGM dialog (`bgmInput`) and the Timing Editor (`buildTimingState`) when only the offset changed. The codec allows `before === after`; producers return first when the value is unchanged or the dialog was canceled.
+- *Produced by:* Level Info for Initial Life alone (`applyLevelInfo`, `src/editor/levelInfo/apply.ts`), the Offset tool drop, the BGM dialog (`bgmInput`) and the Timing Editor (`buildTimingState`) when the offset changed without moving any objects or changing the tempo map. The codec allows `before === after`; producers return first when the value is unchanged or the dialog was canceled.
 - *Step Details:* "Set Initial Life to {0}" or "Set BGM Offset to {0} ms" (an exact decimal shift); one change row, `life` ("Initial Life") or `offset` ("Offset (ms)").
 - *Groups:* family `header` by field ("Changed Initial Life"); group Details show one net row.
 
 **`nse.bpm.timing`** `{sections, replaced, offset?: {before, after}}`.
 
-- *Produced by:* Apply in the Timing Editor (`src/editor/commands/timing/applyTiming.ts`). One step updates the BPM changes and any change to the BGM offset. An offset change alone uses `nse.header.set`. Edits within the dialog have their own undo stack.
+- *Produced by:* Apply in the Timing Editor (`src/editor/commands/timing/applyTiming.ts`). One step records changes to the tempo map or an offset change that also moves objects. An offset change alone uses `nse.header.set`. Quantize alone uses `nse.object.move`. Edits within the dialog have their own undo stack.
 - *Step Details:* "Updated timing". "BPM Changes" shows the count before and after Apply, or one number if it stayed the same. Each count includes beat 0 and all BPM changes on the same beat. The offset appears only when it changed. The operation stores it in seconds.
 - *Groups:* none.
 

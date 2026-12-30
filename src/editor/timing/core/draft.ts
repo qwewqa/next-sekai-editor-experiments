@@ -6,7 +6,6 @@ import {
     type TimingAnchor,
     type TimingDraft,
     type TimingEditResult,
-    type TimingHistorySnapshot,
 } from '../types'
 import {
     draftBeatToAudioS,
@@ -19,6 +18,7 @@ import {
     MIN_TIMING_BPM,
     normalizeOffset,
 } from './math'
+import type { TimingPositions } from './positions'
 import { BEAT_MATCH_WINDOW_S } from './snap'
 
 const BEAT_EPS = 1e-9
@@ -216,8 +216,6 @@ export const setBeat = (
         return { ok: false, reason: 'beatRange' }
     }
 
-    if (Math.abs(beat - cur.beat) <= BEAT_EPS) return edited(draft, cur.id)
-
     const next = anchors[index + 1]
     const lastBeat = anchors.at(-1)?.beat ?? cur.beat
     const locked = lockLaterSections && !!next
@@ -229,10 +227,15 @@ export const setBeat = (
         ? cur.beat + (next.beat - cur.beat - minSectionBeats(cur.bpm)) / ratio
         : maxBeat
     if (limit === 'clamp') {
-        beat = Math.max(min, Math.min(max, beat))
+        // An imported section may already be shorter than the drag limit.
+        beat =
+            beat < cur.beat
+                ? Math.min(cur.beat, Math.max(min, beat))
+                : Math.max(cur.beat, Math.min(max, beat))
         const room = maxBeat - lastBeat
         if ((beat - cur.beat) * (1 - ratio) > room) beat = cur.beat + room / (1 - ratio)
     }
+    if (Math.abs(beat - cur.beat) <= BEAT_EPS) return edited(draft, cur.id)
     if (beat < min - BEAT_EPS) return { ok: false, reason: 'previousSection' }
     if (beat > max + BEAT_EPS) return { ok: false, reason: 'nextSection' }
 
@@ -322,24 +325,28 @@ export const alignWholeBeat = (
     const spanS = ((cur.beat - prev.beat) * 60) / prev.bpm
     const next = draft.anchors[index + 1]
     const last = draft.anchors.at(-1) ?? cur
-    const align = (beat: number): TimingEditResult => {
-        if (beat - prev.beat < MIN_SECTION_BEAT_GAP - BEAT_EPS)
-            return { ok: false, reason: 'previousSection' }
-        if (!lockLaterSections && next && next.beat - beat < minSectionBeats(cur.bpm) - BEAT_EPS)
-            return { ok: false, reason: 'nextSection' }
-        const delta = lockLaterSections ? beat - cur.beat : 0
-        if (last.beat + delta > maxBeat + BEAT_EPS) return { ok: false, reason: 'beatRange' }
-        const bpm = bpmFromSpan(beat - prev.beat, spanS)
-        if (!isValidTimingBpm(bpm)) return { ok: false, reason: 'bpmRange' }
-        const anchors = shiftLaterBeats(draft, index, delta)
-        anchors[index - 1] = { ...prev, bpm }
-        anchors[index] = { ...cur, beat }
-        return edited({ offset: draft.offset, anchors }, cur.id)
-    }
-    const nearest = Math.round(position)
-    const result = align(nearest)
-    // At a half beat, the lower beat is equally close if the upper one is taken.
-    return !result.ok && nearest - position === 0.5 ? align(nearest - 1) : result
+    // The marker keeps its time. The preceding tempo determines which whole
+    // beats it can land on, along with the space before the next marker.
+    const min = Math.ceil(
+        prev.beat + Math.max(MIN_SECTION_BEAT_GAP, (spanS * MIN_TIMING_BPM) / 60) - BEAT_EPS,
+    )
+    const room = lockLaterSections
+        ? cur.beat + (maxBeat - last.beat)
+        : next
+          ? next.beat - minSectionBeats(cur.bpm)
+          : maxBeat
+    if (min > room + BEAT_EPS)
+        return { ok: false, reason: !lockLaterSections && next ? 'nextSection' : 'beatRange' }
+    const max = Math.floor(Math.min(room, prev.beat + (spanS * MAX_TIMING_BPM) / 60) + BEAT_EPS)
+    if (min > max) return { ok: false, reason: 'bpmRange' }
+
+    const beat = Math.max(min, Math.min(max, Math.round(position)))
+    const bpm = bpmFromSpan(beat - prev.beat, spanS)
+    if (!isValidTimingBpm(bpm)) return { ok: false, reason: 'bpmRange' }
+    const anchors = shiftLaterBeats(draft, index, lockLaterSections ? beat - cur.beat : 0)
+    anchors[index - 1] = { ...prev, bpm }
+    anchors[index] = { ...cur, beat }
+    return edited({ offset: draft.offset, anchors }, cur.id)
 }
 
 /** Stretch the section to put the barline at the target time. */
@@ -659,21 +666,33 @@ export const scaleSong = (
 // selections so Undo and Redo show the section the user just changed.
 export const createTimingDraftHistory = (
     draft: TimingDraft,
+    initialPositions: TimingPositions = [],
     selectedId = draft.anchors[0]?.id ?? 'anchor-0',
     maxEntries = DEFAULT_HISTORY_LIMIT,
 ) => {
-    type Step = { before: TimingHistorySnapshot; after: TimingHistorySnapshot }
+    type Snapshot = {
+        readonly draft: TimingDraft
+        readonly positions: TimingPositions
+        readonly selectedId: string
+    }
+
+    type Step = { before: Snapshot; after: Snapshot }
     const steps: Step[] = []
     const original = new Map(draft.anchors.map((anchor) => [anchor.id, anchor]))
     const limit = Math.max(1, Math.trunc(maxEntries) - 1)
     let cursor = 0
-    let current = { draft, selectedId }
+    let current: Snapshot = { draft, selectedId, positions: initialPositions }
 
     return {
         current: () => current,
         canUndo: () => cursor > 0,
         canRedo: () => cursor < steps.length,
-        commit(next: TimingDraft, selectedId: string, beforeId = current.selectedId) {
+        commit(
+            next: TimingDraft,
+            selectedId: string,
+            beforeId = current.selectedId,
+            positions = current.positions,
+        ) {
             // Reversing a nudge or a change to Time can leave a rounding error.
             // Apply needs the exact original beat and BPM to keep a stack there.
             const anchors = next.anchors.map((anchor, i, all) => {
@@ -695,10 +714,17 @@ export const createTimingDraftHistory = (
             const offset =
                 Math.abs(next.offset - draft.offset) <= TIME_EPS ? draft.offset : next.offset
             const restored = { ...next, offset, anchors }
-            if (isTimingDraftEqual(restored, current.draft)) return false
+            if (
+                positions !== initialPositions &&
+                isTimingDraftEqual(restored, draft) &&
+                positions.every((point, i) => point.timeS === initialPositions[i]?.timeS)
+            )
+                positions = initialPositions
+            if (positions === current.positions && isTimingDraftEqual(restored, current.draft))
+                return false
             steps.length = cursor
-            const before = { draft: current.draft, selectedId: beforeId }
-            current = { draft: restored, selectedId }
+            const before = { ...current, selectedId: beforeId }
+            current = { draft: restored, selectedId, positions }
             steps.push({ before, after: current })
             if (steps.length > limit) steps.shift()
             cursor = steps.length

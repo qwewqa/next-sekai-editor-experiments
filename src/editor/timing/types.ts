@@ -1,7 +1,7 @@
 import type { ReaderV2Result } from '../../tempoDetect/types'
-import type { TimingLoopRange } from '../../timingClicks'
+import type { TimingLoopRange, TimingPlaybackSpeed } from '../../timingClicks'
 
-export type { TimingLoopRange }
+export type { TimingLoopRange, TimingPlaybackSpeed }
 
 export type TimingAnchor = {
     readonly id: string
@@ -20,11 +20,6 @@ export type TimingDraft = {
     readonly offset: number
     /** Non-empty anchor list sorted by strictly increasing beat with `anchors[0].beat === 0`. */
     readonly anchors: readonly TimingAnchor[]
-}
-
-export type TimingHistorySnapshot = {
-    readonly draft: TimingDraft
-    readonly selectedId: string
 }
 
 export type CachedTimingModel = {
@@ -117,14 +112,12 @@ export type TimingEditResult =
       }
 
 export type TimingStatusKind =
-    | 'fieldError'
     | 'analyzing'
     | 'analysisError'
     | 'tapping'
     | 'fitPreview'
     | 'suggestionPreview'
     | 'suggestions'
-    | 'timingShift'
     | 'feedback'
 
 export type TimingStatusState = {
@@ -145,8 +138,6 @@ export type TimingPlayhead = {
     readonly bar: number
     readonly onTick: boolean
 }
-
-export type TimingPlaybackSpeed = 0.5 | 0.75 | 1
 
 export type TimingViewport = {
     /** Left edge of the visible timeline in audio seconds (may be `< 0` for pre-zero padding). */
@@ -208,10 +199,3 @@ export type CanvasContextMenuRequest = {
 export type TimingSelection =
     | { readonly kind: 'flag'; readonly anchorId: string }
     | { readonly kind: 'barline'; readonly sectionIndex: number; readonly beat: number }
-
-export type TimingShift = {
-    readonly notesOnly: boolean
-    readonly affectedCount: number
-    readonly minShiftMs: number
-    readonly maxShiftMs: number
-}

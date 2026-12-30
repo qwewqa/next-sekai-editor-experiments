@@ -17,6 +17,9 @@ export type TimingLoopRange = {
     readonly endS: number
 }
 
+export const TIMING_PLAYBACK_SPEEDS = [0.25, 0.5, 1] as const
+export type TimingPlaybackSpeed = (typeof TIMING_PLAYBACK_SPEEDS)[number]
+
 export const MIN_LOOP_DURATION_S = 0.1
 export const MIN_CLICK_INTERVAL_S = 0.02
 
@@ -37,8 +40,11 @@ export const generatePreviewBeats = (
         const clicksPerBar = Math.max(1, Math.ceil(roundBoundary(meter)))
         const barS = period * meter
         // A sub-beat meter can be arbitrarily small. Skip bars too close together
-        // for the player to sound even at half speed.
-        const stride = meter < 1 ? Math.max(1, Math.ceil((MIN_CLICK_INTERVAL_S * 0.5) / barS)) : 1
+        // to sound separately at the slowest playback speed.
+        const stride =
+            meter < 1
+                ? Math.max(1, Math.ceil((MIN_CLICK_INTERVAL_S * TIMING_PLAYBACK_SPEEDS[0]) / barS))
+                : 1
         const firstBar = Math.max(0, Math.floor((-startS - 1e-6) / barS))
         if (!Number.isSafeInteger(stride) || !Number.isSafeInteger(firstBar)) continue
         for (let k = 0; k < maxBeat; k++) {

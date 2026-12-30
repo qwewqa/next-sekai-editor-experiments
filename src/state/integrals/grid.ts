@@ -280,6 +280,10 @@ export const snapBeat = (grid: BeatGrid, beat: number, division: number) =>
         ? snapPhasedBeat(grid.bpms, beat, division)
         : align(beat, division)
 
+export const isBeatOnGrid = (grid: BeatGrid, beat: number, division: number) =>
+    isWithinGridSteps(beat, division) &&
+    Math.abs(snapBeat(grid, beat, division) - beat) * division < TOLERANCE
+
 /** A beat within rounding error of a line, as that line; else as alignNear. */
 export const nearGridBeat = (grid: BeatGrid, beat: number, division: number) => {
     if (!grid.bpms || isGlobalGrid(grid, division)) return alignNear(beat, division)

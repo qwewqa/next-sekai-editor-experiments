@@ -30,8 +30,9 @@ import { focusAfterRemoval } from '../../utils/focusFallback'
 import { formatTime } from '../../utils/format'
 import { interpolateRaw } from '../../utils/interpolate'
 import { clamp } from '../../utils/math'
-import { formatCount, formatDecimal } from '../../utils/size'
+import { formatCount } from '../../utils/size'
 import { chooseAudio } from '../commands/bgm/chooseAudio'
+import { buildTimingState, type AppliedTiming } from '../commands/timing/applyTiming'
 import { bgmStatus, knownRefusal, waitForCurrentBgm } from '../media/heldBgm'
 import { notify } from '../notification'
 import { isInWorkspaceDock } from '../workspace'
@@ -46,9 +47,7 @@ import {
     buildTimingSuggestions,
     canAutoReplaceDraftOnDetect,
     checkFitWithModel,
-    collectChartNoteBeats,
     computeLoopRangeForAnchor,
-    computeTimingShift,
     connectSections,
     createTapTempoSession,
     createTimingDraftHistory,
@@ -57,13 +56,12 @@ import {
     draftBeatToAudioS,
     draftToBpmIntegrals,
     findSectionIndexAtAudioS,
+    formatOffsetMs,
     formatSectionBeat,
     formatSectionBpm,
     getAnchorTimesS,
-    hasNotesOrEvents,
     importChartToTimingDraft,
     mapDetectedTiming,
-    type DetectedTiming,
     isTimingDraftEqual,
     MAX_TIMING_BPM,
     MIN_LOOP_DURATION_S,
@@ -78,12 +76,18 @@ import {
     setTime,
     snapForBeatEdit,
     startBar,
-    TAP_RESET_GAP_S,
     useTimingSuggestion,
     validateTimingDraft,
     type TapTempoResult,
 } from './core'
-import { formatLaterImpact, shiftStatus, previewBpm, previewStatus } from './status'
+import {
+    readTimingPositions,
+    summarizePositions,
+    timingRangeError,
+    type QuantizeResult,
+} from './core/positions'
+import QuantizeModal from './QuantizeModal.vue'
+import { previewBpm, previewStatus } from './status'
 import TimingInspector from './TimingInspector.vue'
 import TimingLockButton from './TimingLockButton.vue'
 import TimingSectionsSheet from './TimingSectionsSheet.vue'
@@ -115,12 +119,11 @@ import { useTimingAnalysis } from './useTimingAnalysis'
 const props = defineProps<{ chartTime: number; isChartCurrent: () => boolean }>()
 
 const emit = defineEmits<{
-    close: [draft?: TimingDraft]
+    close: [change?: AppliedTiming]
 }>()
 
 const ids = useId()
 const errorId = `${ids}-field-error`
-const warningId = `${ids}-shift`
 const root = useTemplateRef<HTMLDivElement>('root')
 const timelineRef = useTemplateRef<{
     zoomBy(factor: number): void
@@ -174,8 +177,11 @@ const isDecodingBgm = computed(
     () => !!liveBgm.value.meta && !liveBgm.value.buffer && bgmDecodePending.value,
 )
 const durationS = computed(() => bgmBuffer.value?.duration ?? 0)
-const noteBeats = computed(() => collectChartNoteBeats(liveState.value))
-const hasContent = computed(() => hasNotesOrEvents(liveState.value))
+const initialBpms = liveState.value.bpms
+const initialPositions = readTimingPositions(liveState.value)
+const positions = shallowRef(initialPositions)
+const content = computed(() => summarizePositions(positions.value))
+const hasContent = initialPositions.length > 0
 
 // Draft, undo and selection
 const clampTime = (timeS: number) => Math.max(0, Math.min(durationS.value, timeS))
@@ -187,7 +193,11 @@ const anchorIdAt = (draft: TimingDraft, timeS: number) =>
     draft.anchors[findSectionIndexAtAudioS(draft, timeS)]?.id ?? 'anchor-0'
 const initialDraft = importChartToTimingDraft(liveState.value)
 const initialTimeS = openingTimeS(initialDraft)
-const history = createTimingDraftHistory(initialDraft, anchorIdAt(initialDraft, initialTimeS))
+const history = createTimingDraftHistory(
+    initialDraft,
+    initialPositions,
+    anchorIdAt(initialDraft, initialTimeS),
+)
 const draft = shallowRef<TimingDraft>(history.current().draft)
 const canUndo = ref(false)
 const canRedo = ref(false)
@@ -195,7 +205,7 @@ const selection = shallowRef<TimingSelection>({
     kind: 'flag',
     anchorId: history.current().selectedId,
 })
-const lockLater = ref(!hasContent.value)
+const lockLater = ref(true)
 const snap = shallowRef<SnapConfig>({ enabled: true, target: 1 })
 
 const selectedIndex = computed(() => {
@@ -220,7 +230,8 @@ const fitPreview = computed(() =>
 )
 const selectedRowId = computed(() => suggested.value?.suggestion.id ?? selectedAnchorId.value)
 
-const isDirty = computed(() => !isTimingDraftEqual(draft.value, initialDraft))
+const isDirty = (next: TimingDraft) =>
+    positions.value !== initialPositions || !isTimingDraftEqual(next, initialDraft)
 const draftError = computed(() => validateTimingDraft(draft.value, initialDraft))
 const draftErrorMessage = computed<string | null>(() => {
     const err = draftError.value
@@ -263,8 +274,6 @@ const clearPreview = () => {
     timingPreview.value = null
 }
 
-// Update at most every 100 ms during a drag and immediately on commit or preview.
-const shiftDraft = shallowRef(previewDraft.value)
 const setters = { time: setTime, beat: setBeat, bpm: setBpm, meter: setMeter }
 const editField = (field: InspectorField, value: number) =>
     setters[field](draft.value, selectedIndex.value, value, lockLater.value)
@@ -276,19 +285,9 @@ const pendingDraft = computed(() => {
     const edit = editField(pending.field, pending.value)
     return edit.ok ? edit.draft : undefined
 })
-const timingShift = computed(() =>
-    computeTimingShift(liveState.value, pendingDraft.value ?? shiftDraft.value),
+const rangeError = computed(() =>
+    timingRangeError(content.value, pendingDraft.value ?? previewDraft.value),
 )
-let shiftTimer: ReturnType<typeof setTimeout> | undefined
-const updateShiftNow = () => {
-    clearTimeout(shiftTimer)
-    shiftTimer = undefined
-    shiftDraft.value = previewDraft.value
-}
-const scheduleShift = () => {
-    shiftTimer ??= setTimeout(updateShiftNow, 100)
-}
-watch(timingPreview, updateShiftNow)
 
 const hasUncommittedInput = computed(() => !!inspectorRef.value?.pendingEdit)
 const fieldErrorMessage = computed(() => inspectorRef.value?.validationMessage)
@@ -317,9 +316,9 @@ const failureReasonText = (reason: TimingEditFailureReason): string => {
         case 'alreadyBarStart':
             return t.alreadyBarStart
         case 'bpmRange':
-            return interpolateRaw(t.invalidBpm, MAX_TIMING_BPM)
+            return t.bpmOutOfRange
         case 'beatRange':
-            return t.invalidBeat
+            return t.beatOutOfRange
         case 'firstSection':
             return t.cannotEditPrevious
     }
@@ -349,15 +348,19 @@ const updateDraftFollowingMarker = (next: TimingDraft) => {
 
 const syncHistoryState = (nextSelection?: TimingSelection) => {
     const snap = history.current()
+    positions.value = snap.positions
     updateDraftFollowingMarker(snap.draft)
     clearPreview()
     canUndo.value = history.canUndo()
     canRedo.value = history.canRedo()
     selection.value = nextSelection ?? { kind: 'flag', anchorId: snap.selectedId }
-    updateShiftNow()
 }
 
-const commitDraftInternal = (next: TimingDraft, nextSelection?: TimingSelection) => {
+const commitDraftInternal = (
+    next: TimingDraft,
+    nextSelection?: TimingSelection,
+    nextPositions = positions.value,
+) => {
     lastFeedback.value = null
     detectError.value = undefined
     const targetId =
@@ -365,7 +368,7 @@ const commitDraftInternal = (next: TimingDraft, nextSelection?: TimingSelection)
             ? nextSelection.anchorId
             : (next.anchors[nextSelection?.sectionIndex ?? selectedIndex.value]?.id ??
               selectedAnchorId.value)
-    history.commit(next, targetId, selectedAnchorId.value)
+    history.commit(next, targetId, selectedAnchorId.value, nextPositions)
     const selected = selection.value
     syncHistoryState(
         nextSelection ??
@@ -395,19 +398,24 @@ const applyEditResult = (res: TimingEditResult): boolean => {
 // Detect, suggestions and Fit
 const { analyze, cachedModel, cancelDetect, detectError, isDetecting, progress } =
     useTimingAnalysis(bgmBuffer)
-const detectedTiming = shallowRef<DetectedTiming>()
+const detection = shallowRef<CachedTimingModel>()
+const detectedTiming = computed(
+    () =>
+        detection.value &&
+        mapDetectedTiming(detection.value, durationS.value, content.value.firstS),
+)
 const dismissedSuggestionIds = ref<ReadonlySet<string>>(new Set())
 const lastDetectWasForFit = ref(false)
 
 watch(bgmBuffer, (_, previous) => {
     if (snap.value.target === 'detected') snap.value = { ...snap.value, target: 1 }
-    stopPreview(true)
     settleActivePreview('cancel')
+    stopPreview(true)
     activeLoopRange.value = null
     const timeS = previous ? clampTime(draft.value.offset) : openingTimeS(draft.value)
     playheadPosition.value = timeS
     selectDraft({ kind: 'flag', anchorId: anchorIdAt(draft.value, timeS) })
-    detectedTiming.value = undefined
+    detection.value = undefined
     dismissedSuggestionIds.value = new Set()
 })
 
@@ -415,7 +423,6 @@ const suggestions = computed(() =>
     detectedTiming.value
         ? buildTimingSuggestions(detectedTiming.value, draft.value, {
               dismissedIds: dismissedSuggestionIds.value,
-              hasContent: hasContent.value,
           })
         : [],
 )
@@ -442,14 +449,15 @@ const replaceWithDetected = (next: TimingDraft) => {
 const applyModelDetectResult = (model: CachedTimingModel, unchanged: boolean) => {
     const t = i18n.value.commands.timing
     const previous = detectedTiming.value?.draft
-    const detected = mapDetectedTiming(model, durationS.value)
-    detectedTiming.value = detected
+    detection.value = model
+    const detected = detectedTiming.value
+    if (!detected) return
     dismissedSuggestionIds.value = new Set()
 
     if (
         !model.result.fallback &&
         unchanged &&
-        canAutoReplaceDraftOnDetect(draft.value, hasContent.value, previous) &&
+        canAutoReplaceDraftOnDetect(draft.value, hasContent, previous) &&
         !isTimingDraftEqual(draft.value, detected.draft)
     ) {
         replaceWithDetected(detected.draft)
@@ -504,7 +512,7 @@ const triggerFitPreview = (model: CachedTimingModel) => {
         selectedIndex.value,
         model,
         durationS.value,
-        { lockLaterSections: lockLater.value, hasContent: hasContent.value },
+        { lockLaterSections: lockLater.value, firstObjectS: content.value.firstS },
     )
     if (!preview.ok) {
         clearPreview()
@@ -521,7 +529,7 @@ const showFit = (preview: ActiveFitPreview) => {
     // With no edits to audition, keep the fields and markers available.
     if (isTimingDraftEqual(preview.previewDraft, draft.value)) {
         clearPreview()
-        lastFeedback.value = previewStatus(preview, draft.value, hasContent.value)
+        lastFeedback.value = previewStatus(preview, draft.value, hasContent)
         return
     }
     const index = preview.sectionIndex
@@ -771,6 +779,7 @@ const stopPreview = (immediately = false) => {
     isScrubbing = false
     player.value?.stop(immediately)
     player.value = undefined
+    endTapSession()
 }
 
 const syncPreviewClock = () => {
@@ -815,14 +824,12 @@ const startPreviewAt = (timeS: number) => {
             notify(() => i18n.value.player.startFailed)
         },
     })
-    if (tapReturnTimer !== undefined) player.value.setTapMuted(true)
     previewFrame = requestAnimationFrame(syncPreviewClock)
 }
 
 const togglePlay = () => {
     if (!bgmBuffer.value) return
     if (!player.value && !inspectorRef.value?.commitPendingField()) return
-    endTapSession()
     if (player.value) {
         playheadPosition.value = pendingArrowSeekS ?? player.value.time()
         stopPreview(false)
@@ -844,6 +851,7 @@ const onUpdateVolumes = (nextBgmPct: number, nextClickPct: number) => {
 }
 
 const setLoopRange = (range: TimingLoopRange | null) => {
+    endTapSession()
     activeLoopRange.value = range
     player.value?.setLoopRange(range)
 }
@@ -876,12 +884,6 @@ const setSpeed = (nextSpeed: TimingPlaybackSpeed) => {
     speed.value = nextSpeed
     endTapSession()
     player.value?.setPlaybackRate(nextSpeed)
-}
-
-const cycleSpeed = () => {
-    const order: readonly TimingPlaybackSpeed[] = [1, 0.75, 0.5]
-    const next = order[(order.indexOf(speed.value) + 1) % order.length] ?? 1
-    setSpeed(next)
 }
 
 let arrowSeekTimer: ReturnType<typeof setTimeout> | undefined
@@ -980,7 +982,6 @@ const finishEdit = (mode: 'commit' | 'cancel') => {
         } else {
             if (edit.kind === 'tap') draft.value = base
             else updateDraftFollowingMarker(base)
-            updateShiftNow()
         }
     }
     return true
@@ -1018,6 +1019,7 @@ const onTap = (event: UIEvent) => {
     const res = tapSession.tap({
         wallTimeS: event.timeStamp / 1000,
         unwrappedAudioS: position?.unwrapped ?? null,
+        playbackRate: speed.value,
     })
 
     if (res.isNewSession) {
@@ -1039,7 +1041,7 @@ const onTap = (event: UIEvent) => {
         tapReturnTimer = undefined
         player.value?.setTapMuted(false)
     }, res.clickReturnDelayS * 1000)
-    tapEndTimer = setTimeout(endTapSession, TAP_RESET_GAP_S * 1000)
+    tapEndTimer = setTimeout(endTapSession, res.resetDelayS * 1000)
 
     if (!res.estimate) return
     const base = history.current().draft
@@ -1047,10 +1049,13 @@ const onTap = (event: UIEvent) => {
     if (bpm === base.anchors[selectedIndex.value]?.bpm) draft.value = base
     else {
         const result = setBpm(base, selectedIndex.value, bpm, lockLater.value)
-        if (!result.ok) return
+        if (!result.ok) {
+            finishEdit('cancel')
+            showFeedback(failureReasonText(result.reason))
+            return
+        }
         draft.value = result.draft
     }
-    scheduleShift()
 }
 
 // Section edits
@@ -1130,7 +1135,6 @@ const onPreviewStep = (field: InspectorField, value: number) => {
     if (!res.ok) return false
     detectError.value = undefined
     updateDraftFollowingMarker(res.draft)
-    scheduleShift()
     return true
 }
 
@@ -1139,7 +1143,6 @@ const stepNudge = (deltaMs: number) => {
     const res = nudgeSectionByMs(draft.value, selectedIndex.value, deltaMs, lockLater.value)
     if (res.ok) {
         updateDraftFollowingMarker(res.draft)
-        scheduleShift()
     } else {
         showFeedback(failureReasonText(res.reason))
     }
@@ -1209,7 +1212,7 @@ const placeSection = (
         action === 'add'
             ? addSection(before, target)
             : startBar(before, target, {
-                  hasContent: hasContent.value,
+                  hasContent,
                   snap: fromMenu ? at.snap : snap.value.enabled,
               })
     // Start Bar can change the offset. Keep the beat the user picked in the song.
@@ -1264,7 +1267,6 @@ const onZoomToSection = () => {
 const onPreviewDraft = (next: TimingDraft, nextSel?: TimingSelection) => {
     draft.value = next
     if (nextSel) selection.value = nextSel
-    scheduleShift()
 }
 
 const onCommitDrag = (next: TimingDraft, nextSel?: TimingSelection) => {
@@ -1274,7 +1276,6 @@ const onCommitDrag = (next: TimingDraft, nextSel?: TimingSelection) => {
 const onCancelDrag = (baseDraft: TimingDraft, baseSel: TimingSelection) => {
     draft.value = baseDraft
     selection.value = baseSel
-    updateShiftNow()
 }
 
 // Undo and redo
@@ -1346,16 +1347,6 @@ const toggleSectionsPopup = (event: MouseEvent, review = false) => {
     )
 }
 
-const menuShift = (next: TimingDraft) => {
-    if (!hasContent.value) return
-    const current = {
-        store: liveState.value.store,
-        bpms: previewBpms.value,
-        bgm: { offset: previewDraft.value.offset },
-    }
-    return shiftStatus(computeTimingShift(current, next))?.message
-}
-
 const scaleMenuItems = (group: string, index?: number) => {
     const t = i18n.value.commands.timing
     const fit = fitPreview.value
@@ -1364,18 +1355,13 @@ const scaleMenuItems = (group: string, index?: number) => {
         const result = preview
             ? editFit(preview, preview.fittedBpm * factor)
             : scaleEdit(index, factor)
-        let description: string | undefined
-        if (!result.ok) description = t.scaleLimitHint
-        else if (preview) description = previewBpm(preview.fittedBpm * factor, preview.fittedBpm)
-        else description = menuShift(result.draft)
-        const scale = factor === 2 ? t.sectionDouble : t.sectionHalf
+        const half = index === undefined ? t.songHalf : t.sectionHalf
+        const double = index === undefined ? t.songDouble : t.sectionDouble
         return {
             key: `${index === undefined ? 'whole' : 'section'}-${factor === 2 ? 'double' : 'half'}`,
             group,
-            label:
-                index === undefined ? interpolateRaw(t.scaleAllBpms, formatDecimal(factor)) : scale,
+            label: factor === 2 ? double : half,
             disabled: !result.ok,
-            description,
         }
     })
 }
@@ -1390,33 +1376,24 @@ const loopItem = (index: number, group: string) => ({
 const wholeBeatItem = (index: number, group: string) => {
     const t = i18n.value.commands.timing
     const item = { key: 'section-align', label: t.alignWholeBeat, group }
-    const before = draft.value
-    const result = alignWholeBeat(before, index, lockLater.value)
-    if (!result.ok)
-        return {
-            ...item,
-            disabled: true,
-            description: index > 0 ? failureReasonText(result.reason) : undefined,
-        }
-    const after = result.draft
-    const prev = after.anchors[index - 1]
-    const cur = after.anchors[index]
-    if (!prev || !cur || after === before) return { ...item, disabled: true }
-
-    const heading = interpolateRaw(t.sectionHeading, String(index))
-    const tempo = previewBpm(prev.bpm, before.anchors[index - 1]?.bpm)
-    const description = [
-        interpolateRaw(t.beatShort, formatSectionBeat(cur.beat)),
-        `${heading} (${tempo})`,
-        formatLaterImpact(before, after, index),
-        menuShift(after),
-    ]
-        .filter(Boolean)
-        .join(' · ')
-    return { ...item, description }
+    const result = alignWholeBeat(draft.value, index, lockLater.value)
+    if (!result.ok) return { ...item, disabled: true, description: t.noWholeBeat }
+    if (result.draft === draft.value) return { ...item, disabled: true }
+    const prev = result.draft.anchors[index - 1]
+    const cur = result.draft.anchors[index]
+    if (!prev || !cur) return { ...item, disabled: true }
+    return {
+        ...item,
+        description: interpolateRaw(
+            t.alignPreview,
+            formatSectionBeat(cur.beat),
+            formatSectionBpm(prev.bpm),
+            String(index),
+        ),
+    }
 }
 
-const buildSectionMenuItems = (index: number) => {
+const buildSectionMenuItems = (index: number, source: 'more' | 'marker') => {
     const t = i18n.value.commands.timing
     const group = interpolateRaw(t.sectionHeading, String(index + 1))
     const loop = loopItem(index, group)
@@ -1425,25 +1402,47 @@ const buildSectionMenuItems = (index: number) => {
             ? [...scaleMenuItems(group, index), loop]
             : [{ ...loop, group: formatTime(previewTimes.value[index] ?? 0) }]
     }
-    return [
-        ...scaleMenuItems(group, index),
-        { key: 'section-fit', group, label: t.fitAction, disabled: !canFit.value },
-        wholeBeatItem(index, group),
-        loop,
-        {
-            key: 'section-delete',
+    const items = []
+    items.push(...scaleMenuItems(group, index))
+    if (source === 'marker' || form.value === 'short')
+        items.push({ key: 'section-fit', group, label: t.fitAction, disabled: !canFit.value })
+    if (index > 0) items.push(wholeBeatItem(index, group))
+    if (hasContent)
+        items.push({
+            key: 'section-quantize',
             group,
-            label: t.deleteSection,
-            destructive: true,
-            disabled: index <= 0,
-        },
-    ]
+            label: t.quantize,
+            disabled: isDetecting.value || !!errorMessage.value,
+        })
+    items.push(loop)
+    if (index > 0)
+        items.push({ key: 'section-delete', group, label: t.deleteSection, destructive: true })
+    return items
+}
+
+const onQuantize = async (index: number) => {
+    if (!inspectorRef.value?.commitPendingField()) return
+    settleActivePreview('commit')
+    if (errorMessage.value) return
+    const next: QuantizeResult | undefined = await showModal(QuantizeModal, {
+        positions: positions.value,
+        originalBpms: initialBpms,
+        draft: draft.value,
+        section: index,
+    })
+    if (!next) return
+    commitDraftInternal(draft.value, selection.value, next.positions)
+    lastFeedback.value = {
+        kind: 'announcement',
+        message: interpolateRaw(i18n.value.tools.select.moved, next.count),
+    }
 }
 
 const onSectionMenuSelect = (key: string, contextIndex?: number) => {
     const index = contextIndex ?? previewIndex.value
     if (key === 'section-half') onScaleBpm(index, 0.5)
     else if (key === 'section-double') onScaleBpm(index, 2)
+    else if (key === 'section-quantize') void onQuantize(index)
     else if (key === 'section-fit') {
         onSelectIndex(index, false)
         onFitAction()
@@ -1462,7 +1461,7 @@ const moreMenuItems = computed((): ManagerMenuItem[] => {
     return [
         ...(suggested.value
             ? [loopItem(previewIndex.value, t.suggestions)]
-            : buildSectionMenuItems(previewIndex.value)),
+            : buildSectionMenuItems(previewIndex.value, 'more')),
         ...(timingPreview.value
             ? []
             : [
@@ -1512,7 +1511,7 @@ const onMoreMenuSelect = (key: string, keyboard: boolean) => {
 const contextMenuItems = computed((): ManagerMenuItem[] => {
     const target = contextMenuReq.value?.target
     if (!target) return []
-    if (target.kind === 'flag') return buildSectionMenuItems(target.index)
+    if (target.kind === 'flag') return buildSectionMenuItems(target.index, 'marker')
     const t = i18n.value.commands.timing
     const group = formatTime(target.timeS)
     const play = { key: 'ctx-play', group, label: t.play, separated: target.kind !== 'playhead' }
@@ -1577,10 +1576,21 @@ const onContextMenuSelect = (key: string) => {
 }
 
 // Status line
-const rightStatus = computed<TimingStatusState | null>(() => {
-    const message = fieldErrorMessage.value ?? draftErrorMessage.value
-    return message ? { kind: 'fieldError', message } : shiftStatus(timingShift.value)
-})
+const rangeErrorText = (reason: 'beforeStart' | 'pastEnd' | 'tooLarge') => {
+    const t = i18n.value.commands.timing
+    if (reason === 'pastEnd') return t.pastEnd
+    if (reason === 'tooLarge') return t.tooLarge
+    // The displayed offset must still fit when entered to 0.01 ms.
+    const latest = Math.floor((content.value.firstS + 1e-9) * 100000) / 100000
+    return interpolateRaw(t.beforeStart, formatOffsetMs(latest))
+}
+
+const errorMessage = computed(
+    () =>
+        fieldErrorMessage.value ??
+        draftErrorMessage.value ??
+        (rangeError.value && rangeErrorText(rangeError.value)),
+)
 
 const nudgeTarget = computed(() =>
     selectedIndex.value === 0
@@ -1588,9 +1598,7 @@ const nudgeTarget = computed(() =>
         : i18n.value.commands.timing.time,
 )
 
-const shiftId = computed(() => (rightStatus.value?.kind === 'timingShift' ? warningId : undefined))
-
-const leftStatus = computed<TimingStatusState | null>(() => {
+const status = computed<TimingStatusState | null>(() => {
     const t = i18n.value.commands.timing
     if (progress.value) {
         const { phase, fraction } = progress.value
@@ -1626,8 +1634,8 @@ const leftStatus = computed<TimingStatusState | null>(() => {
                 : t.tapStart
         return { kind: 'tapping', message: msg }
     }
-    if (timingPreview.value)
-        return previewStatus(timingPreview.value, draft.value, hasContent.value)
+    if (timingPreview.value) return previewStatus(timingPreview.value, draft.value, hasContent)
+    if (errorMessage.value) return null
     if (lastFeedback.value)
         return lastFeedback.value.kind === 'announcement' ? null : lastFeedback.value
     if (!suggestions.value.length) return null
@@ -1639,15 +1647,8 @@ const leftStatus = computed<TimingStatusState | null>(() => {
 
 // Announce committed changes, not every tap, keystroke or drag update.
 const liveAnnouncement = computed(() => {
-    const status = leftStatus.value
-    if (status?.kind === 'tapping') return ''
-    if (status && status.kind !== 'feedback' && status.kind !== 'suggestions') return status.message
-    const feedback = status?.message ?? lastFeedback.value?.message ?? ''
-    if (draft.value !== history.current().draft || hasUncommittedInput.value) return feedback
-    const shift = rightStatus.value
-    if (shift?.kind === 'timingShift')
-        return feedback ? `${feedback} · ${shift.message}` : shift.message
-    return feedback
+    if (status.value?.kind === 'tapping' || errorMessage.value) return ''
+    return status.value?.message ?? lastFeedback.value?.message ?? ''
 })
 
 const onStatusAction = (kind: TimingStatusState['kind']) => {
@@ -1793,7 +1794,6 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
     bgmDecodeCheckSeq++
-    clearTimeout(shiftTimer)
     finishEdit('cancel')
     stopPreview(true)
     dialogObserver?.disconnect()
@@ -1809,8 +1809,8 @@ onBeforeUnmount(() => {
 
 const hasChanges = computed(() =>
     pendingDraft.value
-        ? !isTimingDraftEqual(pendingDraft.value, initialDraft)
-        : isDirty.value || hasUncommittedInput.value,
+        ? isDirty(pendingDraft.value)
+        : isDirty(draft.value) || hasUncommittedInput.value,
 )
 const stopClose = platform.onCloseRequested(() => !hasChanges.value)
 onBeforeUnmount(stopClose)
@@ -2029,7 +2029,7 @@ const onApply = async () => {
     if (timingPreview.value || isDetecting.value) return
     settleActivePreview('commit')
     if (!inspectorRef.value?.commitPendingField()) return
-    if (draftError.value || !isDirty.value) return
+    if (errorMessage.value || !isDirty(draft.value)) return
     stopPreview(true)
     const pending = draft.value
     await nextTick()
@@ -2040,16 +2040,16 @@ const onApply = async () => {
         })
         return
     }
-    emit('close', pending)
+    const change = buildTimingState(liveState.value, pending, positions.value)
+    if ('error' in change) {
+        showFeedback(rangeErrorText(change.error))
+        return
+    }
+    emit('close', change)
 }
 
 const canApply = computed(
-    () =>
-        hasChanges.value &&
-        !draftError.value &&
-        !fieldErrorMessage.value &&
-        !isDetecting.value &&
-        !timingPreview.value,
+    () => hasChanges.value && !errorMessage.value && !isDetecting.value && !timingPreview.value,
 )
 const stepper = computed(() => {
     const t = i18n.value.commands.timing
@@ -2184,7 +2184,7 @@ const workspaceGridStyle = computed(() =>
                         type="button"
                         class="btn btn-primary h-8 shrink-0 rounded-full px-3 text-sm font-normal max-[23rem]:px-2 max-[23rem]:text-xs"
                         :disabled="!canApply"
-                        :aria-describedby="timingPreview ? undefined : shiftId"
+                        :aria-describedby="errorMessage ? errorId : undefined"
                         data-timing-apply
                         @mousedown.prevent
                         @click="onApply"
@@ -2262,7 +2262,6 @@ const workspaceGridStyle = computed(() =>
                         @toggle-clicks="toggleClicks"
                         @toggle-loop="toggleLoop"
                         @set-speed="setSpeed"
-                        @cycle-speed="cycleSpeed"
                         @toggle-snap="snap = { ...snap, enabled: !snap.enabled }"
                         @set-snap-target="
                             (target: SnapTarget) => (snap = { enabled: true, target })
@@ -2291,7 +2290,7 @@ const workspaceGridStyle = computed(() =>
                             :lock-later="lockLater"
                             :model="cachedModel"
                             :suggestions="suggestions"
-                            :note-beats="noteBeats"
+                            :note-times-s="content.noteTimesS"
                             :previewing="!!timingPreview"
                             :context-guide-time-s="contextMenuReq?.target.timeS"
                             :before-interact="commitBeforeCanvasInteract"
@@ -2315,9 +2314,8 @@ const workspaceGridStyle = computed(() =>
                         :detail-open="popup?.kind === 'detail'"
                         :sections-open
                         :form="form"
-                        :left-status="leftStatus"
-                        :right-status="rightStatus"
-                        :warning-id="warningId"
+                        :status
+                        :error="errorMessage"
                         :error-id="errorId"
                         :error-detail="detectError?.detail"
                         :live-announcement="liveAnnouncement"
@@ -2355,7 +2353,6 @@ const workspaceGridStyle = computed(() =>
                 >
                     <TimingSectionsSheet
                         mode="inline"
-                        :shift-id="shiftId"
                         :previewing="!!timingPreview"
                         :draft="draft"
                         :selected-row-id="selectedRowId"
@@ -2640,7 +2637,6 @@ const workspaceGridStyle = computed(() =>
             >
                 <TimingSectionsSheet
                     mode="popup"
-                    :shift-id="shiftId"
                     :previewing="!!timingPreview"
                     :draft="draft"
                     :selected-row-id="selectedRowId"
@@ -2725,7 +2721,7 @@ const workspaceGridStyle = computed(() =>
         'fields';
 }
 
-/* Make room for the proposed values and any note shift. */
+/* Make room for the preview controls. */
 @container (max-height: 19.5rem) {
     .timing-grid-land:has(.timing-area-fields:disabled) .timing-area-actions,
     .timing-grid-short .timing-area-fields:disabled {

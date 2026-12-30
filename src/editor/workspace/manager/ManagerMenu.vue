@@ -319,10 +319,11 @@ const onSelect = (event: MouseEvent, item: ManagerMenuItem) => {
                                 :disabled="item.disabled"
                                 :data-menu-key="item.key"
                                 :title="item.title"
+                                :aria-label="
+                                    item.description && !item.disabled ? item.label : undefined
+                                "
                                 :aria-describedby="
-                                    item.description === undefined
-                                        ? undefined
-                                        : `${headingId}-d-${item.key}`
+                                    item.description ? `${headingId}-d-${item.key}` : undefined
                                 "
                                 @click="onSelect($event, item)"
                             >
@@ -351,14 +352,21 @@ const onSelect = (event: MouseEvent, item: ManagerMenuItem) => {
                                 <span
                                     class="flex-1"
                                     :class="{ 'min-w-0 truncate': item.title !== undefined }"
-                                    >{{ item.label }}</span
                                 >
+                                    {{ item.label }}
+                                    <span
+                                        v-if="item.description && !item.disabled"
+                                        :id="`${headingId}-d-${item.key}`"
+                                        class="mt-1 block text-xs text-balance text-fg/80"
+                                        >{{ item.description }}</span
+                                    >
+                                </span>
                             </button>
-                            <!-- Under its item, on the label's edge; not dimmed with a disabled item. -->
+                            <!-- A preview is part of the button. Keep the reason for a disabled action at full contrast. -->
                             <p
-                                v-if="item.description !== undefined"
+                                v-if="item.description && item.disabled"
                                 :id="`${headingId}-d-${item.key}`"
-                                class="manager-menu-description shrink-0 pr-3 pb-2 text-xs text-fg/80"
+                                class="shrink-0 pr-3 pb-2 text-xs text-balance text-fg/80"
                                 :class="glyphless ? 'pl-3' : 'pl-10'"
                             >
                                 {{ item.description }}

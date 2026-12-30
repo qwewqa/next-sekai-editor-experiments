@@ -1,12 +1,7 @@
 import { maxBeat, maxMeter } from '../../../chart/limits'
 import type { State } from '../../../state'
 import type { BpmEntity } from '../../../state/entities/bpm'
-import {
-    beatToTime,
-    calculateBpms,
-    toBpmIntegral,
-    type BpmIntegral,
-} from '../../../state/integrals/bpms'
+import { calculateBpms, toBpmIntegral, type BpmIntegral } from '../../../state/integrals/bpms'
 import {
     generatePreviewBeats,
     MIN_LOOP_DURATION_S,
@@ -19,7 +14,7 @@ import { formatNumber } from '../../../utils/formatNumber'
 import { interpolateRaw } from '../../../utils/interpolate'
 import { formatTenths } from '../../../utils/size'
 import { toDisplayedBeat } from '../../beatDisplay'
-import type { TimingAnchor, TimingDraft, TimingLoopRange, TimingShift } from '../types'
+import type { TimingAnchor, TimingDraft, TimingLoopRange } from '../types'
 
 export {
     MIN_LOOP_DURATION_S,
@@ -139,23 +134,6 @@ export const draftToBpmIntegrals = (draft: TimingDraft): BpmIntegral[] =>
             }),
         ),
     )
-
-/**
- * Maps a chart beat to audio time in seconds, extrapolating linearly backwards
- * using the initial BPM when `beat < 0` instead of throwing.
- */
-export const beatToAudioSSafe = (
-    integrals: readonly BpmIntegral[],
-    offset: number,
-    beat: number,
-): number => {
-    const first = integrals[0]
-    if (!first) return offset
-    if (beat < first.x) {
-        return offset + first.y + (beat - first.x) * first.s
-    }
-    return beatToTime(integrals as BpmIntegral[], beat) + offset
-}
 
 export const draftBeatToAudioS = (
     draft: TimingDraft,
@@ -380,60 +358,4 @@ export const isTimingDraftEqual = (a: TimingDraft, b: TimingDraft): boolean => {
         if (aa.beat !== bb.beat || aa.bpm !== bb.bpm || aa.meter !== bb.meter) return false
     }
     return true
-}
-
-// Each note, time scale and event joint occupies one bucket. Connections span many.
-const timedGrids = (state: Pick<State, 'store'>) =>
-    Object.entries(state.store.grid).filter(
-        ([type]) => type === 'note' || type === 'timeScale' || type.endsWith('EventJoint'),
-    )
-
-// A chart can have events before the author places the first note.
-export const hasNotesOrEvents = (state: Pick<State, 'store'>): boolean =>
-    timedGrids(state).some(([, grid]) => grid.size > 0)
-
-/** Returns sorted unique note beats in the chart for read-only timeline tick rendering. */
-export const collectChartNoteBeats = (state: Pick<State, 'store'>): number[] => {
-    const beats = new Set<number>()
-    for (const notes of state.store.slides.note.values()) {
-        for (const note of notes) beats.add(note.beat)
-    }
-    return [...beats].sort((a, b) => a - b)
-}
-
-// Count each object once, even when several share a beat.
-export const computeTimingShift = (
-    state: Pick<State, 'bpms' | 'store'> & { bgm: { offset: number } },
-    draft: TimingDraft,
-    thresholdMs = 0.5,
-): TimingShift => {
-    const draftIntegrals = draftToBpmIntegrals(draft)
-    let notesOnly = true
-    let affectedCount = 0
-    let minShiftMs = Infinity
-    let maxShiftMs = -Infinity
-
-    for (const [type, grid] of timedGrids(state)) {
-        for (const bucket of grid.values()) {
-            for (const { beat } of bucket) {
-                const oldTimeS = beatToAudioSSafe(state.bpms, state.bgm.offset, beat)
-                const newTimeS = beatToAudioSSafe(draftIntegrals, draft.offset, beat)
-                const shiftMs = (newTimeS - oldTimeS) * 1000
-                // Subtracting two song times can put an exact half millisecond over the limit.
-                if (Math.abs(shiftMs) > thresholdMs + 1e-6) {
-                    minShiftMs = Math.min(minShiftMs, shiftMs)
-                    maxShiftMs = Math.max(maxShiftMs, shiftMs)
-                    affectedCount++
-                    if (type !== 'note') notesOnly = false
-                }
-            }
-        }
-    }
-
-    return {
-        affectedCount,
-        minShiftMs: affectedCount ? minShiftMs : 0,
-        maxShiftMs: affectedCount ? maxShiftMs : 0,
-        notesOnly,
-    }
 }

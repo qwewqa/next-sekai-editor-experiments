@@ -1,6 +1,6 @@
 import type { Command } from '..'
 import { timingChartTime } from '../..'
-import { isPeeking, liveState, pushState } from '../../../history'
+import { isPeeking, pushState } from '../../../history'
 import { createHistoryOperation } from '../../../history/createHistoryOperation'
 import { refuseWhilePeeking } from '../../../history/peek'
 import { queuedMovesSettled } from '../../../history/stack'
@@ -9,6 +9,7 @@ import { showModal } from '../../../modals'
 import { loadForAction } from '../../loadFailure'
 import { notify } from '../../notification'
 import { stopPlayer } from '../../player'
+import type { AppliedTiming } from './applyTiming'
 import TimingIcon from './TimingIcon.vue'
 
 let opening = false
@@ -41,23 +42,22 @@ export const openTimingEditor = async () => {
         }
         const {
             modal: TimingEditorModal,
-            apply: { buildTimingState, createTimingEditGuard },
+            apply: { createTimingEditGuard },
         } = loaded
         stopPlayer(false)
         const guard = createTimingEditGuard()
         try {
-            const draft = await showModal(
+            const change: AppliedTiming | undefined = await showModal(
                 TimingEditorModal,
                 { chartTime: timingChartTime.value, isChartCurrent: () => guard.isCurrent() },
                 { size: 'large', wide: true },
             )
-            if (!draft) return
+            if (!change) return
             if (!guard.isCurrent()) {
                 notify(() => i18n.value.commands.timing.chartChanged)
                 return
             }
-            const { nextState, input } = buildTimingState(liveState.value, draft)
-            pushState(createHistoryOperation(input), nextState)
+            pushState(createHistoryOperation(change.input), change.nextState)
         } finally {
             guard.dispose()
         }

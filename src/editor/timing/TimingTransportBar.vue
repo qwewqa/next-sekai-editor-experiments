@@ -3,7 +3,9 @@ import { computed, useId, useTemplateRef } from 'vue'
 import PopupPanel from '../../components/PopupPanel.vue'
 import { vFocusRescue } from '../../directives/focusRescue'
 import { i18n } from '../../i18n'
+import { TIMING_PLAYBACK_SPEEDS as speeds } from '../../timingClicks'
 import { interpolateRaw } from '../../utils/interpolate'
+import { formatDecimal } from '../../utils/size'
 import ChevronIcon from '../workspace/ChevronIcon.vue'
 import ManagerMenu, { type ManagerMenuItem } from '../workspace/manager/ManagerMenu.vue'
 import TimingReadout from './TimingReadout.vue'
@@ -37,7 +39,6 @@ const emit = defineEmits<{
     togglePlay: []
     toggleClicks: []
     toggleLoop: []
-    cycleSpeed: []
     setSpeed: [speed: TimingPlaybackSpeed]
     toggleSnap: []
     setSnapTarget: [target: SnapTarget]
@@ -50,9 +51,11 @@ const emit = defineEmits<{
 
 const ids = useId()
 const isCompact = computed(() => props.form === 'one' || props.form === 'short')
-const speeds: readonly TimingPlaybackSpeed[] = [0.5, 0.75, 1]
 
-const formatSpeed = (value: TimingPlaybackSpeed) => `${value}×`
+const formatSpeed = (value: TimingPlaybackSpeed) => `${formatDecimal(value)}×`
+const cycleSpeed = () => {
+    emit('setSpeed', speeds.at(speeds.indexOf(props.speed) - 1) ?? 1)
+}
 
 const transportEl = useTemplateRef<HTMLDivElement>('transportEl')
 const volumeTrigger = useTemplateRef<HTMLButtonElement>('volumeTrigger')
@@ -255,9 +258,11 @@ const onClickVolInput = (event: Event) => {
                 :title="i18n.commands.timing.speed"
                 data-timing-speed-cycle
                 @mousedown.prevent
-                @click="emit('cycleSpeed')"
+                @click="cycleSpeed"
             >
-                <span class="invisible col-start-1 row-start-1" aria-hidden="true">0.75×</span>
+                <span class="invisible col-start-1 row-start-1" aria-hidden="true">{{
+                    formatSpeed(speeds[0])
+                }}</span>
                 <span class="col-start-1 row-start-1">{{ formatSpeed(speed) }}</span>
             </button>
 

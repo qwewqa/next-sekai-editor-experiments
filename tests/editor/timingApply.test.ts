@@ -2,12 +2,13 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { maxBeat, maxMeter } from '../../src/chart/limits'
 import {
-    buildTimingState,
     createTimingEditGuard,
+    buildTimingState as tryTiming,
 } from '../../src/editor/commands/timing/applyTiming'
 import {
     createTimingDraftHistory,
     nudgeSectionByMs,
+    scaleSong,
     setTime,
 } from '../../src/editor/timing/core/draft'
 import {
@@ -17,6 +18,7 @@ import {
     isValidTimingMeter,
     MAX_TIMING_BPM,
 } from '../../src/editor/timing/core/math'
+import { quantize, readTimingPositions } from '../../src/editor/timing/core/positions'
 import type { TimingDraft } from '../../src/editor/timing/types'
 import {
     captureStep,
@@ -34,11 +36,18 @@ import {
     undoState,
 } from '../../src/history/stack'
 import { createSlideId } from '../../src/state/entities/slides'
+import { beatToTime } from '../../src/state/integrals/bpms'
 import { addBpm } from '../../src/state/mutations/bpm'
 import { addNote } from '../../src/state/mutations/slides/note'
 import { createTransaction } from '../../src/state/transaction'
 import { note } from './chartFixture'
-import { baseState } from './sameBeatKinds'
+import { add, baseState, entitiesAt, kinds, seen } from './sameBeatKinds'
+
+const buildTimingState = (...args: Parameters<typeof tryTiming>) => {
+    const result = tryTiming(...args)
+    assert.ok(!('error' in result))
+    return result
+}
 
 const noteObject = (beat: number, isAttached = false) =>
     note(beat, -1, { elevation: 0, isAttached, noteType: isAttached ? 'forceTick' : 'default' })
@@ -174,7 +183,123 @@ const resetTestChart = () => {
     )
 }
 
-test('applying a timing map updates BPMs, offset and attached slide ticks atomically with one-step Undo and Redo', () => {
+test('changing just the offset moves notes and event stacks together without changing their audio times', () => {
+    const tx = createTransaction(baseState())
+    const [first] = addNote(tx, createSlideId(), noteObject(1))
+    const events = kinds.filter(({ type }) => type !== 'bpm')
+    const selected = events.map((kind) => {
+        const [entity] = add(tx, kind, 1, 3)
+        add(tx, kind, 1, 2)
+        add(tx, kind, 2, 4)
+        return entity!
+    })
+    const chart = tx.commit([first!, ...selected])
+    const draft = importChartToTimingDraft(chart)
+    const { nextState: after } = buildTimingState(chart, { ...draft, offset: -0.5 })
+    assert.equal(after.bpms, chart.bpms)
+    assert.equal(after.selectedEntities[0]?.beat, 2)
+    assert.equal(chart.selectedEntities[0]?.beat, 1)
+    for (const [i, kind] of events.entries()) {
+        assert.deepEqual(seen(after, kind, 2), [3, 2], kind.name)
+        assert.deepEqual(seen(after, kind, 3), [4], kind.name)
+        assert.equal(after.selectedEntities[i + 1], entitiesAt(after, kind, 2)[0])
+    }
+    assert.equal(
+        buildTimingState(chart, { ...draft, offset: 0.5 }).nextState.selectedEntities[0]?.beat,
+        0,
+    )
+    assert.deepEqual(tryTiming(chart, { ...draft, offset: 0.501 }), { error: 'beforeStart' })
+    assert.deepEqual(tryTiming(chart, { ...draft, offset: -maxBeat }), { error: 'pastEnd' })
+})
+
+test('doubling the tempo keeps exact beats at a nonzero offset', () => {
+    const tx = createTransaction(baseState())
+    const [note] = addNote(tx, createSlideId(), noteObject(4))
+    const state = tx.commit([note!])
+    const chart = { ...state, bgm: { ...state.bgm, offset: 0.01 } }
+    const doubled = scaleSong(importChartToTimingDraft(chart), 2)
+    assert.ok(doubled.ok)
+    const { draft } = doubled
+    assert.equal(quantize(readTimingPositions(chart), chart.bpms, draft, { division: 4 }).count, 0)
+    assert.equal(buildTimingState(chart, draft).nextState.selectedEntities[0]?.beat, 8)
+})
+
+test('Quantize follows the original bars and the new bars in a fractional meter', () => {
+    const tx = createTransaction(baseState())
+    addBpm(tx, { beat: 2, bpm: 120, meter: 3.5 })
+    const selected = [5.5, 6, 6.5].map((beat) => addNote(tx, createSlideId(), noteObject(beat))[0]!)
+    const chart = tx.commit(selected)
+    const draft = { ...importChartToTimingDraft(chart), offset: -0.125 }
+    const result = quantize(readTimingPositions(chart), chart.bpms, draft, { division: 1 })
+    const { nextState } = buildTimingState(chart, draft, result.positions)
+    assert.deepEqual(
+        nextState.selectedEntities.map((n) => n.beat),
+        [5.5, 6.25, 6.5],
+    )
+})
+
+test('Quantize uses the original grid for eligibility and keeps the result through later edits', () => {
+    const tx = createTransaction(baseState())
+    const notes = [1, 1.25, 4 / 3, 4].map(
+        (beat) => addNote(tx, createSlideId(), noteObject(beat))[0]!,
+    )
+    const chart = tx.commit(notes)
+    const original = readTimingPositions(chart)
+    const draft = {
+        offset: -0.05,
+        anchors: [
+            { id: 'a', beat: 0, bpm: 120, meter: 4 },
+            { id: 'b', beat: 4, bpm: 120, meter: 4 },
+        ],
+    }
+    const { positions, count } = quantize(original, chart.bpms, draft, { division: 4, section: 0 })
+    assert.equal(count, 2)
+    for (const [offset, first] of [
+        [-0.05, 1],
+        [-0.175, 1.25],
+    ] as const) {
+        const { nextState } = buildTimingState(chart, { ...draft, offset }, positions)
+        const moved = nextState.selectedEntities
+        assert.deepEqual(
+            moved.slice(0, 2).map((n) => n.beat),
+            [first, first + 0.25],
+        )
+        // The triplet and the note in the next section keep their original times.
+        for (const i of [2, 3])
+            assert.ok(
+                Math.abs(beatToTime(nextState.bpms, moved[i]!.beat) + offset - original[i]!.timeS) <
+                    1e-12,
+            )
+    }
+    assert.equal(quantize(positions, chart.bpms, draft, { division: 4, section: 0 }).count, 0)
+    assert.equal(
+        quantize(positions, chart.bpms, draft, { division: 4, includeOffGrid: true }).count,
+        2,
+    )
+})
+
+test('Quantize keeps all events and time scales in order when their beats coincide', () => {
+    const tx = createTransaction(baseState())
+    const events = kinds.filter(({ type }) => type !== 'bpm')
+    for (const kind of events) {
+        add(tx, kind, 0.9, 3)
+        add(tx, kind, 1, 5)
+        add(tx, kind, 1, 4)
+        add(tx, kind, 1.1, 7)
+    }
+    const chart = tx.commit([])
+    const draft = importChartToTimingDraft(chart)
+    const { positions, count } = quantize(readTimingPositions(chart), chart.bpms, draft, {
+        division: 1,
+        includeOffGrid: true,
+    })
+    assert.equal(count, events.length * 2)
+    const { nextState, input } = buildTimingState(chart, draft, positions)
+    assert.equal(input.id, 'nse.object.move')
+    for (const kind of events) assert.deepEqual(seen(nextState, kind, 1), [3, 5, 4, 7], kind.name)
+})
+
+test('Apply preserves slide timing, geometry and selection through tempo and offset changes and Undo', () => {
     resetTestChart()
     const initial = liveState.value
     const tx = createTransaction(initial)
@@ -234,16 +359,18 @@ test('applying a timing map updates BPMs, offset and attached slide ticks atomic
         true,
     )
     assert.equal(after.store.slides.note.get(slideId)?.length, 3)
-    // With the faster section last, beat 12 falls past the midpoint between -1 and 5.
-    const tickLeft = (state: typeof before) =>
-        state.store.slides.note.get(slideId)!.find((note) => note.isAttached)!.left
-    assert.ok(tickLeft(before) < 2)
-    assert.ok(tickLeft(after) > 2)
+    const notes = (state: typeof before) => state.store.slides.note.get(slideId)!
+    const times = (state: typeof before) =>
+        notes(state).map(({ beat }) => beatToTime(state.bpms, beat) + state.bgm.offset)
+    times(after).forEach((time, i) => assert.ok(Math.abs(time - times(before)[i]!) < 1e-12))
+    assert.equal(after.selectedEntities[0], notes(after)[0])
+    const tickLeft = (state: typeof before) => notes(state)[1]!.left
+    assert.ok(Math.abs(tickLeft(after) - tickLeft(before)) < 1e-12)
 
     undoState()
     const undone = liveState.value
     assert.equal(undone.bgm.offset, 0.25)
-    assert.equal(tickLeft(undone), tickLeft(before))
+    assert.deepEqual(notes(undone), notes(before))
     const undoneBpms = collectBpmEntities(undone).sort((a, b) => a.beat - b.beat)
     assert.deepEqual(
         undoneBpms.map(({ beat, bpm, meter }) => ({ beat, bpm, meter })),
@@ -256,7 +383,7 @@ test('applying a timing map updates BPMs, offset and attached slide ticks atomic
     redoState()
     const redone = liveState.value
     assert.equal(redone.bgm.offset, -0.375)
-    assert.equal(tickLeft(redone), tickLeft(after))
+    assert.deepEqual(notes(redone), notes(after))
     assert.equal(collectBpmEntities(redone).length, 2)
 })
 

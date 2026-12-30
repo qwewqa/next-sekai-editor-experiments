@@ -597,7 +597,7 @@ test('preview labels, grid and note ticks agree across a tempo change', () => {
     const weakRegions: ReaderV2WeakRegion[] = [
         { start_s: 1.0, end_s: 2.5, reason: 'quiet_passage', confidence: 0.3 },
     ]
-    const noteBeats = [0, 1, 2, 4, 8]
+    const noteTimesS = [0, 0.5, 1, 2, 4]
     const loopRange = { startS: 0.5, endS: 2.5 }
     for (const theme of ['dark', 'light'] as const) {
         const palette = getTimingCanvasPalette(theme)
@@ -607,7 +607,8 @@ test('preview labels, grid and note ticks agree across a tempo change', () => {
             ...common,
             rulerLabels: { offsetShort: 'Décalage', meterShort: '{0}\u00a0temps' },
             viewport,
-            playheadS: 1.25,
+            playheadS: 0.5,
+            onTick: true,
             form: 'two',
             snapDivision: 4,
             selection: { kind: 'flag', anchorId: 'a0' },
@@ -615,7 +616,7 @@ test('preview labels, grid and note ticks agree across a tempo change', () => {
             suggestions: [
                 { id: 'sug-1', timeS: 1.9, bpm: 145.0001, meter: 4, meterChanged: false },
             ],
-            noteBeats,
+            noteTimesS,
             beatPeakTimes: new Float64Array([0.5, 1.0, 1.5, 2.0, 2.5]),
             barPeakTimes: new Float64Array([0.5, 2.5]),
             previewing: true,
@@ -626,19 +627,18 @@ test('preview labels, grid and note ticks agree across a tempo change', () => {
                 yPx: 140,
             },
         })
-        const proposed = noteBeats.map((beat) => {
-            const time =
-                0.51 + (Math.min(beat, 4) * 60) / 120.4998 + (Math.max(0, beat - 4) * 60) / 160
-            return Math.round((time - viewport.startS) * viewport.pxPerSecond)
-        })
-        assert.deepEqual(tl.centers(palette.noteTick), proposed, theme)
+        assert.deepEqual(tl.centers(palette.noteTick), [70, 140, 210, 350, 630], theme)
         assert.ok(tl.dashed.has(palette.fitPreviewBarLine), 'preview barlines')
         assert.ok(tl.labels.has('Décalage · 120.4998 BPM'))
         assert.ok(tl.labels.has('160 · 3.5\u00a0temps'))
         for (const text of ['145.0001', 'Beat 5']) {
             assert.ok(tl.labels.has(text), text)
         }
-        assert.equal(tl.centers(palette.detectedBeatTick).length, 5)
+        assert.equal(tl.centers(palette.detectedBeatTick).length, 4)
+        assert.deepEqual(tl.centers(palette.selectedAccent), [
+            tl.centers(palette.detectedBarTick)[0],
+        ])
+        assert.ok(tl.centers(palette.loopEdge).includes(140), 'loop starts on the tick')
         assert.ok(tl.strokes.has(palette.weakRegionHatch), theme)
 
         const ov = makeMockCanvasContext()
