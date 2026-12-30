@@ -89,35 +89,30 @@ for (const [type, key] of [
         await page.keyboard.press(key)
         const first = await point(page, 0, 7)
         await page.mouse.click(first.x, first.y)
-        await expect(
-            panel(page).locator('#properties-section-selection input').first(),
-        ).toBeVisible()
         const scroller = panel(page).locator('.properties-scroller-sections')
-        await scroller.evaluate((element) => (element.scrollTop = element.scrollHeight))
+        const fieldInView = () =>
+            scroller.evaluate((view) => {
+                const header = view.querySelector('#properties-section-selection-header')
+                const field = view.querySelector('#properties-section-selection input')
+                if (!header || !field) return
+                const box = field.getBoundingClientRect()
+                if (!box.height) return
+                return (
+                    box.top >= header.getBoundingClientRect().bottom &&
+                    box.bottom <= view.getBoundingClientRect().bottom
+                )
+            })
         await expect
-            .poll(() =>
-                scroller.evaluate(
-                    (element) =>
-                        element.scrollTop + element.clientHeight >= element.scrollHeight - 1,
-                ),
-            )
-            .toBe(true)
-        const focused = await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 60))
+            .poll(async () => {
+                await scroller.evaluate((view) => (view.scrollTop = view.scrollHeight))
+                return fieldInView()
+            })
+            .toBe(false)
+        const focused = await page.evaluateHandle(() => document.activeElement)
 
         const second = await point(page, 0, 5)
         await page.mouse.click(second.x, second.y)
         expect(await selected(page)).toEqual([{ type, beat: 5 }])
-        const header = panel(page).locator('#properties-section-selection-header')
-        const field = panel(page).locator('#properties-section-selection input').first()
-        await expect
-            .poll(async () => {
-                const below = (await header.boundingBox())!
-                const box = (await field.boundingBox())!
-                const view = (await scroller.boundingBox())!
-                return box.y >= below.y + below.height && box.y + box.height <= view.y + view.height
-            })
-            .toBe(true)
-        expect(await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 60))).toBe(
-            focused,
-        )
+        await expect.poll(fieldInView).toBe(true)
+        expect(await focused.evaluate((element) => document.activeElement === element)).toBe(true)
     })
