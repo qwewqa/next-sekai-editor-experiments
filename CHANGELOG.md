@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.8.2 (2026-12-30)
+
 - In the Timing Editor, notes, time scales and animation events now keep their positions in the song when you change the tempo or offset. Lock Later Sections defaults to Times on all charts.
 - Added Quantize to More Actions and marker menus in the Timing Editor. It works on one section or the whole song. By default it moves only objects that were on the chosen grid when the Timing Editor opened.
 - Align to Whole Beat now finds the nearest available whole beat and shows the preceding section’s new BPM.
