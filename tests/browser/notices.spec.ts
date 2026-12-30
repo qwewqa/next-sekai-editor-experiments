@@ -439,6 +439,24 @@ test('Escape on the button does not return focus to an element from an earlier A
     await expect(page.locator('.chart-pane')).toBeFocused()
 })
 
+const openBlocking = (page: Page, notice?: string) =>
+    page.evaluate(async (notice) => {
+        const { showChoice } = await import('/src/modals/choice.ts')
+        const { notify } = await import('/src/editor/notification.ts')
+        // The notice comes first in the same tick, with no region on the page yet to hold it.
+        if (notice) notify(() => notice)
+        void showChoice({
+            title: () => 'Blocking',
+            choices: [{ value: 'go', label: () => 'Go', default: true }],
+        })
+    }, notice)
+
+const closeBlocking = async (page: Page) => {
+    const dialog = page.getByRole('dialog')
+    await dialog.press('Escape')
+    await expect(dialog).toHaveCount(0)
+}
+
 test('Alt+N is ignored in a select and while a blocking dialog is open', async ({ page }) => {
     await boot(page)
     await notifyWithAction(page, 'Nothing to undo')
@@ -458,13 +476,7 @@ test('Alt+N is ignored in a select and while a blocking dialog is open', async (
         page.locator('.notification, [data-notice-card]').filter({ hasText: 'New level' }),
     ).toHaveCount(0)
 
-    await page.evaluate(async () => {
-        const { showChoice } = await import('/src/modals/choice.ts')
-        void showChoice({
-            title: () => 'Blocking',
-            choices: [{ value: 'go', label: () => 'Go', default: true }],
-        })
-    })
+    await openBlocking(page)
     const go = page.getByRole('dialog').getByRole('button', { name: 'Go' })
     await expect(go).toBeFocused()
     await page.keyboard.press('Alt+KeyN')
@@ -497,13 +509,7 @@ test('the start-up text is put into the live region after it is mounted', async 
 
 test('a notice raised while a dialog is open is announced by the dialog', async ({ page }) => {
     await boot(page)
-    await page.evaluate(async () => {
-        const { showChoice } = await import('/src/modals/choice.ts')
-        void showChoice({
-            title: () => 'Blocking',
-            choices: [{ value: 'go', label: () => 'Go', default: true }],
-        })
-    })
+    await openBlocking(page)
     const dialog = page.getByRole('dialog')
     await expect(dialog).toBeVisible()
     // Still one region on the page, now inside the dialog and empty until a notice.
@@ -514,7 +520,7 @@ test('a notice raised while a dialog is open is announced by the dialog', async 
         notify(() => 'Saved behind the dialog')
     })
     await expect(dialog.getByRole('status')).toHaveText('Saved behind the dialog')
-    await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click()
+    await closeBlocking(page)
     await expect(page.getByRole('status')).toHaveCount(1)
 })
 
@@ -532,18 +538,6 @@ const holdRegionTimers = () => {
 const releaseRegionTimers = (page: Page) =>
     page.evaluate(() => (Reflect.get(window, 'releaseHeld') as () => void)())
 
-const openBlocking = (page: Page, notice?: string) =>
-    page.evaluate(async (notice) => {
-        const { showChoice } = await import('/src/modals/choice.ts')
-        const { notify } = await import('/src/editor/notification.ts')
-        // The notice comes first in the same tick, with no region on the page yet to hold it.
-        if (notice) notify(() => notice)
-        void showChoice({
-            title: () => 'Blocking',
-            choices: [{ value: 'go', label: () => 'Go', default: true }],
-        })
-    }, notice)
-
 test("a notice raised just before a dialog opens is announced by the dialog's region, after it is ready", async ({
     page,
 }) => {
@@ -557,18 +551,12 @@ test("a notice raised just before a dialog opens is announced by the dialog's re
     await expect(region).toHaveText('Raised just before')
 })
 
-test('a notice raised right after a page region is put back is not written as it is added', async ({
-    page,
-}) => {
+test('the restored live region keeps its text until ready', async ({ page }) => {
     await boot(page)
     await expect(page.getByRole('status')).toHaveText(/Version 0\.6\.0/)
     await openBlocking(page)
     await page.evaluate(holdRegionTimers)
-    // A press right after opening is ignored, so press until it closes.
-    await expect(async () => {
-        await page.getByRole('dialog').getByRole('button', { name: 'Go' }).click({ timeout: 500 })
-        await expect(page.getByRole('dialog')).toHaveCount(0, { timeout: 500 })
-    }).toPass()
+    await closeBlocking(page)
     await page.evaluate(async () => {
         const { notify } = await import('/src/editor/notification.ts')
         notify(() => 'Raised after closing')
@@ -804,12 +792,7 @@ test.describe('timing', () => {
         await expect(page.getByRole('dialog')).toBeVisible()
         await page.clock.runFor(8_000)
         await expect(pill(page)).toHaveCount(1)
-        // The fake clock holds the dialog's brief ignore of presses, so it is closed directly.
-        await page.evaluate(async () => {
-            const { closeModal, modals } = await import('/src/modals/index.ts')
-            for (const modal of [...modals]) closeModal(modal)
-        })
-        await expect(page.getByRole('dialog')).toHaveCount(0)
+        await closeBlocking(page)
         await expect(pill(page)).toBeVisible()
         await page.clock.runFor(3_500)
         await expect(pill(page)).toBeVisible()
@@ -1055,10 +1038,7 @@ test.describe('over a blocking dialog', () => {
         await card.getByRole('button', { name: 'Open History' }).click()
         expect(await runs(page)).toBe(1)
         // Closing the dialog leaves the card in the pane.
-        await expect(async () => {
-            await dialog.getByRole('button', { name: 'Go' }).click({ timeout: 500 })
-            await expect(dialog).toHaveCount(0, { timeout: 500 })
-        }).toPass()
+        await closeBlocking(page)
         await expect(page.locator('[data-notice-card]')).toHaveCount(1)
         await expect(page.locator('[data-notice-card]')).not.toHaveClass(/bg-popup/)
     })
@@ -1072,10 +1052,7 @@ test.describe('over a blocking dialog', () => {
         const dialog = page.getByRole('dialog')
         // The pointer is on the card when the dialog goes: no pointerleave follows.
         await dialog.locator('[data-notice-card]').dispatchEvent('pointerenter')
-        await expect(async () => {
-            await dialog.getByRole('button', { name: 'Go' }).click({ timeout: 500 })
-            await expect(dialog).toHaveCount(0, { timeout: 500 })
-        }).toPass()
+        await closeBlocking(page)
         await expect(page.locator('[data-notice-card]')).toHaveCount(1)
         await page.clock.runFor(20_000)
         await expect(page.locator('[data-notice-card]')).toHaveCount(0)
