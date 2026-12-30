@@ -23,7 +23,6 @@ import {
     extractUpWeights,
 } from '../../src/tempoDetect/inference/onnxWeights'
 import { copyMono } from '../../src/tempoDetect/inference/pcm'
-import { downsampleTempoTo125Hz } from '../../src/tempoDetect/inference/protocol'
 import { WasmInferenceEngine } from '../../src/tempoDetect/inference/wasmEngine'
 import {
     MELS,
@@ -33,6 +32,7 @@ import {
     hannWeights,
     spansOf,
 } from '../../src/tempoDetect/inference/windows'
+import { ReaderV2 } from '../../src/tempoDetect/reader'
 import { TempoDetectError } from '../../src/tempoDetect/types'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
@@ -344,27 +344,23 @@ test('sha256Hex hashes sliced subarrays without reading outside the view', async
     assert.notEqual(await sha256Hex(slice), await sha256Hex(full))
 })
 
-test('downsampleTempoTo125Hz averages 4-frame stride blocks into compact 12.5 Hz rows', () => {
-    const tempoFrames = 3
-    const frames = tempoFrames * STRIDE + 2
-    const tempo50 = new Float32Array(frames * TEMPO_CLASSES)
-    for (let m = 0; m < tempoFrames; m++) {
-        for (let sub = 0; sub < STRIDE; sub++) {
-            const base = (m * STRIDE + sub) * TEMPO_CLASSES
-            for (let c = 0; c < TEMPO_CLASSES; c++) {
-                tempo50[base + c] = m * 10 + c + sub
-            }
-        }
+test('the tempo display averages probabilities within each complete four-frame block', () => {
+    const frames = 2 * STRIDE + 1
+    const beat = new Float32Array(frames)
+    const bar = new Float32Array(frames)
+    const tempo = new Float32Array(frames * TEMPO_CLASSES)
+    // The first frame gives class zero half the probability. The next three are uniform.
+    tempo[0] = Math.log(TEMPO_CLASSES - 1)
+    tempo[STRIDE * TEMPO_CLASSES + 12] = 8
+    const reader = new ReaderV2()
+    const { tempoProbabilities } = reader.readWithTempo({ beat, bar, tempo })
+    assert.equal(tempoProbabilities.length, 2 * TEMPO_CLASSES)
+    assert.ok(Math.abs(tempoProbabilities[0]! - (0.5 + 3 / TEMPO_CLASSES) / 4) < 1e-6)
+    assert.ok(tempoProbabilities[TEMPO_CLASSES + 12]! > 0.27)
+    for (let i = 0; i < tempoProbabilities.length; i += TEMPO_CLASSES) {
+        const row = tempoProbabilities.subarray(i, i + TEMPO_CLASSES)
+        assert.ok(Math.abs(row.reduce((a, b) => a + b, 0) - 1) < 1e-6)
     }
-    const coarse = downsampleTempoTo125Hz(tempo50, tempoFrames)
-    assert.equal(coarse.length, tempoFrames * TEMPO_CLASSES)
-    for (let m = 0; m < tempoFrames; m++) {
-        for (let c = 0; c < TEMPO_CLASSES; c++) {
-            // Mean of sub in {0, 1, 2, 3} is 1.5.
-            assert.ok(Math.abs((coarse[m * TEMPO_CLASSES + c] ?? 0) - (m * 10 + c + 1.5)) < 1e-6)
-        }
-    }
-    assert.equal(downsampleTempoTo125Hz(tempo50, 0).length, 0)
 })
 
 test('audio frontend sanitizes non-finite PCM samples to 0 without propagating NaN/Infinity', () => {

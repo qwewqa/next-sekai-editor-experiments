@@ -1,10 +1,9 @@
 import { Platt } from './primitives'
 
-/** Frozen Reader v2 reference code SHA-256 and version. */
-export const READER_VERSION = '2.1.0'
+export const READER_VERSION = '2.2.0'
 export const SCHEMA_VERSION = 'reader-v2/1' as const
-export const FROZEN_READER_CODE_SHA256 =
-    'abec35e7a33c545b8c34ca9b59677c520b865861c5ed6b9e8fa313010ee65d4c'
+// The reader test verifies the digest of the decoder sources.
+export const READER_CODE_SHA256 = '50d84b6517b0e60ab654844f354000383c8adbf36fddc0c798b8c6759963be0a'
 
 /** Frozen beat-head Platt scaling and readout latency constants. */
 export const DEFAULT_FROZEN_BEAT_A = 1.0915932599181533

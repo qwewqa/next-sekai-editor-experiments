@@ -686,6 +686,10 @@
       "loopSection": "Bölümü Döngüye Al",
       "zoomToSection": "Bölüme Yakınlaştır",
       "showWholeSong": "Tüm Şarkıyı Göster",
+      "showModelOutputs": "Model Çıktılarını Göster",
+      "modelBeat": "Vuruş",
+      "modelDownbeat": "İlk Vuruş",
+      "modelTempo": "Tempo",
       "fitAction": "Uyarla",
       "fitUnchanged": "Değişiklik yok",
       "fitDownbeatWarning": "Ölçü çizgileri algılanan ilk vuruşlarla eşleşmiyor",
@@ -931,6 +935,7 @@
       "bars": "Ölçüyü Hizala, en yakın ölçü çizgisini oynatma konumuna taşır. Ölçü Başlat, bu konumu ölçünün ilk vuruşu yapar.",
       "meter": "Ölçü, ölçü başına vuruş sayısıdır. 3,5 gibi ondalıklı değerler de girebilirsiniz.",
       "snap": "Algıla veya Uyarla’dan sonra spektrumun altındaki çizgilere hizalamak için Hizalama Seçenekleri › Algılanan Vuruşlar’ı seçin. Uzun çizgiler ölçü başlarını gösterir.",
+      "modelOutputs": "Diğer İşlemler › Model Çıktılarını Göster ile dalga formunun altında vuruş, ölçü başı ve tempo olasılıklarını görebilirsiniz. Satır ne kadar parlaksa o tempo o kadar olasıdır. Bir temponun iki katı ve yarısı aynı satırda gösterilir.",
       "shortcuts": "J ve K ile algılanan vuruşlar arasında geçiş yapın. Virgül ve nokta tuşları işareti 1 ms, Shift ile 10 ms kaydırır."
     },
     "bpm": {

@@ -686,6 +686,10 @@
       "loopSection": "Boucler la section",
       "zoomToSection": "Zoomer sur la section",
       "showWholeSong": "Afficher tout le morceau",
+      "showModelOutputs": "Afficher les sorties du modèle",
+      "modelBeat": "Temps",
+      "modelDownbeat": "1er temps",
+      "modelTempo": "Tempo",
       "fitAction": "Ajuster",
       "fitUnchanged": "Aucun changement",
       "fitDownbeatWarning": "Les barres de mesure ne coïncident pas avec les premiers temps détectés",
@@ -931,6 +935,7 @@
       "bars": "« Aligner la mesure » amène la barre de mesure la plus proche à la tête de lecture. « Début de mesure » y marque un nouveau premier temps.",
       "meter": "« Mesure » indique le nombre de temps par mesure, y compris les valeurs décimales comme 3,5.",
       "snap": "Après Détecter ou Ajuster, choisissez Options d’alignement › Temps détectés pour aligner les modifications sur les traits sous le spectre. Les traits longs indiquent les premiers temps de mesure.",
+      "modelOutputs": "Plus d’actions › Afficher les sorties du modèle indique sous la forme d’onde les probabilités des temps, des premiers temps et des tempos. Plus une ligne est claire, plus le tempo est probable. Un tempo, son double et sa moitié occupent la même ligne.",
       "shortcuts": "J et K passent d’un temps détecté à l’autre. La virgule et le point déplacent le marqueur de 1 ms, ou de 10 ms avec Maj."
     },
     "bpm": {

@@ -686,6 +686,10 @@
             "loopSection": "Loop Section",
             "zoomToSection": "Zoom to Section",
             "showWholeSong": "Show Whole Song",
+            "showModelOutputs": "Show Model Outputs",
+            "modelBeat": "Beat",
+            "modelDownbeat": "Downbeat",
+            "modelTempo": "Tempo",
             "fitAction": "Fit",
             "fitUnchanged": "No change",
             "fitDownbeatWarning": "Barlines do not match detected downbeats",
@@ -931,6 +935,7 @@
             "bars": "Align Bar moves the nearest barline to the playhead. Start Bar sets a new downbeat there.",
             "meter": "Meter sets the beats per bar and accepts decimals such as 3.5.",
             "snap": "After Detect or Fit, choose Snap Options › Detected Beats to snap to the ticks below the spectrum. Taller ticks mark downbeats.",
+            "modelOutputs": "More Actions › Show Model Outputs adds beat, downbeat and tempo probabilities below the waveform. Brighter rows mark more likely tempos. Doubling or halving the BPM keeps the tempo in the same row.",
             "shortcuts": "J and K move between detected beats. Comma and period nudge the marker by 1 ms, or 10 ms with Shift."
         },
         "bpm": {

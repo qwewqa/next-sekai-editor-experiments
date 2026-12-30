@@ -411,6 +411,7 @@ export const helpSections = [
                     { text: () => i18n.value.help.timing.bars },
                     { text: () => i18n.value.help.timing.meter },
                     { text: () => i18n.value.help.timing.snap },
+                    { text: () => i18n.value.help.timing.modelOutputs },
                     { text: () => i18n.value.help.timing.shortcuts, shown: showShortcuts },
                 ],
             },

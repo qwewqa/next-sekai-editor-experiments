@@ -16,14 +16,15 @@ import {
     DEFAULT_FROZEN_BEAT_B,
     DEFAULT_FROZEN_BEAT_THRESHOLD,
     DEFAULT_FROZEN_LATENCY_S,
-    FROZEN_READER_CODE_SHA256,
     HOLD_LOGIT_CUT_EQUIV,
     type ModelCalibration,
+    READER_CODE_SHA256,
     READER_VERSION,
     resolveCalibration,
     SCHEMA_VERSION,
 } from './calibration'
 import * as F from './fit'
+import { globalSegments, publishedChanges } from './globalPath'
 import {
     findPeaks,
     findPeaksRawLogit,
@@ -40,6 +41,7 @@ import {
     searchSorted,
     sigmoidSafe,
     tempoHead125Hz,
+    type TempoHead125Hz,
     TIE_EPS,
 } from './primitives'
 import * as S from './segment'
@@ -61,6 +63,7 @@ export type ReaderV2Config = {
     readonly thConfirmRate: number
     readonly phaseBreakMinOffset: number
     readonly refineBonus: number
+    readonly changingRefineBonus: number
 }
 
 export const DEFAULT_READER_CONFIG: ReaderV2Config = {
@@ -76,6 +79,7 @@ export const DEFAULT_READER_CONFIG: ReaderV2Config = {
     thConfirmRate: 3.0,
     phaseBreakMinOffset: 0.1,
     refineBonus: 2.0,
+    changingRefineBonus: 5.0,
 }
 
 type MutableSection = {
@@ -244,12 +248,9 @@ export class ReaderV2 {
     readonly barCal: Platt
     readonly barThreshold: number
 
-    constructor(
-        cal: ModelCalibration = DEFAULT_CALIBRATION,
-        cfg: ReaderV2Config = DEFAULT_READER_CONFIG,
-    ) {
+    constructor(cal: ModelCalibration = DEFAULT_CALIBRATION, cfg?: Partial<ReaderV2Config>) {
         this.cal = cal
-        this.cfg = cfg
+        this.cfg = cfg ? { ...DEFAULT_READER_CONFIG, ...cfg } : DEFAULT_READER_CONFIG
         this.beatCal = new Platt(DEFAULT_FROZEN_BEAT_A, DEFAULT_FROZEN_BEAT_B)
         this.beatThreshold = DEFAULT_FROZEN_BEAT_THRESHOLD
         this.latencyS = DEFAULT_FROZEN_LATENCY_S
@@ -258,18 +259,28 @@ export class ReaderV2 {
     }
 
     read(arrays: ReaderV2Input): ReaderV2Result {
-        return this.decodeImpl(arrays, true)
+        return this.readWithTempo(arrays).result
+    }
+
+    readWithTempo(arrays: ReaderV2Input) {
+        const { beat, bar, tempo } = sanitizeInputs(arrays)
+        const head = tempo && tempoHead125Hz(tempo, this.latencyS)
+        return {
+            result: this.decodeImpl(beat, bar, head),
+            tempoProbabilities: head?.q ?? new Float64Array(0),
+        }
     }
 
     readNoTempo(arrays: Pick<ReaderV2Input, 'beat' | 'bar'>): ReaderV2Result {
-        return this.decodeImpl(arrays, false)
+        const { beat, bar } = sanitizeInputs(arrays)
+        return this.decodeImpl(beat, bar, null)
     }
 
     private makeHeader(modeLabel: 'full' | 'no_tempo'): ReaderV2Result['reader'] {
         return {
             name: 'reader_v2',
             version: READER_VERSION,
-            code_sha256: FROZEN_READER_CODE_SHA256,
+            code_sha256: READER_CODE_SHA256,
             model: this.cal.model,
             calibration_sha256: this.cal.calibrationSha256,
             mode: modeLabel,
@@ -586,32 +597,29 @@ export class ReaderV2 {
             if (!run) continue
             segs.push(...S.proposeCutsForRun(pk, run[0], run[1], rIdx, viterbiTimes))
         }
+        // Give downbeats more weight only when the tempo head detects a changing track.
+        const cfg = changing ? { ...this.cfg, refineBonus: this.cfg.changingRefineBonus } : this.cfg
         S.fitSegments(pk, segs)
-        segs = S.refineBoundaries(pk, bk, segs, this.cfg.refineBonus)
+        segs = S.refineBoundaries(pk, bk, segs, cfg.refineBonus)
 
-        segs = S.acceptPass(pk, segs, changing, q, mCount, tCenters, this.cfg, ledger)
+        // On changing tracks the global search replaces the local candidates.
+        segs = S.acceptPass(pk, segs, changing, q, mCount, tCenters, cfg, changing ? null : ledger)
 
         if (changing) {
-            segs = S.residualResplitPass(
-                pk,
-                bk,
-                segs,
-                changing,
-                q,
-                mCount,
-                tCenters,
-                this.cfg,
-                ledger,
-            )
+            segs = S.residualResplitPass(pk, bk, segs, changing, q, mCount, tCenters, cfg, null)
         }
 
-        segs = S.restartMerges(pk, segs, 32, 0.67, this.cfg.phaseBreakMinOffset)
+        segs = S.restartMerges(pk, segs, 32, 0.67, cfg.phaseBreakMinOffset)
         segs = S.refineBoundaries(
             pk,
             bk,
-            S.refineBoundaries(pk, bk, segs, this.cfg.refineBonus),
-            this.cfg.refineBonus,
+            S.refineBoundaries(pk, bk, segs, cfg.refineBonus),
+            cfg.refineBonus,
         )
+
+        if (changing) {
+            segs = globalSegments(pk, bk, runs, segs)
+        }
 
         const preUsableLines: F.Line[] = []
         for (const s of segs) {
@@ -728,7 +736,7 @@ export class ReaderV2 {
             }
         }
 
-        segs = S.mergeSame(pk, segs)
+        segs = S.mergeSame(pk, segs, changing)
         const fittedIdx: number[] = []
         for (let i = 0; i < segs.length; i++) {
             if (segs[i]?.line) fittedIdx.push(i)
@@ -1271,7 +1279,7 @@ export class ReaderV2 {
             beats: beatsAll,
             downbeats: downbeatsAll,
             warnings,
-            change_candidates: dedupCands,
+            change_candidates: changing ? publishedChanges(finalSecs) : dedupCands,
             weak_regions: weakRegions,
         }
         return [doc, rawSecsForHalve]
@@ -1299,29 +1307,20 @@ export class ReaderV2 {
         return bestK
     }
 
-    private decodeImpl(arrays: ReaderV2Input, allowTempo: boolean): ReaderV2Result {
-        const { beat, bar, tempo } = sanitizeInputs(arrays)
-        let q: Float64Array | null = null
-        let mCount = 0
-        let tCenters: Float64Array | null = null
-        let hasTempo = allowTempo && tempo !== null
-        if (hasTempo && tempo) {
-            const th = tempoHead125Hz(tempo, this.latencyS)
-            if (th.mCount >= 2) {
-                q = th.q
-                mCount = th.mCount
-                tCenters = th.tCenters
-            } else {
-                hasTempo = false
-            }
-        }
+    private decodeImpl(
+        beat: Float64Array,
+        bar: Float64Array,
+        head: TempoHead125Hz | null,
+    ): ReaderV2Result {
+        const tempo = head && head.mCount >= 2 ? head : null
+        const q = tempo?.q ?? null
+        const mCount = tempo?.mCount ?? 0
+        const tCenters = tempo?.tCenters ?? null
 
         let changing = false
         let modeLabel: 'full' | 'no_tempo' = 'no_tempo'
-        if (hasTempo && q) {
-            const modeCut = new Platt(DEFAULT_FROZEN_BEAT_A, DEFAULT_FROZEN_BEAT_B).logitCut(
-                DEFAULT_FROZEN_BEAT_THRESHOLD,
-            )
+        if (q) {
+            const modeCut = this.beatCal.logitCut(this.beatThreshold)
             const [offM] = TM.offModeScore(q, mCount, beat, modeCut)
             changing = offM > this.cal.changeModeThreshold
             modeLabel = 'full'
@@ -1379,10 +1378,7 @@ export type ReadTempoMapOptions = {
 
 export function readTempoMap(arrays: ReaderV2Input, options?: ReadTempoMapOptions): ReaderV2Result {
     const cal = resolveCalibration(options?.calibration)
-    const cfg: ReaderV2Config = options?.config
-        ? { ...DEFAULT_READER_CONFIG, ...options.config }
-        : DEFAULT_READER_CONFIG
-    const reader = new ReaderV2(cal, cfg)
+    const reader = new ReaderV2(cal, options?.config)
     return options?.allowTempo === false ? reader.readNoTempo(arrays) : reader.read(arrays)
 }
 

@@ -405,7 +405,9 @@ const detectedTiming = computed(
         mapDetectedTiming(detection.value, durationS.value, content.value.firstS),
 )
 const dismissedSuggestionIds = ref<ReadonlySet<string>>(new Set())
-const lastDetectWasForFit = ref(false)
+const showModelOutputs = ref(false)
+type AnalysisAction = 'detect' | 'fit' | 'inspect'
+let lastAnalysis: AnalysisAction = 'detect'
 
 watch(bgmBuffer, (_, previous) => {
     if (snap.value.target === 'detected') snap.value = { ...snap.value, target: 1 }
@@ -416,6 +418,7 @@ watch(bgmBuffer, (_, previous) => {
     playheadPosition.value = timeS
     selectDraft({ kind: 'flag', anchorId: anchorIdAt(draft.value, timeS) })
     detection.value = undefined
+    showModelOutputs.value = false
     dismissedSuggestionIds.value = new Set()
 })
 
@@ -466,19 +469,25 @@ const applyModelDetectResult = (model: CachedTimingModel, unchanged: boolean) =>
     }
 }
 
-const runDetect = async (forFitOnly = false) => {
+const runAnalysis = async (action: AnalysisAction) => {
     const buffer = bgmBuffer.value
     if (!buffer || isDetecting.value) return
-    if (!inspectorRef.value?.commitPendingField()) return
-    settleActivePreview('commit')
-    clearPreview()
-    lastFeedback.value = null
+    if (action !== 'inspect') {
+        if (!inspectorRef.value?.commitPendingField()) return
+        settleActivePreview('commit')
+        clearPreview()
+        lastFeedback.value = null
+    }
 
     const source = draft.value
     const selected = selection.value
-    lastDetectWasForFit.value = forFitOnly
+    lastAnalysis = action
     const model = await analyze()
     if (!model || bgmBuffer.value !== buffer) return
+    if (action === 'inspect') {
+        showModelOutputs.value = true
+        return
+    }
 
     const t = i18n.value.commands.timing
     const reason = model.result.fallback?.reason
@@ -497,7 +506,7 @@ const runDetect = async (forFitOnly = false) => {
         !contextMenuReq.value &&
         popup.value?.kind !== 'more' &&
         !timelineRef.value?.isDragging
-    if (!forFitOnly) {
+    if (action === 'detect') {
         applyModelDetectResult(model, unchanged)
     } else if (unchanged && selection.value === selected) {
         triggerFitPreview(model)
@@ -507,7 +516,7 @@ const runDetect = async (forFitOnly = false) => {
 }
 
 // The inspector mounts when the audio is ready, including after Choose Audio.
-if (settings.timingAutoDetect) watch(inspectorRef, () => void runDetect(), { once: true })
+if (settings.timingAutoDetect) watch(inspectorRef, () => void runAnalysis('detect'), { once: true })
 
 const triggerFitPreview = (model: CachedTimingModel) => {
     const preview = previewFitSectionWithModel(
@@ -606,7 +615,7 @@ const setLockLater = (locked: boolean) => {
 }
 
 const canFit = computed(() => !isDetecting.value && !timingPreview.value)
-const onFitAction = () => void runDetect(true)
+const onFitAction = () => void runAnalysis('fit')
 
 const onCancelPreview = () => {
     const index = fitPreview.value?.sectionIndex
@@ -1491,9 +1500,18 @@ const moreMenuItems = computed((): ManagerMenuItem[] => {
             group: t.view,
             label: i18n.value.settings.play.follow,
             checked: followEnabled.value,
+            toggle: true,
         },
         { key: 'view-zoom-section', group: t.view, label: t.zoomToSection },
         { key: 'view-whole-song', group: t.view, label: t.showWholeSong },
+        {
+            key: 'view-model',
+            group: t.view,
+            label: t.showModelOutputs,
+            checked: showModelOutputs.value,
+            toggle: true,
+            disabled: isDetecting.value,
+        },
     ]
 })
 
@@ -1508,7 +1526,10 @@ const onMoreMenuSelect = (key: string, keyboard: boolean) => {
     else if (key === 'view-follow') followEnabled.value = !followEnabled.value
     else if (key === 'view-zoom-section') onZoomToSection()
     else if (key === 'view-whole-song') timelineRef.value?.showWholeSong()
-    else onSectionMenuSelect(key)
+    else if (key === 'view-model') {
+        if (showModelOutputs.value) showModelOutputs.value = false
+        else void runAnalysis('inspect')
+    } else onSectionMenuSelect(key)
 }
 
 const contextMenuItems = computed((): ManagerMenuItem[] => {
@@ -1656,7 +1677,7 @@ const liveAnnouncement = computed(() => {
 
 const onStatusAction = (kind: TimingStatusState['kind']) => {
     if (kind === 'analyzing') cancelDetect()
-    else if (kind === 'analysisError') void runDetect(lastDetectWasForFit.value)
+    else if (kind === 'analysisError') void runAnalysis(lastAnalysis)
     else if (kind === 'fitPreview' || kind === 'suggestionPreview') onUsePreview()
     restoreDialogFocus(() => root.value)
 }
@@ -2178,7 +2199,7 @@ const workspaceGridStyle = computed(() =>
                         :disabled="isDetecting"
                         data-timing-detect
                         @mousedown.prevent
-                        @click="runDetect(false)"
+                        @click="runAnalysis('detect')"
                     >
                         {{ i18n.commands.timing.detect }}
                     </button>
@@ -2242,7 +2263,7 @@ const workspaceGridStyle = computed(() =>
             <div
                 v-else
                 class="timing-grid relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
-                :class="`timing-grid-${form}`"
+                :class="[`timing-grid-${form}`, { 'with-model': showModelOutputs }]"
                 :style="workspaceGridStyle"
             >
                 <div class="timing-area-transport min-w-0 overflow-hidden">
@@ -2292,6 +2313,7 @@ const workspaceGridStyle = computed(() =>
                             :snap="snap"
                             :lock-later="lockLater"
                             :model="cachedModel"
+                            :show-model-outputs="showModelOutputs && !keyboardOpen"
                             :suggestions="suggestions"
                             :note-times-s="content.noteTimesS"
                             :previewing="!!timingPreview"
@@ -2676,6 +2698,10 @@ const workspaceGridStyle = computed(() =>
     display: grid;
 }
 
+.timing-grid.with-model {
+    --timing-min-height: max(11rem, 225px);
+}
+
 .timing-grid-two {
     grid-template-columns: minmax(0, 1fr) 1px var(--timing-side, 272px);
     grid-template-rows: 3rem minmax(0, 1fr) 2.5rem 6.75rem 2.25rem 2.25rem;
@@ -2716,7 +2742,7 @@ const workspaceGridStyle = computed(() =>
 
 .timing-grid-short {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(9rem, 1fr) 2.25rem 2.25rem max-content;
+    grid-template-rows: minmax(var(--timing-min-height, 9rem), 1fr) 2.25rem 2.25rem max-content;
     grid-template-areas:
         'canvas'
         'transport'
@@ -2735,7 +2761,7 @@ const workspaceGridStyle = computed(() =>
 /* Put actions beside nudges to keep the status and preview controls visible. */
 @container (max-height: 14.5rem) {
     .timing-grid-land {
-        grid-template-rows: 2.125rem minmax(5.25rem, 1fr) 2.125rem;
+        grid-template-rows: 2.125rem minmax(var(--timing-min-height, 5.25rem), 1fr) 2.125rem;
         grid-template-areas:
             'transport stepper'
             'canvas    fields'

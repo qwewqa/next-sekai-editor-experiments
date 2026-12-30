@@ -209,7 +209,7 @@ The minimap strip (`src/editor/minimap/`) uses Canvas2D. The chart is Pixi on on
 
 ## Timing Editor
 
-The [Timing Editor](timing-editor.md) uses Canvas2D for its timeline and overview, both with audio seconds on the horizontal axis. The timeline and [readout](../src/editor/timing/TimingReadout.vue) share one reactive playhead, avoiding per-frame dialog updates in Vue. During playback in a stationary view, only the two cursors move. While panning, the timeline redraws each frame and the overview redraws only when the left edge of its box rounds to a different physical pixel. While paused or dragging, the canvas draws the playhead under the labels, handles and touch loupe.
+The [Timing Editor](timing-editor.md) uses Canvas2D for its timeline and overview, both with audio seconds on the horizontal axis. The timeline and [readout](../src/editor/timing/TimingReadout.vue) share one reactive playhead, avoiding per-frame dialog updates in Vue. The optional [model outputs](../src/editor/timing/TimingModelOutputs.vue) share the timeline's viewport and playhead. In a stationary view, playback updates the cursors and readouts without redrawing the plots. While panning, the timeline redraws each frame and the overview redraws only when the left edge of its box rounds to a different physical pixel. While paused or dragging, the canvas draws the playhead under the labels, handles and touch loupe.
 
 The [waveform and spectrum](../src/editor/timing/canvas/renderer.ts) stay dim enough to keep the grid legible over loud passages. Waveform peaks draw faintly and the RMS level draws more brightly, including in the overview. The spectrum takes most of the height, and dark outlines keep barlines visible over its brightest colors.
 

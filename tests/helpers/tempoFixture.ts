@@ -1,6 +1,6 @@
 import {
     DEFAULT_CALIBRATION,
-    FROZEN_READER_CODE_SHA256,
+    READER_CODE_SHA256,
     READER_VERSION,
     SCHEMA_VERSION,
 } from '../../src/tempoDetect/reader/calibration'
@@ -40,7 +40,7 @@ export function makeResult(sections: readonly ReaderV2Section[]): ReaderV2Result
         reader: {
             name: 'reader_v2',
             version: READER_VERSION,
-            code_sha256: FROZEN_READER_CODE_SHA256,
+            code_sha256: READER_CODE_SHA256,
             model: DEFAULT_CALIBRATION.model,
             calibration_sha256: DEFAULT_CALIBRATION.calibrationSha256,
             mode: 'full',

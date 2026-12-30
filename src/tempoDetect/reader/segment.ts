@@ -322,13 +322,11 @@ export function boundaryStands(
     const kind = isTempoStep ? 'step' : 'restart'
 
     if (isTempoStep) {
-        let rateReq = changing ? 4.0 : 7.0
-        let minReq = 60.0
+        // A displaced boundary mixes the two tempos in the confirmation window.
+        // A strong fit can stand on its own. The coverage test still needs confirmation.
         const confirmed = changing && thf.hasTempoLocal && thf.js >= cfg.jsConfirm && thf.thAgrees
-        if (confirmed) {
-            rateReq = cfg.thConfirmRate
-            minReq = cfg.thConfirmMin
-        }
+        const rateReq = changing ? cfg.thConfirmRate : 7
+        const minReq = changing ? cfg.thConfirmMin : 60
         if (nMin >= MIN_FIT_BEATS && gain >= minReq && rate >= rateReq) {
             stands = true
         }
@@ -395,7 +393,7 @@ export function acceptPass(
     mCount: number,
     tCenters: Float64Array | null,
     cfg: SegmentConfig,
-    ledger: CandidateRecord[],
+    ledger: CandidateRecord[] | null,
 ): Seg[] {
     let changed = true
     while (changed) {
@@ -411,7 +409,7 @@ export function acceptPass(
             )
             const [stands, cand] = boundaryStands(pk, a, b, one, changing, q, mCount, tCenters, cfg)
             if (!stands) {
-                if (cand) ledger.push(cand)
+                if (cand) ledger?.push(cand)
                 both.line = one
                 both.rejectedGain = Math.max(a.rejectedGain, b.rejectedGain)
                 segs.splice(j, 2, both)
@@ -421,6 +419,7 @@ export function acceptPass(
         }
     }
 
+    if (!ledger) return segs
     for (let j = 0; j < segs.length - 1; j++) {
         const a = segs[j]
         const b = segs[j + 1]
@@ -495,7 +494,7 @@ export function residualResplitPass(
     mCount: number,
     tCenters: Float64Array | null,
     cfg: SegmentConfig,
-    ledger: CandidateRecord[],
+    ledger: CandidateRecord[] | null,
 ): Seg[] {
     const newCuts: number[] = []
     for (const s of segs) {
@@ -682,7 +681,7 @@ export function refineBoundaries(
     return segs
 }
 
-export function mergeSame(pk: Peaks, segs: Seg[]): Seg[] {
+export function mergeSame(pk: Peaks, segs: Seg[], changing: boolean): Seg[] {
     let j = 0
     while (j < segs.length - 1) {
         const a = segs[j]
@@ -711,9 +710,16 @@ export function mergeSame(pk: Peaks, segs: Seg[]): Seg[] {
                         const cand = cands[ci]
                         if (cand && cand.cost < best.cost - TIE_EPS) best = cand
                     }
-                    both.line = best
-                    segs.splice(j, 2, both)
-                    continue
+                    // Nearly equal rates can still drift apart over a long section.
+                    // Allow at most the cost of one fully weighted outlier.
+                    if (
+                        !changing ||
+                        (usable(best) && best.cost <= a.line.cost + b.line.cost + F.CLIP)
+                    ) {
+                        both.line = best
+                        segs.splice(j, 2, both)
+                        continue
+                    }
                 }
             }
         }

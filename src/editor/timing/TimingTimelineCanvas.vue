@@ -55,6 +55,7 @@ import {
     snapForBeatEdit,
     snapForTimeEdit,
 } from './core'
+import TimingModelOutputs from './TimingModelOutputs.vue'
 import type {
     CachedTimingModel,
     CanvasContextMenuRequest,
@@ -82,6 +83,7 @@ const props = defineProps<{
     snap: SnapConfig
     lockLater: boolean
     model?: CachedTimingModel
+    showModelOutputs: boolean
     suggestions: readonly TimingSuggestion[]
     noteTimesS: readonly number[]
     previewing: boolean
@@ -107,6 +109,7 @@ const emit = defineEmits<{
 }>()
 
 const mainContainer = useTemplateRef<HTMLDivElement>('mainContainer')
+const modelPointerX = ref<number>()
 const mainCanvas = useTemplateRef<HTMLCanvasElement>('mainCanvas')
 const overviewCanvas = useTemplateRef<HTMLCanvasElement>('overviewCanvas')
 
@@ -143,7 +146,7 @@ const viewport = computed<TimingViewport>(() => ({
     heightPx: heightPx.value,
 }))
 
-// During playback only the two cursors move. While editing, paint the playhead
+// During playback the cursors move over the canvas. While editing, paint the playhead
 // under the selected grip, magnifier and readout on the canvas.
 const canvasPlayhead = computed(() =>
     props.isPlaying && !readout.value && !loupeState.value ? undefined : props.playhead.timeS,
@@ -750,6 +753,9 @@ const onMainPointerMove = (event: PointerEvent) => {
     const el = mainCanvas.value
     if (!el) return
     const pt = localPoint(el, event)
+    if (props.showModelOutputs && event.pointerType === 'mouse') {
+        modelPointerX.value = pt.x
+    }
     if (activePointers.has(event.pointerId)) {
         activePointers.set(event.pointerId, pt)
     }
@@ -991,6 +997,7 @@ const finishMainPointer = (event: PointerEvent) => {
 }
 
 const onMainPointerLeave = () => {
+    modelPointerX.value = undefined
     if (!isDragging.value) {
         hoveredTarget.value = null
         cursorClass.value = 'cursor-default'
@@ -1133,6 +1140,11 @@ const revealTime = (timeS: number) => {
     const margin = passageInView(startS.value + span) ? 0 : 0.1
     if (position >= margin && position <= 1 - margin) return
     startS.value = clampStartS(timeS - span * 0.25)
+}
+
+const onModelSeek = (timeS: number) => {
+    userPannedDuringPlay.value = false
+    emit('seek', timeS)
 }
 
 // --- Overview Strip Interaction ---
@@ -1316,6 +1328,7 @@ defineExpose({
     >
         <div
             class="timing-overview relative shrink-0 overflow-hidden border-b border-white/10 bg-bg"
+            :class="{ 'with-model': showModelOutputs }"
             :style="{ height: `${overviewHeightPx}px` }"
         >
             <canvas
@@ -1376,6 +1389,18 @@ defineExpose({
                 </g>
             </svg>
         </div>
+        <TimingModelOutputs
+            v-if="showModelOutputs && model"
+            :model
+            :viewport
+            :dpr
+            :duration-s
+            :playhead
+            :timeline-x="modelPointerX"
+            :before-interact
+            @seek="onModelSeek"
+            @wheel="onWheel"
+        />
     </div>
 </template>
 
@@ -1386,6 +1411,12 @@ defineExpose({
 
 @container (max-height: 8rem) {
     .timing-overview {
+        display: none;
+    }
+}
+
+@container (max-height: 17rem) {
+    .timing-overview.with-model {
         display: none;
     }
 }

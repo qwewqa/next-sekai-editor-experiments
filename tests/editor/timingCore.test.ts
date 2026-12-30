@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { maxBeat } from '../../src/chart/limits'
 import { validateChart } from '../../src/chart/validate'
+import { sampleModel } from '../../src/editor/timing/canvas/modelOutputs'
 import {
     addSection,
     alignBar,
@@ -53,9 +54,11 @@ import {
     type DetectedTiming,
     type PreviewClickWatermark,
 } from '../../src/editor/timing/core'
+import { modelProbabilities } from '../../src/editor/timing/core/modelCache'
 import { readTimingPositions, summarizePositions } from '../../src/editor/timing/core/positions'
 import type { TimingDraft, TimingEditResult } from '../../src/editor/timing/types'
 import { createState } from '../../src/state'
+import { ReaderV2 } from '../../src/tempoDetect/reader'
 import { DEFAULT_FROZEN_LATENCY_S } from '../../src/tempoDetect/reader/calibration'
 import { FPS, TEMPO_CLASSES } from '../../src/tempoDetect/reader/primitives'
 import type { InferenceOutput, ReaderV2Result } from '../../src/tempoDetect/types'
@@ -115,7 +118,7 @@ function makeSyntheticLogits(
     const tempoFrames = Math.floor(frames / 4)
     const beat = new Float32Array(frames).fill(-6)
     const bar = new Float32Array(frames).fill(-6)
-    const tempo = new Float32Array(tempoFrames * TEMPO_CLASSES)
+    const tempoProbabilities = new Float32Array(tempoFrames * TEMPO_CLASSES).fill(1 / TEMPO_CLASSES)
 
     const stamp = (arr: Float32Array, times: readonly number[], peakVal: number) => {
         for (const t of times) {
@@ -136,7 +139,8 @@ function makeSyntheticLogits(
         result: { ...makeResult([]), beats: beatTimesS, downbeats: barTimesS, ...overrides },
         backend: 'wasm',
         elapsedMs: 12,
-        logits: { beat, bar, tempo, frames, tempoFrames },
+        logits: { beat, bar },
+        tempoProbabilities,
     }
 }
 
@@ -1222,6 +1226,26 @@ test('zooming out reduces subdivisions to beats, bars and then every second bar'
     assert.equal(computeActiveGridStepBeats(120, 4, 1, 80), 1)
     const steps = [64, 63, 16, 15, 5, 4].map((zoom) => computeActiveGridStepBeats(120, 4, 2, zoom))
     assert.deepEqual(steps, [0.5, 1, 1, 4, 4, 8])
+})
+
+test('the model view samples calibrated probabilities at the nearest frame and its tempo row', () => {
+    const output = makeSyntheticLogits(0.18, [0.06], [0.08])
+    const { beat, bar } = output.logits
+    const remaining = 0.25 / (TEMPO_CLASSES - 1)
+    output.tempoProbabilities.fill(remaining, TEMPO_CLASSES)
+    output.tempoProbabilities[TEMPO_CLASSES + 12] = 0.75
+    const reader = new ReaderV2()
+    const data = modelProbabilities(buildCachedTimingModel(output))
+    const first = sampleModel(data, 0.06)
+    assert.equal(first?.bucket, 0)
+    assert.equal(first.beat, reader.beatCal.probScalar(beat[3]!))
+    const next = sampleModel(data, 0.08)
+    assert.equal(next?.bucket, 12)
+    assert.equal(next.tempo, 0.75)
+    assert.equal(next.downbeat, reader.barCal.probScalar(bar[4]!))
+    assertClose(sampleModel(data, 0.08, 0)!.tempo!, remaining)
+    assert.equal(sampleModel(data, -0.001), undefined)
+    assert.equal(sampleModel(data, 0.16)?.tempo, undefined)
 })
 
 test('Fit needs the beats shown in the timeline', () => {

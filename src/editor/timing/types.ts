@@ -27,6 +27,8 @@ export type CachedTimingModel = {
     /** Beat and downbeat logits at 50 fps, sanitized once for Fit. */
     readonly beat: Float64Array
     readonly bar: Float64Array
+    /** Row-major 12.5 Hz tempo probabilities. */
+    readonly tempoProbabilities: Float32Array
     /** Calibrated beat peak timestamps in audio seconds (latency-compensated). */
     readonly beatPeakTimes: Float64Array
     /** Calibrated beat peak probabilities in `(0, 1)`. */

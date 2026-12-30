@@ -109,17 +109,18 @@ export type InferenceLogits = {
     readonly beat: Float32Array
     /** 50 fps bar (downbeat) logits (length = frames). */
     readonly bar: Float32Array
-    /** Flat row-major 12.5 Hz coarse tempo logits (tempoFrames * 24) or 50 fps (frames * 24). */
+    /** Flat row-major 50 fps tempo logits (frames * 24). */
     readonly tempo: Float32Array
     readonly frames: number
-    readonly tempoFrames: number
 }
 
 export type InferenceOutput = {
     readonly result: ReaderV2Result
     readonly backend: InferenceBackend
     readonly elapsedMs: number
-    readonly logits: InferenceLogits
+    readonly logits: Pick<InferenceLogits, 'beat' | 'bar'>
+    /** Row-major 12.5 Hz tempo probabilities, 24 classes per row. */
+    readonly tempoProbabilities: Float32Array
 }
 
 export class TempoDetectError extends Error {

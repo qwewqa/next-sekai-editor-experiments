@@ -114,7 +114,6 @@ export class WindowStitcher {
             bar,
             tempo,
             frames: n,
-            tempoFrames: Math.floor(n / STRIDE),
         }
     }
 }

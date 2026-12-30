@@ -38,7 +38,9 @@ import {
     TIMELINE_RULER_HEIGHT,
     unpackRgba,
 } from '../../src/editor/timing/canvas'
+import { rasterizeTempo } from '../../src/editor/timing/canvas/modelOutputs'
 import type { TimingSuggestion } from '../../src/editor/timing/types'
+import { TEMPO_CLASSES } from '../../src/tempoDetect/reader/primitives'
 import type { ReaderV2WeakRegion } from '../../src/tempoDetect/types'
 import { FFT_BINS, FFT_ONSET_BINS } from '../../src/waveform/fft'
 import { SPECTRUM_TILE_DURATION } from '../../src/waveform/queue'
@@ -719,7 +721,25 @@ test('the overview gives a narrow viewport extra room for a fingertip', () => {
     assert.equal(hitTestOverview(150, 360, 120, narrow, 'touch').kind, 'overview-track')
 })
 
-test('suggestion text meets the ruler contrast minimum in both themes', () => {
+test('the tempo plot aligns rows to audio frames and clears old pixels after a pan', () => {
+    const tempo = new Float32Array(2 * TEMPO_CLASSES)
+    tempo[0] = 1
+    tempo[tempo.length - 1] = 1
+    const width = 8
+    const image = { width, data: new Uint8ClampedArray(width * TEMPO_CLASSES * 4) }
+    const pixels = new Uint32Array(image.data.buffer)
+    const view = { startS: 0, pxPerSecond: 50, widthPx: width, heightPx: TEMPO_CLASSES }
+    rasterizeTempo(image, tempo, view, 0.16, 'dark')
+    const lut = getScalogramLut('dark')
+    const off = lut[0]
+    const on = lut[255]
+    assert.deepEqual([...pixels.slice(0, width)], [off, off, off, off, on, on, on, on])
+    assert.deepEqual([...pixels.slice(-width)], [on, on, on, on, off, off, off, off])
+    rasterizeTempo(image, tempo, { ...view, startS: 0.08 }, 0.16, 'dark')
+    assert.deepEqual([...pixels.slice(0, width)], [on, on, on, on, 0, 0, 0, 0])
+})
+
+test('suggestions and model outputs meet the contrast minimum in both themes', () => {
     const luminance = (hex: string) =>
         relLuminance(
             parseInt(hex.slice(1, 3), 16),
@@ -728,7 +748,13 @@ test('suggestion text meets the ruler contrast minimum in both themes', () => {
         )
     for (const theme of ['light', 'dark'] as const) {
         const palette = getTimingCanvasPalette(theme)
-        const ratio = (luminance(palette.candidate) + 0.05) / (luminance(palette.rulerBg) + 0.05)
-        assert.ok(ratio >= 4.5, `${theme}: ${ratio}`)
+        for (const [text, bg] of [
+            [palette.candidate, palette.rulerBg],
+            [palette.modelBeat, palette.detectedLaneBg],
+            [palette.modelDownbeat, palette.detectedLaneBg],
+        ] as const) {
+            const ratio = (luminance(text) + 0.05) / (luminance(bg) + 0.05)
+            assert.ok(ratio >= 4.5, `${theme}: ${text} on ${bg}: ${ratio}`)
+        }
     }
 })

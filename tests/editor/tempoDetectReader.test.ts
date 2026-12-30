@@ -1,15 +1,19 @@
 import fc from 'fast-check'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { gunzipSync } from 'node:zlib'
 import {
     DEFAULT_CALIBRATION,
+    DEFAULT_READER_CONFIG,
+    foldedClass,
     formatHalfBeats,
     FPS,
-    FROZEN_READER_CODE_SHA256,
     HEAD_STRIDE,
     js2Divergence,
+    READER_CODE_SHA256,
+    READER_VERSION,
     readTempoMap,
     readTempoMapNoTempo,
     roundHalfUp,
@@ -17,7 +21,15 @@ import {
     TEMPO_CLASSES,
 } from '../../src/tempoDetect/reader'
 import { kept } from '../../src/tempoDetect/reader/fit'
+import { bestPath, globalSegments, refitPath } from '../../src/tempoDetect/reader/globalPath'
+import type { Peaks } from '../../src/tempoDetect/reader/primitives'
 import { sortedMedian } from '../../src/tempoDetect/reader/primitives'
+import {
+    fitSegments,
+    mergeSame,
+    refineBoundaries,
+    usable,
+} from '../../src/tempoDetect/reader/segment'
 import type { ReaderV2Result } from '../../src/tempoDetect/types'
 
 type ParityCase = {
@@ -115,11 +127,40 @@ test('the default calibration matches the reference fixtures', () => {
     assert.equal(DEFAULT_CALIBRATION.calibrationSha256, bundle.calibration_sha256)
 })
 
-test('Reader v2 achieves exact structural and <= 1e-9 float parity across all 8 synthetic fixtures', () => {
+// The reference reports local candidate windows. On changing tracks we now
+// report the actual joins. Keep the reference timing and confidence checks.
+function expectedResult(item: ParityCase): ReaderV2Result {
+    const { reader, sections, change_candidates } = item.expected
+    const changed = item.name === 'parity_step_120_150' || item.name === 'parity_multi_3sec'
+    const candidates = changed
+        ? change_candidates.map((c, i) => {
+              const before = sections[i]!
+              const after = sections[i + 1]!
+              return {
+                  ...c,
+                  old_bpm: before.bpm,
+                  new_bpm: after.bpm,
+                  t_s: after.start_s,
+                  score: Math.min(before.confidence, after.confidence),
+                  window_s: [after.start_s, after.start_s] as const,
+              }
+          })
+        : change_candidates
+    return {
+        ...item.expected,
+        reader: { ...reader, version: READER_VERSION, code_sha256: READER_CODE_SHA256 },
+        change_candidates: candidates,
+    }
+}
+
+test('reference timing and confidence match all eight fixtures within 1e-9', () => {
     assert.equal(bundle.schema, 'reader-v2-parity-fixtures/1')
     assert.equal(bundle.fps, FPS)
     assert.equal(bundle.cases.length, 8)
-    assert.equal(bundle.code_sha256, FROZEN_READER_CODE_SHA256)
+    assert.equal(
+        bundle.code_sha256,
+        'abec35e7a33c545b8c34ca9b59677c520b865861c5ed6b9e8fa313010ee65d4c',
+    )
 
     for (const item of bundle.cases) {
         const beat = Float32Array.from(item.inputs.beat)
@@ -133,7 +174,7 @@ test('Reader v2 achieves exact structural and <= 1e-9 float parity across all 8 
                 },
             },
         )
-        assertParity(actual2d, item.expected, item.name)
+        assertParity(actual2d, expectedResult(item), item.name)
 
         // A frame for every beat logit, or one for each worker stride.
         for (const stride of [1, HEAD_STRIDE]) {
@@ -147,7 +188,7 @@ test('Reader v2 achieves exact structural and <= 1e-9 float parity across all 8 
                 stride === 1
                     ? readTempoMap({ beat, bar, tempo })
                     : readTempoMap({ beat, bar, tempo, tempoFrames: frames })
-            assertParity(actual, item.expected, `${item.name} [stride ${stride}]`)
+            assertParity(actual, expectedResult(item), `${item.name} [stride ${stride}]`)
         }
     }
 })
@@ -329,4 +370,306 @@ test('the median matches a full sort without reordering the residuals', () => {
             },
         ),
     )
+})
+
+function pulseStep(from: number, to: number, beatsAfter: number, leadS = 0, drop = 0) {
+    const cut = 0.5 + (32 * 60) / from
+    const n = Math.ceil((cut + (beatsAfter * 60) / to) * FPS)
+    const beat = new Float32Array(n).fill(-8)
+    const bar = beat.slice()
+    const tempo = new Float32Array(n * TEMPO_CLASSES).fill(-5)
+    for (let k = -32; k < beatsAfter; k++) {
+        if (k < 0 && k >= -drop) continue
+        const frame = Math.round((cut + (k * 60) / (k < 0 ? from : to)) * FPS)
+        beat[frame] = 7
+        if (k % 4 === 0) bar[frame] = 8
+    }
+    for (let i = 0; i < n; i++) {
+        const period = 60 / (i / FPS < cut - leadS ? from : to)
+        tempo[i * TEMPO_CLASSES + foldedClass(period)] = 5
+    }
+    return { beat, bar, tempo, cut }
+}
+
+test('a short 150 to 225 change survives when the tempo estimate leads the pulse', () => {
+    const input = pulseStep(150, 225, 16, 2)
+    // Keep the pulse just above the calibrated beat threshold.
+    for (let i = 0; i < input.beat.length; i++) {
+        if (input.beat[i] === 7) input.beat[i] = 1.5
+    }
+    const result = readTempoMap(input)
+    assertAllFiniteJson(result)
+    assert.deepEqual(
+        result.sections.map((s) => s.bpm),
+        [150, 225],
+    )
+    assert.ok(Math.abs(result.sections[1]!.start_s - input.cut) < 0.02)
+    assert.deepEqual(readTempoMap(input), result)
+})
+
+test('the reader keeps 3:2 changes across a gap in either direction', () => {
+    for (const [from, to] of [
+        [120, 180],
+        [180, 120],
+    ] as const) {
+        const input = pulseStep(from, to, 32, 0, 2)
+        const result = readTempoMap(input)
+        assert.deepEqual(
+            result.sections.map((s) => s.bpm),
+            [from, to],
+        )
+        assert.ok(Math.abs(result.sections[1]!.start_s - input.cut) < 0.02)
+    }
+})
+
+test('triplet fills and octave changes keep a single pulse', () => {
+    const fill = pulseStep(120, 120, 32)
+    for (let k = 0; k < 16; k++) {
+        for (const f of [1 / 3, 2 / 3]) {
+            fill.beat[Math.round((fill.cut + (k + f) * 0.5) * FPS)] = 4
+        }
+    }
+    assert.deepEqual(
+        readTempoMap(fill).sections.map((s) => s.bpm),
+        [120],
+    )
+    for (const input of [pulseStep(90, 180, 32), pulseStep(180, 90, 32)]) {
+        assert.equal(readTempoMap(input).sections.length, 1)
+    }
+})
+
+test('the reader identifies the decoder sources', () => {
+    const hash = createHash('sha256')
+    for (const name of [
+        'bars',
+        'calibration',
+        'decode',
+        'fit',
+        'globalPath',
+        'primitives',
+        'segment',
+        'tempo',
+    ]) {
+        const file = name + '.ts'
+        const source = readFileSync(
+            new URL('../../src/tempoDetect/reader/' + file, import.meta.url),
+            'utf8',
+        )
+        hash.update(file + '\0')
+        hash.update(source.replaceAll('\r\n', '\n').replace(READER_CODE_SHA256, '<digest>'))
+    }
+    assert.equal(READER_CODE_SHA256, hash.digest('hex'))
+})
+
+test('on changing tracks a downbeat can place the join after two missing beats', () => {
+    const cut = 1 + (32 * 60) / 140
+    const pk = gridPeaks([
+        ...Array.from({ length: 30 }, (_, i) => 1 + (i * 60) / 140 + (i === 29 ? 0.02 : 0)),
+        ...Array.from({ length: 32 }, (_, i) => cut + (i * 60) / 190),
+    ])
+    const bars = gridPeaks([cut])
+    const split = (bonus: number) => refineBoundaries(pk, bars, spans(pk, [0, 30]), bonus)[1]?.i0
+    assert.equal(split(DEFAULT_READER_CONFIG.refineBonus), 29)
+    assert.equal(split(DEFAULT_READER_CONFIG.changingRefineBonus), 30)
+})
+
+test('a triplet fill on a changing track keeps the later tempo change', () => {
+    const input = pulseStep(120, 180, 32)
+    for (const beats of [8, 16]) {
+        for (let k = -8 - beats; k < -8; k++) {
+            for (const f of [1 / 3, 2 / 3]) {
+                input.beat[Math.round((input.cut + (k + f) * 0.5) * FPS)] = 4
+            }
+        }
+        const result = readTempoMap(input)
+        // A long fill can already produce a third section at triple tempo in the baseline.
+        assert.ok(result.sections.length <= (beats === 8 ? 2 : 3))
+        if (beats === 8)
+            assert.deepEqual(
+                result.sections.map((s) => s.bpm),
+                [120, 180],
+            )
+        assert.ok(Math.abs(result.sections.at(-1)!.start_s - input.cut) < 0.02)
+    }
+})
+
+test('global segmentation scores the same path as exhaustive interval search', () => {
+    const grids = [
+        { origin: 0, period: 0.4 },
+        { origin: 4, period: 0.3 },
+        { origin: 7, period: 0.5 },
+    ]
+    const bars = Float64Array.of(4.02, 7)
+    for (const offset of [0, 0.025, -0.04]) {
+        const times = Float64Array.from({ length: 31 }, (_, i) =>
+            i < 10 ? i * 0.4 : i < 20 ? 4 + (i - 10) * 0.3 + offset : 7 + (i - 20) * 0.5,
+        )
+        const weights = times.map((_, i) => (i % 4 === 0 ? 0.72 : 0.99))
+        const got = bestPath(times, weights, bars, grids)
+        assert.ok(got)
+        // Evaluate every legal span with every grid directly, without prefix sums.
+        function span(start: number, end: number) {
+            return Math.max(
+                ...grids.map(({ origin, period }) => {
+                    function match(i: number) {
+                        const t = times[i]!
+                        const near = origin + period * Math.round((t - origin) / period)
+                        return Math.max(0, 1 - ((near - t) / 0.035) ** 2)
+                    }
+                    let score = 0
+                    if (start > 0) score -= 2 * (1 - match(start))
+                    if (end < times.length) {
+                        score -= 6 + 1.6 * (1 - match(end))
+                        if (bars.some((t) => Math.abs(t - times[end]!) <= 0.07)) score += 1.5
+                    }
+                    for (let j = start; j < end; j++) score += weights[j]! * match(j)
+                    return score
+                }),
+            )
+        }
+        function exhaustive(j: number): number {
+            let high = span(j, times.length)
+            for (let end = j + 8; end <= times.length - 8; end++)
+                high = Math.max(high, span(j, end) + exhaustive(end))
+            return high
+        }
+        const score = got.starts.reduce(
+            (total, j, i) => total + span(j, got.starts[i + 1] ?? times.length),
+            0,
+        )
+        assert.ok(Math.abs(score - exhaustive(0)) < 1e-8)
+        assert.ok(Math.abs(score - got.score) < 1e-8)
+        if (offset === 0) assert.deepEqual(got.starts, [0, 10, 20])
+    }
+})
+
+test('the reader publishes the chosen tempo changes and leaves beat-only calls alone', () => {
+    for (const [from, to, drop] of [
+        [150, 225, 0],
+        [180, 120, 2],
+    ] as const) {
+        const input = pulseStep(from, to, 32, 0, drop)
+        const result = readTempoMap(input)
+        assertAllFiniteJson(result)
+        assert.equal(result.reader.version, '2.2.0')
+        assert.equal(result.reader.code_sha256, READER_CODE_SHA256)
+        assert.deepEqual(
+            result.sections.map((s) => s.bpm),
+            [from, to],
+        )
+        assert.ok(Math.abs(result.sections[1]!.start_s - input.cut) < 0.02)
+        assert.deepEqual(
+            result.change_candidates.map((c) => [c.t_s, c.old_bpm, c.new_bpm, c.accepted]),
+            [[result.sections[1]!.start_s, from, to, true]],
+        )
+        assert.deepEqual(readTempoMap(input), result)
+        const beatOnly = readTempoMapNoTempo(input)
+        assert.deepEqual(beatOnly, readTempoMap({ beat: input.beat, bar: input.bar }))
+    }
+})
+
+test('global segmentation keeps the local run if capped, too short or missing usable fits', () => {
+    for (const n of [15, 32, 1801]) {
+        const times = Float64Array.from({ length: n }, (_, i) => i * 0.01)
+        const peaks = { times, probs: times.map(() => 1), logits: times.map(() => 7) }
+        const base = { i0: 0, i1: n, run: 0, line: null, rejectedGain: 1, margin: 0, factor: 1 }
+        const result = globalSegments(peaks, peaks, [[0, n]], [base])
+        assert.equal(result.length, 1)
+        assert.equal(result[0], base)
+    }
+})
+
+test('the peak before a join can support both grids but earns credit only once', () => {
+    const times = Float64Array.from({ length: 40 }, (_, i) =>
+        i < 20 ? i * 0.4 : 8 + (i - 20) * 0.42,
+    )
+    const path = bestPath(
+        times,
+        times.map(() => 1),
+        Float64Array.of(8),
+        [
+            { origin: 0, period: 0.4 },
+            { origin: 8, period: 0.42 },
+        ],
+    )
+    assert.deepEqual(path?.starts, [0, 20])
+    assert.equal(path?.score, 40 - 6 + 1.5)
+})
+
+function gridPeaks(times: number[]) {
+    const t = Float64Array.from(times)
+    return { times: t, probs: t.map(() => 1), logits: t.map(() => 7) }
+}
+
+function spans(pk: Peaks, starts: number[]) {
+    return fitSegments(
+        pk,
+        starts.map((i0, i) => ({
+            i0,
+            i1: starts[i + 1] ?? pk.times.length,
+            run: 0,
+            line: null,
+            margin: 0,
+            rejectedGain: 0,
+            factor: 1,
+        })),
+    )
+}
+
+test('a short fit can use the next peak without losing the next section', () => {
+    const pk = gridPeaks([
+        ...Array.from({ length: 7 }, (_, i) => i * 0.5),
+        3.25,
+        3.5,
+        ...Array.from({ length: 16 }, (_, i) => 4 + i * 0.4),
+    ])
+    const parts = spans(pk, [0, 8])
+    assert.equal(usable(parts[0]!.line), false)
+    const base = spans(pk, [0])
+    const result = refitPath(pk, parts, base)
+    assert.deepEqual(
+        result.map((s) => s.i0),
+        [0, 9],
+    )
+    assert.ok(result.every((s) => usable(s.line)))
+    assert.deepEqual(
+        base.map((s) => s.i0),
+        [0],
+    )
+})
+
+test('a partial refit keeps shared boundaries without adding sections', () => {
+    const pk = gridPeaks([
+        ...Array.from({ length: 16 }, (_, i) => i * 0.5),
+        ...Array.from({ length: 16 }, (_, i) => 8 + i * 0.4),
+        14.4,
+        14.76,
+        15.35,
+        15.82,
+        16.41,
+        17.1,
+        17.33,
+        18.48,
+    ])
+    const parts = spans(pk, [0, 16, 32])
+    assert.equal(usable(parts[2]!.line), false)
+    const simpler = spans(pk, [0, 32])
+    assert.equal(refitPath(pk, spans(pk, [0, 16, 32]), simpler), simpler)
+    const base = spans(pk, [0, 8, 32])
+    const result = refitPath(pk, parts, base)
+    assert.deepEqual(
+        result.map((s) => s.i0),
+        [0, 16, 32],
+    )
+    assert.equal(result.at(-1), base.at(-1))
+})
+
+test('merging nearby tempos must preserve the timing of both sections', () => {
+    const pk = gridPeaks([
+        ...Array.from({ length: 48 }, (_, i) => i * 0.4),
+        ...Array.from({ length: 48 }, (_, i) => 19.2 + i * 0.4018),
+    ])
+    assert.equal(mergeSame(pk, spans(pk, [0, 48]), true).length, 2)
+    const same = gridPeaks(Array.from({ length: 96 }, (_, i) => i * 0.4))
+    assert.equal(mergeSame(same, spans(same, [0, 48]), true).length, 1)
 })

@@ -156,6 +156,7 @@ export const cacheSteadyTempo = (
                 result,
                 beat: logits(beatTimes),
                 bar: logits(barTimes),
+                tempoProbabilities: new Float32Array(100 * 24).fill(1 / 24),
                 beatPeakTimes: beatTimes,
                 beatPeakProbs: Float64Array.from(beatTimes, () => 0.9),
                 barPeakTimes: barTimes,

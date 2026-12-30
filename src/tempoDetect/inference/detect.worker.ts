@@ -1,4 +1,4 @@
-import { readTempoMap } from '../reader'
+import { ReaderV2 } from '../reader'
 import {
     TempoDetectError,
     type InferenceBackend,
@@ -10,7 +10,7 @@ import { unpackModelBundle } from './brotli'
 import { fetchModelBundle, fetchModelConfig, fetchWasmBinary } from './fetchAssets'
 import type { ModelConfig } from './manifest'
 import { computeLogMel } from './mel'
-import { downsampleTempoTo125Hz, type FromDetectWorker, type ToDetectWorker } from './protocol'
+import type { FromDetectWorker, ToDetectWorker } from './protocol'
 import { WasmInferenceEngine } from './wasmEngine'
 import { WebGL2FallbackError, WebGL2InferenceEngine } from './webgl2Engine'
 
@@ -109,15 +109,23 @@ async function detect(request: ToDetectWorker) {
         })
         const { logits, backend } = await runInference(request, mel, frames, cfg, graphs)
         progress({ phase: 'decode', backend })
-        const result = readTempoMap(logits)
+        const { result, tempoProbabilities } = new ReaderV2().readWithTempo(logits)
         const elapsedMs = Math.round(performance.now() - startTime)
-        const tempo = downsampleTempoTo125Hz(logits.tempo, logits.tempoFrames)
+        const { beat, bar } = logits
+        // Transfer only the rows used by the reader, at the same precision as the beat logits.
+        const tempo = new Float32Array(tempoProbabilities)
         post(
             {
                 type: 'result',
-                output: { result, backend, elapsedMs, logits: { ...logits, tempo } },
+                output: {
+                    result,
+                    backend,
+                    elapsedMs,
+                    logits: { beat, bar },
+                    tempoProbabilities: tempo,
+                },
             },
-            [logits.beat.buffer, logits.bar.buffer, tempo.buffer],
+            [beat.buffer, bar.buffer, tempo.buffer],
         )
     } catch (error) {
         const code: InferenceErrorCode =

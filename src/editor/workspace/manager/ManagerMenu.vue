@@ -26,8 +26,9 @@ export type ManagerMenuItem = {
     /** Choice items omit it: their slot holds the check mark instead. */
     icon?: Component
     disabled?: boolean
-    /** Makes the item one choice of a radio group, checked or not. */
+    /** One choice in a radio group unless this is an independent toggle. */
     checked?: boolean
+    toggle?: boolean
     /** Destructive items are set apart and tinted. */
     destructive?: boolean
     /** Starts a new section of related items. */
@@ -111,11 +112,9 @@ const place = () => {
 }
 
 const buttons = () =>
-    [
-        ...(menu.value?.querySelectorAll<HTMLButtonElement>(
-            '[role="menuitem"], [role="menuitemradio"]',
-        ) ?? []),
-    ].filter((button) => !button.disabled)
+    [...(menu.value?.querySelectorAll<HTMLButtonElement>('button[data-menu-key]') ?? [])].filter(
+        (button) => !button.disabled,
+    )
 
 let active = true
 
@@ -311,7 +310,13 @@ const onSelect = (event: MouseEvent, item: ManagerMenuItem) => {
                             />
                             <button
                                 type="button"
-                                :role="item.checked === undefined ? 'menuitem' : 'menuitemradio'"
+                                :role="
+                                    item.checked === undefined
+                                        ? 'menuitem'
+                                        : item.toggle
+                                          ? 'menuitemcheckbox'
+                                          : 'menuitemradio'
+                                "
                                 :aria-checked="item.checked"
                                 tabindex="-1"
                                 class="manager-menu-item popup-item"

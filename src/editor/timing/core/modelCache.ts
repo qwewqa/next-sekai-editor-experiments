@@ -13,7 +13,12 @@ const modelCache = new WeakMap<AudioBuffer, CachedTimingModel>()
 
 const beatCal = new Platt(DEFAULT_FROZEN_BEAT_A, DEFAULT_FROZEN_BEAT_B)
 
-// Keep the inputs Fit reuses for each section. The reader has already decoded the tempo.
+export const modelProbabilities = (model: CachedTimingModel) => ({
+    beat: beatCal.prob(model.beat),
+    downbeat: DEFAULT_CALIBRATION.barPlatt.prob(model.bar),
+    tempo: model.tempoProbabilities,
+})
+
 export const buildCachedTimingModel = (output: InferenceOutput): CachedTimingModel => {
     const logits = output.logits
 
@@ -39,6 +44,7 @@ export const buildCachedTimingModel = (output: InferenceOutput): CachedTimingMod
 
     return {
         result: output.result,
+        tempoProbabilities: output.tempoProbabilities,
         beat,
         bar,
         beatPeakTimes: beatPeaks.times,

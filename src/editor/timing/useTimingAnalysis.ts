@@ -9,7 +9,7 @@ import {
 
 type AnalysisError = { readonly kind: 'load' | 'analyze'; readonly detail: string }
 
-/** Detect and Fit share one request and one result per audio buffer. */
+/** Detect, Fit and Show Model Outputs share one request and one result per audio buffer. */
 export const useTimingAnalysis = (source: Readonly<Ref<AudioBuffer | undefined>>) => {
     const cachedModel = shallowRef(getCachedTimingModel(source.value))
     const progress = shallowRef<InferenceProgress>()

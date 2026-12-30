@@ -1724,13 +1724,13 @@ test.describe('Manual timing', () => {
         await page.keyboard.press('Space')
         await dialog.locator('[data-timing-more]').click()
         const moreMenu = dialog.getByRole('menu', { name: 'More Actions' })
-        const followItem = moreMenu.getByRole('menuitemradio', { name: 'Follow' })
+        const followItem = moreMenu.getByRole('menuitemcheckbox', { name: 'Follow' })
         await expect(followItem).toHaveAttribute('aria-checked', 'true')
         await followItem.click()
         await expect(moreMenu).toHaveCount(0)
 
         await dialog.locator('[data-timing-more]').click()
-        await expect(moreMenu.getByRole('menuitemradio', { name: 'Follow' })).toHaveAttribute(
+        await expect(moreMenu.getByRole('menuitemcheckbox', { name: 'Follow' })).toHaveAttribute(
             'aria-checked',
             'false',
         )
@@ -1748,7 +1748,7 @@ test.describe('Manual timing', () => {
 
         // Re-enable Follow during playback.
         await dialog.locator('[data-timing-more]').click()
-        await moreMenu.getByRole('menuitemradio', { name: 'Follow' }).click()
+        await moreMenu.getByRole('menuitemcheckbox', { name: 'Follow' }).click()
         await expect
             .poll(async () => {
                 const vp = await readViewport(timeline)

@@ -123,7 +123,7 @@ For a quick check, run `npm run test:browser:smoke`. It opens, edits and preview
 For a change to one area, run its specs by path. For example, to check [the Timing Editor](docs/timing-editor.md#checks), run
 
 ```sh
-npx playwright test tests/browser/timingEditor.spec.ts tests/browser/timingDetectInference.spec.ts --project=chromium --repeat-each=3
+npx playwright test tests/browser/timingEditor.spec.ts tests/browser/timingDetectInference.spec.ts tests/browser/timingModelOutputs.spec.ts --project=chromium --repeat-each=3
 ```
 
 Run each new or changed spec three times before merging it. Fix a test that passes only on a retry. For a Preview change, also run the affected files in [`previewHostSpecs`](playwright.config.ts) with `--project=chromium-worker`. This project draws the preview in a worker. Tag a test of controls shared by both hosts `@previewMain` to run it just once.

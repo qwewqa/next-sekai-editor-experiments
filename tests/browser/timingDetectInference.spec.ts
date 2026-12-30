@@ -64,8 +64,8 @@ test('WebGL 2 and WebAssembly agree within 1e-3 on the same audio', async ({ pag
         const maxDiff = (output: typeof wasmOut) => {
             const diff = { beat: 0, bar: 0, tempo: 0 }
             for (const head of ['beat', 'bar', 'tempo'] as const) {
-                const a = output.logits[head]
-                const b = wasmOut.logits[head]
+                const a = head === 'tempo' ? output.tempoProbabilities : output.logits[head]
+                const b = head === 'tempo' ? wasmOut.tempoProbabilities : wasmOut.logits[head]
                 if (!a.length || a.length !== b.length)
                     throw new Error(
                         `${head} lengths differ or are empty (${a.length}, ${b.length})`,
@@ -79,6 +79,7 @@ test('WebGL 2 and WebAssembly agree within 1e-3 on the same audio', async ({ pag
         return {
             gpuProgress,
             glBackend: glOut.backend,
+            versions: [glOut.result.reader.version, wasmOut.result.reader.version],
             wasmBackend: wasmOut.backend,
             glDiff: maxDiff(glOut),
             glBpm: glOut.result.sections[0]?.bpm ?? 0,
@@ -92,6 +93,7 @@ test('WebGL 2 and WebAssembly agree within 1e-3 on the same audio', async ({ pag
     expect(
         report.gpuProgress.every((value, index, values) => !index || value > values[index - 1]!),
     ).toBe(true)
+    expect(report.versions).toEqual(['2.2.0', '2.2.0'])
     expect(report.glBackend).toBe('webgl2')
     expect(report.wasmBackend).toBe('wasm')
     for (const head of ['beat', 'bar', 'tempo'] as const) {

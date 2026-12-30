@@ -400,7 +400,6 @@ export class WasmInferenceEngine {
                 bar: new Float32Array(0),
                 tempo: new Float32Array(0),
                 frames: 0,
-                tempoFrames: 0,
             }
         }
         const spans = spansOf(frames)

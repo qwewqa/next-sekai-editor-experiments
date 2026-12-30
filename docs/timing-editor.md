@@ -48,7 +48,7 @@ Meter sets the number of beats per bar, independent of note value, and accepts p
 - **Detected Beats** snaps within 100 ms to detected beats, including for the first marker and barlines.
 - Drags cap snap reach at 5 px for mouse and 8 px for touch or pen, and never pull backward across the drag start. Holding Alt bypasses snapping during a drag or when opening the waveform menu.
 
-Ticks below the spectrum mark detected beats after Detect or Fit. J and K step to the previous or next tick while paused or playing. While paused, picking a tick or stepping with J or K targets that exact beat for Add and Start Bar even with Grid snap on. Seeking elsewhere or resuming playback clears that target.
+Ticks below the spectrum mark detected beats once the audio has been analyzed. J and K step to the previous or next tick while paused or playing. While paused, picking a tick or stepping with J or K targets that exact beat for Add and Start Bar even with Grid snap on. Seeking elsewhere or resuming playback clears that target.
 
 The waveform menu groups actions by target time. **Set Offset** uses that time, including an exact barline or detected beat. **Add** and **Start Bar** in the menu do not seek to the target beat. The playhead can still follow the selected marker if **Start Bar** moves it. While paused, the same actions at the playhead and double-clicking the waveform seek to the target beat.
 
@@ -62,14 +62,24 @@ Loops include their start and exclude their end, keep audio times across grid ed
 
 During playback, **Tap** selects the playing section on the first tap. [tapTempo.ts](../src/editor/timing/core/tapTempo.ts) and [player.ts](../src/player.ts) measure intervals and pauses in song time across loop repeats, accounting for playback speed and input delay. While paused, Tap uses elapsed time between presses.
 
+## Model outputs
+
+Choose **Show Model Outputs** under **More Actions** to see predictions below the waveform. The panel starts hidden each time the dialog opens. Turning it on runs the analysis if needed and leaves the timing draft unchanged.
+
+The two traces show the probabilities of a beat and a downbeat at 20 ms intervals. Each row below them covers a tempo range. Brighter colors mean higher probability. The model groups tempos that differ by a factor of two, so 60, 120 and 240 BPM all light up the same row.
+
+The readout gives the probabilities at the playhead and the approximate BPMs of the most likely row. Move the pointer over a row to check its probability, or click or tap to seek.
+
 ## Detect, Fit and warnings
 
-The web build downloads the [model](../public/tempo-detect/) on first use into Cache Storage, and the [native build](../scripts/build-native.mjs) includes it. Audio stays on the device. [useTimingAnalysis.ts](../src/editor/timing/useTimingAnalysis.ts) handles cancellation, and Detect and Fit share one [result cached per decoded AudioBuffer](../src/editor/timing/core/modelCache.ts).
+The web build downloads the [model](../public/tempo-detect/) on first use into Cache Storage, and the [native build](../scripts/build-native.mjs) includes it. Audio stays on the device. [useTimingAnalysis.ts](../src/editor/timing/useTimingAnalysis.ts) handles cancellation, and Detect, Fit and Show Model Outputs share one [result cached per decoded AudioBuffer](../src/editor/timing/core/modelCache.ts).
 
 1. [client.ts](../src/tempoDetect/inference/client.ts) gives each request its own worker so cancellation stops inference. [pcm.ts](../src/tempoDetect/inference/pcm.ts) mixes in blocks with `copyFromChannel` because `getChannelData` after playback starts in Firefox can copy the whole buffer.
 2. [detect.worker.ts](../src/tempoDetect/inference/detect.worker.ts) tries WebGL 2 first and falls back to WebAssembly, waiting on a GPU fence before `readPixels` so readback does not stall playback.
-3. [The reader](../src/tempoDetect/reader/decode.ts) decodes 50 fps scores into beats, downbeats and sections. Parity with the reference fixtures depends on keeping tied peaks in input order and preserving floating-point sum order. Tempo scores downsample to 12.5 Hz afterwards.
+3. [The reader](../src/tempoDetect/reader/decode.ts) decodes 50 fps scores into beats, downbeats and sections. Parity with the reference fixtures depends on keeping tied peaks in input order and preserving floating-point sum order. The worker returns the same 12.5 Hz tempo probabilities the reader uses, averaged over each group of four frames.
 4. [chartMapper.ts](../src/tempoDetect/reader/chartMapper.ts) rounds section BPMs to three decimal places, advances exact joins using the rounded tempo so later boundaries stay on grid, and keeps timed joins at their detected times. A pickup after a change takes two markers, one at the change and one at the first full bar, unless the preceding grid already hits its beats. [alignment.ts](../src/editor/timing/core/alignment.ts) turns those events into chart sections.
+
+When the tempo probabilities suggest a change, [globalPath.ts](../src/tempoDetect/reader/globalPath.ts) compares beat grids across each continuous run of up to 1,800 peaks. A split needs at least eight peaks on each side. If a section fits too few distinct beats or covers too little of the grid, the reader tries moving either boundary by one peak. If neither move works, it uses the local fits between the nearest boundaries the two paths share. If that would add sections to the local map, it keeps the local map for the run. Before merging similar tempos, it checks that one grid can still follow both sections.
 
 ### Whole-beat alignment
 
@@ -124,7 +134,7 @@ Stripes on the waveform and overview mark uncertain passages. Fit pairs each cli
 ```sh
 npm test -- tests/editor/timingCore.test.ts tests/editor/timingCanvas.test.ts tests/editor/timingAudio.test.ts tests/editor/timingApply.test.ts
 npm test -- tests/editor/tempoDetectReader.test.ts tests/editor/tempoDetectMapper.test.ts tests/editor/tempoDetectInference.test.ts
-npx playwright test tests/browser/timingEditor.spec.ts tests/browser/timingDetectInference.spec.ts --project=chromium
+npx playwright test tests/browser/timingEditor.spec.ts tests/browser/timingDetectInference.spec.ts tests/browser/timingModelOutputs.spec.ts --project=chromium
 ```
 
 - For a wrong BPM, compare [reader tests](../tests/editor/tempoDetectReader.test.ts) with the [reference fixtures](../tests/fixtures/tempoDetect/reader-v2-parity-fixtures.json.gz). Those fixtures cover eight synthetic cases at `1e-9` absolute tolerance. For a right time on the wrong beat, reproduce the join with [tempoFixture.ts](../tests/helpers/tempoFixture.ts) in [mapper tests](../tests/editor/tempoDetectMapper.test.ts).

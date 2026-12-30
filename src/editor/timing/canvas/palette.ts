@@ -10,6 +10,8 @@ export type TimingCanvasPalette = {
     readonly rulerTick: string
     readonly noteStripBg: string
     readonly noteTick: string
+    readonly modelBeat: string
+    readonly modelDownbeat: string
     readonly detectedLaneBg: string
     readonly detectedBeatTick: string
     readonly detectedBarTick: string
@@ -132,6 +134,8 @@ const SHARED_OVERLAYS = {
     waveformCenterLine: 'rgba(255, 255, 255, 0.14)',
     waveformDivider: 'rgba(255, 255, 255, 0.16)',
     noteTick: '#7fffd3',
+    modelBeat: '#67e8f9',
+    modelDownbeat: '#ffda7c',
     detectedBeatTick: '#c4b5fd',
     detectedBarTick: '#e9d5ff',
     loopHandleBg: '#67e8f9',
