@@ -217,10 +217,10 @@ const picture = async (page: Page) => {
     // The worker posts 'drawn' before its task ends and the canvas is committed.
     if ((await host(page)) === 'worker')
         await previewWorker(page).evaluate(() => new Promise(requestAnimationFrame))
-    // The settings button casts an animated shadow over the corner of the canvas.
+    // Compare the canvas without the settings button over it.
     return page
         .locator('.preview-viewport > canvas:not(.preview-selection)')
-        .screenshot({ animations: 'disabled' })
+        .screenshot({ style: '.preview-settings-toggle { visibility: hidden }' })
 }
 
 const closeDialog = async (page: Page) => {
@@ -625,10 +625,9 @@ test('an upload that fails on closing Export Video shows the graphics error or h
     expect(await drawnSlots(page)).toContain(0)
 })
 
-test('an error left by an earlier GL call does not fail the upload on closing Export Video', async ({
+test('a prior WebGL error does not block texture uploads after Export Video closes', async ({
     page,
 }) => {
-    const worker = test.info().project.name === 'chromium-worker'
     await boot(page)
     const shown = await picture(page)
     await openVideoDialog(page)
@@ -641,7 +640,7 @@ test('an error left by an earlier GL call does not fail the upload on closing Ex
         .toBe(counted.uploads + 2)
     await settle(page)
     expect(await read()).toBe(true)
-    expect(await host(page)).toBe(worker ? 'worker' : 'main')
+    await expectPreviewHost(page)
     await expect(
         page.locator('.preview').getByText('The preview could not be displayed.'),
     ).toHaveCount(0)
