@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.8.1 (2026-12-29)
+
 - Removed the hints below the Timing Editor waveform. Stripes mark uncertain passages without a warning for the whole section.
 - Without BGM, the Timing Editor opens a smaller dialog with Choose Audio.
 - Timing markers and suggestions show the meter only when it changes.
