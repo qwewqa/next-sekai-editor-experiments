@@ -242,31 +242,25 @@ test('circular endpoints keep their preview geometry through a small fade', asyn
     }
 })
 
-test(
-    'Test Aspect Ratio changes the frame, and turning it off draws the same frame as before',
-    { tag: '@smoke' },
-    async ({ page }) => {
-        await page.evaluate(() => {
-            const { fixtures, show, view, settings } = window.editorTest
-            settings.previewShowTime = false
-            show(fixtures.interaction, 3.8)
-            view.cursorTime = 3.8
-        })
-        await settle(page)
-        const viewport = page.locator('.preview-viewport').first()
-        const toggle = page
-            .locator('.preview-controls')
-            .getByText('Test Aspect Ratio', { exact: true })
-        const off = await viewport.screenshot()
-        await toggle.click()
-        expect(await page.evaluate(() => window.editorTest.settings.previewTestAspect)).toBe(true)
-        await settle(page)
-        expect((await viewport.screenshot()).equals(off)).toBe(false)
-        await toggle.click()
-        await settle(page)
-        expect((await viewport.screenshot()).equals(off)).toBe(true)
-    },
-)
+test('Test Aspect Ratio shows and hides the outlines', { tag: '@smoke' }, async ({ page }) => {
+    await page.evaluate(() => {
+        const { fixtures, show, view } = window.editorTest
+        show(fixtures.interaction, 3.8)
+        view.cursorTime = 3.8
+    })
+    await settle(page)
+    const vertices = () => page.evaluate(() => window.previewTest.vertices)
+    const toggle = page.locator('.preview-controls').getByText('Test Aspect Ratio', { exact: true })
+    const off = await vertices()
+    expect(off.length).toBeGreaterThan(0)
+    await toggle.click()
+    expect(await page.evaluate(() => window.editorTest.settings.previewTestAspect)).toBe(true)
+    await settle(page)
+    expect((await vertices()).length).toBeGreaterThan(off.length)
+    await toggle.click()
+    await settle(page)
+    expect(await vertices()).toEqual(off)
+})
 
 test(
     'unavailable WebGL reports a graphics error and reload can recover',

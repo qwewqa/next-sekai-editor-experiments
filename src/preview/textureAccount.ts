@@ -5,6 +5,8 @@ export type TextureAccount = {
      * the background blur's buffers, in contexts that are not lost.
      */
     bytes: () => number
+    /** Last tap limit sent to the shader for the skin. Zero means a single tap. */
+    skinTaps: () => number | undefined
     /** The preview's `deleteTexture`, `deleteFramebuffer` and `flush` calls, in order. */
     calls: string[]
     /** The preview's frames in order, each with the size it was drawn at and the slots it used. */
@@ -53,6 +55,11 @@ export const installTextureAccount = (
             height = Math.max(1, height >> 1)
         }
     }
+    // u_taps is the preview's only integer array. Slot 0 is the skin.
+    let skinTaps: number | undefined
+    wrap('uniform1iv', (gl, [, data]) => {
+        if (isPreview(gl) && data instanceof Int32Array) skinTaps = data[0]
+    })
     wrap('texImage2D', (gl, args) => {
         const source = args[5]
         if (!isPreview(gl) || args.length !== 6 || !(source instanceof ImageBitmap)) return
@@ -105,6 +112,7 @@ export const installTextureAccount = (
                         for (const [width, height] of levels) total += width * height * 4
             return total
         },
+        skinTaps: () => skinTaps,
         calls,
         frames,
     }

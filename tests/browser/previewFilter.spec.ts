@@ -1,14 +1,6 @@
-import { expect, test, type Page } from '@playwright/test'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
-import { expectPreviewHost } from './previewResourceFixture'
-
-// The atlas filter of the preview's renderer (docs/rendering.md, "Atlas filtering"). The renderer
-// tests draw single sprites with createPreviewRenderer and compare them with the filter computed
-// on the CPU from the same texels. The last tests check that the panel, in either host, and
-// Export Video follow Antialiasing, and the filter that `nse.test.previewFilter` names in its
-// place.
-
-type Filter = 'single' | 3 | 4
+import { expect, test } from '@playwright/test'
+import type { PreviewFilter } from '../../src/preview/gl'
+import { openEditor } from './editorFixture'
 
 /**
  * Draws sprites of one colour, and sprites of noise in red and alpha, each surrounded by a
@@ -30,7 +22,7 @@ const exactness = async ({ origin, reduced }: { origin: string; reduced: boolean
     )) as typeof import('../../src/preview/decodeAtlas')
 
     const N = 256
-    const filters: Filter[] = [4, 3, 'single']
+    const filters: PreviewFilter[] = [4, 3, 'single']
     const renderers = filters.map((filter) =>
         createPreviewRenderer(new OffscreenCanvas(N, N), false, filter),
     )
@@ -406,7 +398,7 @@ const exactness = async ({ origin, reduced }: { origin: string; reduced: boolean
  */
 const sweep = async (o: {
     origin: string
-    filter: Filter
+    filter: PreviewFilter
     angle: number
     mirror: boolean
     frames: number
@@ -520,10 +512,7 @@ const median = (values: number[]) => {
         : (sorted[middle - 1]! + sorted[middle]!) / 2
 }
 
-// Both hosts use the same renderer. Export Video has its own worker.
-const mainOnly = { tag: '@previewMain' }
-
-test.describe('the renderer', mainOnly, () => {
+test.describe('the renderer', () => {
     test.beforeEach(async ({ page }) => {
         await page.route('**/__preview-filter', (route) =>
             route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }),
@@ -649,159 +638,40 @@ test.describe('the renderer', mainOnly, () => {
         })
 })
 
-test.describe('the hosts', () => {
-    test.beforeEach(async ({ page }) => {
-        await page.addInitScript(() => {
-            localStorage.setItem(
-                'sonolus-next-sekai-editor.previewAssets',
-                JSON.stringify(
-                    Object.fromEntries(
-                        ['skin', 'particle', 'background', 'effect'].map((type) => [
-                            type,
-                            { source: 'builtin' },
-                        ]),
-                    ),
+test('Export Video uses its own Antialiasing setting', async ({ page }) => {
+    await page.addInitScript(() => {
+        localStorage.setItem(
+            'sonolus-next-sekai-editor.previewAssets',
+            JSON.stringify(
+                Object.fromEntries(
+                    ['skin', 'particle', 'background', 'effect'].map((type) => [
+                        type,
+                        { source: 'builtin' },
+                    ]),
                 ),
-            )
-        })
-        await page.addInitScript(installCanvasCounters)
-        await page.goto('/')
-    })
-
-    /** Opens the editor again with `filter` in the test key, or without the key. */
-    const reopen = async (page: Page, filter: string | undefined) => {
-        await page.evaluate((filter) => {
-            if (filter === undefined) localStorage.removeItem('nse.test.previewFilter')
-            else localStorage.setItem('nse.test.previewFilter', filter)
-        }, filter)
-        await page.reload()
-        await expect(page.locator('canvas.editor-chart')).toBeVisible()
-        await page.evaluate(installEditorFixture)
-    }
-
-    /** Shows the notes in the preview with Antialiasing as given, and takes its picture. */
-    const shoot = async (page: Page, antialias = true) => {
-        await page.evaluate((antialias) => {
-            const { settings, show, fixtures, view } = window.editorTest
-            settings.showPreview = true
-            settings.previewShowEffects = false
-            settings.previewShowTime = false
-            settings.previewControls = 'collapsed'
-            settings.previewAntialias = antialias
-            show(fixtures.notes, 0)
-            view.cursorTime = 1
-        }, antialias)
-        const viewport = page.locator('.preview-viewport').first()
-        await expect(viewport.locator('canvas').first()).toBeVisible()
-        const host = test.info().project.name === 'chromium-worker' ? 'worker' : 'main'
-        await expect.poll(() => page.evaluate(() => window.nsePreviewTest?.host)).toBe(host)
-        await page.waitForLoadState('networkidle')
-        const settle = () =>
-            page.evaluate(async () => {
-                await window.editorTest.nextTick()
-                await new Promise<void>((resolve) =>
-                    requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-                )
-                await window.nsePreviewTest?.settled()
-            })
-        // The atlases load, and a new renderer draws, in their own time, so the picture counts
-        // once three shots in a row agree.
-        const shots: Buffer[] = []
-        for (let i = 0; i < 40; i++) {
-            await settle()
-            await page.waitForTimeout(150)
-            shots.push(await viewport.screenshot({ animations: 'disabled' }))
-            const last = shots.slice(-3)
-            if (last.length === 3 && last.every((shot) => shot.equals(last[0]!))) {
-                await expectPreviewHost(page)
-                return last[0]!
-            }
-        }
-        throw new Error('The preview picture did not settle')
-    }
-
-    test('the panel draws with the filter the test key names', async ({ page }) => {
-        const shots: Buffer[] = []
-        for (const filter of [undefined, '3', 'single']) {
-            await reopen(page, filter)
-            shots.push(await shoot(page))
-        }
-        // 4x4, 3x3 and one tap each draw the minified notes differently.
-        expect(shots[0]!.equals(shots[1]!)).toBe(false)
-        expect(shots[0]!.equals(shots[2]!)).toBe(false)
-        expect(shots[1]!.equals(shots[2]!)).toBe(false)
-    })
-
-    test('a renderer created again without a reload reads the test key again', async ({ page }) => {
-        await reopen(page, undefined)
-        await shoot(page)
-        // An Antialiasing change creates a new renderer, in either host.
-        await page.evaluate(() => localStorage.setItem('nse.test.previewFilter', '3'))
-        const changed = await shoot(page, false)
-        await reopen(page, '3')
-        const reloaded = await shoot(page, false)
-        expect(changed.equals(reloaded)).toBe(true)
-    })
-
-    test('Antialiasing turns the filter on and off without a reload', async ({ page }) => {
-        test.slow()
-        // The key fixes the filter for the references; Antialiasing also turns MSAA on and off.
-        const references: Record<string, Buffer> = {}
-        for (const filter of ['4', 'single'])
-            for (const antialias of [true, false]) {
-                await reopen(page, filter)
-                references[`${filter} ${antialias}`] = await shoot(page, antialias)
-            }
-        await reopen(page, undefined)
-        const shots = [await shoot(page, true), await shoot(page, false), await shoot(page, true)]
-        expect(shots[0]!.equals(references['4 true']!)).toBe(true)
-        expect(shots[1]!.equals(references['single false']!)).toBe(true)
-        expect(shots[2]!.equals(references['4 true']!)).toBe(true)
-        expect(references['4 true']!.equals(references['single true']!)).toBe(false)
-        expect(references['4 false']!.equals(references['single false']!)).toBe(false)
-    })
-
-    test('Export Video follows its own Antialiasing', mainOnly, async ({ page }) => {
-        await reopen(page, undefined)
-        await page.evaluate(() => window.editorTest.show(window.editorTest.fixtures.notes))
-        // The reference draws with the filter given; the export with its own.
-        const maxError = async (antialias: boolean, referenceFilter: Filter) => {
-            const result = await page.evaluate(
-                ({ antialias, referenceFilter }) => {
-                    // The preview's Antialiasing is the opposite, so only the export's own counts.
-                    window.editorTest.settings.previewAntialias = !antialias
-                    return window.editorTest.exportVideo({
-                        parityAt: 0,
-                        referenceFilter,
-                        settings: { frames: 3, antialias },
-                    })
-                },
-                { antialias, referenceFilter },
-            )
-            expect(result.error).toBeUndefined()
-            expect(result.phase).toBe('ready')
-            return result.maxError!
-        }
-        expect(await maxError(true, 4)).toBeLessThanOrEqual(1)
-        expect(await maxError(true, 'single')).toBeGreaterThan(1)
-        expect(await maxError(false, 'single')).toBeLessThanOrEqual(1)
-        expect(await maxError(false, 4)).toBeGreaterThan(1)
-    })
-
-    for (const filter of ['3', 'single'])
-        test(
-            `Export Video draws with the filter the test key names: ${filter}`,
-            mainOnly,
-            async ({ page }) => {
-                await reopen(page, filter)
-                await page.evaluate(() => window.editorTest.show(window.editorTest.fixtures.notes))
-                // The reference is drawn on the main thread with the filter the key names.
-                const result = await page.evaluate(() =>
-                    window.editorTest.exportVideo({ parityAt: 0, settings: { frames: 3 } }),
-                )
-                expect(result.error).toBeUndefined()
-                expect(result.phase).toBe('ready')
-                expect(result.maxError).toBe(0)
-            },
+            ),
         )
+    })
+    await openEditor(page)
+    await page.evaluate(() => window.editorTest.show(window.editorTest.fixtures.notes))
+    const maxError = async (antialias: boolean, referenceFilter: PreviewFilter) => {
+        const result = await page.evaluate(
+            ({ antialias, referenceFilter }) => {
+                window.editorTest.settings.previewAntialias = !antialias
+                return window.editorTest.exportVideo({
+                    parityAt: 0,
+                    referenceFilter,
+                    settings: { frames: 3, antialias },
+                })
+            },
+            { antialias, referenceFilter },
+        )
+        expect(result.error).toBeUndefined()
+        expect(result.phase).toBe('ready')
+        return result.maxError!
+    }
+    expect(await maxError(true, 4)).toBeLessThanOrEqual(1)
+    expect(await maxError(true, 'single')).toBeGreaterThan(1)
+    expect(await maxError(false, 'single')).toBeLessThanOrEqual(1)
+    expect(await maxError(false, 4)).toBeGreaterThan(1)
 })

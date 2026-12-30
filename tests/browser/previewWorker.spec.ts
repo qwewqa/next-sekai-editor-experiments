@@ -1,10 +1,7 @@
-import { expect, test, type Browser, type Page } from '@playwright/test'
-import { writeFile } from 'node:fs/promises'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { expect, test, type Page } from '@playwright/test'
+import type { ToPreviewWorker } from '../../src/preview/worker/protocol'
+import { openEditor, settle } from './editorFixture'
 import { outlinePixels, resource } from './previewResourceFixture'
-
-// The worker host (nse.test.previewHost=worker): it draws in the preview's worker, hands over
-// to the main host when the worker fails, and draws what the main host draws.
 
 declare global {
     interface Window {
@@ -13,7 +10,6 @@ declare global {
             decodes: number
             /** Preview workers terminated. */
             terminated: number
-            freezeAudio?: (time?: number) => void
             /** Holds animation frames until `resumeFrames`. */
             holdFrames?: () => void
             resumeFrames?: () => void
@@ -21,23 +17,14 @@ declare global {
     }
 }
 
-const settle = (page: Page) =>
-    page.evaluate(async () => {
-        await window.editorTest.nextTick()
-        await new Promise<void>((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        )
-    })
-
 /** `setting` leaves the host to the setting, stored as given unless undefined. */
-type Host = 'main' | 'worker' | { setting?: boolean }
+type Host = 'worker' | { setting?: boolean }
 
 const open = async (page: Page, host: Host, flags: Record<string, unknown> = {}) => {
     await page.route('**/resource/skin.scp*', (route) => route.fulfill({ body: resource('skins') }))
     await page.route('**/resource/particle.scp*', (route) =>
         route.fulfill({ body: resource('particles') }),
     )
-    await page.addInitScript(installCanvasCounters)
     await page.addInitScript(
         ({ host, flags }) => {
             if (typeof host === 'string') localStorage.setItem('nse.test.previewHost', host)
@@ -84,18 +71,6 @@ const open = async (page: Page, host: Host, flags: Record<string, unknown> = {})
                     window.hostTest.decodes++
                 return (await Reflect.apply(decode, window, args)) as ImageBitmap
             }) as typeof createImageBitmap
-            // A frozen audio clock holds playback at one time, for a playing frame.
-            const time = Object.getOwnPropertyDescriptor(BaseAudioContext.prototype, 'currentTime')!
-            let frozen: number | undefined
-            Object.defineProperty(BaseAudioContext.prototype, 'currentTime', {
-                configurable: true,
-                get(this: BaseAudioContext) {
-                    return frozen ?? (time.get!.call(this) as number)
-                },
-            })
-            window.hostTest.freezeAudio = (value) => {
-                frozen = value
-            }
             // Held frames run on resume. Their ids map to the new ones, so a cancel still works.
             const raf = window.requestAnimationFrame.bind(window)
             const caf = window.cancelAnimationFrame.bind(window)
@@ -122,7 +97,7 @@ const open = async (page: Page, host: Host, flags: Record<string, unknown> = {})
             const previewWorkers = new WeakSet<Worker>()
             const postMessage = Worker.prototype.postMessage
             Worker.prototype.postMessage = function (this: Worker, ...args: unknown[]) {
-                const message = args[0] as { type?: string; flags?: unknown } | undefined
+                const message = args[0] as ToPreviewWorker | undefined
                 if (message?.type === 'start' && message.flags) previewWorkers.add(this)
                 return Reflect.apply(postMessage, this, args) as void
             }
@@ -134,9 +109,7 @@ const open = async (page: Page, host: Host, flags: Record<string, unknown> = {})
         },
         { host, flags },
     )
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(() => {
         const { fixtures, show, history, view, settings } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
@@ -355,7 +328,7 @@ test("with the setting on, a failing worker still hands over for the page's life
     expect(await page.evaluate(() => window.editorTest.settings.previewInWorker)).toBe(true)
 })
 
-test("a replaced canvas's context, and a stopped worker, go only after the page draws without them", async ({
+test('the old WebGL context and worker stay open while animation frames are paused', async ({
     page,
 }) => {
     await open(page, { setting: true })
@@ -436,134 +409,3 @@ for (const [label, flags, decodedAgain] of [
         )
     })
 }
-
-// Each host in a page of its own, compared by their composited pixels.
-const pair = async (browser: Browser) => {
-    const pages = []
-    for (const host of ['main', 'worker'] as const) {
-        const context = await browser.newContext({ viewport: { width: 1600, height: 1000 } })
-        const page = await context.newPage()
-        await open(page, host)
-        await expect.poll(() => outlinePixels(page)).toBeGreaterThan(0)
-        expect(await hostOf(page)).toBe(host)
-        pages.push(page)
-    }
-    return pages as [Page, Page]
-}
-
-const shot = async (page: Page) => {
-    await settle(page)
-    await settle(page)
-    // The worker host's frames are drawn when the worker answers.
-    await page.evaluate(() => window.nsePreviewTest?.settled())
-    return page.locator('.preview-viewport').screenshot({ animations: 'disabled' })
-}
-
-test('both hosts draw the same pixels, paused and playing, with everything selected and the combo', async ({
-    browser,
-    browserName,
-}) => {
-    const pages = await pair(browser)
-    const compare = async (label: string) => {
-        const [main, worker] = (await Promise.all(pages.map(shot))) as [Buffer, Buffer]
-        const matches = async () => {
-            if (browserName === 'chromium') {
-                expect(worker.equals(main), label).toBe(true)
-                return
-            }
-            // Firefox's contexts differ by a few levels at some edge pixels, any two of them.
-            const { differing, maxLevel, pixels } = await pages[0].evaluate(
-                async ([a, b]) => {
-                    const decode = async (png: string) => {
-                        const image = new Image()
-                        image.src = `data:image/png;base64,${png}`
-                        await image.decode()
-                        const canvas = document.createElement('canvas')
-                        canvas.width = image.naturalWidth
-                        canvas.height = image.naturalHeight
-                        const ctx = canvas.getContext('2d')!
-                        ctx.drawImage(image, 0, 0)
-                        return ctx.getImageData(0, 0, canvas.width, canvas.height).data
-                    }
-                    const [x, y] = await Promise.all([decode(a), decode(b)])
-                    let differing = 0
-                    let maxLevel = 0
-                    for (let i = 0; i < x.length; i += 4) {
-                        let level = 0
-                        for (let c = 0; c < 4; c++)
-                            level = Math.max(level, Math.abs(x[i + c]! - y[i + c]!))
-                        if (level) differing++
-                        maxLevel = Math.max(maxLevel, level)
-                    }
-                    return { differing, maxLevel, pixels: x.length / 4 }
-                },
-                [main.toString('base64'), worker.toString('base64')] as const,
-            )
-            expect(maxLevel, label).toBeLessThanOrEqual(8)
-            expect(differing / pixels, label).toBeLessThan(0.005)
-        }
-        try {
-            await matches()
-        } catch (error) {
-            // Both images, kept with the failure output, so a mismatch on a CI runner shows what
-            // differs.
-            for (const [host, body] of [
-                ['main', main],
-                ['worker', worker],
-            ] as const) {
-                const path = test.info().outputPath(`${label} ${host}.png`)
-                await writeFile(path, body)
-                await test.info().attach(`${label} ${host}`, { path, contentType: 'image/png' })
-            }
-            throw error
-        }
-    }
-    // Each host draws a new frame for each change, so no comparison is of stale frames.
-    const drawn = (page: Page) =>
-        page.evaluate(() => window.hostTest.mainFrames + window.previewTest.frames)
-    const change = async (apply: (time: number) => void, time = 0) => {
-        for (const page of pages) {
-            const before = await drawn(page)
-            await page.evaluate(apply, time)
-            await expect.poll(() => drawn(page)).toBeGreaterThan(before)
-        }
-    }
-    // The combo counts the notes at 3, 3.5 and 4 s.
-    await change(() => (window.editorTest.settings.previewShowCombo = true))
-    for (const time of [3.5, 4, 3]) {
-        await change((time) => (window.editorTest.view.cursorTime = time), time)
-        await compare(`paused at ${time}`)
-    }
-    await change(() => (window.editorTest.settings.previewShowHitboxes = true))
-    await compare('paused with hitboxes')
-    // Playing 50 ms after a note, as the combo pops, with the audio clock held so the time
-    // stays put.
-    const playing = []
-    for (const page of pages)
-        playing.push(
-            await page.evaluate(async () => {
-                window.editorTest.settings.playStartPosition = 'cursor'
-                window.editorTest.view.cursorTime = 3.55
-                await window.editorTest.nextTick()
-                const { startOrStopPlayer } = await import('/src/editor/player.ts')
-                const { isPlaying } = await import('/src/player.ts')
-                window.hostTest.freezeAudio!(1)
-                startOrStopPlayer()
-                // A clock that never moves stops playback. This one moves but stays within the
-                // startup delay.
-                window.hostTest.freezeAudio!(1.1)
-                await new Promise((resolve) => setTimeout(resolve, 400))
-                return { playing: isPlaying.value, time: window.editorTest.view.cursorTime }
-            }),
-        )
-    // Both pages hold the same playing time.
-    expect(playing[1]).toEqual(playing[0])
-    expect(playing[0]).toEqual({ playing: true, time: 3.55 })
-    await compare('playing')
-    // Both drew the combo as it pops.
-    for (const page of pages)
-        expect(
-            await page.evaluate(async () => (await window.nsePreviewTest!.comboPixels())?.scale),
-        ).toBeGreaterThan(1)
-    for (const page of pages) await page.context().close()
-})

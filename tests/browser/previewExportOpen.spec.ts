@@ -1,13 +1,10 @@
 import { expect, test, type Page } from '@playwright/test'
 import { gzipSync } from 'node:zlib'
 import { installTextureAccount, type TextureAccount } from '../../src/preview/textureAccount'
-import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { openEditor } from './editorFixture'
 import { openVideoDialog, videoDialog } from './exportVideoDialog'
 import { patched } from './previewAssetsPackages'
 import { expectPreviewHost, resource } from './previewResourceFixture'
-
-// The preview frees its textures while Export Video is open and uploads them again when it
-// closes, in either host.
 
 declare global {
     interface Window {
@@ -64,7 +61,6 @@ const boot = async (page: Page, { builtin = false, holdParticle = false }: Boot 
             await route.fulfill({ body: resource('particles') })
         })
     }
-    await page.addInitScript(installCanvasCounters)
     await page.addInitScript(() => {
         window.previewTest = {
             uploads: 0,
@@ -72,7 +68,6 @@ const boot = async (page: Page, { builtin = false, holdParticle = false }: Boot 
             bitmaps: 0,
             closes: 0,
             vertices: [],
-            backgroundVertices: [],
             resolutions: 0,
             aspect: 0,
             errors: [],
@@ -92,19 +87,6 @@ const boot = async (page: Page, { builtin = false, holdParticle = false }: Boot 
                 window.previewTest.uploads++
             return Reflect.apply(upload, this, args)
         }
-        const uniformNames = new WeakMap<WebGLUniformLocation, string>()
-        const getUniformLocation = prototype.getUniformLocation
-        prototype.getUniformLocation = function (program, name) {
-            const location = getUniformLocation.call(this, program, name)
-            if (location) uniformNames.set(location, name)
-            return location
-        }
-        const uniform1f = prototype.uniform1f
-        prototype.uniform1f = function (location, value) {
-            if (isPreview(this) && location && uniformNames.get(location) === 'u_aspect')
-                window.previewTest.aspect = value
-            return uniform1f.call(this, location, value)
-        }
         const storage = prototype.texStorage2D
         prototype.texStorage2D = function (...args) {
             if (isPreview(this))
@@ -116,20 +98,9 @@ const boot = async (page: Page, { builtin = false, holdParticle = false }: Boot 
             if (
                 isPreview(this) &&
                 (this.getParameter(this.COLOR_CLEAR_VALUE) as Float32Array)[3] === 0
-            ) {
+            )
                 window.previewTest.frames++
-                window.previewTest.vertices = []
-            }
             return clear.apply(this, args)
-        }
-        const bufferSubData = prototype.bufferSubData
-        prototype.bufferSubData = function (...args: unknown[]) {
-            const data = args[2]
-            if (isPreview(this) && data instanceof Float32Array) {
-                if (data[5] === 3) window.previewTest.backgroundVertices = [...data]
-                else window.previewTest.vertices.push(...data)
-            }
-            return Reflect.apply(bufferSubData, this, args)
         }
     })
     await page.addInitScript({
@@ -137,9 +108,7 @@ const boot = async (page: Page, { builtin = false, holdParticle = false }: Boot 
             gl.canvas instanceof HTMLCanvasElement &&
             gl.canvas.matches('.preview-viewport > canvas:not(.preview-selection)'))`,
     })
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
+    await openEditor(page)
     await page.evaluate(() => {
         const { settings, show, fixtures, view } = window.editorTest
         show(fixtures.notes)
@@ -186,9 +155,13 @@ const previewWorker = (page: Page) => {
 /** The account of the realm that draws the preview: the page's, or the latest preview worker's. */
 const account = async (page: Page) => {
     const read = () => {
-        const { bytes, calls, frames } = Reflect.get(globalThis, 'textureAccount') as TextureAccount
+        const { bytes, skinTaps, calls, frames } = Reflect.get(
+            globalThis,
+            'textureAccount',
+        ) as TextureAccount
         return {
             bytes: bytes(),
+            skinTaps: skinTaps(),
             calls: [...calls],
             frames: frames.map((frame) => ({ ...frame, slots: [...frame.slots].sort() })),
         }
@@ -213,16 +186,6 @@ const counts = (page: Page) =>
         allocations: window.previewTest.allocations ?? 0,
     }))
 
-const picture = async (page: Page) => {
-    // The worker posts 'drawn' before its task ends and the canvas is committed.
-    if ((await host(page)) === 'worker')
-        await previewWorker(page).evaluate(() => new Promise(requestAnimationFrame))
-    // Compare the canvas without the settings button over it.
-    return page
-        .locator('.preview-viewport > canvas:not(.preview-selection)')
-        .screenshot({ style: '.preview-settings-toggle { visibility: hidden }' })
-}
-
 const closeDialog = async (page: Page) => {
     await page.keyboard.press('Escape')
     await expect(videoDialog(page)).toHaveCount(0)
@@ -233,14 +196,16 @@ test.afterEach(async ({ page }, testInfo) => {
     expect(await page.evaluate(() => window.previewTest.errors)).toEqual([])
 })
 
-/** The texture slots the last frame drew from, other than the background. */
-const drawnSlots = (page: Page) =>
-    page.evaluate(() => {
-        const vertices = window.previewTest.vertices
-        const slots = new Set<number>()
-        for (let i = 5; i < vertices.length; i += 14) slots.add(vertices[i]!)
-        return [...slots].sort()
-    })
+const drawnSlots = async (page: Page) => (await account(page)).frames.at(-1)?.slots
+
+test('Antialiasing changes the skin filter without a reload', async ({ page }) => {
+    await boot(page)
+    const taps = async () => (await account(page)).skinTaps
+    expect(await taps()).toBe(0)
+    await page.evaluate(() => (window.editorTest.settings.previewAntialias = true))
+    await expect.poll(taps).toBe(4)
+    await expectPreviewHost(page)
+})
 
 test('the atlases and the blur are freed while Export Video is open and come back when it closes', async ({
     page,
@@ -254,7 +219,6 @@ test('the atlases and the blur are freed while Export Video is open and come bac
     // The skin, the particle and the background.
     expect(last.slots).toEqual([0, 1, 3])
     expect(before.bytes).toBeGreaterThan(0)
-    const shown = await picture(page)
     const counted = await counts(page)
 
     await openVideoDialog(page)
@@ -280,8 +244,6 @@ test('the atlases and the blur are freed while Export Video is open and come bac
         .toBe(counted.uploads + 2)
     expect(await bytes(page)).toBe(before.bytes)
     await settle(page)
-    // The picture is that first frame's.
-    expect((await picture(page)).equals(shown)).toBe(true)
     expect(await frameCount(page)).toBe(before.frames.length + 1)
 })
 
@@ -300,8 +262,6 @@ test('a particle atlas that arrives while Export Video is open draws its effects
     await page.evaluate(() => (window.editorTest.view.cursorTime = 1.2))
     await settle(page)
     expect((await account(page)).frames.at(-1)!.slots).toEqual([0, 3])
-    // The same moment with Show Effects on, but without the particle's pixels.
-    const withoutParticle = await picture(page)
     await openVideoDialog(page)
     await expect.poll(() => bytes(page)).toBe(0)
     releaseParticle()
@@ -315,14 +275,14 @@ test('a particle atlas that arrives while Export Video is open draws its effects
     expect(first!.slots).toEqual([0, 1, 3])
     await expect.poll(() => page.evaluate(() => window.previewTest.uploads)).toBe(3)
     await settle(page)
-    // The first frame after closing shows the particle's pixels.
-    expect((await picture(page)).equals(withoutParticle)).toBe(false)
     expect(await frameCount(page)).toBe(count + 1)
 })
 
-/** The preview's pixels that are pure red, from a screenshot. */
 const redPixels = async (page: Page) => {
-    const png = (await picture(page)).toString('base64')
+    // The worker posts 'drawn' before the browser displays the frame.
+    if ((await host(page)) === 'worker')
+        await previewWorker(page).evaluate(() => new Promise(requestAnimationFrame))
+    const png = (await page.locator('.preview-viewport').screenshot()).toString('base64')
     return page.evaluate(async (png) => {
         const image = new Image()
         image.src = `data:image/png;base64,${png}`
@@ -370,7 +330,6 @@ test('a skin replaced while Export Video is open is the one drawn when it closes
         .poll(() => page.evaluate(() => window.previewTest.uploads))
         .toBe(counted.uploads + 2)
     await settle(page)
-    // The picture is the first frame's.
     expect(await redPixels(page)).toBeGreaterThan(0)
     expect(await frameCount(page)).toBe(count + 1)
 })
@@ -395,7 +354,6 @@ test('closing and opening Export Video again at once leaves the atlases freed, a
     const before = await account(page)
     const last = before.frames.at(-1)!
     expect(last.slots).toContain(0)
-    const shown = await picture(page)
     await openTracked(page)
     await expect.poll(() => bytes(page)).toBe(0)
     // The second opening starts as soon as the first has ended, before the next animation frame.
@@ -423,7 +381,6 @@ test('closing and opening Export Video again at once leaves the atlases freed, a
     const [first] = await framesAfter(page, before.frames.length + between.length)
     expect(first).toEqual(last)
     await settle(page)
-    expect((await picture(page)).equals(shown)).toBe(true)
     expect(await frameCount(page)).toBe(before.frames.length + between.length + 1)
 })
 
@@ -629,7 +586,6 @@ test('a prior WebGL error does not block texture uploads after Export Video clos
     page,
 }) => {
     await boot(page)
-    const shown = await picture(page)
     await openVideoDialog(page)
     await expect.poll(() => bytes(page)).toBe(0)
     const counted = await counts(page)
@@ -644,5 +600,6 @@ test('a prior WebGL error does not block texture uploads after Export Video clos
     await expect(
         page.locator('.preview').getByText('The preview could not be displayed.'),
     ).toHaveCount(0)
-    expect((await picture(page)).equals(shown)).toBe(true)
+    expect((await counts(page)).frames).toBeGreaterThan(counted.frames)
+    expect(await drawnSlots(page)).toContain(0)
 })

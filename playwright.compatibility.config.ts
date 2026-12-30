@@ -74,7 +74,6 @@ export default defineConfig({
             testIgnore: ['openActivation.spec.ts'],
             use: { browserName: 'webkit' },
         },
-        // The preview drawn in its worker: its handovers, and its pixels against the main thread's.
         {
             name: 'firefox-preview-worker',
             testMatch: ['previewWorker.spec.ts'],

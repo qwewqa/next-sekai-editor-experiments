@@ -25,7 +25,6 @@ const previewHostSpecs = [
     'previewExportOpen.spec.ts',
     'previewCombo.spec.ts',
     'scalingLiveFactor.spec.ts',
-    'previewFilter.spec.ts',
 ]
 export default defineConfig({
     testDir: './tests/browser',

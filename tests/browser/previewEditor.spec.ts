@@ -12,13 +12,12 @@ declare global {
 
 const sampleRate = 22050
 
-/** A 440 Hz sine at half amplitude, 3 s by default, as 16-bit mono WAV. */
-const tone = (seconds = 3) =>
-    pcm16Wav(
-        sampleRate,
-        sampleRate * seconds,
-        (i) => 16383 * Math.sin((2 * Math.PI * 440 * i) / sampleRate),
-    )
+// Three seconds of a 440 Hz sine wave.
+const tone = pcm16Wav(
+    sampleRate,
+    sampleRate * 3,
+    (i) => 16383 * Math.sin((2 * Math.PI * 440 * i) / sampleRate),
+)
 
 // Records the samples the preview encodes, from the first channel.
 const recorder = (encoder: string) => `function Recorder(...args) {
@@ -54,7 +53,7 @@ test.beforeEach(async ({ page }) => {
     const dialog = page.getByRole('dialog')
     const chooser = page.waitForEvent('filechooser')
     await dialog.locator('input[type="button"]').click()
-    await (await chooser).setFiles({ name: 'tone.wav', mimeType: 'audio/wav', buffer: tone() })
+    await (await chooser).setFiles({ name: 'tone.wav', mimeType: 'audio/wav', buffer: tone })
     await expect(dialog.locator('input[type="button"]').first()).toHaveValue(/^00:03/)
 })
 
@@ -140,29 +139,21 @@ test('Fades that do not fit are refused, focusing Fade In', async ({ page }) => 
     await expectRefused(page, 'Fades must fit between Start and End', 2)
 })
 
-test('one Generate click fixes a shown range error and generates', async ({ page }) => {
+test('Generate works on the first click after correcting End', async ({ page }) => {
     const dialog = page.getByRole('dialog')
-    const chooser = page.waitForEvent('filechooser')
-    await dialog.locator('input[type="button"]').click()
-    await (await chooser).setFiles({ name: 'tone.wav', mimeType: 'audio/wav', buffer: tone(60) })
-    await expect(dialog.locator('input[type="button"]').first()).toHaveValue(/^01:00/)
-
-    // Start 30, Tab, End 45, then one click.
-    const fields = dialog.locator('input[type="number"]')
-    await fields.nth(0).fill('30')
-    await fields.nth(0).press('Tab')
+    await fill(page, [1, 1])
     await expect(dialog.getByRole('alert')).toHaveText('End must be after Start')
-    await page.keyboard.type('45')
+    await dialog.locator('input[type="number"]').nth(1).fill('3')
 
     const button = dialog.getByRole('button', { name: 'Generate' })
     const before = await button.boundingBox()
     if (!before) throw new Error('Generate is not visible')
     await page.evaluate(() => (window.encoded = []))
-    const downloading = page.waitForEvent('download')
     await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2)
     await page.mouse.down()
     // Generate stays under the pointer through the press.
     expect(await button.boundingBox()).toEqual(before)
+    const downloading = page.waitForEvent('download')
     await page.mouse.up()
     await downloading
 })
