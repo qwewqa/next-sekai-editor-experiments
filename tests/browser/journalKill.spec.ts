@@ -11,11 +11,11 @@ import {
 } from './editorFixture'
 import { skipWhereTheEditorCannotStart } from './webkitSupport'
 
-// The journal kill tests: edits that only the journal holds
-// (flushes held, as a kill leaves them), then the tab killed, then a new visit whose
-// `startupApplyJournals` applies the journal to the session in IndexedDB. What each browser's
-// kill exercises: Chromium page.close() and CDP Page.crash after a hidden
-// visibilitychange; Firefox and WebKit page.close() only.
+// Hold the flush, then close the tab or crash the renderer. On the next visit, check that
+// the journal restored the edit in IndexedDB.
+
+// A screencast reply can reach Playwright after Page.crash has cleared its pending commands.
+test.use({ trace: { mode: 'retain-on-failure', screenshots: false } })
 
 // A WebKit build without OffscreenCanvas (Playwright's on Windows) cannot start the editor.
 skipWhereTheEditorCannotStart()

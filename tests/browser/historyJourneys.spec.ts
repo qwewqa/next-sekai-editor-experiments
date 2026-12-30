@@ -1,10 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import type en from '../../src/i18n/en/index.json'
-import { withAgreement } from './editorFixture'
 import {
     chartOf,
     closePage,
@@ -32,13 +28,6 @@ import {
 } from './historyJourney'
 import { pressSave, projectOf, queuePicks, readFile, submitSave } from './saveFlows'
 import { skipWhereTheEditorCannotStart } from './webkitSupport'
-
-// The History journeys: real
-// tool input from a blank chart through History, and the peek-safety checks, the top data risk:
-// Save, Export, a reload and a crash while a chart other than the live one is shown must never
-// write that chart. Every write is checked against the live state by its content (the level in
-// the file, the stored entry's root hash), with a peeked state that really differs from the live
-// one.
 
 skipWhereTheEditorCannotStart()
 
@@ -416,6 +405,9 @@ test('edit, group, peek, Details, Restore, Undo, Redo and reload, all by real in
 
 // --- J2
 
+// While peeking, Save, Export and recovery must use the live chart. Check the file contents
+// and the stored root hash against the live chart and the one on screen.
+
 /** Presses Export's key with the chart focused and waits for the dialog to place its focus. */
 const openExport = async (page: Page) => {
     await page
@@ -538,123 +530,74 @@ test('Save, Export and a reload while peeking write and show the live chart', as
     expect(await rootOf(page, 'state')).toBe(liveRoot)
 })
 
-test('a crash while peeking recovers the live chart, never the peeked one', async ({
-    playwright,
-    browserName,
-}, testInfo) => {
-    test.skip(browserName !== 'chromium', "CDP Page.crash is Chromium's")
-    // Two browser starts over one profile on disk.
-    test.setTimeout(120_000)
-    const directory = await mkdtemp(join(tmpdir(), 'nse-journey-'))
-    const { baseURL, launchOptions } = testInfo.project.use
-    const launch = () =>
-        playwright.chromium
-            .launchPersistentContext(directory, {
-                ...(baseURL ? { baseURL } : {}),
-                viewport: { width: 1600, height: 1000 },
-                ...(launchOptions?.args ? { args: launchOptions.args } : {}),
-                ...(launchOptions?.executablePath
-                    ? { executablePath: launchOptions.executablePath }
-                    : {}),
-            })
-            .then(withAgreement)
-    let context = await launch()
-    try {
-        const page = await context.newPage()
-        errorsFail(page)
-        await load(page)
-        await page.evaluate(() => {
-            window.editorTest.history.resetState(false)
-            window.editorTest.view.time = 5 // Keep beats 3 to 7 in view at 60 BPM.
-        })
-        await insideAnHour(page)
-        await placeTap(page, { lane: -4, beat: 4 })
-        const first = await liveOf(page)
-        for (let i = 1; i < 4; i++) await placeTap(page, { lane: -4 + i, beat: 4 + i })
-        // What is stored so far; the next edit only the journal will hold.
-        await expect
-            .poll(() =>
-                page.evaluate(async () => {
-                    const test = window.nseFlushTest!
-                    await test.flusher.flush({ strict: true })
-                    return !test.flusher.hasPending
-                }),
-            )
-            .toBe(true)
-        await page.evaluate(() => {
-            window.nseFlushTest!.stall = true
-        })
-        await placeTap(page, { lane: 2, beat: 3 })
-        const live = await liveOf(page)
-        expect(live.notes).toHaveLength(5)
-        const liveRoot = await rootOf(page, 'liveState')
-        const session = await currentSession(page)
+test('closing a tab while peeking recovers the live chart', async ({ page, context }) => {
+    test.slow()
+    errorsFail(page)
+    await load(page)
+    await page.evaluate(() => {
+        window.editorTest.history.resetState(false)
+        window.editorTest.view.time = 5 // Keep beats 3 to 7 in view at 60 BPM.
+    })
+    await insideAnHour(page)
+    await placeTap(page, { lane: -4, beat: 4 })
+    const first = await liveOf(page)
+    for (let i = 1; i < 4; i++) await placeTap(page, { lane: -4 + i, beat: 4 + i })
+    // Flush the first four taps. Only the journal will hold the fifth.
+    await expect
+        .poll(() =>
+            page.evaluate(async () => {
+                const test = window.nseFlushTest!
+                await test.flusher.flush({ strict: true })
+                return !test.flusher.hasPending
+            }),
+        )
+        .toBe(true)
+    await page.evaluate(() => {
+        window.nseFlushTest!.stall = true
+    })
+    await placeTap(page, { lane: 2, beat: 3 })
+    const live = await liveOf(page)
+    expect(live.notes).toHaveLength(5)
+    const liveRoot = await rootOf(page, 'liveState')
+    const session = await currentSession(page)
 
-        // Peek the first tap (one note) from its row.
-        await openHistory(page)
-        await expect
-            .poll(topTitles(page, 3))
-            .toEqual([now(addedNotes(1)), addedNotes(5), operation.newLevel])
-        const [, group] = await rowIds(page)
-        await expandGroup(page, group!)
-        await peekId(page, (await rowIds(page, 2)).at(-1)!)
-        const peeked = await chartOf(page)
-        expect(peeked).toEqual(first)
-        const peekedRoot = await rootOf(page, 'state')
-        expect(peekedRoot).not.toBe(liveRoot)
+    // Peek the first tap (one note) from its row.
+    await openHistory(page)
+    await expect
+        .poll(topTitles(page, 3))
+        .toEqual([now(addedNotes(1)), addedNotes(5), operation.newLevel])
+    const [, group] = await rowIds(page)
+    await expandGroup(page, group!)
+    await peekId(page, (await rowIds(page, 2)).at(-1)!)
+    const peeked = await chartOf(page)
+    expect(peeked).toEqual(first)
+    const peekedRoot = await rootOf(page, 'state')
+    expect(peekedRoot).not.toBe(liveRoot)
 
-        // The renderer dies while peeking, after the page was hidden (the journal's write).
-        await page.evaluate(() => {
-            Object.defineProperty(document, 'visibilityState', {
-                value: 'hidden',
-                configurable: true,
-            })
-            document.dispatchEvent(new Event('visibilitychange'))
-        })
-        const cdp = await context.newCDPSession(page)
-        const crashed = page.waitForEvent('crash')
-        // The call never answers: the renderer is gone.
-        void cdp.send('Page.crash').catch(() => undefined)
-        await crashed
-        await context.close().catch(() => undefined)
-        context = await launch()
+    await closePage(page, { runBeforeUnload: false })
 
-        // A new visit: the journal is applied at load, and the session it continues shows the
-        // live chart.
-        const next = await context.newPage()
-        errorsFail(next)
-        await load(next, { chart: 'keep' })
-        await expect
-            .poll(() =>
-                next.evaluate(() => window.nseJournalTest?.outcomes.map((o) => o.kind) ?? []),
-            )
-            .toContain('applied')
-        await expect(next.locator('[data-peek-bar]')).toHaveCount(0)
-        await liveIs(next, live)
-        expect(await chartOf(next)).toEqual(live)
-        expect(await rootOf(next, 'liveState')).toBe(liveRoot)
-        await flush(next)
-        const recovered = (await storedEntries(next)).filter((entry) => entry.sessionId === session)
-        expect(recovered.at(-1)).toMatchObject({ kind: 'recovered', root: liveRoot, noteCount: 5 })
-        // Only the first tap's own edit entry holds the peeked state; nothing written since.
-        expect(
-            recovered.filter((entry) => entry.root === peekedRoot).map((entry) => entry.kind),
-        ).toEqual(['edit'])
-        await openHistory(next)
-        await expect
-            .poll(async () => (await rowTitles(next))[0])
-            .toBe(now(english.entry.recoveredChanges))
-        noErrors(next)
-    } finally {
-        await context.close().catch(() => undefined)
-        // Windows can hold the closed browser's files a moment longer.
-        await rm(directory, {
-            recursive: true,
-            force: true,
-            maxRetries: 10,
-            retryDelay: 200,
-        }).catch(() => undefined)
-    }
+    const next = await context.newPage()
+    errorsFail(next)
+    await load(next, { chart: 'keep' })
+    await expect
+        .poll(() => next.evaluate(() => window.nseJournalTest?.outcomes.map((o) => o.kind) ?? []))
+        .toContain('applied')
+    await expect(next.locator('[data-peek-bar]')).toHaveCount(0)
+    await liveIs(next, live)
+    expect(await chartOf(next)).toEqual(live)
+    expect(await rootOf(next, 'liveState')).toBe(liveRoot)
+    await flush(next)
+    const recovered = (await storedEntries(next)).filter((entry) => entry.sessionId === session)
+    expect(recovered.at(-1)).toMatchObject({ kind: 'recovered', root: liveRoot, noteCount: 5 })
+    // Only the first edit has the peeked root.
+    expect(
+        recovered.filter((entry) => entry.root === peekedRoot).map((entry) => entry.kind),
+    ).toEqual(['edit'])
+    await openHistory(next)
+    await expect
+        .poll(async () => (await rowTitles(next))[0])
+        .toBe(now(english.entry.recoveredChanges))
+    noErrors(next)
 })
 
 // --- J3

@@ -1,13 +1,11 @@
 import { expect, test, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import type english from '../../src/i18n/en/index.json'
-import { useTool, waitForStartup, withAgreement } from './editorFixture'
+import { useTool, waitForStartup } from './editorFixture'
 import {
     backToNow,
     chartOf,
+    closePage,
     dragNote,
     errorsFail,
     flush,
@@ -247,11 +245,6 @@ const reloadedStack = async (page: Page) => {
     return start + 40
 }
 
-// Traces without the screencast, which keeps commands in flight on the page: when Chrome answers
-// one after the crash test's crash, Playwright fails the test with "Assertion error"
-// (CRSession._onMessage).
-test.use({ trace: { mode: 'retain-on-failure', screenshots: false } })
-
 test.beforeEach(async ({ page }) => {
     await recordNotices(page)
 })
@@ -468,110 +461,62 @@ test('the Timeline survives a reload exactly, with an edit only the journal hold
     expect(await timeline(page).getAttribute('aria-rowcount')).toBe(count)
 })
 
-test('after a crash the recovered rows are in the Timeline, and peek and Restore work on them', async ({
-    playwright,
-    browserName,
-}, testInfo) => {
-    test.skip(browserName !== 'chromium', "CDP Page.crash is Chromium's")
-    // Two browser starts over one profile on disk.
-    test.setTimeout(120_000)
-    const { baseURL } = testInfo.project.use
-    const dir = await mkdtemp(join(tmpdir(), 'nse-history-recovery-'))
-    // A renderer crash takes the context down with it, so the next visit is the browser started
-    // again over the same profile.
-    const launch = () =>
-        playwright.chromium
-            .launchPersistentContext(dir, {
-                ...(baseURL ? { baseURL } : {}),
-                viewport: { width: 1600, height: 1000 },
-                ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
-                    ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH }
-                    : {}),
-                args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
-            })
-            .then(withAgreement)
-    let context = await launch()
-    try {
-        const first = await context.newPage()
-        errorsFail(first)
-        await recordNotices(first)
-        await startBlank(first)
-        // A new chart's session is stored with its first edit.
-        await placeTap(first, { lane: -4, beat: 1 })
-        await settled(first)
-        const stored = await liveOf(first)
-        // Three edits that only the journal will hold.
-        await holdWorker(first, 'flush')
-        const digests = []
-        for (const at of [
-            { lane: -4, beat: 2 },
-            { lane: 0, beat: 3 },
-            { lane: 4, beat: 4 },
-        ]) {
-            await tapWhileHeld(first, at)
-            digests.push(await liveOf(first))
-        }
-        // The tab is hidden (the journal is written), then the renderer is gone.
-        await first.evaluate(() => {
-            Object.defineProperty(document, 'visibilityState', {
-                value: 'hidden',
-                configurable: true,
-            })
-            document.dispatchEvent(new Event('visibilitychange'))
-        })
-        const cdp = await context.newCDPSession(first)
-        const crashed = first.waitForEvent('crash')
-        // The call never answers: the renderer is gone.
-        void cdp.send('Page.crash').catch(() => undefined)
-        await crashed
-        await context.close().catch(() => undefined)
-        context = await launch()
-
-        const page = await context.newPage()
-        errorsFail(page)
-        await recordNotices(page)
-        await newVisit(page)
-        // The journal's chart is the chart, and the start-up notice says it was recovered.
-        expect(await liveOf(page)).toEqual(digests.at(-1))
-        await expect
-            .poll(async () =>
-                (await noticeLog(page)).some((text) =>
-                    text.includes(en.load.journal.split('{0}')[0]!),
-                ),
-            )
-            .toBe(true)
-        // The journal keeps the chart, not each step: the three edits are one Recovered entry on
-        // the stored ones.
-        await openHistory(page)
-        await expect
-            .poll(() => rowTitles(page))
-            .toEqual([
-                `Now · ${en.entry.recoveredChanges}`,
-                en.entry.recoveredChanges,
-                en.tools.note.added.split('|')[0]!.replace('{0}', '1'),
-                en.history.operation.newLevel,
-            ])
-        // The stored edit peeks to the chart as it was before the journal's edits, and the
-        // recovered row to the chart as recovered.
-        await peekRow(page, en.tools.note.added.split('|')[0]!.replace('{0}', '1'))
-        expect(await chartOf(page)).toEqual(stored)
-        expect(await liveOf(page)).toEqual(digests.at(-1))
-        // Back to Now leaves History open.
-        await backToNow(page)
-        await peekRow(page, en.entry.recoveredChanges)
-        expect(await chartOf(page)).toEqual(digests.at(-1))
-        await backToNow(page)
-        // Restore the stored edit, then Undo: the recovered chart is back.
-        await peekRow(page, en.tools.note.added.split('|')[0]!.replace('{0}', '1'))
-        await restoreFromStrip(page)
-        await expect.poll(async () => await liveOf(page)).toEqual(stored)
-        await press(page, 'z', 1)
-        await expect.poll(async () => await liveOf(page)).toEqual(digests.at(-1))
-    } finally {
-        await context.close().catch(() => undefined)
-        // Windows can hold the closed browser's files a moment longer.
-        await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(
-            () => undefined,
-        )
+test('peek, Restore and Undo work after recovering a closed tab', async ({
+    page: first,
+    context,
+}) => {
+    test.slow()
+    errorsFail(first)
+    await startBlank(first)
+    // A new chart's session is stored with its first edit.
+    await placeTap(first, { lane: -4, beat: 1 })
+    await settled(first)
+    const stored = await liveOf(first)
+    // Three edits that only the journal will hold.
+    await holdWorker(first, 'flush')
+    const digests = []
+    for (const at of [
+        { lane: -4, beat: 2 },
+        { lane: 0, beat: 3 },
+        { lane: 4, beat: 4 },
+    ]) {
+        await tapWhileHeld(first, at)
+        digests.push(await liveOf(first))
     }
+    await closePage(first, { runBeforeUnload: false })
+
+    const page = await context.newPage()
+    errorsFail(page)
+    await recordNotices(page)
+    await newVisit(page)
+    expect(await liveOf(page)).toEqual(digests.at(-1))
+    await expect
+        .poll(async () =>
+            (await noticeLog(page)).some((text) => text.includes(en.load.journal.split('{0}')[0]!)),
+        )
+        .toBe(true)
+    // All three edits share one Recovered entry.
+    await openHistory(page)
+    await expect
+        .poll(() => rowTitles(page))
+        .toEqual([
+            `Now · ${en.entry.recoveredChanges}`,
+            en.entry.recoveredChanges,
+            en.tools.note.added.split('|')[0]!.replace('{0}', '1'),
+            en.history.operation.newLevel,
+        ])
+    await peekRow(page, en.tools.note.added.split('|')[0]!.replace('{0}', '1'))
+    expect(await chartOf(page)).toEqual(stored)
+    expect(await liveOf(page)).toEqual(digests.at(-1))
+    // Back to Now leaves History open.
+    await backToNow(page)
+    await peekRow(page, en.entry.recoveredChanges)
+    expect(await chartOf(page)).toEqual(digests.at(-1))
+    await backToNow(page)
+    // Restore the stored edit, then Undo: the recovered chart is back.
+    await peekRow(page, en.tools.note.added.split('|')[0]!.replace('{0}', '1'))
+    await restoreFromStrip(page)
+    await expect.poll(async () => await liveOf(page)).toEqual(stored)
+    await press(page, 'z', 1)
+    await expect.poll(async () => await liveOf(page)).toEqual(digests.at(-1))
 })
