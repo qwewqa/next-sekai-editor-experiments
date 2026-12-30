@@ -203,13 +203,8 @@ test('Reload with work that is stored nowhere asks first, and Cancel keeps the p
     await setStatus(page, { mode: 'stored', reason: 'upgrading' })
     await expect(chip(page)).toHaveAttribute('data-file-chip', 'notStored', { timeout: 8000 })
     await chip(page).click()
-    const leave = page.getByRole('button', { name: 'Leave Anyway' })
-    await expect(async () => {
-        await dialog(page)
-            .getByRole('button', { name: 'Reload', exact: true })
-            .click({ timeout: 1000 })
-        await expect(leave).toBeVisible({ timeout: 2000 })
-    }).toPass({ timeout: 10_000 })
+    await press(page, 'Reload')
+    await expect(page.getByRole('button', { name: 'Leave Anyway' })).toBeVisible()
     let loaded = false
     page.on('load', () => (loaded = true))
     await confirmWhenReady(
@@ -237,12 +232,8 @@ test("Local Data's Reload asks first about work that is stored nowhere", async (
     })
     const action = page.locator('[data-not-stored-action]')
     await expect(action).toHaveText('Reload')
-    await expect(async () => {
-        await action.click({ timeout: 1000 })
-        await expect(page.getByRole('button', { name: 'Leave Anyway' })).toBeVisible({
-            timeout: 2000,
-        })
-    }).toPass({ timeout: 10_000 })
+    await action.click()
+    await expect(page.getByRole('button', { name: 'Leave Anyway' })).toBeVisible()
 })
 
 const ios = { os: 'ios', engine: 'webkit', fileSystemAccess: false }

@@ -544,12 +544,12 @@ test.describe('from Recent Sessions', () => {
         await page.locator('[data-delete-next]').dispatchEvent('click')
         const confirm = confirmDialog(page)
         await expect(confirm).toContainText('Delete 3 sessions?')
-        await expect(async () => {
-            await confirm
-                .getByRole('button', { name: messages.modals.confirm.delete })
-                .dispatchEvent('click')
-            await expect(deleteDialog(page)).toBeHidden({ timeout: 300 })
-        }).toPass({ timeout: 10_000 })
+        await confirmKeyWhenReady(
+            confirm.getByRole('button', { name: messages.modals.confirm.delete }),
+            'Enter',
+            confirm,
+        )
+        await expect(deleteDialog(page)).toBeHidden()
         await expect(notice(page, 'Deleted 3 sessions')).toBeVisible({ timeout: workTimeout })
         await expect(rows.filter({ hasText: 'Month' })).toHaveCount(0)
         await expect(rows.filter({ hasText: 'Later' })).toHaveCount(0)

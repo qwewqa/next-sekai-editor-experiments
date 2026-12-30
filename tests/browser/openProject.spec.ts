@@ -1033,11 +1033,8 @@ test('a Sonolus package with nothing usable says so, and nothing is replaced', a
     const dialog = page.getByRole('dialog')
     await expect(dialog).toContainText('This Sonolus package contains no levels or assets.')
     await expect(dialog).not.toContainText('not a project file')
-    // A press in the dialog's first moments is ignored (the activation guard): press until it counts.
-    await expect(async () => {
-        await dialog.getByRole('button', { name: 'OK' }).click({ timeout: 1000 })
-        await expect(dialog).toHaveCount(0, { timeout: 1000 })
-    }).toPass()
+    await dialog.getByRole('button', { name: 'OK' }).click()
+    await expect(dialog).toHaveCount(0)
     expect((await sessionOf(page)).sessionId).toBe(before.sessionId)
 })
 
