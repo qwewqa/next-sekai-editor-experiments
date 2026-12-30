@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.8.4 (2026-12-30)
+
 - Detect in the Timing Editor now compares beat grids across longer passages and keeps more tempo changes near gaps in the beat.
 - Added More Actions › Show Model Outputs to the Timing Editor. Turn it on to see beat, downbeat and tempo probabilities below the waveform.
 
