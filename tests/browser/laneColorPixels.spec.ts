@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { SkinSpriteName } from '@sonolus/core'
 import { crc32, deflateSync, gzipSync } from 'node:zlib'
-import { buildCharts } from './builtinChart'
+import type { NoteStyle } from '../../src/chart/noteStyle'
 import { openEditor } from './editorFixture'
 import { archive, resource } from './previewResourceFixture'
 
@@ -134,30 +134,44 @@ const countPreview = () => {
     }
 }
 
-const shoot = async (page: Page, laneColors: [string, string]) => {
+const shoot = async (page: Page, laneColors: [NoteStyle, NoteStyle]) => {
     // The skin is on the GPU, whatever the load.
     await expect.poll(() => page.evaluate(() => window.laneTest.uploads)).toBeGreaterThanOrEqual(2)
     const before = await page.evaluate((laneColors) => {
         const frames = window.laneTest.frames
-        const charts = (window as unknown as { __charts: Record<string, never> }).__charts
-        const chart = structuredClone(charts.colors) as unknown as {
-            slides: unknown[]
-            stageStyleEvents: Record<string, unknown>[]
-        }
-        // Two events a second (two beats at 120 BPM) apart, with nothing else on the stage.
-        const [first] = chart.stageStyleEvents
-        chart.slides = []
-        chart.stageStyleEvents = laneColors.map((laneColor, i) => ({
-            ...first!,
-            beat: i * 2,
-            laneColor,
-            laneAlpha: 1,
-            judgmentLineAlpha: 0,
-            divisionLineAlpha: 0,
-            leftBorderStyle: 'disabled',
-            rightBorderStyle: 'disabled',
-        }))
-        window.editorTest.show(chart as never, 0)
+        const { fixtures, show } = window.editorTest
+        const style = fixtures.events.stageStyleEvents[0]!
+        const { stageId } = style
+        // One empty stage with two color changes a second apart at 120 BPM.
+        show(
+            {
+                ...fixtures.notes,
+                stages: new Map([[stageId, fixtures.notes.stages.get(stageId)!]]),
+                slides: [],
+                stageMaskEvents: [
+                    {
+                        stageId,
+                        beat: 0,
+                        maskLeft: -6,
+                        maskSize: 12,
+                        isMaskNotes: false,
+                        eventEase: 'linear',
+                    },
+                ],
+                stageStyleEvents: laneColors.map((laneColor, i) => ({
+                    ...style,
+                    beat: i * 2,
+                    laneColor,
+                    laneAlpha: 1,
+                    judgmentLineAlpha: 0,
+                    divisionLineAlpha: 0,
+                    leftBorderStyle: 'disabled',
+                    rightBorderStyle: 'disabled',
+                    eventEase: 'linear',
+                })),
+            },
+            0,
+        )
         // Halfway through the ease of the first event.
         window.editorTest.view.cursorTime = 0.5
         return frames
@@ -180,7 +194,6 @@ test('a lane color fade is the pixel of a lane that holds the exact blend', asyn
     await page.route(/\/bg(?:-[\w-]+)?\.png$/, (route) =>
         route.fulfill({ body: black, contentType: 'image/png' }),
     )
-    await page.evaluate(buildCharts)
     await page.evaluate(() => {
         const s = window.editorTest.settings
         s.showPreview = true

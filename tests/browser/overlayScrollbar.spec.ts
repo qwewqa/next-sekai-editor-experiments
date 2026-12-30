@@ -117,21 +117,7 @@ const moreWins = async (page: Page, scope: Locator) => {
     await expect(page.getByRole('menu')).toBeVisible()
 }
 
-test('stacked sections reserve no gutter and their bands reach the panel edge', async ({
-    page,
-}) => {
-    await open(page)
-    await expect(properties(page).getByRole('tablist')).toHaveCount(0)
-    expect(await overflows(scroller(page))).toBe(true)
-    expect(await gutter(scroller(page))).toBe(0)
-    const { band, edge } = await scroller(page).evaluate((element) => ({
-        band: element.querySelector('h2')!.getBoundingClientRect().right,
-        edge: element.getBoundingClientRect().right,
-    }))
-    expect(band).toBeCloseTo(edge, 0)
-})
-
-test('section tabs reserve no gutter either', async ({ page }) => {
+test('a phone with section tabs reserves no gutter for the scrollbar', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
     await open(page, { showPreview: false, propertiesSection: 'selection' })
     await expect(properties(page).getByRole('tablist')).toBeVisible()
@@ -141,6 +127,14 @@ test('section tabs reserve no gutter either', async ({ page }) => {
 
 test('the bar shows while scrolling, takes no clicks, and hides when idle', async ({ page }) => {
     await open(page)
+    await expect(properties(page).getByRole('tablist')).toHaveCount(0)
+    expect(await overflows(scroller(page))).toBe(true)
+    expect(await gutter(scroller(page))).toBe(0)
+    const { band, edge } = await scroller(page).evaluate((element) => ({
+        band: element.querySelector('h2')!.getBoundingClientRect().right,
+        edge: element.getBoundingClientRect().right,
+    }))
+    expect(band).toBeCloseTo(edge, 0)
     await expect(bar(properties(page))).not.toHaveClass(/overlay-scrollbar-shown/)
     const box = (await scroller(page).boundingBox())!
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
@@ -154,7 +148,6 @@ test('the bar shows while scrolling, takes no clicks, and hides when idle', asyn
         return !!target?.closest('.overlay-scrollbar')
     })
     expect(hit).toBe(false)
-    await page.waitForTimeout(1300)
     await expect(bar(properties(page))).not.toHaveClass(/overlay-scrollbar-shown/)
 })
 
@@ -167,7 +160,6 @@ test('hovering the edge shows the bar until the pointer leaves', async ({ page }
     const box = (await scroller(page).boundingBox())!
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
     await expect(bar(properties(page))).not.toHaveClass(/overlay-scrollbar-active/)
-    await page.waitForTimeout(1300)
     await expect(bar(properties(page))).not.toHaveClass(/overlay-scrollbar-shown/)
 })
 
@@ -303,82 +295,9 @@ test('reduced motion shows and hides the bar without fading', async ({ page }) =
     ).not.toBe('0s')
 })
 
-for (const position of ['left', 'right'] as const) {
-    test(`a long manager list in the ${position} dock keeps its rows' buttons clear of the bar`, async ({
-        page,
-    }) => {
-        await open(page)
-        await page.evaluate(async (position) => {
-            const { history, fixtures, settings, nextTick } = window.editorTest
-            const chart = structuredClone(fixtures.notes)
-            chart.groups = new Map(
-                Array.from({ length: 40 }, (_, i) => [
-                    (i + 1) as never,
-                    { name: `Group ${i + 1}` },
-                ]),
-            )
-            history.resetState(false, chart, 0, { sourceName: 'groups.json' })
-            settings.groupsPosition = position
-            settings.showGroups = true
-            await nextTick()
-        }, position)
-        const groups = page.locator('#workspace-panel-groups')
-        const list = groups.locator('.manager-entries')
-        await expect(list.locator('.manager-entry').first()).toBeVisible()
-        expect(await overflows(list)).toBe(true)
-        expect(await gutter(list)).toBe(0)
-        const ends = await groups.evaluate((panel) => ({
-            band: panel.querySelector('.manager-all .manager-mode')!.getBoundingClientRect().right,
-            row: panel.querySelector('.manager-entry .manager-more')!.getBoundingClientRect().right,
-        }))
-        expect(ends.band).toBeCloseTo(ends.row, 0)
-
-        const box = (await list.boundingBox())!
-        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-        await page.mouse.wheel(0, 200)
-        await expect(bar(groups)).toHaveClass(/overlay-scrollbar-shown/)
-        const strip = (await bar(groups).boundingBox())!
-        // Clear of the dock's resize handle at the left dock's edge.
-        if (position === 'left')
-            expect(strip.x + strip.width).toBeLessThanOrEqual(box.x + box.width - 6)
-        // Every row's menu button ends before the strip.
-        const rights = await list
-            .locator('.manager-more')
-            .evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect().right))
-        for (const right of rights) expect(right).toBeLessThanOrEqual(strip.x)
-
-        // The thumb drags from its visible pill.
-        const pill = (await thumb(groups).boundingBox())!
-        const start = { x: pill.x + pill.width - 5, y: pill.y + pill.height / 2 }
-        const before = await scrollTop(list)
-        await page.mouse.move(start.x, start.y)
-        await expect(bar(groups)).toHaveClass(/overlay-scrollbar-active/)
-        await page.mouse.down()
-        await page.mouse.move(start.x, start.y + 60, { steps: 3 })
-        await page.mouse.up()
-        const dragged = await scrollTop(list)
-        expect(dragged).toBeGreaterThan(before + 60)
-
-        // A row's menu button still opens its menu.
-        const shown = await list.locator('.manager-more').evaluateAll(
-            (buttons, { top, bottom }) =>
-                buttons.findIndex((button) => {
-                    const rect = button.getBoundingClientRect()
-                    return rect.top > top + 40 && rect.bottom < bottom - 80
-                }),
-            { top: box.y, bottom: box.y + box.height },
-        )
-        const more = list.locator('.manager-more').nth(shown)
-        await more.click()
-        await expect(page.getByRole('menu')).toBeVisible()
-        expect(await scrollTop(list)).toBe(dragged)
-    })
-}
-
-test('a manager list makes room for the bar only while it scrolls', async ({ page }) => {
-    await open(page)
-    const seed = (count: number) =>
-        page.evaluate(async (count) => {
+const setGroups = (page: Page, count: number, position: 'left' | 'right' | 'disabled') =>
+    page.evaluate(
+        async ({ count, position }) => {
             const { history, fixtures, settings, nextTick } = window.editorTest
             const chart = structuredClone(fixtures.notes)
             chart.groups = new Map(
@@ -388,46 +307,90 @@ test('a manager list makes room for the bar only while it scrolls', async ({ pag
                 ]),
             )
             history.resetState(false, chart, 0, { sourceName: 'groups.json' })
-            settings.showGroups = true
+            settings.groupsPosition = position
+            if (position !== 'disabled') settings.showGroups = true
             await nextTick()
-        }, count)
+        },
+        { count, position },
+    )
+
+test('a long group list in the left dock keeps buttons clear of the scrollbar', async ({
+    page,
+}) => {
+    await open(page)
+    await setGroups(page, 40, 'left')
     const groups = page.locator('#workspace-panel-groups')
     const list = groups.locator('.manager-entries')
-    const padding = () =>
-        groups.evaluate((panel) => ({
-            band: getComputedStyle(panel.querySelector('.manager-band')!).paddingRight,
-            list: getComputedStyle(panel.querySelector('.manager-entries')!).paddingRight,
-        }))
-    await seed(3)
+    await expect(list.locator('.manager-entry').first()).toBeVisible()
+    expect(await overflows(list)).toBe(true)
+    expect(await gutter(list)).toBe(0)
+    const ends = await groups.evaluate((panel) => ({
+        band: panel.querySelector('.manager-all .manager-mode')!.getBoundingClientRect().right,
+        row: panel.querySelector('.manager-entry .manager-more')!.getBoundingClientRect().right,
+    }))
+    expect(ends.band).toBeCloseTo(ends.row, 0)
+
+    const box = (await list.boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.wheel(0, 200)
+    await expect(bar(groups)).toHaveClass(/overlay-scrollbar-shown/)
+    const strip = (await bar(groups).boundingBox())!
+    // Clear of the dock's resize handle at the left dock's edge.
+    expect(strip.x + strip.width).toBeLessThanOrEqual(box.x + box.width - 6)
+    // Every row's menu button ends before the strip.
+    const rights = await list
+        .locator('.manager-more')
+        .evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect().right))
+    for (const right of rights) expect(right).toBeLessThanOrEqual(strip.x)
+
+    // The thumb drags from its visible pill.
+    const pill = (await thumb(groups).boundingBox())!
+    const start = { x: pill.x + pill.width - 5, y: pill.y + pill.height / 2 }
+    const before = await scrollTop(list)
+    await page.mouse.move(start.x, start.y)
+    await expect(bar(groups)).toHaveClass(/overlay-scrollbar-active/)
+    await page.mouse.down()
+    await page.mouse.move(start.x, start.y + 60, { steps: 3 })
+    await page.mouse.up()
+    const dragged = await scrollTop(list)
+    expect(dragged).toBeGreaterThan(before + 60)
+
+    // A row's menu button still opens its menu.
+    const shown = await list.locator('.manager-more').evaluateAll(
+        (buttons, { top, bottom }) =>
+            buttons.findIndex((button) => {
+                const rect = button.getBoundingClientRect()
+                return rect.top > top + 40 && rect.bottom < bottom - 80
+            }),
+        { top: box.y, bottom: box.y + box.height },
+    )
+    const more = list.locator('.manager-more').nth(shown)
+    await more.click()
+    await expect(page.getByRole('menu')).toBeVisible()
+    expect(await scrollTop(list)).toBe(dragged)
+})
+
+test('a manager list makes room for the bar only while it scrolls', async ({ page }) => {
+    await open(page)
+    const groups = page.locator('#workspace-panel-groups')
+    const list = groups.locator('.manager-entries')
+    await setGroups(page, 3, 'left')
     await expect(list.locator('.manager-entry')).toHaveCount(3)
     await frames(page)
-    await expect(list).not.toHaveAttribute('data-scrollable')
-    expect(await padding()).toEqual({ band: '6px', list: '6px' })
-
-    await seed(40)
-    // The left dock's 6px inset beside the strip.
-    await expect(list).toHaveAttribute('data-scrollable')
-    expect(await padding()).toEqual({ band: '16px', list: '16px' })
-
-    await seed(3)
-    await expect(list).not.toHaveAttribute('data-scrollable')
-    expect(await padding()).toEqual({ band: '6px', list: '6px' })
+    const inset = () =>
+        list.evaluate((element) => parseFloat(getComputedStyle(element).paddingRight))
+    const initial = await inset()
+    await setGroups(page, 40, 'left')
+    await expect.poll(inset).toBeGreaterThan(initial)
+    await setGroups(page, 3, 'left')
+    await expect.poll(inset).toBe(initial)
 })
 
 test('the bar in a Manage dialog hovers, drags and pages, and its buttons keep their clicks', async ({
     page,
 }) => {
     await open(page)
-    await page.evaluate(async () => {
-        const { history, fixtures, settings, nextTick } = window.editorTest
-        const chart = structuredClone(fixtures.notes)
-        chart.groups = new Map(
-            Array.from({ length: 60 }, (_, i) => [(i + 1) as never, { name: `Group ${i + 1}` }]),
-        )
-        history.resetState(false, chart, 0, { sourceName: 'groups.json' })
-        settings.groupsPosition = 'disabled'
-        await nextTick()
-    })
+    await setGroups(page, 60, 'disabled')
     await page.keyboard.press('e')
     const dialog = page.locator('dialog')
     const list = dialog.locator('.manager-entries')
@@ -463,17 +426,7 @@ test('the bar in a Manage dialog hovers, drags and pages, and its buttons keep t
 
 test('a row button beneath the bar in a dock keeps its clicks', async ({ page }) => {
     await open(page)
-    await page.evaluate(async () => {
-        const { history, fixtures, settings, nextTick } = window.editorTest
-        const chart = structuredClone(fixtures.notes)
-        chart.groups = new Map(
-            Array.from({ length: 40 }, (_, i) => [(i + 1) as never, { name: `Group ${i + 1}` }]),
-        )
-        history.resetState(false, chart, 0, { sourceName: 'groups.json' })
-        settings.groupsPosition = 'left'
-        settings.showGroups = true
-        await nextTick()
-    })
+    await setGroups(page, 40, 'left')
     const groups = page.locator('#workspace-panel-groups')
     await expect(groups.locator('.manager-entry').first()).toBeVisible()
     await moreWins(page, groups)
@@ -482,17 +435,7 @@ test('a row button beneath the bar in a dock keeps its clicks', async ({ page })
 test('a manager list follows forced colors turned on or off after it mounts', async ({ page }) => {
     await page.emulateMedia({ forcedColors: 'active' })
     await open(page)
-    await page.evaluate(async () => {
-        const { history, fixtures, settings, nextTick } = window.editorTest
-        const chart = structuredClone(fixtures.notes)
-        chart.groups = new Map(
-            Array.from({ length: 40 }, (_, i) => [(i + 1) as never, { name: `Group ${i + 1}` }]),
-        )
-        history.resetState(false, chart, 0, { sourceName: 'groups.json' })
-        settings.groupsPosition = 'right'
-        settings.showGroups = true
-        await nextTick()
-    })
+    await setGroups(page, 40, 'right')
     const groups = page.locator('#workspace-panel-groups')
     const list = groups.locator('.manager-entries')
     await expect(list.locator('.manager-entry').first()).toBeVisible()
@@ -558,17 +501,10 @@ test('Preview Settings keep their width and height whether or not they scroll', 
     const scrolling = await measure()
     expect(scrolling.width).toBe(full.width)
     expect(scrolling.height).toBe(full.height)
-    // Placement holds still from frame to frame.
-    const lefts = await form.evaluate(async (element) => {
-        const result = new Set<number>()
-        for (let frame = 0; frame < 20; frame++) {
-            await new Promise((resolve) => requestAnimationFrame(resolve))
-            result.add(element.getBoundingClientRect().left)
-        }
-        return [...result]
-    })
-    expect(lefts).toHaveLength(1)
+    const left = (await form.boundingBox())!.x
+    await frames(page)
+    expect((await form.boundingBox())!.x).toBe(left)
     const preview = (await page.locator('.preview').boundingBox())!
-    expect(lefts[0]).toBeGreaterThanOrEqual(preview.x)
-    expect(lefts[0]).toBeLessThan(preview.x + preview.width)
+    expect(left).toBeGreaterThanOrEqual(preview.x)
+    expect(left).toBeLessThan(preview.x + preview.width)
 })

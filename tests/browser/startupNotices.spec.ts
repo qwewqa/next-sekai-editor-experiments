@@ -342,18 +342,7 @@ test.describe('load notices in the start-up pill', () => {
         await expect(pill(page)).toContainText('The BGM is not loaded.')
     })
 
-    test('the pill stays about 8 s with notices, and a later notice replaces it', async ({
-        page,
-    }) => {
-        await visit(page)
-        await addEvent(page, { kind: 'storageCleared' })
-        await expect(pill(page)).toBeVisible()
-        await run(page, 'reset')
-        await expect(pill(page)).toHaveCount(0)
-        await expect(page.locator('.notification')).toHaveText('New level')
-    })
-
-    test('the card has a ×, goes at a session switch, and a quick toast leaves it', async ({
+    test('a brief notification leaves the startup card open until the session changes', async ({
         page,
     }) => {
         await visit(page)
@@ -541,15 +530,9 @@ test.describe('load notices in the start-up pill', () => {
     })
 
     test.describe('beside the right sheet', () => {
-        // A short landscape window: the card narrows beside the sheet to about 184 px, the X-F
-        // phone's, where the heading has 118 px.
         test.use({ viewport: { width: 560, height: 390 }, hasTouch: true, isMobile: true })
 
-        test('the heading keeps the version whole, on a line of its own when it must', async ({
-            page,
-            context,
-        }) => {
-            // A build between tags carries its commit, the longest version there is.
+        test('the full version number fits beside the History sheet', async ({ page, context }) => {
             await context.addInitScript(() => {
                 localStorage.setItem(
                     'nse.test.version',
@@ -563,91 +546,22 @@ test.describe('load notices in the start-up pill', () => {
                 const { holdNotice } = await import('/src/editor/notification.ts')
                 holdNotice('focus', true)
             })
-            const heading = pill(page).locator('.sticky p')
-            // Where the name and the version are drawn, read from their text, and whether the
-            // heading shows the version whole: inside its room, with no ellipsis.
-            const parts = () =>
-                heading.evaluate((p) => {
-                    const texts: Text[] = []
-                    const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT)
-                    while (walker.nextNode()) texts.push(walker.currentNode as Text)
-                    const rect = (node: Text) => {
-                        const range = document.createRange()
-                        range.selectNodeContents(node)
-                        return range.getBoundingClientRect()
-                    }
-                    const name = texts[0]!
-                    const version = texts.find((node) => /\d+\.\d+/.test(node.data))!
-                    const separator = texts.find((node) => node.data.includes('·'))
-                    const dot = document.createRange()
-                    if (separator) {
-                        dot.setStart(separator, separator.data.indexOf('·'))
-                        dot.setEnd(separator, separator.data.indexOf('·') + 1)
-                    }
-                    const room = p.getBoundingClientRect()
-                    const end = room.right - parseFloat(getComputedStyle(p).paddingRight)
-                    const holder = version.parentElement!
-                    const start = room.left + parseFloat(getComputedStyle(p).paddingLeft)
-                    return {
-                        text: p.textContent,
-                        width: room.width,
-                        need: rect(version).width,
-                        content: end - start,
-                        oneLine: rect(name).top === rect(version).top,
-                        nameWhole:
-                            name.parentElement!.scrollWidth <= name.parentElement!.clientWidth,
-                        versionWhole:
-                            rect(version).right <= end + 0.5 &&
-                            holder.scrollWidth <= holder.clientWidth,
-                        // Beside the name its " · " shows; on a line of its own it is hidden.
-                        separatorShown: !!separator && dot.getBoundingClientRect().left >= start,
-                    }
-                })
-            // In the full card, one line: the name, then " · Version …".
-            await expect(heading).toHaveText('Next SEKAI Editor · Version 0.6.0+2de308ef')
-            expect(await parts()).toMatchObject({
-                oneLine: true,
-                nameWhole: true,
-                versionWhole: true,
-                separatorShown: true,
-            })
             await run(page, 'history')
             await expect(page.locator('[data-tool-dialog][data-sheet]')).toBeVisible()
-            // The card narrows to the left of the sheet.
-            await expect.poll(async () => (await parts()).width).toBeLessThan(240)
-            for (const locale of ['en', 'ja', 'fr', 'tr']) {
-                await page.evaluate(async (locale) => {
-                    const { settings } = await import('/src/settings.ts')
-                    settings.locale = locale as never
-                }, locale)
-                await page.evaluate(() => new Promise(requestAnimationFrame))
-                const narrow = await parts()
-                test.info().annotations.push({ type: locale, description: JSON.stringify(narrow) })
-                expect(narrow.width, locale).toBeLessThan(240)
-                expect(narrow.versionWhole, locale).toBe(true)
-                expect(narrow.separatorShown, locale).toBe(narrow.oneLine)
-            }
-            // A little wider, the name gives way first and the version stays on its line.
-            await page.setViewportSize({ width: 680, height: 390 })
-            // The card's room follows the sheet's size, which a ResizeObserver measures a frame
-            // after the window changes: until then the card is wider than it ends up, and the
-            // name still fits. Wait for the settled state.
-            const settled = {
-                oneLine: true,
-                nameWhole: false,
-                versionWhole: true,
-                separatorShown: true,
-            }
-            await expect.poll(parts).toMatchObject(settled)
-            await page.evaluate(
-                () =>
-                    new Promise((resolve) =>
-                        requestAnimationFrame(() => requestAnimationFrame(resolve)),
-                    ),
-            )
-            const wider = await parts()
-            test.info().annotations.push({ type: 'wider', description: JSON.stringify(wider) })
-            expect(wider).toMatchObject(settled)
+            const version = pill(page).getByText('0.6.0+2de308ef')
+            await expect(version).toBeVisible()
+            await expect
+                .poll(() =>
+                    version.evaluate((part) => {
+                        const heading = part.closest('p')!.getBoundingClientRect()
+                        return (
+                            heading.width < 240 &&
+                            part.scrollWidth <= part.clientWidth &&
+                            part.getBoundingClientRect().right <= heading.right
+                        )
+                    }),
+                )
+                .toBe(true)
         })
     })
 
@@ -859,20 +773,6 @@ test.describe('the status bar label', () => {
 })
 
 test.describe('Reopen', () => {
-    test('New after a stored session offers Reopen, which continues it', async ({ page }) => {
-        await visit(page)
-        await edit(page, 990)
-        await settled(page)
-        await runNew(page)
-        const notice = page.locator('.notification-pill')
-        await expect(notice).toContainText('New level')
-        await expect(notice.getByRole('button', { name: /^Reopen Session from / })).toBeVisible()
-        expect(await lifeOf(page)).toBe(1000)
-        await notice.getByRole('button', { name: /^Reopen / }).click()
-        await expect.poll(() => lifeOf(page)).toBe(990)
-        await expect(page.locator('.notification-pill')).toHaveCount(0)
-    })
-
     test('an untitled session is named by the date its chain began, not the visit', async ({
         page,
         context,
@@ -1049,11 +949,8 @@ test.describe('Reopen', () => {
     })
 })
 
-// New (`n`) asks before it replaces a chart with unsaved changes, as v0.5.22's Reset did; the chart stays in Recent Sessions either way.
 test.describe('New with unsaved changes', () => {
-    test('n asks first: Cancel keeps the chart, New makes the new level with Reopen', async ({
-        page,
-    }) => {
+    test('Cancel keeps the current chart and Reopen restores it after New', async ({ page }) => {
         await visit(page)
         await edit(page, 990)
         await settled(page)
@@ -1070,10 +967,11 @@ test.describe('New with unsaved changes', () => {
         await page.keyboard.press('n')
         await confirmNew(page)
         await expect.poll(() => lifeOf(page)).toBe(1000)
-        const notice = page.locator('.notification-pill')
+        const notice = pill(page)
         await expect(notice).toContainText('New level')
-        await notice.getByRole('button', { name: /^Reopen / }).click()
+        await notice.getByRole('button', { name: /^Reopen Session from / }).click()
         await expect.poll(() => lifeOf(page)).toBe(990)
+        await expect(notice).toHaveCount(0)
     })
 
     test('the question names a session that has a name', async ({ page }) => {

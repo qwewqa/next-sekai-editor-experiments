@@ -173,19 +173,13 @@ export type FlushBatch = {
     durability: 'default' | 'strict'
 }
 
-/** What a flush wrote, by row kind, with about 50 bytes of IndexedDB overhead a row. */
 export type WriteStats = {
-    rows: number
-    /** Bytes written, overwrites of the session row and chain record included. */
-    bytes: number
-    /** Bytes of rows added: the database's growth. */
+    /** Estimated bytes added to IndexedDB in tests, excluding overwrites. */
     growth: number
-    growthByStore: Record<string, number>
     chunks: number
     nodes: number
     entries: number
-    rowsByStore: Record<string, number>
-    bytesByStore: Record<string, number>
+    stackBlocks: number
 }
 
 /**
@@ -397,7 +391,7 @@ export const putMedia = async (
 }
 
 /** Rough bytes of a stored value: its strings, byte arrays, numbers and field names. */
-export const rowBytes = (value: unknown): number => {
+const rowBytes = (value: unknown): number => {
     if (value === null || value === undefined) return 1
     if (typeof value === 'string') return value.length
     if (typeof value === 'number') return 8
@@ -414,8 +408,8 @@ export const rowBytes = (value: unknown): number => {
     return 0
 }
 
-/** IndexedDB's own overhead per row. */
-export const ROW_OVERHEAD = 50
+// Allow about 50 bytes per row for IndexedDB overhead.
+const estimatedBytes = (row: unknown, key?: unknown) => rowBytes(row) + rowBytes(key) + 50
 
 type Row = Record<string, unknown>
 
@@ -436,7 +430,15 @@ export const writeFlush = async (
     tx: KvTx,
     batch: FlushBatch,
     prepared: PreparedFlush,
-    { wall = Date.now(), testPoint }: { wall?: number; testPoint?: (name: string) => void } = {},
+    {
+        wall = Date.now(),
+        testPoint,
+        measureGrowth = false,
+    }: {
+        wall?: number
+        testPoint?: (name: string) => void
+        measureGrowth?: boolean
+    } = {},
 ): Promise<FlushResult> => {
     const epoch = await readEpoch(tx)
     const known: KnownAt = { db: (await readMeta(tx, 'dbInstanceId')) ?? '', epoch }
@@ -604,51 +606,29 @@ export const writeFlush = async (
     const stamp = (time: number) => (maxSeen = nextTime(maxSeen, clampTime(time, now)))
     const day = await countDayOfUse(tx, now)
 
-    const stats: WriteStats = {
-        rows: 0,
-        bytes: 0,
-        growth: 0,
-        growthByStore: {},
-        chunks: 0,
-        nodes: 0,
-        entries: 0,
-        rowsByStore: {},
-        bytesByStore: {},
-    }
-    const count = (store: string, value: unknown, key?: unknown, added = true) => {
-        const bytes = rowBytes(value) + rowBytes(key) + ROW_OVERHEAD
-        stats.rows++
-        stats.bytes += bytes
-        if (added) {
-            stats.growth += bytes
-            stats.growthByStore[store] = (stats.growthByStore[store] ?? 0) + bytes
-        }
-        stats.rowsByStore[store] = (stats.rowsByStore[store] ?? 0) + 1
-        stats.bytesByStore[store] = (stats.bytesByStore[store] ?? 0) + bytes
-    }
-
+    const addedBytes = measureGrowth ? estimatedBytes : () => 0
+    let growth = 0
+    let chunks = 0
     const records: Uint8Array[] = []
     const entryRows: unknown[] = []
     for (const chunk of prepared.chunks) {
         const row = await putChunk(tx, chunk, day)
         if (!row) continue
         records.push(chunk.hash)
-        stats.chunks++
-        count('chunks', row, chunk.hash)
+        chunks++
+        growth += addedBytes(row, chunk.hash)
     }
     for (const node of nodesToPut) {
         const row = nodeRow(node, day)
         await tx.put('nodes', row, hashKey(node.hash))
         records.push(node.hash)
-        stats.nodes++
-        count('nodes', row, node.hash)
+        growth += addedBytes(row, node.hash)
     }
     for (const root of rootsToPut.values()) {
         const row = rootRow(root, day)
         await tx.put('nodes', row, hashKey(root.hash))
         records.push(root.hash)
-        stats.nodes++
-        count('nodes', row, root.hash)
+        growth += addedBytes(row, root.hash)
     }
     // A Blob the browser refuses (WebKit's private windows) never fails the entries.
     const refused: string[] = []
@@ -658,7 +638,7 @@ export const writeFlush = async (
             refused.push(item.hash)
             continue
         }
-        count('media', row, item.hash)
+        growth += addedBytes(row, item.hash)
     }
 
     // Entries a kill after commit already stored, or a `recovered` entry covers, are skipped:
@@ -715,8 +695,7 @@ export const writeFlush = async (
         }
         await tx.put('entries', row)
         entryRows.push(row)
-        stats.entries++
-        count('entries', row)
+        growth += addedBytes(row)
         updatedAt = time
         newLastSeq = Math.max(newLastSeq, entry.seq)
         written++
@@ -735,9 +714,12 @@ export const writeFlush = async (
             }))
             const row = blockRow(batch.session.id, block.block, block.first, slots)
             blockRows.push(row)
-            const added = (await tx.getKey('stackBlocks', [row.sessionId, row.block])) === undefined
+            if (
+                measureGrowth &&
+                (await tx.getKey('stackBlocks', [row.sessionId, row.block])) === undefined
+            )
+                growth += addedBytes(row)
             await tx.put('stackBlocks', row)
-            count('stackBlocks', row, undefined, added)
         }
         // Blocks outside the window go: whole blocks past the cap, and the cut redo end.
         const id = batch.session.id
@@ -772,7 +754,7 @@ export const writeFlush = async (
           }
     if (stackRemoved) delete sessionValue.stack
     await tx.put('sessions', sessionValue)
-    count('sessions', sessionValue, undefined, !session)
+    if (!session) growth += addedBytes(sessionValue)
 
     const hasContentAtStart = batch.session.origin !== 'new' && batch.session.origin !== 'continued'
     const chainFields: Row = {
@@ -831,7 +813,7 @@ export const writeFlush = async (
         }
     }
     await tx.put('chains', chainValue)
-    count('chains', chainValue, undefined, !chain)
+    if (!chain) growth += addedBytes(chainValue)
 
     await writeMeta(tx, 'maxSeenTime', maxSeen)
     testPoint?.('flush:beforeCommit')
@@ -855,7 +837,13 @@ export const writeFlush = async (
         ...(!chain || continuing ? { chainMoved: true as const } : {}),
         ...(identity === undefined ? {} : { identity }),
         ...(stale ? { staleIdentity: true } : {}),
-        stats,
+        stats: {
+            growth,
+            chunks,
+            nodes: nodesToPut.length + rootsToPut.size,
+            entries: written,
+            stackBlocks: blockRows.length,
+        },
         committed: {
             session: { id: batch.session.id, chainId },
             entries: entryRows,

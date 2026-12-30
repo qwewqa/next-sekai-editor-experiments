@@ -1,5 +1,4 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { join } from 'node:path'
 import type { GroupId } from '../../src/chart/groups'
 import type { State } from '../../src/state'
 import { installEditorFixture, waitForStartup } from './editorFixture'
@@ -14,7 +13,6 @@ test.beforeEach(async ({ page }) => {
         localStorage.setItem('sonolus-next-sekai-editor.showSidebar', 'false')
         localStorage.setItem('nse.test.storage', '{}')
     })
-    await page.emulateMedia({ colorScheme: process.env.NSE_SCHEME === 'dark' ? 'dark' : 'light' })
     await page.goto('/')
     await waitForStartup(page)
     await page.evaluate(installEditorFixture)
@@ -23,7 +21,7 @@ test.afterEach(({ page }) => {
     expect(errors.get(page)).toEqual([])
 })
 
-const expectFocusedWithRing = async (target: Locator, name = '') => {
+const expectFocusedWithRing = async (target: Locator) => {
     await expect(target).toBeFocused()
     await expect(target).toBeInViewport()
     await expect
@@ -39,11 +37,6 @@ const expectFocusedWithRing = async (target: Locator, name = '') => {
             }),
         )
         .toBe(true)
-    const folder = process.env.NSE_HISTORY_SHOTS
-    if (folder) {
-        const scheme = process.env.NSE_SCHEME ?? 'light'
-        await target.page().screenshot({ path: join(folder, `${name}-${scheme}.png`) })
-    }
 }
 const tabTo = async (page: Page, target: Locator) => {
     for (let i = 0; i < 60; i++) {
@@ -201,7 +194,7 @@ test('Step Details steps focus the first new step after the last Show More', asy
     await pressMore(page, more, false)
     await expect(steps).toHaveCount(45)
     await expect(more).toHaveCount(0)
-    await expectFocusedWithRing(steps.nth(40).locator('summary'), 'steps')
+    await expectFocusedWithRing(steps.nth(40).locator('summary'))
 })
 
 test('Step Details recovery focuses the first new entry after the last Show More', async ({
@@ -218,7 +211,7 @@ test('Step Details recovery focuses the first new entry after the last Show More
     await expect(entries).toHaveCount(46)
     await expect(more).toHaveCount(0)
     // The row is a rule over a focusable box.
-    await expectFocusedWithRing(entries.nth(40).locator(':scope > div'), 'recovery')
+    await expectFocusedWithRing(entries.nth(40).locator(':scope > div'))
 })
 
 test('Property Changes rows focus the first new row after the last Show More', async ({ page }) => {
@@ -226,12 +219,15 @@ test('Property Changes rows focus the first new row after the last Show More', a
     const rows = dialog.locator('[data-property-row]')
     const more = dialog.locator('[data-property-more]')
     await expect(rows).toHaveCount(100)
+    const count = dialog.locator('[data-property-count]')
+    await expect(count).toContainText('100/250')
     await pressMore(page, more, true)
     await expect(rows).toHaveCount(200)
     await pressMore(page, more, false)
     await expect(more).toHaveCount(0)
-    expect(await rows.count()).toBeGreaterThan(200)
-    await expectFocusedWithRing(rows.nth(200), 'rows')
+    await expect(rows).toHaveCount(250)
+    await expect(count).toHaveCount(0)
+    await expectFocusedWithRing(rows.nth(200))
 })
 
 test('Property Changes tag items focus the first new item after the last Show More', async ({
@@ -242,10 +238,13 @@ test('Property Changes tag items focus the first new item after the last Show Mo
     const items = tags.locator('[data-property-items] > li')
     const more = tags.locator('[data-property-items-more]')
     await expect(items).toHaveCount(100)
+    const count = tags.locator('[data-property-items-count]')
+    await expect(count).toContainText('100/250')
     await pressMore(page, more, true)
     await expect(items).toHaveCount(200)
     await pressMore(page, more, false)
     await expect(items).toHaveCount(250)
+    await expect(count).toHaveCount(0)
     await expect(more).toHaveCount(0)
-    await expectFocusedWithRing(items.nth(200), 'items')
+    await expectFocusedWithRing(items.nth(200))
 })

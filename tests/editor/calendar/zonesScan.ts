@@ -80,12 +80,6 @@ export const scan = (zone: Zone, years: Iterable<number>, looked = createTracker
     return breaches
 }
 
-export const sampledYears = () => {
-    const years: number[] = []
-    for (let year = 2011; year <= 2040; year += 3) years.push(year)
-    return [...years, 2016, 2026, 2027]
-}
-
 export const range = (from: number, to: number) =>
     Array.from({ length: to - from + 1 }, (_, i) => from + i)
 

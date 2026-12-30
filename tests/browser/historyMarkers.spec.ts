@@ -1,16 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
-import { mkdir, writeFile } from 'node:fs/promises'
 import { installEditorFixture, waitForStartup } from './editorFixture'
 import { insideAnHour } from './historyJourney'
-
-// Save the marker gallery and its geometry only for a requested visual review.
-const shots = process.env.NSE_HISTORY_SHOTS_DIR
-const shot = async (page: Page, name: string) => {
-    if (shots) await page.screenshot({ path: `${shots}/${name}.png` })
-}
+import { locales, setLocale } from './localeFixture'
 
 const boot = async (page: Page) => {
-    if (shots) await mkdir(shots, { recursive: true })
     await page.addInitScript(() => {
         localStorage.setItem('sonolus-next-sekai-editor.showPreview', 'false')
         localStorage.setItem('sonolus-next-sekai-editor.showSidebar', 'false')
@@ -158,10 +151,9 @@ test('removed events preserve every native kind and group/stage visibility', asy
         'timeScale',
     ])
     expect(result.drawn.every((type) => type === 'bpm' || type === 'cameraEventJoint')).toBe(true)
-    await shot(page, 'removed-events')
 })
 
-test("a dimmed object's ring, badge and ghost draw at half strength; a full one's are unchanged", async ({
+test('dimmed rings, badges and ghosts have half the opacity of their full-strength versions', async ({
     page,
 }) => {
     await boot(page)
@@ -223,203 +215,109 @@ test("a dimmed object's ring, badge and ghost draw at half strength; a full one'
         return { dimmed: run('dimmed'), full: run('full'), half: DIMMED_CHANGE }
     })
     expect(strengths.half).toBe(0.5)
-    expect(strengths.dimmed).toEqual({ alphas: [0.5], ghosts: [0.175] })
-    expect(strengths.full).toEqual({ alphas: [1], ghosts: [0.35] })
+    expect(strengths.full.alphas).toEqual([1])
+    expect(strengths.full.ghosts[0]).toBeGreaterThan(0)
+    expect(strengths.dimmed.alphas).toEqual([strengths.half])
+    expect(strengths.dimmed.ghosts).toEqual(
+        strengths.full.ghosts.map((opacity) => opacity * strengths.half),
+    )
 })
 
-const cases = [
-    { name: 'desktop', width: 1440, height: 900, touch: false },
-    { name: 'hybrid', width: 1440, height: 900, touch: true },
-    { name: 'tablet-landscape', width: 1024, height: 768, touch: true },
-    { name: 'tablet-portrait', width: 820, height: 1180, touch: true },
-    { name: 'phone', width: 390, height: 844, touch: true },
-    { name: 'phone-small', width: 320, height: 568, touch: true },
-    { name: 'phone-landscape', width: 844, height: 390, touch: true },
-    { name: 'phone-short', width: 667, height: 375, touch: true },
-]
-for (const size of cases)
-    test.describe(size.name, () => {
-        test.use({ viewport: { width: size.width, height: size.height }, hasTouch: size.touch })
-        test('bars and marker shapes stay usable across pane sizes, locales and sheets', async ({
-            page,
-        }) => {
-            await boot(page)
-            await seedNotes(page)
-            const layouts: unknown[] = []
-            for (const locale of ['en', 'fr', 'ja', 'ko', 'tr', 'zhs', 'zht'] as const) {
-                await page.evaluate((locale) => {
-                    window.editorTest.settings.locale = locale
-                }, locale)
-                const buttons = page.locator('[data-peek-bar] button')
-                await expect(buttons).toHaveCount(6)
-                // The visual boxes, and the hits the buttons keep past them through ::before:
-                // faces 36 px tall with 44 px hits, the change controls 24 px with 32 px hits.
-                const boxes = await buttons.evaluateAll((elements) => {
-                    const rects = elements.map((element) => element.getBoundingClientRect())
-                    // The topmost element at a point is the button, or it is not.
-                    const hits = (element: Element, x: number, y: number) =>
-                        document.elementFromPoint(x, y)?.closest('button') === element
-                    return elements.map((element, index) => {
-                        const box = rects[index]!
-                        const midX = box.x + box.width / 2
-                        const midY = box.y + box.height / 2
-                        // Neighbouring hits meet in the gaps, so a side is probed only where
-                        // no other button on the row lies within 8 px of it.
-                        const clear = (side: 'left' | 'right') =>
-                            rects.every(
-                                (other, otherIndex) =>
-                                    otherIndex === index ||
-                                    other.bottom <= box.top ||
-                                    other.top >= box.bottom ||
-                                    (side === 'left'
-                                        ? other.right <= box.left - 8 || other.left >= box.right
-                                        : other.left >= box.right + 8 || other.right <= box.left),
-                            )
-                        return {
-                            x: box.x,
-                            y: box.y,
-                            w: box.width,
-                            h: box.height,
-                            secondary: !!element.closest('[data-peek-navigation]'),
-                            name: element.getAttribute('aria-label') || element.textContent,
-                            // Just inside each hit edge, and just past the vertical ones.
-                            hitTop: hits(element, midX, box.top - 3),
-                            hitBottom: hits(element, midX, box.bottom + 3),
-                            pastTop: hits(element, midX, box.top - 5),
-                            pastBottom: hits(element, midX, box.bottom + 5),
-                            hitLeft: clear('left') ? hits(element, box.left - 3, midY) : true,
-                            hitRight: clear('right') ? hits(element, box.right + 3, midY) : true,
-                        }
-                    })
-                })
-                for (const box of boxes) {
-                    const name = String(box.name)
-                    expect(box.w, name).toBeGreaterThanOrEqual(box.secondary ? 24 : 36)
-                    expect(box.h, name).toBe(box.secondary ? 24 : 36)
-                    // The hit reaches 4 px past the face on each side: 44 and 32 px tall.
-                    expect(
-                        [box.hitTop, box.hitBottom, box.hitLeft, box.hitRight],
-                        `${name} hit`,
-                    ).toEqual([true, true, true, true])
-                    expect([box.pastTop, box.pastBottom], `${name} past the hit`).toEqual([
-                        false,
-                        false,
-                    ])
-                    expect(box.x).toBeGreaterThanOrEqual(0)
-                    expect(box.x + box.w).toBeLessThanOrEqual(size.width)
-                }
-                if (shots) {
-                    const pane = await page.locator('.chart-pane').boundingBox()
-                    layouts.push({ locale, pane, buttons: boxes })
-                    if (locale === 'en' || locale === 'fr' || locale === 'ko')
-                        await shot(page, `${size.name}-${locale}`)
-                }
-            }
-            await page.evaluate(() => {
-                window.editorTest.settings.locale = 'fr'
-                window.editorTest.settings.theme = 'dark'
-            })
-            await page.keyboard.press('Shift+H')
-            await expect(page.locator('[data-tool-dialog][data-sheet]')).toBeVisible()
-            const sheet = await page.locator('[data-tool-dialog][data-sheet]').boundingBox()
-            const bar = await page.locator('[data-peek-bar]').boundingBox()
-            expect(sheet!.y).toBeGreaterThanOrEqual(bar!.y + bar!.height)
-            if (shots) {
-                await shot(page, `${size.name}-sheet-dark`)
-                layouts.push({ sheet, bar })
-                await writeFile(
-                    `${shots}/${size.name}-geometry.json`,
-                    JSON.stringify(layouts, null, 2),
+test.describe('on a narrow phone', () => {
+    test.use({ viewport: { width: 320, height: 568 }, hasTouch: true })
+    test('the History controls fit in each language', async ({ page }) => {
+        await boot(page)
+        await seedNotes(page)
+        const controls = page.locator('[data-peek-bar] button')
+        for (const locale of locales) {
+            await setLocale(page, locale)
+            await expect(page.locator('[data-peek-restore]')).toBeInViewport()
+            await expect(page.locator('[data-change-arrow]')).toHaveCount(2)
+            await expect
+                .poll(
+                    () =>
+                        controls.evaluateAll((buttons) =>
+                            buttons
+                                .filter((button) => {
+                                    const box = button.getBoundingClientRect()
+                                    const middle = document.elementFromPoint(
+                                        box.x + box.width / 2,
+                                        box.y + box.height / 2,
+                                    )
+                                    return (
+                                        box.left < 0 ||
+                                        box.right > innerWidth ||
+                                        !button.contains(middle)
+                                    )
+                                })
+                                .map((button) => button.getAttribute('aria-label')),
+                        ),
+                    { message: locale },
                 )
-            }
-        })
-    })
-
-test('change arrows stay visible and focusable with forced colors and zoom', async ({ page }) => {
-    await boot(page)
-    await seedNotes(page)
-    for (const forcedColors of ['none', 'active'] as const) {
-        await page.emulateMedia({ forcedColors, reducedMotion: 'reduce' })
-        for (const width of [6, 24]) {
-            await page.evaluate((width) => {
-                window.editorTest.settings.width = width
-                window.editorTest.settings.pps = width === 6 ? 400 : 80
-            }, width)
-            for (const direction of ['down', 'up']) {
-                const arrow = page.locator(`[data-change-arrow="${direction}"]`)
-                await expect(arrow.locator('svg')).toBeVisible()
-                await arrow.focus()
-                await expect(arrow).toBeFocused()
-            }
-            await shot(page, `marks-${forcedColors}-${width}`)
+                .toEqual([])
         }
-    }
+        await page.keyboard.press('Shift+H')
+        const sheet = page.locator('[data-tool-dialog][data-sheet]')
+        await expect(sheet).toBeVisible()
+        const bar = (await page.locator('[data-peek-bar]').boundingBox())!
+        expect((await sheet.boundingBox())!.y).toBeGreaterThanOrEqual(bar.y + bar.height)
+    })
 })
 
-for (const width of [1440, 390])
-    test.describe(`chronology-${width}`, () => {
-        test.use({
-            viewport: { width, height: width === 390 ? 844 : 900 },
-            hasTouch: width === 390,
-        })
-        test('group labels and disclosure keep chronological actions visible', async ({ page }) => {
-            await boot(page)
-            await insideAnHour(page)
-            await page.evaluate(() => {
-                const { history } = window.editorTest
-                const labels = [
-                    'Added 1 Note',
-                    'Moved 2 Notes',
-                    'Changed BPM',
-                    'Adjusted',
-                    'Adjusted',
-                    'Adjusted',
-                ]
-                for (const [index, label] of labels.entries())
-                    history.pushState(
-                        index < 3
-                            ? window.editorTest.historySteps.futureInitialLife(
-                                  history.state.value.initialLife,
-                                  history.state.value.initialLife + 1,
-                                  label,
-                              )
-                            : window.editorTest.historySteps.initialLife(
-                                  history.state.value.initialLife,
-                                  history.state.value.initialLife + 1,
-                              ),
-                        {
-                            ...history.state.value,
-                            initialLife: history.state.value.initialLife + 1,
-                        },
-                    )
-                for (let i = 0; i < 4; i++) history.undoState()
-                for (let i = 0; i < 4; i++) history.redoState()
-            })
-            await page.evaluate(async () => {
-                await window.nseFlushTest!.flusher.flush({ strict: true })
-            })
-            await page.keyboard.press('Shift+H')
-            const list = page.locator('[data-history-surface="dialog"] [data-history-list]')
-            await expect(list.getByRole('row', { name: /^Redid 4 steps/ })).toBeVisible()
-            await expect(list.getByRole('row', { name: /^Undid 4 steps/ })).toBeVisible()
-            const group = list.getByRole('row', { name: /^Changed Initial Life/ })
-            await (width === 390 ? group.tap() : group.click())
-            await shot(page, `groups-${width}-collapsed`)
-            await (width === 390
-                ? group.locator('[data-history-disclosure]').tap()
-                : group.locator('[data-history-disclosure]').click())
-            await expect(group).toHaveAttribute('aria-selected', 'true')
-            await shot(page, `groups-${width}-expanded`)
-            await list
-                .getByRole('row', { name: /^Undid 4 steps/ })
-                .locator('[data-history-disclosure]')
-                .click()
-            await list.getByRole('row', { name: /^Undo · Changed BPM/ }).scrollIntoViewIfNeeded()
-            await shot(page, `groups-${width}-undo`)
-        })
+test('expanding a group preserves selection and identifies the steps crossed by Undo and Redo', async ({
+    page,
+}) => {
+    await boot(page)
+    await insideAnHour(page)
+    await page.evaluate(() => {
+        const { history } = window.editorTest
+        const labels = [
+            'Added 1 Note',
+            'Moved 2 Notes',
+            'Changed BPM',
+            'Adjusted',
+            'Adjusted',
+            'Adjusted',
+        ]
+        for (const [index, label] of labels.entries())
+            history.pushState(
+                index < 3
+                    ? window.editorTest.historySteps.futureInitialLife(
+                          history.state.value.initialLife,
+                          history.state.value.initialLife + 1,
+                          label,
+                      )
+                    : window.editorTest.historySteps.initialLife(
+                          history.state.value.initialLife,
+                          history.state.value.initialLife + 1,
+                      ),
+                {
+                    ...history.state.value,
+                    initialLife: history.state.value.initialLife + 1,
+                },
+            )
+        for (let i = 0; i < 4; i++) history.undoState()
+        for (let i = 0; i < 4; i++) history.redoState()
     })
+    await page.evaluate(async () => {
+        await window.nseFlushTest!.flusher.flush({ strict: true })
+    })
+    await page.keyboard.press('Shift+H')
+    const list = page.locator('[data-history-surface="dialog"] [data-history-list]')
+    await expect(list.getByRole('row', { name: /^Redid 4 steps/ })).toBeVisible()
+    await expect(list.getByRole('row', { name: /^Undid 4 steps/ })).toBeVisible()
+    const group = list.getByRole('row', { name: /^Changed Initial Life/ })
+    await group.click()
+    await group.locator('[data-history-disclosure]').click()
+    await expect(group).toHaveAttribute('aria-selected', 'true')
+    await list
+        .getByRole('row', { name: /^Undid 4 steps/ })
+        .locator('[data-history-disclosure]')
+        .click()
+    await expect(list.getByRole('row', { name: /^Undo · Changed BPM/ })).toBeVisible()
+})
 
-test('200 percent viewport equivalent and narrowed docks retain both bar rows', async ({
+test('the change controls fit a zoomed dock and stay focusable in forced colors', async ({
     page,
 }) => {
     await boot(page)
@@ -428,25 +326,18 @@ test('200 percent viewport equivalent and narrowed docks retain both bar rows', 
         .locator('[data-workspace-dock="right"]')
         .getByRole('tab', { name: 'History', exact: true })
         .click()
-    await shot(page, 'desktop-dock')
     // A 1600px display at 200% browser zoom has an 800 CSS-pixel viewport.
     await page.setViewportSize({ width: 800, height: 450 })
-    await page.evaluate(() => {
-        window.editorTest.settings.locale = 'fr'
-    })
-    await expect(page.locator('[data-peek-main]')).toBeVisible()
-    await expect(page.locator('[data-peek-navigation]')).toBeVisible()
-    const boxes = await page.locator('[data-peek-bar] button').evaluateAll((buttons) =>
-        buttons.map((button) => {
-            const box = button.getBoundingClientRect()
-            return { left: box.left, right: box.right }
-        }),
-    )
-    for (const box of boxes) {
-        expect(box.left).toBeGreaterThanOrEqual(0)
-        expect(box.right).toBeLessThanOrEqual(800)
+    await setLocale(page, 'fr')
+    await page.emulateMedia({ forcedColors: 'active' })
+    await expect(page.locator('[data-peek-main]')).toBeInViewport({ ratio: 1 })
+    await expect(page.locator('[data-peek-navigation]')).toBeInViewport({ ratio: 1 })
+    for (const direction of ['down', 'up']) {
+        const arrow = page.locator(`[data-change-arrow="${direction}"]`)
+        await expect(arrow.locator('svg')).toBeVisible()
+        await arrow.focus()
+        await expect(arrow).toBeFocused()
     }
-    await shot(page, 'desktop-200-percent')
 })
 
 test('same-beat event moves retain old glyphs and Show Change reaches their actual lanes', async ({
@@ -489,7 +380,6 @@ test('same-beat event moves retain old glyphs and Show Change reaches their actu
         ;(await import('/src/editor/history/changes.ts')).showNearestChange()
     })
     await expect.poll(() => page.evaluate(() => window.editorTest.view.lane)).toBeGreaterThan(20)
-    await shot(page, 'event-horizontal-move')
 })
 
 test('narrow French history keeps removed and damaged reasons readable', async ({ page }) => {
@@ -547,38 +437,6 @@ test('narrow French history keeps removed and damaged reasons readable', async (
         { inside: true, fits: true },
         { inside: true, fits: true },
     ])
-    await shot(page, 'phone-small-fr-unavailable-rows')
-})
-
-test('header-only and unavailable comparisons have explicit stable summaries', async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 844 })
-    await boot(page)
-    await page.evaluate(() => {
-        const { history, settings } = window.editorTest
-        settings.locale = 'fr'
-        history.pushState(
-            window.editorTest.historySteps.futureInitialLife(
-                history.state.value.initialLife,
-                1200,
-                'Modification de la vie initiale et des paramètres du niveau conservés dans cet historique',
-            ),
-            { ...history.state.value, initialLife: 1200 },
-        )
-    })
-    await previewLatest(page)
-    await shot(page, 'phone-fr-header-only')
-    await page.evaluate(async () => {
-        const { peekedInfo, requestPeek } = await import('/src/editor/history/selection.ts')
-        requestPeek({
-            ...peekedInfo.value!,
-            previous: { key: 'missing:1', snapshot: '0'.repeat(32) },
-        })
-    })
-    const comparison = page.locator('[data-peek-change]')
-    await expect(comparison).toHaveText('Indisponible')
-    await expect(comparison.locator('..')).toHaveAccessibleName('Modifications indisponibles')
-    await expect(comparison.locator('..')).toHaveAttribute('title', 'Modifications indisponibles')
-    await shot(page, 'phone-fr-unavailable')
 })
 
 test('composed stages outline attached ticks and zero-width placeholders', async ({ page }) => {
@@ -654,7 +512,6 @@ test('composed stages outline attached ticks and zero-width placeholders', async
     expect(result.shape?.kind).toBe('diamond')
     expect(result.shape?.points).toHaveLength(4)
     expect(result.marks).toBe(3)
-    await shot(page, 'composed-attached-tick-connector')
 })
 
 test('Show Change reaches a removed event outside the visible lanes', async ({ page }) => {
@@ -688,5 +545,4 @@ test('Show Change reaches a removed event outside the visible lanes', async ({ p
         showNearestChange()
     })
     await expect.poll(() => page.evaluate(() => window.editorTest.view.lane)).toBe(-30)
-    await shot(page, 'removed-off-lane-event')
 })

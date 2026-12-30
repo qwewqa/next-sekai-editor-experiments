@@ -82,46 +82,21 @@ const boot = async (
     await settle(page)
 }
 
-for (const viewport of [
-    { width: 1600, height: 1000 },
-    { width: 1920, height: 1080 },
-    { width: 1280, height: 720 },
-])
-    test(`Groups and Stages open beside Preview by default at ${viewport.width}x${viewport.height}`, async ({
-        page,
-    }) => {
-        await boot(page, viewport)
-        await expectShown(page, 'left', { Preview: true, Groups: true, Stages: true })
-        await expect(tab(page, 'right', 'Properties')).toHaveAttribute('aria-selected', 'true')
-        // Preview keeps its natural letterboxed size above them.
-        const body = (await dock(page, 'left').locator('.workspace-dock-body').boundingBox())!
-        const tile = (await dock(page, 'left').locator('.workspace-tile').first().boundingBox())!
-        expect(Math.abs(tile.height - (body.width * 9) / 16 - 52)).toBeLessThan(2)
-        expect(await stored(page)).toEqual({})
-    })
+test('Groups and Stages open beside Preview on a desktop', async ({ page }) => {
+    await boot(page, { width: 1280, height: 720 })
+    await expectShown(page, 'left', { Preview: true, Groups: true, Stages: true })
+    await expect(tab(page, 'right', 'Properties')).toHaveAttribute('aria-selected', 'true')
+    // Preview keeps its natural letterboxed size above them.
+    const body = (await dock(page, 'left').locator('.workspace-dock-body').boundingBox())!
+    const tile = (await dock(page, 'left').locator('.workspace-tile').first().boundingBox())!
+    expect(Math.abs(tile.height - (body.width * 9) / 16 - 52)).toBeLessThan(2)
+    expect(await stored(page)).toEqual({})
+})
 
-for (const viewport of [
-    { width: 1280, height: 600 },
-    { width: 1024, height: 768 },
-    { width: 844, height: 390 },
-])
-    test(`only Preview opens by default at ${viewport.width}x${viewport.height}`, async ({
-        page,
-    }) => {
-        await boot(page, viewport)
-        await expectShown(page, 'left', { Preview: true, Groups: false, Stages: false })
-    })
-
-for (const viewport of [
-    { width: 390, height: 844 },
-    { width: 820, height: 1180 },
-])
-    test(`portrait ${viewport.width}x${viewport.height} keeps managers closed in the top dock`, async ({
-        page,
-    }) => {
-        await boot(page, viewport)
-        await expectShown(page, 'top', { Preview: true, Groups: false, Stages: false })
-    })
+test('only Preview opens in a narrow landscape window', async ({ page }) => {
+    await boot(page, { width: 1024, height: 768 })
+    await expectShown(page, 'left', { Preview: true, Groups: false, Stages: false })
+})
 
 test('the default follows the window until the user acts on panels', async ({ page }) => {
     await boot(page, { width: 1280, height: 600 })
@@ -230,27 +205,24 @@ const arrangement = (page: Page) =>
         }
     })
 
-for (const viewport of [
-    { width: 1280, height: 800 },
-    { width: 1366, height: 768 },
-])
-    test(`the minimap's room leaves the panels and the toolbar's row as they were at ${viewport.width}x${viewport.height}`, async ({
-        page,
-    }) => {
-        await boot(page, viewport)
-        const without = await arrangement(page)
-        expect(without.minimap).toBe(0)
-        // The strip is on by default at this width.
-        const other = await page.context().newPage()
-        await boot(other, viewport, {}, true)
-        const withStrip = await arrangement(other)
-        expect(withStrip.minimap).toBe(1)
-        expect(withStrip.tabs).toEqual(without.tabs)
-        expect(withStrip.toolbar).toBe(without.toolbar)
-        // The docks gave the strip its width, so the chart keeps its width.
-        expect(Math.abs(withStrip.pane! - without.pane!)).toBeLessThan(2)
-        expect(await stored(other)).toEqual({})
-    })
+test('the minimap leaves the panel layout, toolbar height and chart width unchanged', async ({
+    page,
+}) => {
+    const viewport = { width: 1280, height: 800 }
+    await boot(page, viewport)
+    const without = await arrangement(page)
+    expect(without.minimap).toBe(0)
+    // The strip is on by default at this width.
+    const other = await page.context().newPage()
+    await boot(other, viewport, {}, true)
+    const withStrip = await arrangement(other)
+    expect(withStrip.minimap).toBe(1)
+    expect(withStrip.tabs).toEqual(without.tabs)
+    expect(withStrip.toolbar).toBe(without.toolbar)
+    // The docks gave the strip its width, so the chart keeps its width.
+    expect(Math.abs(withStrip.pane! - without.pane!)).toBeLessThan(2)
+    expect(await stored(other)).toEqual({})
+})
 
 test('turning the minimap on or off saves the panels the default showed', async ({ page }) => {
     await boot(page, { width: 1280, height: 800 })

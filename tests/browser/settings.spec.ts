@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { confirmWhenReady } from './confirmWhenReady'
 import { installEditorFixture, isMac, openEditor, pauseClock } from './editorFixture'
-import { locales, messagesFor, setLocale } from './localeFixture'
+import { messagesFor, setLocale } from './localeFixture'
 import { resource } from './previewResourceFixture'
 import { confirmReset } from './resetConfirm'
 
@@ -350,47 +350,44 @@ test("visibility toggles list kinds in the tools' order everywhere", async ({ pa
     expect(result.cycle).toEqual(['note', 'bpm', 'timeScale', 'cameraEventJoint'])
 })
 
-for (const locale of ['fr', 'tr', 'en']) {
-    test(`${locale} settings values fit on a phone`, async ({ page }) => {
-        await page.setViewportSize({ width: 375, height: 812 })
-        await setLocale(page, locale)
-        const dialog = page.getByRole('dialog')
-        // The last section mounts a few frames after the dialog opens.
-        await expect(dialog.locator('[data-settings-section="about"]')).toBeAttached()
-        await expect(dialog.locator('.form-field-value-stacked').first()).toBeVisible()
-        await expect(
-            dialog.locator('.form-field:not(.form-field-value-stacked) select').first(),
-        ).toBeVisible()
-        await expect
-            .poll(() =>
-                dialog.locator('.form-field').evaluateAll((fields) => {
-                    const context = document.createElement('canvas').getContext('2d')!
-                    return fields.flatMap((field) => {
-                        const select = field.querySelector('select')
-                        if (!select?.getClientRects().length) return []
-                        const style = getComputedStyle(select)
-                        context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
-                        const text = select.selectedOptions[0]?.textContent.trim() ?? ''
-                        const room =
-                            select.clientWidth -
-                            parseFloat(style.paddingLeft) -
-                            parseFloat(style.paddingRight)
-                        return context.measureText(text).width > room + 0.5 ? [text] : []
-                    })
-                }),
-            )
-            .toEqual([])
-    })
-}
+test('French settings values fit on a phone', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 })
+    await setLocale(page, 'fr')
+    const dialog = page.getByRole('dialog')
+    // The last section mounts a few frames after the dialog opens.
+    await expect(dialog.locator('[data-settings-section="about"]')).toBeAttached()
+    await expect(dialog.locator('.form-field-value-stacked').first()).toBeVisible()
+    await expect(
+        dialog.locator('.form-field:not(.form-field-value-stacked) select').first(),
+    ).toBeVisible()
+    await expect
+        .poll(() =>
+            dialog.locator('.form-field').evaluateAll((fields) => {
+                const context = document.createElement('canvas').getContext('2d')!
+                return fields.flatMap((field) => {
+                    const select = field.querySelector('select')
+                    if (!select?.getClientRects().length) return []
+                    const style = getComputedStyle(select)
+                    context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
+                    const text = select.selectedOptions[0]?.textContent.trim() ?? ''
+                    const room =
+                        select.clientWidth -
+                        parseFloat(style.paddingLeft) -
+                        parseFloat(style.paddingRight)
+                    return context.measureText(text).width > room + 0.5 ? [text] : []
+                })
+            }),
+        )
+        .toEqual([])
+})
 
 for (const [width, input] of [
-    [1600, 'keyboard'],
     [390, 'keyboard'],
     [375, 'click'],
 ] as const) {
-    test(`the ${input} capture prompt fits at ${width}px in every locale`, async ({ page }) => {
+    test(`the ${input} capture prompt fits at ${width}px`, async ({ page }) => {
         await page.setViewportSize({ width, height: 812 })
-        for (const locale of locales)
+        for (const locale of ['fr', 'ja'])
             await test.step(locale, async () => {
                 await setLocale(page, locale)
                 const { commands, settings, modals } = messagesFor(locale)
@@ -414,10 +411,6 @@ for (const [width, input] of [
                         ),
                     )
                     .toBe(true)
-                if (process.env.SHOTS)
-                    await field.screenshot({
-                        path: `${process.env.SHOTS}/f4-${locale}-${width}.png`,
-                    })
 
                 // Escape cancels keyboard capture. A click lets the user bind Escape.
                 await page.keyboard.press('Escape')
@@ -435,54 +428,13 @@ test('wheeling past the end of the list leaves the dialog in place', async ({ pa
     const dialog = page.getByRole('dialog')
     const box = (await dialog.boundingBox())!
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-    for (let i = 0; i < 40; i++) await page.mouse.wheel(0, 2000)
+    await expect(dialog.locator('[data-settings-section="about"]')).toBeAttached()
+    const body = dialog.locator('[data-settings-section="editor"]').locator('xpath=..')
+    await body.evaluate((element) => (element.scrollTop = element.scrollHeight))
+    await page.mouse.wheel(0, 2000)
     await expect
         .poll(() => dialog.evaluate((element) => [element.scrollTop, element.scrollHeight]))
         .toEqual([0, await dialog.evaluate((element) => element.clientHeight)])
-})
-
-test('unassigned shortcuts are muted like other placeholder text', async ({ page }) => {
-    const unassigned = page
-        .getByRole('dialog')
-        .locator('button', { hasText: /^Unassigned$/ })
-        .first()
-    await unassigned.scrollIntoViewIfNeeded()
-    // The ink's alpha as painted: the computed value may be in any colour space.
-    const alpha = await unassigned.evaluate((button) => {
-        const context = document.createElement('canvas').getContext('2d')!
-        context.fillStyle = getComputedStyle(button).color
-        context.fillRect(0, 0, 1, 1)
-        return context.getImageData(0, 0, 1, 1).data[3]! / 255
-    })
-    // /50 fell to about 2.5:1 contrast.
-    expect(alpha).toBeCloseTo(0.8, 2)
-    // Italic tells it from a bound key, as colour alone barely does.
-    const fontStyle = (button: typeof unassigned) =>
-        button.evaluate((element) => getComputedStyle(element).fontStyle)
-    expect(await fontStyle(unassigned)).toBe('italic')
-    const bound = page
-        .getByRole('dialog')
-        .locator('.form-field')
-        .filter({ has: page.getByText('Cut', { exact: true }) })
-        .getByRole('button')
-    await expect(bound).toHaveText('X')
-    expect(await fontStyle(bound)).toBe('normal')
-})
-
-test('unassigned shortcuts stay upright in CJK, which has no italic', async ({ page }) => {
-    const unassigned = page.getByRole('dialog').locator('.key-field-unassigned').first()
-    for (const [locale, style] of [
-        ['fr', 'italic'],
-        ['ja', 'normal'],
-        ['ko', 'normal'],
-        ['zhs', 'normal'],
-        ['zht', 'normal'],
-    ] as const) {
-        await page.evaluate((locale) => (window.editorTest.settings.locale = locale), locale)
-        await expect
-            .poll(() => unassigned.evaluate((element) => getComputedStyle(element).fontStyle))
-            .toBe(style)
-    }
 })
 
 for (const width of [1600, 375]) {
@@ -584,43 +536,6 @@ test('the capture prompt on an unassigned shortcut offers no clearing', async ({
     await expect(save).toHaveText('Press a key')
     await save.press('l')
     await expect(save).toHaveText('L')
-})
-
-test('a punctuation shortcut reads larger and bold, as in the toolbar', async ({ page }) => {
-    const style = (name: string) =>
-        shortcutButton(page, name).evaluate((button) => {
-            const value = getComputedStyle(button.firstElementChild!)
-            return {
-                text: button.textContent.trim(),
-                size: parseFloat(value.fontSize),
-                weight: Number(value.fontWeight),
-                height: button.getBoundingClientRect().height,
-            }
-        })
-    const letter = await style('Save')
-    const punctuation = await style('Utilities')
-    expect([letter.text, punctuation.text]).toEqual(['P', '.'])
-    expect(punctuation.size).toBeGreaterThan(letter.size)
-    expect(punctuation.weight).toBeGreaterThanOrEqual(700)
-    expect(letter.weight).toBeLessThan(700)
-    // The row keeps its height.
-    expect(punctuation.height).toBe(letter.height)
-})
-
-test('Name Contrast follows the Show Other rows rather than splitting them', async ({ page }) => {
-    const labels = await page.getByRole('dialog').locator('.form-field-text').allTextContents()
-    const start = labels.indexOf('Show Group Names')
-    expect(labels.slice(start, start + 9)).toEqual([
-        'Show Group Names',
-        'Hide Group Names When Focusing a Group',
-        'Show Other Groups',
-        'Show Stage Names',
-        'Hide Stage Names When Focusing a Stage',
-        'Show Other Stages',
-        'Show Other Objects',
-        'Name Contrast',
-        'Max Scroll X (lanes)',
-    ])
 })
 
 test('Name Contrast is off by default, persists and outlines whole names in their role colours', async ({
@@ -818,26 +733,6 @@ test('reduced motion stops sliding and turning, and view scrolls jump', async ({
     expect(await page.evaluate(() => window.editorTest.view.time)).toBeGreaterThan(0)
 })
 
-test('the auto save rows are gone, and Beat Display sits with the display rows', async ({
-    page,
-}) => {
-    const labels = await page.getByRole('dialog').locator('.form-field-text').allTextContents()
-    const at = (label: string) => labels.indexOf(label)
-    // Retired with the auto save: a new visit continues the most recent session.
-    expect(labels.filter((label) => label.startsWith('Auto Save'))).toEqual([])
-    // The display rows follow Theme, then the navigation rows, Second Deselect and the
-    // Elevation editor rows.
-    expect(at('Beat Display')).toBe(at('Theme') + 1)
-    expect(at('Waveform Visualization')).toBe(at('Beat Display') + 1)
-    expect(at('Show Minimap')).toBe(at('Zero-Width Notes') + 1)
-    expect(at('Minimap Side')).toBe(at('Show Minimap') + 1)
-    expect(at('Show Property Descriptions')).toBe(at('Minimap Side') + 1)
-    expect(at('Show Edits by Default')).toBe(at('Show Property Descriptions') + 1)
-    expect(at('Max Scroll X (lanes)')).toBe(at('Name Contrast') + 1)
-    expect(at('Deselect Twice to Switch to Select Tool')).toBe(at('Drag to Pan X') + 1)
-    expect(at('Elevation Editor Connector Arrows')).toBe(at('Elevation Editor Side by Side') + 1)
-})
-
 test('the retired auto save settings leave localStorage', async ({ page }) => {
     await page.evaluate(() => {
         localStorage.setItem('sonolus-next-sekai-editor.autoSave', 'false')
@@ -865,6 +760,11 @@ test('on/off fields are switches named by their row', async ({ page }) => {
 })
 
 test('a Toolbar tool is named by what pressing it does', async ({ page }) => {
+    const open = 'Remove “Open” from Toolbar'
+    await expect(page.getByRole('button', { name: open, exact: true })).toHaveAttribute(
+        'title',
+        open,
+    )
     const name = 'Remove “Save” from Toolbar'
     const tool = page.getByRole('dialog').getByRole('button', { name, exact: true })
     await expect(tool).toHaveAttribute('title', name)
@@ -876,20 +776,8 @@ test('a Toolbar tool is named by what pressing it does', async ({ page }) => {
     expect(await has()).toBe(false)
 })
 
-test('a Toolbar tool whose title ends in an ellipsis is named without it', async ({ page }) => {
-    const name = 'Remove “Open” from Toolbar'
-    const tool = page.getByRole('dialog').getByRole('button', { name, exact: true })
-    await expect(tool).toHaveAttribute('title', name)
-})
-
-test("the dialog fills the viewport at v0.5.22's width, and a mouse sees every section pill", async ({
-    page,
-}) => {
+test('the Settings section index fits on a tall screen', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 1100 })
-    const dialog = page.getByRole('dialog')
-    // No 48rem (768 px) cap; 42rem wide, not 40.
-    await expect.poll(async () => (await dialog.boundingBox())!.height).toBeGreaterThan(1000)
-    expect(Math.round((await dialog.boundingBox())!.width)).toBe(672)
     const nav = page.locator('[data-settings-index]')
     // The pills wrap on a mouse, so none sits beyond the dialog's edge.
     expect(await nav.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)

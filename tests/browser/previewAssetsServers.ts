@@ -1,42 +1,20 @@
 import type { JSHandle, Page } from '@playwright/test'
 
-// Fake Sonolus servers for the From a Server specs. The web build fetches no servers, so the
-// page gets the apps' capability through a test platform whose `fetchServer` asks these servers,
-// in Node, by an exposed function: no request leaves the page, and the web policy is unchanged.
-// Knobs cover each way a server can fail.
+const ORIGIN = 'https://server.test'
+const PATH = '/api'
+export const BASE = `${ORIGIN}${PATH}`
 
-export const ORIGIN = 'https://server.test'
-export const BASE = `${ORIGIN}/api`
-
-export type Files = Map<string, Uint8Array>
-
-export type ServerOptions = {
-    origin?: string
-    /** The server address's path, with no trailing slash */
-    path?: string
+type ServerOptions = {
     title?: string
-    files?: Files
+    files?: Map<string, Uint8Array>
     /** While held, resource requests wait for the client to abort them. */
     holdDownloads?: JSHandle<AbortSignal[]>
-    /** Answers a list request itself (the fields: category, query). */
     list?: (category: string, query: URLSearchParams) => unknown
-    /** Delays answers whose path (and query) matches, in ms. */
-    delay?: (path: string, query: URLSearchParams) => number
-    /** Answers whose path matches fail with this status. */
+    delay?: (path: string) => number
     status?: (path: string) => number | undefined
 }
 
-export type ServerState = {
-    /** Every request fails, as an unreachable host does. */
-    down: boolean
-    requests: string[]
-}
-
-/** What the page's `fetchServer` gets back: an answer, or a failed request. */
 type Answer = { status: number; body: string; url: string } | { failed: true }
-type Handler = (url: URL) => Promise<Answer>
-
-const handlers = new WeakMap<Page, Map<string, Handler>>()
 
 const json = (value: unknown) => Buffer.from(JSON.stringify(value))
 const answer = (url: URL, status: number, body: Uint8Array = new Uint8Array()): Answer => ({
@@ -45,8 +23,8 @@ const answer = (url: URL, status: number, body: Uint8Array = new Uint8Array()): 
     url: url.href,
 })
 
-/** Gives the page the apps' server capability, its fetch answered by the servers served here. */
-const installServers = async (page: Page, downloads?: ServerOptions['holdDownloads']) => {
+// Only the native apps support servers. Route their requests to the test fixture in Node.
+const installServer = async (page: Page, downloads?: ServerOptions['holdDownloads']) => {
     await page.evaluate(async (downloads) => {
         const module = await import('/src/platform/index.ts')
         const ask = (window as unknown as { nseServerFetch: (url: string) => Promise<Answer> })
@@ -88,22 +66,21 @@ const installServers = async (page: Page, downloads?: ServerOptions['holdDownloa
     }, downloads)
 }
 
-/** Serves the files of a server at `https://server.test/api`, and lets the page fetch it. */
 export const serve = async (page: Page, options: ServerOptions = {}) => {
-    const origin = options.origin ?? ORIGIN
-    const path = options.path ?? '/api'
-    const files = options.files ?? new Map()
-    const state: ServerState = { down: false, requests: [] }
+    const { files } = options
+    const state = { down: false, requests: [] as string[] }
 
-    const handle: Handler = async (url) => {
+    await page.exposeFunction('nseServerFetch', async (address: string): Promise<Answer> => {
+        const url = new URL(address)
+        if (url.origin !== ORIGIN) return { failed: true }
         state.requests.push(`${url.pathname}${url.search}`)
-        const delay = options.delay?.(url.pathname, url.searchParams) ?? 0
+        const delay = options.delay?.(url.pathname) ?? 0
         if (delay) await new Promise((resolve) => setTimeout(resolve, delay))
         if (state.down) return { failed: true }
         const status = options.status?.(url.pathname)
         if (status) return answer(url, status)
-        const rest = url.pathname.startsWith(path) ? url.pathname.slice(path.length) : undefined
-        if (rest === undefined) return answer(url, 404)
+        if (!url.pathname.startsWith(PATH)) return answer(url, 404)
+        const rest = url.pathname.slice(PATH.length)
         if (rest === '/sonolus/info')
             return answer(url, 200, json({ title: options.title ?? 'Test Server', buttons: [] }))
         const listing = /^\/sonolus\/(\w+)\/list$/.exec(rest)
@@ -111,24 +88,9 @@ export const serve = async (page: Page, options: ServerOptions = {}) => {
             const body = options.list(listing[1]!, url.searchParams)
             if (body !== undefined) return answer(url, 200, json(body))
         }
-        const bytes = files.get(rest.slice(1)) ?? files.get(decodeURIComponent(rest.slice(1)))
+        const bytes = files?.get(rest.slice(1)) ?? files?.get(decodeURIComponent(rest.slice(1)))
         return bytes ? answer(url, 200, bytes) : answer(url, 404)
-    }
-
-    let servers = handlers.get(page)
-    if (!servers) {
-        const registered = new Map<string, Handler>()
-        servers = registered
-        handlers.set(page, registered)
-        await page.exposeFunction('nseServerFetch', async (address: string) => {
-            const url = new URL(address)
-            const handler = registered.get(url.origin)
-            // A host nobody serves cannot be reached.
-            return handler ? handler(url) : { failed: true }
-        })
-    }
-    // A later server at the same origin takes its place.
-    servers.set(origin, handle)
-    await installServers(page, options.holdDownloads)
-    return { state, files, origin, base: `${origin}${path}` }
+    })
+    await installServer(page, options.holdDownloads)
+    return state
 }

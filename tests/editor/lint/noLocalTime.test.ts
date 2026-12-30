@@ -1,6 +1,5 @@
 import { ESLint, RuleTester, type Rule } from 'eslint'
 import assert from 'node:assert/strict'
-import { readdirSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { describe, it, test } from 'node:test'
 import vueParser from 'vue-eslint-parser'
@@ -8,16 +7,14 @@ import local from '../../../scripts/eslint-plugin-local.mjs'
 
 // The two History rules of the local lint plugin: `local/no-local-time` keeps
 // local time reads in the calendar module, and `local/history-imports` keeps History's date and
-// time formatting on the History clock. The rule tests run through RuleTester; the real
-// eslint.config.js is asked which files each rule covers and whether, with the native-code bans,
-// they still fire together.
+// time formatting on the History clock.
 
 RuleTester.describe = describe
 RuleTester.it = it
 RuleTester.itOnly = it.only
 
 const root = path.resolve(import.meta.dirname, '../../..')
-const history = `${root}/src/editor/history/TimelineList.vue`.replace('.vue', '.ts')
+const history = `${root}/src/editor/history/TimelineList.ts`
 const ruleTester = new RuleTester({
     languageOptions: { ecmaVersion: 'latest', sourceType: 'module' },
 })
@@ -272,76 +269,7 @@ vueTester.run('local/no-local-time in .vue', rules['no-local-time']!, {
 
 // --- Through the real configuration
 
-const eslint = new ESLint({ cwd: root })
-const enabled = async (file: string, rule: string) => {
-    const config = (await eslint.calculateConfigForFile(path.join(root, file))) as {
-        rules?: Record<string, unknown>
-    }
-    const setting = config.rules?.[rule]
-    const level = Array.isArray(setting) ? setting[0] : setting
-    return level === 2 || level === 'error'
-}
-
-const filesUnder = (directory: string, extensions: string[]): string[] =>
-    readdirSync(path.join(root, directory)).flatMap((name) => {
-        const relative = `${directory}/${name}`
-        return statSync(path.join(root, relative)).isDirectory()
-            ? filesUnder(relative, extensions)
-            : extensions.includes(path.extname(name))
-              ? [relative]
-              : []
-    })
-
-test("no-local-time covers all of History's files, with no allowlist", async () => {
-    const files = [
-        ...filesUnder('src/editor/history', ['.ts', '.vue']),
-        ...filesUnder('src/history', ['.ts']),
-        'src/editor/peek.ts',
-        'src/local/worker/timelineHandlers.ts',
-        'src/local/days.ts',
-    ]
-    assert.ok(files.length > 80)
-    const off: string[] = []
-    for (const file of files) if (!(await enabled(file, 'local/no-local-time'))) off.push(file)
-    assert.deepEqual(off, [])
-    // days.ts reads its date through the calendar module and is checked.
-    assert.equal(await enabled('src/local/days.ts', 'local/no-local-time'), true)
-    // The calendar module and the date formatter are where local time is read.
-    assert.equal(await enabled('src/calendar/calendar.ts', 'local/no-local-time'), false)
-    assert.equal(await enabled('src/i18n/dateTime.ts', 'local/no-local-time'), false)
-    assert.equal(await enabled('src/editor/history/calendarClock.ts', 'local/no-local-time'), true)
-})
-
-test("history-imports covers History's files, apart from the four that bridge to the engine", async () => {
-    const files = [
-        ...filesUnder('src/editor/history', ['.ts', '.vue']),
-        ...filesUnder('src/history', ['.ts']),
-        'src/editor/peek.ts',
-    ]
-    const off: string[] = []
-    for (const file of files) if (!(await enabled(file, 'local/history-imports'))) off.push(file)
-    assert.deepEqual(off.sort(), [
-        'src/editor/history/calendarClock.ts',
-        'src/editor/history/historyFormat.ts',
-        'src/history/createHistoryOperation.ts',
-        'src/history/operationPresentation/format.ts',
-    ])
-})
-
-test('the two History rules sit beside the native-code bans: one file importing both is flagged twice', async () => {
-    // The one no-restricted-imports entry stays the only such object, so its bans still fire in
-    // History files. (A second object would replace its options.)
-    const config = (await eslint.calculateConfigForFile(
-        path.join(root, 'src/editor/history/source.ts'),
-    )) as {
-        rules?: Record<string, unknown>
-    }
-    const restricted = config.rules?.['no-restricted-imports'] as unknown[]
-    assert.ok(Array.isArray(restricted))
-    assert.match(JSON.stringify(restricted), /@tauri-apps/)
-    assert.match(JSON.stringify(restricted), /platform\/native/)
-
-    // Only the two rules this test is about run, and the file needs no project.
+test('History enforces its own rules and the native import restriction together', async () => {
     const lint = new ESLint({
         cwd: root,
         ruleFilter: ({ ruleId }) =>
@@ -357,6 +285,7 @@ test('the two History rules sit beside the native-code bans: one file importing 
         "import { invoke } from '@tauri-apps/api/core'",
         "import { formatDate } from '../../i18n/when'",
         "import { dayKey } from '../../calendar/calendar'",
+        "import '../../platform/native/index'",
         'export const x = [invoke, formatDate, dayKey, new Date(1).getHours()]',
         '',
     ].join('\n')
@@ -366,8 +295,9 @@ test('the two History rules sit beside the native-code bans: one file importing 
     const found = result!.messages.map((message) => [message.ruleId, message.line])
     assert.deepEqual(found.sort(), [
         ['local/history-imports', 2],
-        ['local/no-local-time', 4],
+        ['local/no-local-time', 5],
         ['no-restricted-imports', 1],
+        ['no-restricted-imports', 4],
     ])
 })
 

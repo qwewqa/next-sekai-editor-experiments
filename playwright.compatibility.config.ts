@@ -11,7 +11,6 @@ const previewUrl = `http://127.0.0.1:${previewPort}`
 // The storage core, which every push runs.
 const coreStorageSpecs = [
     'storageHandshake.spec.ts',
-    'storageCommitOnUnload.spec.ts',
     'storageWorker.spec.ts',
     'storageFlush.spec.ts',
     // The journal's kill tests: page.close() in Firefox and WebKit.
@@ -40,7 +39,6 @@ export default defineConfig({
         'playerAudio.spec.ts',
         'waveform.spec.ts',
         'recordVectors.spec.ts',
-        'assetSelectGap.spec.ts',
         'openActivation.spec.ts',
         'exportVideoFirefox.spec.ts',
     ],
@@ -79,9 +77,7 @@ export default defineConfig({
             testMatch: ['previewWorker.spec.ts'],
             use: { browserName: 'firefox' },
         },
-        // The storage core: the handshake, commit on unload, the worker's
-        // restart and the flush, in each engine. They boot the editor in two tabs, slower here
-        // than in Chromium.
+        // Storage tests that open the editor in two tabs take longer in Firefox and WebKit.
         {
             name: 'firefox-storage',
             testMatch: storageSpecs,

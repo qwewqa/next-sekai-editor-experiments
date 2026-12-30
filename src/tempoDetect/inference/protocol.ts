@@ -1,7 +1,7 @@
 import type { InferenceErrorCode, InferenceOutput, InferenceProgress } from '../types'
 import { STRIDE, TEMPO_CLASSES } from './windows'
 
-export type TestBackendMode = 'auto' | 'webgl2' | 'wasm' | 'webgl2-fail'
+export type TestBackendMode = 'auto' | 'webgl2' | 'wasm'
 
 export type ToDetectWorker = {
     readonly baseUrl: string

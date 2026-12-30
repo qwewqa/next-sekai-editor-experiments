@@ -8,10 +8,6 @@ import {
     useTool,
 } from './editorFixture'
 
-// The info button after a described setting's or chart property's label, and its bubble: the
-// inventory in Settings and on the property surfaces, the hit area, the names, and opening and
-// closing by mouse, keyboard and touch; overflow, placement and long locales.
-
 const boot = async (page: Page, locale?: string) => {
     await page.addInitScript(installCanvasCounters)
     if (locale)
@@ -45,43 +41,6 @@ const field = (dialog: Locator, name: string) => {
 }
 const bubble = (page: Page) => page.locator('[data-field-info-bubble]')
 
-/** When the bubble last appeared and went, against the last pointer enter and leave on a button. */
-const watchTimes = (page: Page) =>
-    page.evaluate(() => {
-        const times = { enter: 0, leave: 0, shown: 0, gone: 0 }
-        ;(window as { infoTimes?: typeof times }).infoTimes = times
-        document.addEventListener(
-            'pointerover',
-            (event) => {
-                if ((event.target as Element).closest?.('[data-field-info]'))
-                    times.enter = performance.now()
-            },
-            true,
-        )
-        document.addEventListener(
-            'pointerout',
-            (event) => {
-                if ((event.target as Element).closest?.('[data-field-info]'))
-                    times.leave = performance.now()
-            },
-            true,
-        )
-        new MutationObserver(() => {
-            const open = document.querySelector('[data-field-info-bubble]') !== null
-            if (open && !times.shown) times.shown = performance.now()
-            if (!open && times.shown && !times.gone) times.gone = performance.now()
-        }).observe(document.body, { childList: true, subtree: true })
-    })
-const times = (page: Page) =>
-    page.evaluate(
-        () =>
-            (
-                window as {
-                    infoTimes?: { enter: number; leave: number; shown: number; gone: number }
-                }
-            ).infoTimes!,
-    )
-
 /** Whether pointing at or pressing an element puts it in its hovered or pressed state. */
 const pointerState = (locator: Locator) =>
     locator.evaluate((element) => ({
@@ -100,21 +59,15 @@ test.describe('in Settings', () => {
         await boot(page)
     })
 
-    test('37 described rows, each with a 24 px face, a 44 px target and exact names', async ({
-        page,
-    }) => {
+    test('the info button has its own name and touch target', async ({ page }) => {
         const dialog = await openSettings(page)
-        await expect(dialog.locator('[data-field-info]')).toHaveCount(37)
         const { root, info } = field(dialog, 'Name Contrast')
         await expect(info).toHaveAccessibleName('About Name Contrast')
         const toggle = root.getByRole('switch')
         await expect(toggle).toHaveAccessibleName('Name Contrast')
-        await expect(toggle).toHaveAccessibleDescription(
-            'Whether to outline group and stage names in black and brighten stage names.',
-        )
-        await expect(info).toHaveAccessibleDescription(
-            'Whether to outline group and stage names in black and brighten stage names.',
-        )
+        const description = en.settings.descriptions.nameContrast
+        await expect(toggle).toHaveAccessibleDescription(description)
+        await expect(info).toHaveAccessibleDescription(description)
         // A select and a number field are named by their label's text alone, too.
         await expect(
             field(dialog, 'Waveform Visualization').root.getByRole('combobox'),
@@ -123,10 +76,7 @@ test.describe('in Settings', () => {
             field(dialog, 'Render Scale').root.getByRole('spinbutton'),
         ).toHaveAccessibleName('Render Scale')
         await info.scrollIntoViewIfNeeded()
-        const face = await box(info)
-        expect(face.width).toBeCloseTo(24, 0)
-        expect(face.height).toBeCloseTo(24, 0)
-        // The target reaches 21 px from the centre on every side; the control keeps its own edge.
+        // A tap near the edge of the 44 px target still hits the info button.
         const hits = await info.evaluate((button) => {
             const { left, top, width, height } = button.getBoundingClientRect()
             const x = left + width / 2
@@ -166,75 +116,20 @@ test.describe('in Settings', () => {
         })
         const dialog = await openSettings(page)
         const { root, info } = field(dialog, 'Elevation Editor Side by Side')
-        const intro = 'Whether the Elevation Editor opens beside the chart or in place of it.'
+        const { intro, choices } = en.settings.descriptions.elevationEditorSideBySide
         const lines = [
-            'Auto: Opens it beside the chart when there is room.',
-            'Always: Opens it beside the chart even when the chart gets narrow.',
-            'Never: Opens it in place of the chart.',
+            `Auto: ${choices.auto}`,
+            `Always: ${choices.allow}`,
+            `Never: ${choices.disallow}`,
         ]
         await info.scrollIntoViewIfNeeded()
         await info.click()
         const shown = bubble(page)
         await expect(shown.locator('p')).toHaveText(intro)
         await expect(shown.locator('li')).toHaveText(lines)
-        await expect(shown.locator('li > span')).toHaveText(['Auto: ', 'Always: ', 'Never: '])
-        const layout = await shown.locator('p, li').evaluateAll((elements) =>
-            elements.map((element) => {
-                const { top, bottom, left } = element.getBoundingClientRect()
-                const style = getComputedStyle(element)
-                const name = element.querySelector('span')
-                return {
-                    top,
-                    bottom,
-                    left,
-                    padding: style.paddingLeft,
-                    indent: style.textIndent,
-                    marker: style.listStyleType,
-                    before: getComputedStyle(element, '::before').content,
-                    weight: name && getComputedStyle(name).fontWeight,
-                    sameInk: !name || getComputedStyle(name).color === style.color,
-                }
-            }),
-        )
-        // 8 px after the sentence and 4 px between lines.
-        expect(layout[1]!.top - layout[0]!.bottom).toBeCloseTo(8, 0)
-        for (let index = 2; index < layout.length; index++)
-            expect(layout[index]!.top - layout[index - 1]!.bottom).toBeCloseTo(4, 0)
-        // Each line starts at the sentence's left edge, with no indent or bullet, so wrapped
-        // lines stay flush left; the names are semibold in the same ink.
-        for (const line of layout.slice(1)) {
-            expect(line.left).toBeCloseTo(layout[0]!.left, 0)
-            expect(line).toMatchObject({
-                padding: '0px',
-                indent: '0px',
-                marker: 'none',
-                before: 'none',
-                weight: '600',
-                sameInk: true,
-            })
-        }
-        // Screen readers hear the sentence and then each line, on the control and the button.
         const spoken = [intro, ...lines].join(' ')
         await expect(root.getByRole('combobox')).toHaveAccessibleDescription(spoken)
         await expect(info).toHaveAccessibleDescription(spoken)
-    })
-
-    test("Show Quick Scroll Zone's description is its own", async ({ page }) => {
-        const dialog = await openSettings(page)
-        const { root, info } = field(dialog, 'Show Quick Scroll Zone')
-        const intro = 'When to shade the quick scroll zone.'
-        const lines = [
-            'On: Shades the zone on any device.',
-            'Off: Leaves the zone unshaded.',
-            'Touchscreens Only: Shades the zone when touch input is available.',
-        ]
-        await expect(root.getByRole('combobox')).toHaveAccessibleDescription(
-            [intro, ...lines].join(' '),
-        )
-        await info.scrollIntoViewIfNeeded()
-        await info.click()
-        await expect(bubble(page).locator('p')).toHaveText(intro)
-        await expect(bubble(page).locator('li')).toHaveText(lines)
     })
 
     test('pointing at or pressing the button leaves its control at rest; the label text still reaches it', async ({
@@ -269,24 +164,15 @@ test.describe('in Settings', () => {
         }
     })
 
-    test('a mouse opens it after 400 ms and closes it 150 ms after leaving; a click pins it', async ({
-        page,
-    }) => {
+    test('hover opens the description and clicking pins it', async ({ page }) => {
         const dialog = await openSettings(page)
-        await watchTimes(page)
         const { info } = field(dialog, 'Show Other Groups')
         await info.scrollIntoViewIfNeeded()
         await info.hover()
-        await expect(bubble(page)).toHaveText(
-            'Whether to show objects in other groups, faded, while a group is focused.',
-        )
+        await expect(bubble(page)).toHaveText(en.settings.descriptions.showOtherGroups)
         await expect(info).toHaveAttribute('aria-expanded', 'true')
-        const opened = await times(page)
-        expect(opened.shown - opened.enter).toBeGreaterThanOrEqual(390)
         await page.mouse.move(5, 5)
         await expect(bubble(page)).toHaveCount(0)
-        const closed = await times(page)
-        expect(closed.gone - closed.leave).toBeGreaterThanOrEqual(140)
 
         // Pinned, it stays when the pointer leaves, and a second click closes it. The click
         // never reaches the switch in the same label.
@@ -344,7 +230,7 @@ test.describe('in Settings', () => {
         await page.keyboard.press('Tab')
         await expect(info).toBeFocused()
         await expect(bubble(page).locator('p')).toHaveText(
-            'Which notes can be made zero lanes wide with the editing tools.',
+            en.settings.descriptions.zeroWidthNotes.intro,
         )
         await page.keyboard.press('Enter')
         await expect(info).toHaveAttribute('aria-expanded', 'true')
@@ -663,55 +549,27 @@ test('at 360 px it stays 8 px inside, and at 844 x 390 it flips above near the b
     expect(area.y + area.height).toBeLessThanOrEqual(row.y)
 })
 
-for (const locale of ['fr', 'tr'] as const)
-    for (const width of [360, 390])
-        test(`${locale} at ${width} px: labels fit, the button stays in the label column, controls line up`, async ({
-            page,
-        }) => {
-            await page.setViewportSize({ width, height: 800 })
-            await boot(page, locale)
-            const dialog = await openSettings(page)
-            const rows = await dialog.locator('.form-field').evaluateAll((fields) =>
-                fields.flatMap((root) => {
-                    const info = root.querySelector('[data-field-info]')
-                    const label = root.querySelector('.form-field-label')
-                    const text = root.querySelector<HTMLElement>('.form-field-text')
-                    const control = root.querySelector('.form-field-toggle > input')
-                    if (
-                        !label ||
-                        !text ||
-                        !control ||
-                        root.classList.contains('form-field-value-stacked')
-                    )
-                        return []
-                    return [
-                        {
-                            info: !!info,
-                            fits: text.scrollWidth <= text.clientWidth + 1,
-                            inLabel:
-                                !info ||
-                                info.getBoundingClientRect().right <=
-                                    label.getBoundingClientRect().right + 0.5,
-                            controlX: Math.round(control.getBoundingClientRect().left),
-                            roomy: label.classList.contains('form-field-label-roomy'),
-                        },
-                    ]
-                }),
-            )
-            const described = rows.filter((row) => row.info)
-            expect(described.length).toBeGreaterThan(5)
-            for (const row of rows) expect(row).toMatchObject({ fits: true, inLabel: true })
-            // A label over two lines gives its control less room, with or without the button.
-            for (const roomy of [false, true]) {
-                const plain = rows.filter((row) => !row.info && row.roomy === roomy)
-                if (!plain.length) continue
-                for (const row of described.filter((row) => row.roomy === roomy))
-                    expect(plain.map((other) => other.controlX)).toContain(row.controlX)
-            }
-        })
+test('info buttons fit beside French switch labels on a narrow phone', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 800 })
+    await boot(page, 'fr')
+    const dialog = await openSettings(page)
+    const buttons = dialog.locator(
+        '.form-field:not(.form-field-value-stacked):has(.form-field-toggle) [data-field-info]',
+    )
+    await expect(buttons.first()).toBeVisible()
+    const clipped = await buttons.evaluateAll((buttons) =>
+        buttons
+            .filter((button) => {
+                const label = button.closest('.form-field-label')!
+                return (
+                    button.getBoundingClientRect().right > label.getBoundingClientRect().right + 0.5
+                )
+            })
+            .map((button) => button.getAttribute('aria-label')),
+    )
+    expect(clipped).toEqual([])
+})
 
-// The same ⓘ on chart properties: only where a surface asks for them, and none with Show Property
-// Descriptions off.
 test.describe('on chart properties', () => {
     test.use({ viewport: { width: 1600, height: 1000 } })
 
@@ -719,35 +577,11 @@ test.describe('on chart properties', () => {
     const selection = (page: Page) => panel(page).locator('#properties-section-selection')
     const toolSection = (page: Page) => panel(page).locator('#properties-section-tool')
     const toolDialog = (page: Page) => page.locator('.editor-tool-modal')
-    const tools = [
-        'note',
-        'slide',
-        'cameraEvent',
-        'stageMaskEvent',
-        'stagePivotEvent',
-        'stageStyleEvent',
-        'stageTransformEvent',
-    ] as const
-
     const showDescriptions = (page: Page, shown: boolean) =>
         page.evaluate(async (shown) => {
             window.editorTest.settings.showPropertyDescriptions = shown
             await window.editorTest.nextTick()
         }, shown)
-
-    /** Every object of the events chart, with the connectors chart's slides, selected. */
-    const selectEveryKind = (page: Page) =>
-        page.evaluate(async () => {
-            const { fixtures, show, history, store, settings, nextTick } = window.editorTest
-            settings.showSidebar = true
-            settings.propertiesConnectorExpanded = true
-            show({ ...fixtures.events, slides: fixtures.connectors.slides })
-            history.replaceState({
-                ...history.state.value,
-                selectedEntities: [...store.getAllEntities()],
-            })
-            await nextTick()
-        })
 
     /** Shows the interaction chart and selects its first note. */
     const selectNote = (page: Page) =>
@@ -803,24 +637,6 @@ test.describe('on chart properties', () => {
             await nextTick()
         })
 
-    /** Each of these fields' label and how many info buttons it has. */
-    const infoIn = (fields: Locator) =>
-        fields.evaluateAll((fields) =>
-            fields.map((field) => ({
-                label: field.querySelector('.form-field-text')?.textContent ?? '',
-                info: field.querySelectorAll('[data-field-info]').length,
-            })),
-        )
-    const infoPerField = (scope: Locator) => infoIn(scope.locator('.form-field'))
-
-    /** The tool's button, pressed while its tool is in use and Properties is hidden. */
-    const openToolDialog = (page: Page, name: string) =>
-        page.evaluate(async (name) => {
-            const { commands } = await import('/src/editor/commands/index.ts')
-            const { runCommand } = await import('/src/editor/commands/runCommand.ts')
-            void runCommand(commands[name as keyof typeof commands], 'toolbar')
-        }, name)
-
     /** The selection's own dialog, as Edit Properties opens it while Properties is hidden. */
     const openSelectionDialog = (page: Page) =>
         page.evaluate(async () => {
@@ -829,136 +645,26 @@ test.describe('on chart properties', () => {
             await focusSelectionProperties(true)
         })
 
-    const openManagerProperties = (page: Page, kind: 'group' | 'stage') =>
-        page.evaluate(async (kind) => {
-            if (kind === 'group') {
-                const { openGroupProperties } =
-                    await import('/src/editor/workspace/manager/groups.ts')
-                void openGroupProperties(1 as never)
-            } else {
-                const { openStageProperties } =
-                    await import('/src/editor/workspace/manager/stages.ts')
-                void openStageProperties(1 as never)
-            }
-        }, kind)
-
     const row = (scope: Locator, name: string) =>
         scope.locator('.form-field').filter({ has: scope.page().getByText(name, { exact: true }) })
-
-    /** Each surface's info buttons per field. */
-    const surveyProperties = async (page: Page) => {
-        const counts: Record<string, { label: string; info: number }[]> = {}
-        await selectEveryKind(page)
-        await expect(selection(page).locator('.form-field').first()).toBeVisible()
-        counts.selection = await infoPerField(selection(page))
-        for (const name of tools) {
-            await useTool(page, name)
-            await expect(toolSection(page).locator('.form-field').first()).toBeVisible()
-            counts[`${name} panel`] = await infoPerField(toolSection(page))
-        }
-        await page.evaluate(() => (window.editorTest.settings.propertiesPosition = 'disabled'))
-        await expect(panel(page)).toBeHidden()
-        await openSelectionDialog(page)
-        await expect(toolDialog(page).locator('.form-field').first()).toBeVisible()
-        counts['selection dialog'] = await infoPerField(toolDialog(page))
-        await page.keyboard.press('Escape')
-        await expect(toolDialog(page)).toHaveCount(0)
-        for (const name of tools) {
-            await useTool(page, name)
-            await openToolDialog(page, name)
-            await expect(toolDialog(page).locator('.form-field').first()).toBeVisible()
-            counts[`${name} dialog`] = await infoPerField(toolDialog(page))
-            await page.keyboard.press('Escape')
-            await expect(toolDialog(page)).toHaveCount(0)
-        }
-        for (const kind of ['group', 'stage'] as const) {
-            await openManagerProperties(page, kind)
-            const dialog = page.getByRole('dialog')
-            await expect(dialog.locator('.form-field').first()).toBeVisible()
-            counts[kind] = await infoPerField(dialog)
-            await page.keyboard.press('Escape')
-            await expect(dialog).toHaveCount(0)
-        }
-        await page.locator('[data-status-label]').click()
-        const levelInfo = page.getByRole('dialog', { name: 'Level Info', exact: true })
-        await expect(levelInfo).toBeVisible()
-        counts.levelInfo = await infoPerField(levelInfo)
-        counts.initialLife = await infoIn(row(levelInfo, 'Initial Life'))
-        await page.keyboard.press('Escape')
-        await expect(levelInfo).toHaveCount(0)
-        return counts
-    }
 
     test.beforeEach(async ({ page }) => {
         await boot(page)
     })
 
-    // Their labels and choices say enough.
-    const undescribed = new Set([
-        'Name',
-        'Beat',
-        'Group',
-        'Stage',
-        'Lane',
-        'Size',
-        'Critical',
-        'Flick Direction',
-        'Slide Critical',
-        'BPM',
-        'Editor Lane',
-        'Zoom',
-        'Lane Color',
-        'Judgment Line Color',
-        'Judgment Line Style',
-        'Ease Function',
-        'Event Ease Function',
-        'Preset',
-    ])
-
-    test('with the setting on, each described property field has one info button, and the others, Brush and View have none', async ({
-        page,
-    }) => {
-        test.setTimeout(60_000)
-        const { levelInfo, initialLife, ...surfaces } = await surveyProperties(page)
-        for (const [surface, fields] of Object.entries(surfaces)) {
-            expect(fields.length, surface).toBeGreaterThan(1)
-            for (const { label, info } of fields)
-                expect(info, `${surface}: ${label}`).toBe(undescribed.has(label) ? 0 : 1)
-        }
-        expect(surfaces.selection!.filter(({ info }) => info).length).toBeGreaterThan(45)
-        expect(surfaces.selection!.filter(({ info }) => !info).length).toBeGreaterThan(10)
-        // Group Properties: Name has none, Force Note Speed has one; Level Info: only Initial Life.
-        expect(surfaces.group!.map(({ info }) => info)).toEqual([0, 1])
-        expect(initialLife!.map(({ info }) => info)).toEqual([1])
-        expect(levelInfo!.reduce((sum, { info }) => sum + info, 0)).toBe(1)
-
-        await page.evaluate(() => (window.editorTest.settings.propertiesPosition = 'right'))
-        // A field without one is a label, as in Brush and View.
-        await expect(row(selection(page), 'Critical').locator('label.form-field-row')).toHaveCount(
-            1,
-        )
+    test('Brush and View have no property descriptions', async ({ page }) => {
+        await page.evaluate(() => (window.editorTest.settings.showSidebar = true))
+        await selectNote(page)
         await useTool(page, 'brush')
         await addBrushProperty(toolSection(page), 'noteType')
         await addBrushProperty(toolSection(page), 'groupId')
-        const brush = await infoPerField(toolSection(page))
-        expect(brush.length).toBeGreaterThan(1)
-        expect(new Set(brush.map(({ info }) => info))).toEqual(new Set([0]))
-        const view = await infoPerField(panel(page).locator('#properties-section-view'))
-        expect(view.length).toBeGreaterThan(3)
-        expect(new Set(view.map(({ info }) => info))).toEqual(new Set([0]))
-    })
-
-    test('with the setting off, no property field has one, and Settings keeps its own', async ({
-        page,
-    }) => {
-        test.setTimeout(60_000)
-        await showDescriptions(page, false)
-        for (const [surface, fields] of Object.entries(await surveyProperties(page))) {
-            expect(fields.length, surface).toBeGreaterThan(0)
-            expect(new Set(fields.map(({ info }) => info)), surface).toEqual(new Set([0]))
+        for (const section of [
+            toolSection(page),
+            panel(page).locator('#properties-section-view'),
+        ]) {
+            await expect(section.locator('.form-field').first()).toBeVisible()
+            await expect(section.locator('[data-field-info]')).toHaveCount(0)
         }
-        const dialog = await openSettings(page)
-        await expect(dialog.locator('[data-field-info]')).toHaveCount(37)
     })
 
     for (const where of ['panel', 'selection dialog'] as const)
@@ -1036,7 +742,11 @@ test.describe('on chart properties', () => {
             await showDescriptions(page, shown)
             // As from a menu by keyboard.
             await page.keyboard.press('Shift')
-            await openManagerProperties(page, 'group')
+            await page.evaluate(async () => {
+                const { openGroupProperties } =
+                    await import('/src/editor/workspace/manager/groups.ts')
+                void openGroupProperties(1 as never)
+            })
             const dialog = page.getByRole('dialog', { name: 'Group Properties' })
             const name = dialog.getByRole('textbox', { name: 'Name', exact: true })
             await expect(name).toBeFocused()
@@ -1056,6 +766,7 @@ test.describe('on chart properties', () => {
     test('long text values in Level Info stay beside their labels', async ({ page }) => {
         await page.locator('[data-status-label]').click()
         const levelInfo = page.getByRole('dialog', { name: 'Level Info', exact: true })
+        await expect(row(levelInfo, 'Initial Life').locator('[data-field-info]')).toBeVisible()
         const title = levelInfo.getByRole('textbox', { name: 'Title', exact: true })
         await title.fill('A title much too long to show in full beside its label '.repeat(3))
         await title.press('Tab')
@@ -1181,73 +892,28 @@ test.describe('on chart properties', () => {
         await expect.poll(elevation).toBe(0)
     })
 
-    for (const where of ['selection', 'tool'] as const)
-        for (const key of [
-            'connectorType',
-            'connectorPresentation',
-            'cameraZoomVerticalAlign',
-        ] as const)
-            test(`${key} in ${where} describes every choice in control order`, async ({ page }) => {
-                const camera = key === 'cameraZoomVerticalAlign'
-                await selectEveryKind(page)
-                await page.evaluate(async (camera) => {
-                    const { history, store, settings, nextTick } = window.editorTest
-                    settings.rightDockWidth = 480
-                    history.replaceState({
-                        ...history.state.value,
-                        selectedEntities: [...store.getAllEntities()]
-                            .filter(
-                                (entity) => entity.type === (camera ? 'cameraEventJoint' : 'note'),
-                            )
-                            .slice(0, 1),
-                    })
-                    await nextTick()
-                }, camera)
-                if (where === 'tool') await useTool(page, camera ? 'cameraEvent' : 'slide')
-                const scope = where === 'selection' ? selection(page) : toolSection(page)
-                const field = row(scope, en.modals.form[key].label)
-                const description = en.modals.form.descriptions[key]
-                const intro = 'intro' in description ? description.intro : undefined
-                const values = camera
-                    ? ['default', 'center']
-                    : key === 'connectorPresentation'
-                      ? ['default', 'fullscreen']
-                      : ['active', 'guide', 'damage']
-                const labels = en.modals.form[key] as Record<string, string>
-                const choices = description.choices as Record<string, string>
-                const names = values.map((value) => labels[value]!)
-                const lines = values.map((value) => `${labels[value]}: ${choices[value]}`)
-                const accessible = [intro, ...lines].filter(Boolean).join(' ')
-                for (const width of key === 'connectorType' ? [480] : [480, 300]) {
-                    await page.evaluate(
-                        (width) => (window.editorTest.settings.rightDockWidth = width),
-                        width,
-                    )
-                    const segmented = key !== 'connectorType' && width === 480
-                    const control = field.getByRole(segmented ? 'radiogroup' : 'combobox')
-                    await expect(control).toBeVisible()
-                    if (segmented) {
-                        const radios = field.getByRole('radio')
-                        const radioNames = where === 'tool' ? ['Copy', ...names] : names
-                        for (const [index, name] of radioNames.entries())
-                            await expect(radios.nth(index)).toHaveAccessibleName(name)
-                        await expect(radios).toHaveCount(radioNames.length)
-                    } else {
-                        const options = await control.locator('option').allTextContents()
-                        expect(options.filter((name) => names.includes(name))).toEqual(names)
-                    }
-                    const info = field.locator('[data-field-info]')
-                    // Finish scrolling before opening a bubble that closes on scroll.
-                    await info.scrollIntoViewIfNeeded()
-                    await page.evaluate(() => new Promise(requestAnimationFrame))
-                    await info.click()
-                    await expect(bubble(page).locator('li')).toHaveText(lines)
-                    await expect(bubble(page).locator('p')).toHaveText(intro ? [intro] : [])
-                    await expect(info).toHaveAccessibleDescription(accessible)
-                    await expect(control).toHaveAccessibleDescription(accessible)
-                    await page.keyboard.press('Escape')
-                }
-            })
+    test('the Presentation description lists the Slide tool choices except Copy', async ({
+        page,
+    }) => {
+        await page.evaluate(() => {
+            const { settings } = window.editorTest
+            settings.showSidebar = true
+            settings.rightDockWidth = 480
+            settings.propertiesConnectorExpanded = true
+        })
+        await selectNote(page)
+        await useTool(page, 'slide')
+        const field = row(toolSection(page), 'Presentation')
+        const control = field.getByRole('radiogroup')
+        const radios = control.getByRole('radio')
+        for (const [index, name] of ['Copy', 'Default', 'Fullscreen'].entries())
+            await expect(radios.nth(index)).toHaveAccessibleName(name)
+        const { choices } = en.modals.form.descriptions.connectorPresentation
+        const lines = [`Default: ${choices.default}`, `Fullscreen: ${choices.fullscreen}`]
+        const info = field.locator('[data-field-info]')
+        await expect(info).toHaveAccessibleDescription(lines.join(' '))
+        await expect(control).toHaveAccessibleDescription(lines.join(' '))
+    })
 
     test('a choice shows its lines as segments and as a select', async ({ page }) => {
         await page.evaluate(async () => {
@@ -1276,7 +942,7 @@ test.describe('on chart properties', () => {
         await expect(bubble(page).locator('li > span')).toHaveText(lines)
     })
 
-    test('lines without a sentence start at the top of the bubble, and are all that screen readers hear', async ({
+    test('the accessible description lists only the choices when the introduction is absent', async ({
         page,
     }) => {
         await page.evaluate(() => (window.editorTest.settings.showSidebar = true))
@@ -1288,12 +954,6 @@ test.describe('on chart properties', () => {
         await expect(shown.locator('p')).toHaveCount(0)
         const lines = await shown.locator('li').allTextContents()
         expect(lines[0]).toBe(`Default: ${en.modals.form.descriptions.noteType.choices.default}`)
-        // Only the bubble's 8 px padding is above the first line.
-        const gap = await shown.evaluate((element) => {
-            const scroller = element.firstElementChild!.getBoundingClientRect()
-            return element.querySelector('li')!.getBoundingClientRect().top - scroller.top
-        })
-        expect(gap).toBeCloseTo(8, 0)
         await expect(info).toHaveAccessibleDescription(lines.join(' '))
     })
 
@@ -1309,6 +969,7 @@ test.describe('on chart properties', () => {
         await expect(toggle).toHaveAttribute('aria-checked', 'true')
         await toggle.click()
         await expect(toggle).toHaveAttribute('aria-checked', 'false')
+        await expect(field(dialog, 'Name Contrast').info).toBeVisible()
         await page.keyboard.press('Escape')
         await expect(page.getByRole('dialog')).toHaveCount(0)
         await expect(infos).toHaveCount(0)

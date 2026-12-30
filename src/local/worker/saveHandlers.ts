@@ -1,11 +1,10 @@
 import { hashKey } from '../db'
 import { fromHex16, toHex } from '../hash'
 import { KeyRange } from '../kv/types'
-import type { WritePlan } from '../nxsp/plan'
 import { loadBodies, type SaveStore } from '../save/bodies'
-import { setSaveHooksForTests, type SaveOptions, type SaveTarget } from '../save/build'
+import type { SaveOptions, SaveTarget } from '../save/build'
 import { estimateSaveSize } from '../save/estimate'
-import { buildSave, setBuiltHookForTests, type SaveSourceFile } from '../save/execute'
+import { buildSave, type SaveSourceFile } from '../save/execute'
 import { readReplaceDecision } from '../save/predicate'
 import type { WorkerContext } from './handlers'
 import type { CallScope } from './rpc'
@@ -27,24 +26,6 @@ export type BuildSaveRequest = {
     /** The files pinned at the changed-on-disk check (source integrity). */
     sources?: SaveSourceFile[]
 }
-
-/** Flips a byte of a built file's last part, for the post-build check's spec. */
-const flipLastBytes = async (blob: Blob) => {
-    const bytes = new Uint8Array(await blob.arrayBuffer())
-    const at = Math.max(0, bytes.length - 200)
-    bytes[at] = (bytes[at] ?? 0) ^ 1
-    return new Blob([bytes])
-}
-
-/** Drops an append's `chunks.bin` prefix copy, for the append assertion's spec. */
-const breakAppend = (plan: WritePlan): WritePlan => ({
-    ...plan,
-    entries: plan.entries.map((entry) =>
-        entry.name === 'history/chunks.bin'
-            ? { ...entry, parts: entry.parts.filter((part) => part.kind === 'bytes') }
-            : entry,
-    ),
-})
 
 export const saveHandlers = (context: WorkerContext) => {
     /** The store, with each transaction ticking the call's progress when a scope is given. */
@@ -157,19 +138,6 @@ export const saveHandlers = (context: WorkerContext) => {
                 await tx.delete('nodes', hashKey(row.snapshot))
                 return true
             })
-        },
-        /** Test: alters what the next builds do (the append assertion's and the post-build check's specs). */
-        testSaveHooks: ({
-            breakAppend: broken,
-            flipBuilt,
-        }: {
-            breakAppend?: boolean
-            flipBuilt?: boolean
-        }) => {
-            if (!context.test) throw new Error('Test hooks need a test flag')
-            setSaveHooksForTests(broken ? { plan: breakAppend } : {})
-            setBuiltHookForTests(flipBuilt ? { built: flipLastBytes } : {})
-            return true
         },
     }
 }

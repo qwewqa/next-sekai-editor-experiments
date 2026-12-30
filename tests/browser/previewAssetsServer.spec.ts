@@ -1,5 +1,4 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { mkdirSync } from 'node:fs'
 import { expectNoPageErrors, installEditorFixture } from './editorFixture'
 import {
     cancelButton,
@@ -18,27 +17,13 @@ import {
     useButton,
 } from './previewAssetsChooser'
 import { collection, entriesOf, patched } from './previewAssetsPackages'
-import { BASE, ORIGIN, serve } from './previewAssetsServers'
-
-// The Preview Assets dialog with From a Server, which
-// only the apps have: the page gets their capability from a test platform whose fetch asks fake
-// servers in Node (previewAssetsServers.ts). The web, with no servers, is tested too. With
-// SHOTS_DIR set, each state is also saved there as a screenshot.
-const shotsDir = process.env.SHOTS_DIR
-if (shotsDir) mkdirSync(shotsDir, { recursive: true })
+import { BASE, serve } from './previewAssetsServers'
 
 test.afterEach(({ page }) => expectNoPageErrors(page))
 
 const selectedTab = (page: Page) => dialog(page).getByRole('tab', { selected: true })
 
 const recentServers = (page: Page) => page.evaluate(() => window.editorTest.settings.recentServers)
-
-const shot = async (page: Page, name: string, target?: Locator) => {
-    if (!shotsDir) return
-    // Let the thumbnails and the fonts settle.
-    await page.waitForTimeout(400)
-    await (target ?? page).screenshot({ path: `${shotsDir}/${name}.png` })
-}
 
 /** A server holding the given items, each type's from the Built-in set with new names. */
 const files = async (parts: Parameters<typeof collection>[0]) => entriesOf(await collection(parts))
@@ -130,14 +115,14 @@ test.describe('From a Server', () => {
         // Its thumbnail is fetched from the server like the rest, and shown from a blob.
         const picture = item.locator('img')
         await expect(picture).toHaveAttribute('src', /^blob:/)
-        expect(server.state.requests.some((url) => url.includes('/sonolus/repository/'))).toBe(true)
+        expect(server.requests.some((url) => url.includes('/sonolus/repository/'))).toBe(true)
         await expect
             .poll(() => picture.evaluate((image: HTMLImageElement) => image.naturalWidth))
             .toBeGreaterThan(0)
         // The list was asked for with the interface language and the first page.
-        expect(server.state.requests).toContain('/api/sonolus/info')
+        expect(server.requests).toContain('/api/sonolus/info')
         expect(
-            server.state.requests.some((url) => /skins\/list\?localization=en&page=0$/.test(url)),
+            server.requests.some((url) => /skins\/list\?localization=en&page=0$/.test(url)),
         ).toBe(true)
 
         await useButton(page).click()
@@ -160,7 +145,7 @@ test.describe('From a Server', () => {
             .toMatchObject({ state: 'ready', status: { active: 'chosen' }, title: 'Neon Skin' })
 
         // The item is stored, so it loads again with the server gone.
-        server.state.down = true
+        server.down = true
         await page.reload()
         await expect(page.locator('canvas.editor-chart')).toBeVisible()
         await page.evaluate(installEditorFixture)
@@ -371,7 +356,7 @@ test.describe('From a Server', () => {
         await expect(items).toHaveCount(4)
         // The last page has no More.
         await expect(chooser(page).locator('[data-server-more]')).toHaveCount(0)
-        expect(server.state.requests.filter((url) => url.includes('skins/list'))).toEqual([
+        expect(server.requests.filter((url) => url.includes('skins/list'))).toEqual([
             '/api/sonolus/skins/list?localization=en&page=0',
             '/api/sonolus/skins/list?localization=en&page=1',
         ])
@@ -383,7 +368,7 @@ test.describe('From a Server', () => {
         await search.fill('lta')
         await expect(items).toHaveCount(1)
         await expect(items.first()).toContainText('DELTA')
-        expect(server.state.requests.at(-1)).toMatch(/type=quick&keywords=lta&page=0$/)
+        expect(server.requests.at(-1)).toMatch(/type=quick&keywords=lta&page=0$/)
         // The selection it dropped is gone with it, and Use waits for another.
         await expect(useButton(page)).toBeDisabled()
         // Emptying the search lists everything again.
@@ -456,7 +441,7 @@ test.describe('when a server cannot be used', () => {
     test('a server that cannot be reached says so', async ({ page }) => {
         await start(page)
         const server = await serve(page, { files: await files(SKIN) })
-        server.state.down = true
+        server.down = true
         await open(page)
         await chooseServer(page)
         await connect(page, BASE)
@@ -464,7 +449,7 @@ test.describe('when a server cannot be used', () => {
             'Could not reach this server. Check the address, or try again later.',
         )
         // It can be tried again, and works once the server is back.
-        server.state.down = false
+        server.down = false
         await connectButton(page).click()
         await expect(chooserItems(page)).toHaveCount(1)
         await expect(errorOf(page)).toHaveCount(0)
@@ -480,7 +465,7 @@ test.describe('when a server cannot be used', () => {
         await expect(errorOf(page).locator('[data-server-error-text]')).toHaveText(
             'You are offline.',
         )
-        expect(server.state.requests).toEqual([])
+        expect(server.requests).toEqual([])
         // Everything else keeps working: a file can still be chosen.
         await chooser(page).locator('[data-chooser-mode-option="file"]').check()
         await expect(chooser(page).locator('[data-chooser-select-file]')).toBeEnabled()
@@ -507,14 +492,14 @@ test.describe('when a server cannot be used', () => {
         await expect(errorOf(page).locator('[data-server-error-text]')).toHaveText(
             'HTTP server addresses are not supported.',
         )
-        expect(server.state.requests).toEqual([])
+        expect(server.requests).toEqual([])
         await field(page).fill('')
         await connectButton(page).click()
         await expect(errorOf(page)).toContainText('Enter a server address.')
         await field(page).fill('https://user:secret@server.test/api')
         await connectButton(page).click()
         await expect(errorOf(page)).toContainText('cannot contain a user name or password')
-        expect(server.state.requests).toEqual([])
+        expect(server.requests).toEqual([])
     })
 
     test('an address with no Sonolus server behind it, and a server error, are told apart', async ({
@@ -598,12 +583,12 @@ test.describe('when a server cannot be used', () => {
 test.describe('a server item that left storage', () => {
     test('is downloaded again at load, stored, and chosen under its new key', async ({ page }) => {
         await start(page)
-        const served = await serve(page, { files: await files(SKIN) })
+        const server = await serve(page, { files: await files(SKIN) })
         await setChoice(page, 'skin', serverChoice())
         await expect
             .poll(() => slot(page, 'skin'), { timeout: 15_000 })
             .toMatchObject({ state: 'ready', status: { active: 'chosen' }, title: 'Neon Skin' })
-        expect(served.state.requests).toContain('/api/sonolus/info')
+        expect(server.requests).toContain('/api/sonolus/info')
         // Stored again, and the setting follows the key it came back under.
         await expect.poll(async () => (await stored(page)).length).toBe(1)
         const [meta] = await stored(page)
@@ -616,7 +601,7 @@ test.describe('a server item that left storage', () => {
     }) => {
         await start(page)
         const server = await serve(page, { files: await files(SKIN) })
-        server.state.down = true
+        server.down = true
         await setChoice(page, 'skin', serverChoice())
         await expect
             .poll(() => slot(page, 'skin'), { timeout: 15_000 })
@@ -632,7 +617,7 @@ test.describe('a server item that left storage', () => {
         await page.keyboard.press('Escape')
 
         // Once the server is back, the next load finds the item again.
-        server.state.down = false
+        server.down = false
         await setChoice(page, 'skin', { source: 'default' })
         await setChoice(page, 'skin', serverChoice())
         await expect
@@ -651,7 +636,7 @@ test.describe('a server item that left storage', () => {
         await expect
             .poll(() => slot(page, 'skin'), { timeout: 15_000 })
             .toMatchObject({ state: 'ready', status: { active: 'default', reason: 'offline' } })
-        expect(server.state.requests).toEqual([])
+        expect(server.requests).toEqual([])
         expect((await choices(page)).skin).toMatchObject({ source: 'server', name: 'neon' })
         await open(page, 'skin')
         await expect(dialog(page).locator('[data-asset-note]')).toHaveText(
@@ -831,228 +816,4 @@ test.describe('narrow, downloading', () => {
         expect(box!.height).toBeLessThan(60)
         await cancelButton(page).click()
     })
-})
-
-// Every state of the server chooser, wide (1280 px) and narrow (360 px), light and dark, as the
-// whole page.
-test.describe('looks', () => {
-    for (const theme of ['light', 'dark'] as const)
-        for (const [size, viewport] of [
-            ['wide', { width: 1280, height: 800 }],
-            ['narrow', { width: 360, height: 740 }],
-        ] as const)
-            test(`the server chooser, ${size}, in the ${theme} theme`, async ({
-                page,
-                context,
-            }) => {
-                test.setTimeout(180_000)
-                await page.setViewportSize(viewport)
-                await start(page)
-                await page.evaluate((theme) => (window.editorTest.settings.theme = theme), theme)
-                const skins = Array.from({ length: 3 }, (_, index) => ({
-                    name: `more${index}`,
-                    title: `More Skin ${index + 1}`,
-                    author: 'Someone',
-                }))
-                const serverFiles = await files({
-                    skin: [
-                        { name: 'neon', title: 'Neon Skin', author: 'Someone' },
-                        { name: 'night', title: 'Night Skin', author: 'Someone Else' },
-                        {
-                            name: 'long',
-                            title: 'A skin with a very long title that has to be cut somewhere',
-                            author: 'An author with a long name',
-                        },
-                        ...skins,
-                    ],
-                    particle: [{ name: 'neon', title: 'Neon Particle' }],
-                    effect: [{ name: 'neon', title: 'Neon Sounds' }],
-                })
-                const listOf = (names: string[]) =>
-                    names.map((name) => {
-                        const details = JSON.parse(
-                            Buffer.from(serverFiles.get(`sonolus/skins/${name}`)!).toString(),
-                        ) as { item: unknown }
-                        return details.item
-                    })
-                let holdMore = false
-                const server = await serve(page, {
-                    title: 'Neon Server',
-                    files: serverFiles,
-                    // Two pages; every search finds nothing.
-                    list: (category, query) => {
-                        if (category !== 'skins') return undefined
-                        if (query.get('keywords')) return { pageCount: 1, items: [] }
-                        return Number(query.get('page')) === 0
-                            ? { pageCount: 2, items: listOf(['neon', 'night', 'long']) }
-                            : { pageCount: 2, items: listOf(skins.map((skin) => skin.name)) }
-                    },
-                    delay: (path, query) =>
-                        holdMore && path.endsWith('/skins/list') && query.get('page') === '1'
-                            ? 60_000
-                            : 0,
-                    status: (path) =>
-                        path.startsWith('/auth/')
-                            ? 401
-                            : path.startsWith('/broken/')
-                              ? 503
-                              : undefined,
-                })
-                await open(page, 'skin')
-                const name = (state: string) => `server-${state}-${size}-${theme}`
-                const again = async () => {
-                    await choose(page)
-                    await chooser(page).locator('[data-chooser-mode-option="server"]').check()
-                }
-
-                // The chooser on a file, with the switch.
-                await choose(page)
-                await shot(page, name('file'))
-
-                // The server view, empty.
-                await chooser(page).locator('[data-chooser-mode-option="server"]').check()
-                await shot(page, name('empty'))
-
-                // Connecting: the answer is held back.
-                const slow = await serve(page, { origin: 'https://slow.test', delay: () => 60_000 })
-                await field(page).fill('https://slow.test/api')
-                await connectButton(page).click()
-                await expect(chooserProgress(page)).toHaveText(/Connecting…/)
-                await shot(page, name('connecting'))
-                await cancelButton(page).click()
-                expect(slow.state.requests.length).toBeGreaterThan(0)
-
-                // Listed, several items, none selected, with More.
-                await again()
-                await connect(page, BASE)
-                await expect(chooserItems(page)).toHaveCount(3)
-                await expect(chooser(page).locator('[data-chooser-item] img')).toHaveCount(3)
-                await shot(page, name('listed-many'))
-
-                // More, while the next page loads.
-                holdMore = true
-                await chooser(page).locator('[data-server-more]').click()
-                await expect(chooser(page).locator('[data-server-loading]')).toBeVisible()
-                await shot(page, name('more-loading'))
-                await cancelButton(page).click()
-                holdMore = false
-
-                // One selected, with the other types offered.
-                await again()
-                await connect(page, BASE)
-                await chooser(page).locator('[data-chooser-item="neon"] input').check()
-                await expect(chooser(page).locator('[data-chooser-also] label')).toHaveCount(2)
-                await chooser(page).locator('[data-chooser-also-type="particle"]').check()
-                await shot(page, name('listed-selected'))
-
-                // A search with no result.
-                await chooser(page).locator('[data-server-search]').fill('zzz')
-                await expect(chooser(page).locator('[data-chooser-empty]')).toBeVisible()
-                await shot(page, name('searched'))
-                await cancelButton(page).click()
-
-                // A share link to an item the server lacks: the list, and why.
-                await again()
-                await connect(page, `${BASE}/skins/gone`)
-                await expect(errorOf(page)).toContainText('This server does not have that item.')
-                await shot(page, name('not-found'))
-                await cancelButton(page).click()
-
-                // A server without items of the type.
-                await tabOf(page, 'background').click()
-                await again()
-                await connect(page, BASE)
-                await expect(chooser(page).locator('[data-chooser-empty]')).toBeVisible()
-                await shot(page, name('none'))
-                await cancelButton(page).click()
-
-                // Failures under the field.
-                await tabOf(page, 'skin').click()
-                await again()
-                server.state.down = true
-                await connect(page, BASE)
-                await expect(errorOf(page)).toContainText('Could not reach this server')
-                await shot(page, name('error-unreachable'))
-                server.state.down = false
-                await connect(page, `${ORIGIN}/auth`)
-                await expect(errorOf(page)).toContainText('require signing in')
-                await shot(page, name('error-auth'))
-                await connect(page, `${ORIGIN}/broken`)
-                await expect(errorOf(page)).toContainText('returned an error (503)')
-                await shot(page, name('error-status'))
-                await connect(page, 'http://server.test/api')
-                await expect(errorOf(page)).toContainText('HTTP server addresses')
-                await shot(page, name('error-http'))
-                await context.setOffline(true)
-                await connect(page, BASE)
-                await expect(errorOf(page)).toContainText('You are offline.')
-                await shot(page, name('error-offline'))
-                await context.setOffline(false)
-
-                // A Use that fails, next to Use.
-                server.state.down = false
-                await connect(page, BASE)
-                await chooser(page).locator('[data-chooser-item="neon"] input').check()
-                server.state.down = true
-                await useButton(page).click()
-                await expect(useErrorOf(page)).toBeVisible()
-                await shot(page, name('use-failed'))
-                server.state.down = false
-
-                // Downloading: the resources are held back.
-                const held = await serve(page, {
-                    title: 'Neon Server',
-                    files: serverFiles,
-                    delay: (path) => (path.includes('/repository/') ? 60_000 : 0),
-                })
-                await useButton(page).click()
-                await expect(chooserProgress(page)).toHaveText(/Downloading…/)
-                await shot(page, name('downloading'))
-                expect(held.state.requests.length).toBeGreaterThan(0)
-                await cancelButton(page).click()
-
-                // Used: the list shows the server item, and the Stored tab lists it with its origin.
-                await serve(page, { title: 'Neon Server', files: serverFiles })
-                await again()
-                await connect(page, BASE)
-                await chooser(page).locator('[data-chooser-item="night"] input').check()
-                await useButton(page).click()
-                await expect(chooser(page)).toHaveCount(0)
-                await shot(page, name('sources-server'))
-                await tabOf(page, 'stored').click()
-                await expect(dialog(page).locator('[data-stored-item]')).toHaveCount(1)
-                await shot(page, name('stored'))
-
-                // A server choice that could not be downloaded again: the reason under its row.
-                const gone = await serve(page, { title: 'Neon Server', files: serverFiles })
-                gone.state.down = true
-                await setChoice(page, 'particle', {
-                    ...serverChoice('Neon Particle'),
-                    key: 'e'.repeat(64),
-                })
-                await expect
-                    .poll(() => slot(page, 'particle'), { timeout: 15_000 })
-                    .toMatchObject({ status: { reason: 'unavailable' } })
-                await tabOf(page, 'particle').click()
-                await expect(dialog(page).locator('[data-asset-note]')).toContainText(
-                    'could not be downloaded again',
-                )
-                await shot(page, name('server-failed'))
-            })
-
-    for (const theme of ['light', 'dark'] as const)
-        for (const [size, viewport] of [
-            ['wide', { width: 1280, height: 800 }],
-            ['narrow', { width: 360, height: 740 }],
-        ] as const)
-            test(`the web chooser, ${size}, in the ${theme} theme`, async ({ page }) => {
-                await page.setViewportSize(viewport)
-                await start(page)
-                await page.evaluate((theme) => (window.editorTest.settings.theme = theme), theme)
-                await open(page, 'skin')
-                await shot(page, `web-sources-${size}-${theme}`)
-                await choose(page)
-                await expect(chooser(page).locator('[data-chooser-mode]')).toHaveCount(0)
-                await shot(page, `web-file-${size}-${theme}`)
-            })
 })

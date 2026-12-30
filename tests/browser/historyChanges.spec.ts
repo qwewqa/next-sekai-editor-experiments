@@ -1121,9 +1121,7 @@ test('a notice card stays clear of the adjacent spatial controls', async ({ page
     }).toPass()
 })
 
-test('equal-count action groups retain exact group, child and Restore scopes', async ({
-    page,
-}, testInfo) => {
+test('equal-count action groups retain exact group, child and Restore scopes', async ({ page }) => {
     await insideAnHour(page)
     for (const beat of [40, 50])
         await edit(page, 'Added 1 note', { kind: 'add', beats: [beat] }, true)
@@ -1159,10 +1157,6 @@ test('equal-count action groups retain exact group, child and Restore scopes', a
         } else await expect(group.locator('.timeline-count')).toHaveCount(0)
         await expect(group).toHaveAttribute('aria-label', new RegExp(`${action} · 2 steps`))
     }
-    await page.screenshot({
-        path: testInfo.outputPath('440-wide-action-deltas.png'),
-        animations: 'disabled',
-    })
     for (const [index, action] of actions.entries()) {
         const group = row(page, action).filter({ has: page.locator('[data-history-group-header]') })
         await group.click()

@@ -45,7 +45,7 @@ export const checkSingleBlockRewrites = async (steps: number) => {
     const { session, a, b } = beginStack(page, steps)
     await page.flusher.flush()
     assertStack(world, session.id)
-    const blocks = () => page.reports.at(-1)?.stats.rowsByStore.stackBlocks ?? 0
+    const blocks = () => page.reports.at(-1)!.stats.stackBlocks
     for (let i = 0; i < 5; i++) {
         page.flusher.append(
             { kind: 'edit', step: editStep(futureFixtureOperation('One more')) },

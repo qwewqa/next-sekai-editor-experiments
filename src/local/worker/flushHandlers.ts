@@ -1,3 +1,4 @@
+import { testKeysOpen } from '../../platform/testKeys'
 import { inflateStrict } from '../chunkVerify'
 import { countDayOfUse } from '../days'
 import { hashKey, readMeta } from '../db'
@@ -156,6 +157,7 @@ export const flushHandlers = (context: WorkerContext, outside: Waiter = directWa
                 FLUSH_STORES,
                 (tx) =>
                     writeFlush(tx, batch, prepared, {
+                        measureGrowth: testKeysOpen && context.test,
                         testPoint: (name) => {
                             if (armed !== name) return
                             armed = undefined

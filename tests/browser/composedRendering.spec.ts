@@ -1,5 +1,4 @@
 import { expect, test, type Page } from '@playwright/test'
-import { readFileSync } from 'node:fs'
 import { openEditor } from './editorFixture'
 
 const settle = async (page: Page) =>
@@ -108,7 +107,6 @@ test('composed canvas shows moving stage shapes and keeps projected notes select
         .poll(() => page.evaluate(() => window.editorTest.snapshot().selected))
         .toEqual([{ type: 'note', beat: 5, left: 0, size: 2 }])
     await settle(page)
-    await page.screenshot({ path: testInfo.outputPath('composed-selected.png') })
     expect(errors).toEqual([])
 })
 
@@ -278,7 +276,7 @@ test('a stationary composed stage has no horizontal slice seams at fractional DP
 
 test('odd division parity aligns one-lane guides with odd and even note edges', async ({
     page,
-}, testInfo) => {
+}) => {
     await page.evaluate(() => {
         const { fixtures, show, settings, view } = window.editorTest
         const base = fixtures.interaction.slides[0]![0]!
@@ -329,7 +327,6 @@ test('odd division parity aligns one-lane guides with odd and even note edges', 
         }
     })
     await settle(page)
-    await page.screenshot({ path: testInfo.outputPath('odd-parity-guides.png') })
     const parity = await page.evaluate(async () => {
         const { createComposedLayout } = await import('/src/editor/composed.ts')
         const state = window.editorTest.history.state.value
@@ -409,35 +406,6 @@ test('projected offscreen badges and selected outlines follow scope and restore 
     await expect(badges).toHaveCount(1)
     await expect(badges).toHaveAttribute('data-selectable', '1')
     expect(await visibleSelected()).toEqual([])
-})
-
-test('engine dynamic stage level renders in the composed editor without browser errors', async ({
-    page,
-}, testInfo) => {
-    const path = process.env.COMPOSED_ENGINE_FIXTURE
-    test.skip(!path, 'Set COMPOSED_ENGINE_FIXTURE to an exported engine test level JSON')
-    const errors: string[] = []
-    page.on('pageerror', (error) => errors.push(error.message))
-    const data = JSON.parse(readFileSync(path!, 'utf8')) as { entities: unknown[] }
-    await page.evaluate(async (data) => {
-        const { parseLevelDataChart } = await import('/src/chart/parse/levelData/index.ts')
-        const { settings, view, show } = window.editorTest
-        const chart = parseLevelDataChart(
-            data.entities as Parameters<typeof parseLevelDataChart>[0],
-        )
-        settings.width = 30
-        settings.pps = 50
-        settings.showOtherObjects = false
-        show(chart, 5)
-        view.layout = 'composed'
-        for (const type of Object.keys(view.visibilities)) {
-            view.visibilities[type as keyof typeof view.visibilities] =
-                type === 'note' || type === 'connector'
-        }
-    }, data)
-    await settle(page)
-    await page.screenshot({ path: testInfo.outputPath('engine-composed.png') })
-    expect(errors).toEqual([])
 })
 
 test('a Lane Color edit repaints a stage the composed layout has already drawn', async ({

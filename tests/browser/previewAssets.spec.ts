@@ -1,13 +1,7 @@
-import { expect, test, type Locator, type Page } from '@playwright/test'
-import { mkdirSync } from 'node:fs'
+import { expect, test, type Page } from '@playwright/test'
 import { installCanvasCounters, installEditorFixture } from './editorFixture'
 import { variants } from './previewAssetsPackages'
 import { resource, serveRanges } from './previewResourceFixture'
-
-// The Preview Assets dialog with Built-in, Default and the bundled Next SEKAI 02. With
-// SHOTS_DIR set, each state is also saved there as a screenshot.
-const shotsDir = process.env.SHOTS_DIR
-if (shotsDir) mkdirSync(shotsDir, { recursive: true })
 
 const KEY = 'sonolus-next-sekai-editor.'
 const dialog = (page: Page) => page.locator('dialog[open]')
@@ -110,13 +104,6 @@ const open = async (page: Page, command = 'previewAssets') => {
     await expect(dialog(page).locator('[data-asset-sources]')).toBeVisible()
 }
 
-const shot = async (page: Page, name: string, target?: Locator) => {
-    if (!shotsDir) return
-    // Let the thumbnails and the fonts settle.
-    await page.waitForTimeout(400)
-    await (target ?? page).screenshot({ path: `${shotsDir}/${name}.png` })
-}
-
 /** One source row by its identifier: builtin, default, or bundled:skin2. */
 const row = (page: Page, id: string) => dialog(page).locator(`[data-asset-row="${id}"]`)
 const rowNames = (page: Page) => dialog(page).locator('[data-asset-row-name]')
@@ -210,7 +197,12 @@ test.describe('ways in', () => {
         await expect(settings).toHaveAccessibleName('Settings')
         const row = settings.locator('.form-field').filter({ hasText: 'Assets' }).first()
         await expect(row).not.toContainText('Skin, particle, background')
-        await row.getByRole('button', { name: 'Preview Assets' }).click()
+        const button = row.getByRole('button', { name: 'Preview Assets' })
+        await expect(button).toBeVisible()
+        const box = (await button.boundingBox())!
+        expect(box.width).toBeLessThan((await row.boundingBox())!.width - 40)
+        expect(box.height).toBeGreaterThanOrEqual(36)
+        await button.click()
         await expect(dialog(page)).toHaveAccessibleName('Preview Assets')
         await expect(dialog(page)).toHaveCount(1)
         // The first type that fell back, as with the command.
@@ -222,6 +214,9 @@ test.describe('ways in', () => {
         await page.locator('[data-panel-tab="preview"]').click({ button: 'right' })
         const menu = page.getByRole('menu')
         await expect(menu).toBeVisible()
+        // Close Preview has a separator before it.
+        const items = await menu.locator('[role="menuitem"], [role="separator"], hr').all()
+        await expect(items.at(-2)!).toHaveRole('separator')
         await menu.getByRole('menuitem', { name: 'Preview Assets' }).click()
         await expect(dialog(page)).toHaveAccessibleName('Preview Assets')
         // Other panels' menus do not have it.
@@ -354,13 +349,13 @@ test.describe('Default and Built-in', () => {
             ['effect', ['Built-in', 'Next SEKAI 01', 'Next SEKAI 02']],
         ] as const) {
             await tabOf(page, tab).click()
+            await expect(tabOf(page, tab)).toHaveAttribute('aria-selected', 'true')
             await expect(rowNames(page)).toHaveText(names)
             await expect(row(page, 'default').getByRole('radio')).toBeChecked()
         }
         // The pictures come from the packages once the tab shows.
         await tabOf(page, 'skin').click()
         await expect(rows.first().locator('img')).toHaveCount(1)
-        await shot(page, 'skin')
     })
 
     test('selecting a row applies it at once, and the preview loads that package', async ({
@@ -448,12 +443,20 @@ test.describe('Default and Built-in', () => {
         const urls = requests(page)
         await start(page, { seed: { previewAssets: builtinAll } })
         await expect.poll(() => skinTitle(page)).toBe('Editor')
-        await expect
-            .poll(() => slotStatus(page, 'background'))
-            .toMatchObject({ state: 'ready', status: { active: 'builtin' } })
+        for (const type of ['particle', 'background'])
+            await expect
+                .poll(() => slotStatus(page, type))
+                .toMatchObject({
+                    state: 'ready',
+                    status: { active: 'builtin' },
+                })
         expect(urls.filter((url) => url.startsWith('/resource/'))).toEqual([])
         expect(urls).toEqual(
-            expect.arrayContaining(['/builtin/skin.scp', '/builtin/background.scp']),
+            expect.arrayContaining([
+                '/builtin/skin.scp',
+                '/builtin/particle.scp',
+                '/builtin/background.scp',
+            ]),
         )
         await open(page)
         await expect(dialog(page).getByRole('radio', { name: /^Built-in/ })).toBeChecked()
@@ -475,7 +478,6 @@ test.describe('Default and Built-in', () => {
         await expect(dialog(page).getByRole('button', { name: /Manage/ })).toHaveCount(0)
         await tabOf(page, 'stored').click()
         await expect(dialog(page).locator('[data-stored-empty]')).toHaveText('No stored items')
-        await shot(page, 'stored')
     })
 })
 
@@ -511,7 +513,6 @@ test.describe('fallbacks', () => {
         await expect(dialog(page).locator('[data-asset-note]')).toHaveText(
             'Using Built-in. Next SEKAI 01 could not be loaded.',
         )
-        await shot(page, 'fallback-skin')
         await tabOf(page, 'particle').click()
         await expect(dialog(page).locator('[data-asset-note]')).toHaveCount(0)
     })
@@ -558,7 +559,7 @@ test.describe('fallbacks', () => {
             using: 'Built-in',
         },
     ]
-    for (const [index, item] of reasonCases.entries())
+    for (const item of reasonCases)
         test(`the panel's line and the dialog's row give one reason: ${item.reason}`, async ({
             browser,
         }) => {
@@ -577,7 +578,6 @@ test.describe('fallbacks', () => {
             await expect(dialog(tab).locator('[data-asset-note]')).toHaveText(
                 `Using ${item.using}. ${item.reason}`,
             )
-            await shot(tab, `reason-${index}`)
             // The setting is never overwritten by the failure.
             expect(
                 JSON.parse(
@@ -650,7 +650,6 @@ test.describe('fallbacks', () => {
         await expect(preview.getByText('You are offline.')).toHaveCount(0)
         await page.context().setOffline(true)
         await expect(preview.getByText('You are offline.')).toBeVisible()
-        await shot(page, 'offline', preview)
         await page.context().setOffline(false)
         await page.unroute('**/resource/skin.scp*')
         await page.route('**/resource/skin.scp*', (route) =>
@@ -672,7 +671,6 @@ test.describe('fallbacks', () => {
         await expect(selectedTab(page).locator('[data-tab-warning]')).toHaveCount(0)
         // The choice itself is kept.
         await expect(dialog(page).getByRole('radio', { name: /^Built-in/ })).toBeChecked()
-        await shot(page, 'safe-mode')
     })
 })
 
@@ -689,7 +687,6 @@ test.describe('narrow', () => {
                 left: element.scrollLeft,
             }))
         expect((await metrics()).scrolls).toBe(true)
-        await shot(page, 'narrow-skin')
 
         // Keys move between tabs and keep the shown tab in view.
         await selectedTab(page).focus()
@@ -698,7 +695,6 @@ test.describe('narrow', () => {
         const stored = tabOf(page, 'stored')
         await expect(stored).toBeInViewport({ ratio: 0.98 })
         expect((await metrics()).left).toBeGreaterThan(0)
-        await shot(page, 'narrow-stored')
         await page.setViewportSize({ width: 320, height: 740 })
         await expect(stored).toBeInViewport({ ratio: 0.98 })
         await page.setViewportSize({ width: 360, height: 740 })
@@ -729,36 +725,6 @@ test.describe('narrow', () => {
         const box = await dialog(page).boundingBox()
         expect(box!.x + box!.width).toBeLessThanOrEqual(360)
     })
-})
-
-test.describe('looks', () => {
-    for (const theme of ['light', 'dark'] as const)
-        for (const [size, viewport] of [
-            ['wide', { width: 1600, height: 1000 }],
-            ['narrow', { width: 360, height: 740 }],
-        ] as const)
-            test(`every tab, ${size}, in the ${theme} theme`, async ({ page }) => {
-                await page.setViewportSize(viewport)
-                await start(page, {
-                    fail: ['default-skin'],
-                    seed: {
-                        previewAssets: {
-                            background: {
-                                ...fileChoice,
-                                title: 'Night Sky',
-                                origin: 'sky.scp',
-                            },
-                        },
-                    },
-                })
-                await page.evaluate((theme) => (window.editorTest.settings.theme = theme), theme)
-                await open(page)
-                for (const name of ['skin', 'particle', 'background', 'effect', 'stored']) {
-                    await tabOf(page, name).click()
-                    await expect(tabOf(page, name)).toHaveAttribute('aria-selected', 'true')
-                    await shot(page, `tab-${name}-${size}-${theme}`)
-                }
-            })
 })
 
 test('the toolbar migration adds the command to an unchanged playback group, once', async ({
@@ -874,7 +840,6 @@ test("a background's colour, blur, mask, aspect ratio and fit are drawn", async 
     expect(masked.center).toEqual([255, 127, 127, 255])
     expect(masked.edge[1]).toBeGreaterThan(masked.corner[1]!)
     expect(masked.edge[1]).toBeLessThan(masked.center[1]!)
-    await shot(page, 'background-configured', viewport)
 
     // Without a mask no overlay is drawn.
     await page.evaluate(async () => {
@@ -1193,12 +1158,10 @@ test.describe('Next SEKAI 02', () => {
         }
         expect(packages.map((entry) => entry.url)).toEqual(expect.arrayContaining(skins))
         for (const { url, status } of packages) expect(status, url).toBe(206)
-        await shot(page, 'skin-next-sekai')
         await tabOf(page, 'particle').click()
         await expect(row(page, 'default')).toContainText('Fixture author')
         await expect(row(page, 'default').locator('svg')).toHaveCount(1)
         await expect(row(page, 'default').locator('img')).toHaveCount(0)
-        await shot(page, 'particle-next-sekai')
     })
 
     test('the Sound Effects rows show their authors with the glyph, and Default loads effect.scp', async ({
@@ -1213,7 +1176,6 @@ test.describe('Next SEKAI 02', () => {
             await expect(row(page, id).locator('svg')).toHaveCount(1)
             await expect(row(page, id).locator('img')).toHaveCount(0)
         }
-        await shot(page, 'effect-next-sekai')
         await row(page, 'bundled:effect2').getByRole('radio').check()
         await expect.poll(() => effectTitle(page)).toBe('Next SEKAI 02')
     })
@@ -1273,63 +1235,29 @@ test.describe('native mode', () => {
     })
 })
 
-test.describe('the Settings row and the Preview tab menu', () => {
-    test('in French on a phone the button sits beside its label, and under it with larger text, as tall as the fields', async ({
-        page,
-    }) => {
-        await page.setViewportSize({ width: 360, height: 844 })
-        await start(page)
-        await page.evaluate(() => (window.editorTest.settings.locale = 'fr'))
-        const button = dialog(page).locator('[data-settings-assets]')
-        const field = dialog(page).locator('.form-field', {
-            has: page.locator('[data-settings-assets]'),
-        })
-        const whole = () => button.evaluate((element) => element.scrollWidth <= element.clientWidth)
-        // The label is short, so the whole button fits beside it.
-        await run(page, 'settings')
-        await expect(field).not.toHaveClass(/form-field-value-stacked/)
-        expect(await whole()).toBe(true)
-        expect((await button.boundingBox())!.height).toBe(36)
-        await page.keyboard.press('Escape')
-        await expect(dialog(page)).toHaveCount(0)
-
-        // With 20 px text the label and the whole button no longer fit on one line.
-        await page.addStyleTag({ content: 'html { font-size: 20px !important; }' })
-        await run(page, 'settings')
-        await expect(field).toHaveClass(/form-field-value-stacked/)
-        expect(await whole()).toBe(true)
-        expect((await button.boundingBox())!.height).toBe(45)
+test('the Preview Assets button moves below its French label at a larger text size', async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 360, height: 844 })
+    await start(page)
+    await page.evaluate(() => (window.editorTest.settings.locale = 'fr'))
+    const button = dialog(page).locator('[data-settings-assets]')
+    const field = dialog(page).locator('.form-field', {
+        has: page.locator('[data-settings-assets]'),
     })
+    const whole = () => button.evaluate((element) => element.scrollWidth <= element.clientWidth)
+    // The label is short, so the whole button fits beside it.
+    await run(page, 'settings')
+    await expect(field).not.toHaveClass(/form-field-value-stacked/)
+    expect(await whole()).toBe(true)
+    expect((await button.boundingBox())!.height).toBe(36)
+    await page.keyboard.press('Escape')
+    await expect(dialog(page)).toHaveCount(0)
 
-    for (const theme of ['light', 'dark'] as const)
-        test(`look right in the ${theme} theme`, async ({ page }) => {
-            await start(page)
-            await page.evaluate((theme) => (window.editorTest.settings.theme = theme), theme)
-            await page.locator('[data-panel-tab="preview"]').click({ button: 'right' })
-            const menu = page.getByRole('menu')
-            await expect(menu).toBeVisible()
-            // Close Preview stays in its own group, after Preview Assets.
-            const items = await menu
-                .locator('[role="menuitem"], [role="separator"], hr')
-                .evaluateAll((elements) =>
-                    elements.map((element) => element.getAttribute('role') ?? element.tagName),
-                )
-            expect(items.at(-2)).toBe('separator')
-            await shot(page, `preview-menu-${theme}`)
-            await page.keyboard.press('Escape')
-            await expect(menu).toHaveCount(0)
-
-            await run(page, 'settings')
-            const row = dialog(page).locator('[data-settings-assets]')
-            await expect(row).toBeVisible()
-            // A button at its own width, not a select pill across the row.
-            const box = (await row.boundingBox())!
-            const field = (await row
-                .locator('xpath=ancestor::*[contains(@class,"form-field")][1]')
-                .boundingBox())!
-            expect(box.width).toBeLessThan(field.width - 40)
-            expect(box.height).toBeGreaterThanOrEqual(36)
-            await row.scrollIntoViewIfNeeded()
-            await shot(page, `settings-row-${theme}`, dialog(page))
-        })
+    // With 20 px text the label and the whole button no longer fit on one line.
+    await page.addStyleTag({ content: 'html { font-size: 20px !important; }' })
+    await run(page, 'settings')
+    await expect(field).toHaveClass(/form-field-value-stacked/)
+    expect(await whole()).toBe(true)
+    expect((await button.boundingBox())!.height).toBe(45)
 })

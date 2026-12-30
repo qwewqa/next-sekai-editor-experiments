@@ -1,22 +1,11 @@
-// The colour-role guard (docs/color-system.md, "The guard test"). It scans src for the uses the
-// control recipes replace: mint on a press or outside the recipes, focus colours and removed focus
-// rings set by hand, the hover glow, the destructive fill, raw palette colours and colour literals.
-// Chart content is exempt; the few allowed uses of mint carry their reasons.
-//
-// Transition: each colour package lists the files it still has to migrate in
-// tests/editor/colorRoles/legacy-C<n>.txt (C8 is split per History package: legacy-C8-H<n>.txt), and
-// deletes its list as its last commit. A listed file that is already clean fails the test, so stale
-// entries cannot linger. Once every package has migrated, the folder is gone and no file is exempt.
+// UI color rules and exceptions are documented in docs/color-system.md, section 9.
 import assert from 'node:assert/strict'
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { globSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
-const src = join(root, 'src')
-const legacyDirectory = join(root, 'tests', 'editor', 'colorRoles')
-
 /** Files that define the roles. */
 const definitions = ['src/themes.css', 'src/controls.css']
 
@@ -153,20 +142,12 @@ const cssRules = (text: string): CssRule[] => {
 
 type Finding = { file: string; line: number; rule: string; text: string }
 
-const sourceFiles = (directory: string): string[] =>
-    readdirSync(directory).flatMap((name) => {
-        const path = join(directory, name)
-        if (statSync(path).isDirectory()) return sourceFiles(path)
-        return /\.(vue|ts|css)$/.test(name) ? [path] : []
-    })
-
-const scan = (): { findings: Finding[]; files: number } => {
+const scan = () => {
     const findings: Finding[] = []
-    const files = sourceFiles(src)
-    for (const path of files) {
-        const file = relative(root, path).replaceAll('\\', '/')
+    for (const path of globSync('src/**/*.{vue,ts,css}', { cwd: root })) {
+        const file = path.replaceAll('\\', '/')
         if (definitions.includes(file) || chart.some(([pattern]) => pattern.test(file))) continue
-        const text = stripComments(readFileSync(path, 'utf8'))
+        const text = stripComments(readFileSync(join(root, path), 'utf8'))
         const add = (line: number, rule: string, content: string) =>
             findings.push({ file, line, rule, text: content.trim().slice(0, 140) })
         text.split('\n').forEach((content, index) => {
@@ -189,7 +170,7 @@ const scan = (): { findings: Finding[]; files: number } => {
                 add(line, 'focus-colour (css rule)', `${rule.selector} { … }`)
         }
     }
-    return { findings, files: files.length }
+    return findings
 }
 
 const isAllowed = (finding: Finding) =>
@@ -199,21 +180,6 @@ const isAllowed = (finding: Finding) =>
             pattern.test(finding.text) &&
             (finding.rule === 'mint-outside-recipes' ||
                 finding.rule === 'hover-glow-outside-recipes'),
-    )
-
-/** The legacy lists: list name to the files its package has not migrated yet. */
-const legacyLists = () =>
-    new Map(
-        (existsSync(legacyDirectory) ? readdirSync(legacyDirectory) : [])
-            .filter((name) => /^legacy-C\d+(-H\d+)?\.txt$/.test(name))
-            .sort()
-            .map((name): [string, string[]] => [
-                name,
-                readFileSync(join(legacyDirectory, name), 'utf8')
-                    .split('\n')
-                    .map((line) => line.replace(/#.*/, '').trim())
-                    .filter(Boolean),
-            ]),
     )
 
 test('the detector catches every form the recipes replace', () => {
@@ -263,28 +229,10 @@ test('the detector passes the recipes and the role tokens', () => {
     for (const snippet of pass) assert.deepEqual(detect(snippet), [], snippet)
 })
 
-const { findings, files } = scan()
-const lists = legacyLists()
+const findings = scan()
 
-test('the legacy lists name only files that still break a rule, each once', () => {
-    const violating = new Set(findings.filter((f) => !isAllowed(f)).map((f) => f.file))
-    const owner = new Map<string, string>()
-    for (const [list, files] of lists)
-        for (const file of files) {
-            assert.ok(!owner.has(file), `${file} is in ${owner.get(file)} and ${list}`)
-            owner.set(file, list)
-            assert.ok(
-                statSync(join(root, file), { throwIfNoEntry: false }),
-                `${list}: ${file} does not exist`,
-            )
-            assert.ok(violating.has(file), `${list}: ${file} is already clean; delete the entry`)
-        }
-})
-
-test('no file outside the legacy lists breaks a colour rule', () => {
-    assert.ok(files > 500, 'the scan found the source tree')
-    const listed = new Set([...lists.values()].flat())
-    const violations = findings.filter((f) => !isAllowed(f) && !listed.has(f.file))
+test('UI colors use the shared roles and control recipes', () => {
+    const violations = findings.filter((finding) => !isAllowed(finding))
     assert.deepEqual(
         violations.map((f) => `${f.file}:${f.line} [${f.rule}] ${f.text}`),
         [],

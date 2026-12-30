@@ -2,7 +2,7 @@ import { expect, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { FlushReport } from '../../src/local/flush'
-import { importLevelData, openEditor } from './memoryBaseline'
+import { importLevelData, openWithFileInput } from './levelDataImport'
 
 // The flush budget specs' charts and edits: the generated large chart in CI and
 // coconut locally, edits flushed one at a time, and the flusher's reports.
@@ -27,14 +27,14 @@ export const open = async (page: Page, file: string, acknowledge: boolean) => {
     await page.addInitScript(() => {
         sessionStorage.setItem('nse.test.storage', '{}')
     })
-    await openEditor(page)
+    await openWithFileInput(page)
     await expect.poll(() => page.evaluate(() => window.nseStartupTest !== undefined)).toBe(true)
     await importLevelData(page, 'level.json', readFileSync(file), acknowledge)
     await flushed(page)
 }
 
 /** Flushes everything pending, and returns the reports since `from`. */
-export const flushed = async (page: Page, from = 0) => {
+const flushed = async (page: Page, from = 0) => {
     await expect
         .poll(() =>
             page.evaluate(async () => {
@@ -61,18 +61,19 @@ export const singleEdits = async (page: Page, n: number) => {
             const notes = [...history.state.value.store.slides.note.values()]
                 .flat()
                 .filter((note) => !note.isAttached)
-            const before = history.state.value
+            const before = history.state.value.store
             for (let tries = 0; ; tries++) {
                 if (tries > 20) throw new Error('No note accepted an edit')
                 const note = notes[(i * 7919 + tries * 104729) % notes.length]!
                 history.replaceState({ ...history.state.value, selectedEntities: [note] })
                 editSelectedEditableEntities({ size: note.size + (i % 2 ? -0.25 : 0.25) })
-                if (history.state.value !== before) break
+                if (history.state.value.store !== before) break
             }
             history.replaceState({ ...history.state.value, selectedEntities: [] })
         }, i)
         reports.push(...(await flushed(page, from)))
     }
+    expect(reports).toHaveLength(n)
     return reports
 }
 

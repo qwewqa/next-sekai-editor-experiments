@@ -315,7 +315,6 @@ const goToButtonTitle = computed(() =>
             class="flex h-12 shrink-0 items-center bg-header px-1.5"
             :class="tight ? 'gap-0.5' : 'gap-1.5'"
             data-history-band
-            :data-band-mode="mode"
         >
             <div
                 ref="tablist"

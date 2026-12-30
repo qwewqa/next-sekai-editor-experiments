@@ -24,12 +24,6 @@ export type BlendModeValue = (typeof BlendMode)[keyof typeof BlendMode]
 /** The renderer's textures: 0 skin, 1 particle, 2 text and 3 background. */
 export type TextureSlot = 0 | 1 | 2 | 3
 
-/**
- * How the skin and particle atlases are sampled where a pixel covers more than one texel: up to
- * 4x4 or 3x3 bilinear taps, or `single`, a single tap.
- */
-export type PreviewFilter = 'single' | 3 | 4
-
 export type PreviewRenderer = {
     maxViewportSize: {
         width: number
@@ -226,8 +220,6 @@ export type PreviewSurface = Omit<PreviewRenderer, 'setTexture'> & {
      * stay.
      */
     releaseTextures: () => void
-    /** Sets the skin and particle atlases' filter for the frames drawn after it. */
-    setFilter: (filter: PreviewFilter) => void
     setRenderTarget: (options: RenderTargetOptions | undefined) => RenderTarget | undefined
     /** The caller owns this single-sample target and presents it after the composite. */
     setCompositeTarget: (target: RenderTarget | undefined) => void
@@ -237,7 +229,6 @@ export type PreviewSurface = Omit<PreviewRenderer, 'setTexture'> & {
 export const createPreviewRenderer = (
     canvas: HTMLCanvasElement | OffscreenCanvas,
     antialias = true,
-    previewFilter: PreviewFilter = 4,
 ): PreviewSurface => {
     const getContext = (antialias: boolean) =>
         (canvas as HTMLCanvasElement).getContext('webgl2', {
@@ -283,10 +274,9 @@ export const createPreviewRenderer = (
     const hasTextures = [false, false, false, false]
     let aspectLocation: WebGLUniformLocation | null
     let tapsLocation: WebGLUniformLocation | null
-    // The tap cap of slots 0 and 1. A pixel-art atlas has 0 and keeps nearest sampling.
+    // Only interpolated skin and particle atlases use up to 4x4 taps with Antialiasing.
     const taps = new Int32Array(2)
-    const interpolated: [boolean, boolean] = [false, false]
-    let atlasFilter = previewFilter
+    const singleTap = new Int32Array(2)
     let tapsChanged = true
 
     try {
@@ -349,12 +339,6 @@ export const createPreviewRenderer = (
 
     const inputs = new Array<number>(8)
     const outputs = new Array<number>(8)
-
-    const setTaps = (slot: 0 | 1, interpolation: boolean) => {
-        interpolated[slot] = interpolation
-        taps[slot] = interpolation && atlasFilter !== 'single' ? atlasFilter : 0
-        tapsChanged = true
-    }
 
     const renderer: PreviewSurface = {
         prepareFrame(width, height) {
@@ -442,12 +426,6 @@ export const createPreviewRenderer = (
             // Without a flush, the deletes reach the GPU process only with the next frame.
             gl.flush()
         },
-        setFilter(value) {
-            if (value === atlasFilter) return
-            atlasFilter = value
-            setTaps(0, interpolated[0])
-            setTaps(1, interpolated[1])
-        },
         setCompositeTarget: (value) => {
             compositeTarget = value
         },
@@ -463,6 +441,7 @@ export const createPreviewRenderer = (
             restoreState = true
             target?.dispose()
             target = undefined
+            tapsChanged = true
             if (options) target = createRenderTarget(gl, canvas, options)
             return target
         },
@@ -485,7 +464,10 @@ export const createPreviewRenderer = (
             gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmap)
 
             const filter = interpolation ? gl.LINEAR : gl.NEAREST
-            if (index === 0 || index === 1) setTaps(index, interpolation)
+            if (index === 0 || index === 1) {
+                taps[index] = interpolation ? 4 : 0
+                tapsChanged = true
+            }
             // The background is often larger than the panel: mipmaps keep its fine lines from aliasing.
             const mipmapped = index === 3 && interpolation
             if (mipmapped) gl.generateMipmap(gl.TEXTURE_2D)
@@ -672,7 +654,8 @@ export const createPreviewRenderer = (
 
             if (!entries.length) return
             if (tapsChanged) {
-                gl.uniform1iv(tapsLocation, taps)
+                // Export Video reuses one canvas across frames with different settings.
+                gl.uniform1iv(tapsLocation, (target?.antialias ?? antialias) ? taps : singleTap)
                 tapsChanged = false
             }
 

@@ -177,7 +177,7 @@ const inputClass = 'field h-9 min-w-0 appearance-none rounded-full px-4'
             >
                 {{ strings.more }}
             </button>
-            <span v-if="loading" class="text-sm text-fg/80" role="status" data-server-loading>{{
+            <span v-if="loading" class="text-sm text-fg/80" role="status">{{
                 i18n.modals.loading.loading
             }}</span>
         </div>

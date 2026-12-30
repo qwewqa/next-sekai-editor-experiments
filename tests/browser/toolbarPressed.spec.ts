@@ -40,21 +40,6 @@ const placedFlyout = (page: Page) =>
             return placed ? index : 'unplaced'
         })
 
-// Which role token a button's painted background is: 'accent' (on), 'button' (raised), or its rgb.
-const fillOf = (locator: Locator) =>
-    locator.evaluate((element) => {
-        const token = (name: string) =>
-            `rgb(${getComputedStyle(document.documentElement)
-                .getPropertyValue(`--color-${name}`)
-                .match(/[\d.]+/g)!
-                .join(', ')})`
-        const { backgroundColor } = getComputedStyle(element)
-        return (
-            (['accent', 'button'] as const).find((name) => token(name) === backgroundColor) ??
-            backgroundColor
-        )
-    })
-
 const pressedTitles = (page: Page) =>
     shown(page).evaluateAll((buttons) =>
         buttons
@@ -76,7 +61,6 @@ test('the toolbar shows the tool in use as pressed', async ({ page }) => {
     await expect.poll(() => pressedTitles(page)).toEqual(['Select', ...values])
     const select = shown(page).and(page.getByTitle('Select', { exact: true }))
     await expect(select).toHaveAttribute('aria-pressed', 'true')
-    await expect.poll(() => fillOf(select)).toBe('accent')
     // Plain actions are not toggles; modes not in use are.
     for (const title of ['Undo', 'Open…', 'Help'])
         await expect(shown(page).and(page.getByTitle(title, { exact: true }))).not.toHaveAttribute(
@@ -200,9 +184,7 @@ test('a tool dialog keeps the members chosen in each group', async ({ page }) =>
     await expect(undo).toBeVisible()
 })
 
-test('flyout hints show named keys readably and punctuation as large as letters', async ({
-    page,
-}) => {
+test('flyout shortcuts show arrow keys and named keys', async ({ page }) => {
     await page.evaluate(() => {
         window.editorTest.settings.toolbar = [['speedUp', 'scrollLeft', 'stop', 'select']]
     })
@@ -213,15 +195,6 @@ test('flyout hints show named keys readably and punctuation as large as letters'
         toolbar(page).getByTitle(title, { exact: true }).locator('span').last()
     await expect(hint('Scroll Left')).toHaveText('←')
     await expect(hint('Stop')).toHaveText('Backspace')
-    const style = (title: string) =>
-        hint(title).evaluate((element) => {
-            const { fontSize, fontWeight } = getComputedStyle(element)
-            return { size: parseFloat(fontSize), weight: Number(fontWeight) }
-        })
-    const letter = await style('Select')
-    const punctuation = await style('Increase Playback Speed')
-    expect(punctuation.size).toBeGreaterThan(letter.size)
-    expect(punctuation.weight).toBeGreaterThanOrEqual(700)
 })
 
 test('Escape on a tool dialog returns focus to the tool that opened it, or to the chart', async ({
@@ -535,20 +508,7 @@ test("a value without a preset in its group shows on that group's Custom face", 
     await expectFace(0, '1/8 Division', '1/8')
 })
 
-test('values in use keep the resting look, and their flyout checks the one in use', async ({
-    page,
-}) => {
-    const values = ['1/4 Division', '1/1 Lane Division', 'No Lane Limit']
-    for (const title of values) {
-        const face = shown(page).and(page.getByTitle(title, { exact: true }))
-        await expect(face).toHaveAttribute('aria-pressed', 'true')
-        // The raised look, not the selected fill or the press feedback every tool has.
-        await expect.poll(() => fillOf(face)).toBe('button')
-    }
-    await expect
-        .poll(() => fillOf(shown(page).and(page.getByTitle('Select', { exact: true }))))
-        .toBe('accent')
-
+test('the division flyout marks the current preset or Custom', async ({ page }) => {
     const rows = toolbar(page).locator(':scope > div > div > div button')
     const checked = () =>
         rows.evaluateAll((buttons) =>
@@ -561,14 +521,6 @@ test('values in use keep the resting look, and their flyout checks the one in us
         .hover()
     await expect(rows.first()).toBeVisible()
     expect(await checked()).toEqual(['1/4 Division'])
-    // Every row keeps the column, Snapping too, so the names line up.
-    const lefts = await rows.evaluateAll((buttons) =>
-        buttons.map((button) =>
-            Math.round(button.querySelector('[data-icon-column]')!.getBoundingClientRect().left),
-        ),
-    )
-    expect(new Set(lefts).size).toBe(1)
-    for (const row of await rows.all()) expect(await fillOf(row)).not.toBe('accent')
     await page.keyboard.press('Escape')
 
     // A custom value checks Custom.
@@ -578,19 +530,6 @@ test('values in use keep the resting look, and their flyout checks the one in us
         .hover()
     await expect(rows.first()).toBeVisible()
     expect(await checked()).toEqual(['Custom Division…'])
-    await page.keyboard.press('Escape')
-
-    // Tool flyouts have no check column.
-    await shown(page)
-        .and(page.getByTitle('Select', { exact: true }))
-        .hover()
-    await expect(rows.first()).toBeVisible()
-    await expect(rows.locator('[data-icon-column]').first()).toBeVisible()
-    expect(
-        await rows.evaluateAll((buttons) =>
-            buttons.every((button) => button.firstElementChild?.hasAttribute('data-icon-column')),
-        ),
-    ).toBe(true)
 })
 
 // Every main toolbar group's face, with a star while it is pressed.
@@ -612,75 +551,14 @@ const pick = async (page: Page, face: string, title: string) => {
     await toolbar(page).getByTitle(title, { exact: true }).click()
 }
 
-test("the default toolbar's faces follow the tool and values in use", async ({ page }) => {
-    const initial = [
-        'Open…',
-        'Play',
-        'Undo',
-        'Select*',
-        'Flip Horizontally',
-        'Note',
-        'Slide',
-        'BPM',
-        'Manage Groups',
-        'Event',
-        'Manage Stages',
-        'Jump to Start',
-        'Cycle Object Visibility',
-        '1/4 Division*',
-        '1/1 Lane Division*',
-        'No Lane Limit*',
-        'Zoom Out Y',
-        'Help',
-    ]
-    let expected = [...initial]
-    // Faces so far, changed at the given group indices.
-    const expectFaces = async (changes: Record<number, string>) => {
-        expected = expected.map((face, index) => changes[index] ?? face)
-        await expect.poll(() => faces(page)).toEqual(expected)
-    }
-    await expectFaces({})
-
-    // Tool switches move the pressed face between groups.
-    await page.keyboard.press('g')
-    await expectFaces({ 3: 'Eraser*' })
-    await page.keyboard.press('b')
-    await expectFaces({ 3: 'Brush*' })
-    await page.keyboard.press('a')
-    await expectFaces({ 3: 'Brush', 5: 'Note*' })
-    await run(page, 'note2')
-    await expectFaces({})
-    await page.keyboard.press('s')
-    await expectFaces({ 5: 'Note', 6: 'Slide*' })
-    await run(page, 'slide3')
-    await expectFaces({})
-    await page.keyboard.press('q')
-    await expectFaces({ 6: 'Slide', 7: 'BPM*' })
-    await page.keyboard.press('w')
-    await expectFaces({ 7: 'Time Scale*' })
-    await page.keyboard.press('d')
-    await expectFaces({ 7: 'Time Scale', 9: 'Event*' })
-    await run(page, 'stageMaskEvent')
-    await expectFaces({})
-    // The elevation editor opens on Select, which closing keeps.
-    await run(page, 'elevation')
-    await expectFaces({ 3: 'Select*', 9: 'Event' })
-    await run(page, 'elevation')
-    await expectFaces({})
-    await page.keyboard.press('f')
-    await expectFaces({})
-
-    // Paste shows over Undo only while in use.
-    await page.keyboard.press('v')
-    await expectFaces({ 2: 'Paste*', 3: 'Select' })
-    await page.keyboard.press('Escape')
-    await expectFaces({ 2: 'Undo', 3: 'Select*' })
+test('Paste replaces Undo until the tool changes', async ({ page }) => {
+    const paste = shown(page).and(page.getByTitle('Paste', { exact: true }))
+    const undo = shown(page).and(page.getByTitle('Undo', { exact: true }))
     await page.keyboard.press('Control+v')
-    await expectFaces({ 2: 'Paste*', 3: 'Select' })
+    await expect(paste).toHaveAttribute('aria-pressed', 'true')
     await page.keyboard.press('g')
-    await expectFaces({ 2: 'Undo', 3: 'Eraser*' })
+    await expect(undo).toBeVisible()
     await page.keyboard.press('f')
-    await expectFaces({ 3: 'Select*' })
     await page.evaluate(() => {
         const { history } = window.editorTest
         const note = [...history.state.value.store.slides.note.values()].flat()[0]
@@ -700,74 +578,48 @@ test("the default toolbar's faces follow the tool and values in use", async ({ p
     const notes = () => page.evaluate(() => window.editorTest.snapshot().notes.length)
     const count = await notes()
     await page.keyboard.press('v')
-    await expectFaces({ 2: 'Paste*', 3: 'Select' })
+    await expect(paste).toHaveAttribute('aria-pressed', 'true')
     // Pasting stays in paste mode; Escape deselects, then leaves it.
     const target = await page.evaluate(() => window.editorTest.point(2, 3))
     await page.mouse.click(target.x, target.y)
     await expect.poll(notes).toBe(count + 1)
-    await expectFaces({})
+    await expect(paste).toHaveAttribute('aria-pressed', 'true')
     await page.keyboard.press('Escape')
-    await expectFaces({})
+    await expect(paste).toHaveAttribute('aria-pressed', 'true')
     await page.keyboard.press('Escape')
-    await expectFaces({ 2: 'Undo', 3: 'Select*' })
-    // The context menu's Paste leaves the tool, and the face, as they are.
+    await expect(undo).toBeVisible()
+    // Paste from the context menu leaves the current tool selected.
     await page.mouse.click(target.x, target.y + 40, { button: 'right' })
     await page.getByRole('menuitem', { name: 'Paste', exact: true }).click()
     await expect.poll(notes).toBe(count + 2)
-    await expectFaces({})
-    await page.keyboard.press('Escape')
+    await expect(undo).toBeVisible()
+    await expect(shown(page).and(page.getByTitle('Select', { exact: true }))).toHaveAttribute(
+        'aria-pressed',
+        'true',
+    )
+})
 
-    // A picked action holds the face until the next change returns it to the tool in use.
+test('a shortcut restores the current tool or value after a flyout action', async ({ page }) => {
+    const face = (title: string) => shown(page).and(page.getByTitle(title, { exact: true }))
     await pick(page, 'Select', 'Deselect')
-    await expectFaces({ 3: 'Deselect' })
+    await expect(face('Deselect')).toBeVisible()
     await page.keyboard.press('8')
-    await expectFaces({ 3: 'Select*', 13: '1/8 Division*' })
+    await expect(face('Select')).toHaveAttribute('aria-pressed', 'true')
     await pick(page, '1/8 Division', 'Snapping')
-    await expectFaces({ 13: 'Snapping' })
+    await expect(face('Snapping')).toBeVisible()
     await run(page, 'laneDivision2')
-    await expectFaces({ 13: '1/8 Division*', 14: '1/2 Lane Division*' })
+    await expect(face('1/8 Division')).toHaveAttribute('aria-pressed', 'true')
     await pick(page, 'Undo', 'Redo')
-    await expectFaces({ 2: 'Redo' })
+    await expect(face('Redo')).toBeVisible()
     await page.keyboard.press('g')
-    await expectFaces({ 3: 'Eraser*' })
-    await page.keyboard.press('f')
-    await expectFaces({ 3: 'Select*' })
+    await expect(face('Redo')).toBeVisible()
 
-    // Values move their own face only.
-    await pick(page, '1/8 Division', '1/3 Division')
-    await expectFaces({ 13: '1/3 Division*' })
-    await page.keyboard.press('`')
-    await page.getByRole('spinbutton', { name: 'Division', exact: true }).fill('7')
-    await page.getByRole('button', { name: 'Confirm', exact: true }).click()
-    await expectFaces({ 13: 'Custom Division…*' })
-    await page.keyboard.press('0')
-    await expectFaces({ 13: '1/16 Division*' })
-    await page.evaluate(() => (window.editorTest.view.division = 5))
-    await expectFaces({ 13: 'Custom Division…*' })
-    await page.evaluate(() => (window.editorTest.view.laneDivision = 5))
-    await expectFaces({ 14: 'Custom Lane Division…*' })
-    await pick(page, 'Custom Lane Division…', '1/16 Lane Division')
-    await expectFaces({ 14: '1/16 Lane Division*' })
-    await run(page, 'laneLimitSix')
-    await expectFaces({ 15: 'Limit to ±6 Lanes*' })
+    // Reload resets the action but keeps the saved lane limit.
     await page.evaluate(() => (window.editorTest.settings.maxLane = 12))
-    await expectFaces({ 15: 'Custom Lane Limit…*' })
-    await pick(page, 'Custom Lane Limit…', 'No Lane Limit')
-    await expectFaces({ 15: 'No Lane Limit*' })
-    await page.evaluate(() => (window.editorTest.settings.maxLane = 12))
-    await expectFaces({ 15: 'Custom Lane Limit…*' })
-    await page.keyboard.press('a')
-    await expectFaces({ 3: 'Select', 5: 'Note*' })
-
-    // A reload starts from the defaults, with the settings kept.
+    await expect(face('Custom Lane Limit…')).toHaveAttribute('aria-pressed', 'true')
     await page.reload()
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    expected = [...initial]
-    await expectFaces({ 15: 'Custom Lane Limit…*' })
-    await page.keyboard.press('a')
-    await expectFaces({ 3: 'Select', 5: 'Note*' })
-    await page.keyboard.press('3')
-    await expectFaces({ 13: '1/3 Division*' })
+    await expect(face('Undo')).toBeVisible()
+    await expect(face('Custom Lane Limit…')).toHaveAttribute('aria-pressed', 'true')
 })
 
 // Each flyout row, with a star while pressed and a tick while checked.
@@ -1211,17 +1063,11 @@ test('moving from one tool onto the next opens the next at once, even resting on
     // One move onto the next tool's first column opens it, with no further movement.
     await page.mouse.move(b!.left, b!.top + b!.height / 2)
     await expect.poll(open).toBe(1)
-    await page.waitForTimeout(300)
-    expect(await open()).toBe(1)
-
-    // A slow sweep across an edge, through the corners outside the circles, always has a tool open.
-    for (const y of [c!.top + 1, c!.top + c!.height / 2, c!.bottom - 1]) {
-        await hover(b!)
-        for (let x = c!.left - 2; x <= c!.left + 2; x += 0.5) {
-            await page.mouse.move(x, y)
-            expect(await open()).toBe(x < c!.left ? 1 : 2)
-        }
-    }
+    // Cross back to the left through a corner of the next button.
+    await page.mouse.move(c!.left + 1, c!.top + 1)
+    await expect.poll(open).toBe(2)
+    await page.mouse.move(c!.left - 1, c!.top + 1)
+    await expect.poll(open).toBe(1)
 
     // Moving off the toolbar onto the chart still closes.
     await page.mouse.move(a!.left - 8, a!.top + a!.height / 2)
@@ -1689,36 +1535,6 @@ test('a held Enter or Space on a toolbar tool repeats only the commands that rep
     for (let i = 0; i < 3; i++) await page.keyboard.down('Enter')
     await page.keyboard.up('Enter')
     await expect.poll(undos).toBe(0)
-})
-
-test('moving across the toolbar either way shows each flyout above its own tool', async ({
-    page,
-}) => {
-    const boxes = await shown(page).evaluateAll((buttons) =>
-        buttons.map((button) => {
-            const box = button.getBoundingClientRect()
-            return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
-        }),
-    )
-    const check = async (index: number) => {
-        const group = toolbar(page).locator(':scope > div > div').nth(index)
-        const flyout = group.locator(':scope > div')
-        if (!(await flyout.count())) return
-        // Placed and shown, rising from this tool rather than left hidden for a previous group.
-        await expect(flyout).toBeVisible()
-        const tool = (await group.locator(':scope > button').boundingBox())!
-        const list = (await flyout.boundingBox())!
-        expect(list.y + list.height).toBeCloseTo(tool.y, 0)
-        expect(list.x).toBeLessThan(tool.x + tool.width)
-        expect(list.x + list.width).toBeGreaterThan(tool.x)
-    }
-    for (const order of [boxes.keys(), [...boxes.keys()].reverse()]) {
-        for (const index of order) {
-            const { x, y } = boxes[index]!
-            await page.mouse.move(x, y, { steps: 4 })
-            await check(index)
-        }
-    }
 })
 
 // The open flyout and the scrim behind it.

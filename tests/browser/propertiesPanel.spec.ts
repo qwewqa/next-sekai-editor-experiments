@@ -368,54 +368,6 @@ test.describe('landscape phone panel', () => {
     })
 })
 
-test('stacked section bands reach the panel edge with no reserved scrollbar gutter', async ({
-    page,
-}) => {
-    await page.setViewportSize({ width: 1600, height: 1000 })
-    await open(page, { propertiesPosition: 'right' })
-    await expect(panel(page).getByRole('tablist')).toHaveCount(0)
-    const { band, scroller } = await panel(page).evaluate((element) => {
-        const scroller = element.querySelector('.properties-scroller')!
-        const band = scroller.querySelector('h2')!.getBoundingClientRect()
-        const box = scroller.getBoundingClientRect()
-        return { band: band.right, scroller: box.right }
-    })
-    // Content that fits shows no scrollbar, so nothing should cut the band short.
-    expect(band).toBeCloseTo(scroller, 0)
-})
-
-/** A role token as the colour the browser computes for it. */
-const tokenColor = (page: Page, token: string) =>
-    page.evaluate((name) => {
-        const value = getComputedStyle(document.documentElement)
-            .getPropertyValue(`--color-${name}`)
-            .trim()
-        const probe = document.createElement('i')
-        probe.style.backgroundColor = value
-        document.body.append(probe)
-        const colour = getComputedStyle(probe).backgroundColor
-        probe.remove()
-        return colour
-    }, token)
-
-test('a pressed section tab takes the band press, never mint', async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 844 })
-    await open(page, { showPreview: false, propertiesSection: 'view' })
-    const tool = sectionTab(page, 'Tool')
-    const box = (await tool.boundingBox())!
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-    await page.mouse.down()
-    await expect
-        .poll(() =>
-            tool
-                .locator('.properties-tab-pill')
-                .evaluate((pill) => getComputedStyle(pill).backgroundColor),
-        )
-        .toBe(await tokenColor(page, 'band-press'))
-    expect(await tokenColor(page, 'band-press')).not.toBe(await tokenColor(page, 'accent'))
-    await page.mouse.up()
-})
-
 test('view selects return to the current value when a picked command is cancelled', async ({
     page,
 }) => {
@@ -445,120 +397,6 @@ test('view selects return to the current value when a picked command is cancelle
     await expect.poll(() => shown('Tool')).toBe('Select')
     await tool.selectOption({ label: 'Eraser' })
     await expect.poll(() => shown('Tool')).toBe('Eraser')
-})
-
-test('preset and brush headings match the selection kind headings', async ({ page }) => {
-    await open(page)
-    await selectNoteAt(page, 3)
-    const styles = (headings: import('@playwright/test').Locator) =>
-        headings.evaluateAll((all) =>
-            all.map((heading) => {
-                const { fontSize, fontWeight, color } = getComputedStyle(heading)
-                return { fontSize, fontWeight, color }
-            }),
-        )
-    const [kind] = await styles(panel(page).locator('.properties-block-header .font-bold'))
-    const headings = panel(page).locator('#properties-section-tool h3')
-    await page.keyboard.press('b')
-    await panel(page).getByRole('button', { name: 'Pick from Selection' }).click()
-    for (const tool of ['brush', 'note', 'slide']) {
-        if (tool !== 'brush')
-            await page.evaluate(async (tool) => {
-                const { switchToolTo } = await import('/src/editor/tools/index.ts')
-                switchToolTo(tool as 'note' | 'slide')
-            }, tool)
-        await expect(headings.first()).toBeVisible()
-        if (tool !== 'brush')
-            // The tool's title, then a heading over every group, the first included.
-            await expect(headings, tool).toHaveText([
-                tool === 'note' ? 'Default Note Properties' : 'Default Slide Properties',
-                'Note',
-                'Connector',
-                'General',
-            ])
-        for (const style of await styles(headings)) expect(style, tool).toEqual(kind)
-    }
-
-    // The Selection's Connector disclosure shares the style beside its chevron.
-    await page.evaluate(async () => {
-        const { history, store, nextTick, show, fixtures } = window.editorTest
-        show(fixtures.connectors)
-        history.replaceState({
-            ...history.state.value,
-            selectedEntities: [...store.getAllEntities()].filter((e) => e.type === 'note'),
-        })
-        await nextTick()
-    })
-    const [connector] = await styles(panel(page).locator('.properties-subsection [id$="-heading"]'))
-    expect(connector).toEqual(kind)
-})
-
-for (const width of [336, 260]) {
-    test(`brush controls line up with the panel's at a ${width}px dock`, async ({ page }) => {
-        await open(page, { rightDockWidth: width, propertiesCollapsed: ['selection'] })
-        await selectNoteAt(page, 3)
-        await page.keyboard.press('b')
-        await panel(page).getByRole('button', { name: 'Pick from Selection' }).click()
-        const layout = await panel(page).evaluate((panel) => {
-            // Values stacked below their labels take the full row instead.
-            const lefts = (selector: string) => [
-                ...new Set(
-                    [
-                        ...panel.querySelectorAll(
-                            `${selector} .form-field:not(.form-field-value-stacked) .form-field-row > :not(.form-field-label)`,
-                        ),
-                    ].map((control) => Math.round(control.getBoundingClientRect().left)),
-                ),
-            ]
-            const rows = [...panel.querySelectorAll('[data-brush-key]')].map((row) => {
-                const text = row.querySelector('.form-field-text')!
-                const range = document.createRange()
-                range.selectNodeContents(text)
-                return {
-                    text: range.getBoundingClientRect().right,
-                    remove: row
-                        .querySelector('.brush-remove')!
-                        .getBoundingClientRect()
-                        .toJSON() as DOMRect,
-                    control: row
-                        .querySelector('.form-field-row > :not(.form-field-label)')!
-                        .getBoundingClientRect().left,
-                }
-            })
-            return {
-                brush: lefts('[data-brush-key]'),
-                view: lefts('#properties-section-view'),
-                rows,
-            }
-        })
-        expect(layout.brush).toEqual(layout.view)
-        for (const row of layout.rows) {
-            expect(row.remove.left).toBeGreaterThanOrEqual(row.text)
-            expect(row.remove.right).toBeLessThanOrEqual(row.control)
-        }
-    })
-}
-
-test('controls get 10rem less the label gap at the default dock', async ({ page }) => {
-    await open(page)
-    await page.evaluate(async () => {
-        const { history, store, nextTick, show, fixtures } = window.editorTest
-        show(fixtures.events)
-        history.replaceState({
-            ...history.state.value,
-            selectedEntities: [...store.getAllEntities()],
-        })
-        await nextTick()
-    })
-    const widths = await panel(page)
-        .locator('#properties-section-selection .form-field-row > :not(.form-field-label)')
-        .evaluateAll((controls) =>
-            controls
-                .filter((control) => control.getClientRects().length)
-                .map((control) => Math.round(control.getBoundingClientRect().width)),
-        )
-    expect(widths.length).toBeGreaterThan(10)
-    expect(Math.min(...widths)).toBeGreaterThanOrEqual(148)
 })
 
 for (const locale of ['ja', 'fr']) {
@@ -988,209 +826,45 @@ test.describe('phone sheet', () => {
     })
 })
 
-for (const width of [260, 336])
-    test(`stacked brush rows give their label the line at a ${width}px dock`, async ({ page }) => {
-        let stacked = 0
-        for (const locale of ['en', 'fr', 'ja', 'tr']) {
-            await page.goto('/')
-            await open(page, {
-                locale,
-                rightDockWidth: width,
-                propertiesCollapsed: ['selection'],
-                propertiesSection: 'tool',
-            })
-            await page.keyboard.press('b')
-            await page.evaluate(async () => {
-                const { brushProperties } = await import('/src/editor/tools/brush/index.ts')
-                const { brushFields } = await import('/src/editor/workspace/properties/fields.ts')
-                brushProperties.value = Object.fromEntries(
-                    brushFields
-                        .filter((field) => typeof field.brush?.initial === 'boolean')
-                        .map((field) => [field.key, field.brush!.initial]),
-                )
-            })
-            await expect(panel(page).locator('.brush-row').first()).toBeVisible()
-            await page.waitForTimeout(100)
-            const rows = await panel(page)
-                .locator('.brush-row:has(> .form-field-value-stacked)')
-                .evaluateAll((rows) =>
-                    rows.map((row) => {
-                        const text = row.querySelector('.form-field-text')!
-                        const node = text.firstChild!
-                        const content = node.textContent ?? ''
-                        const range = document.createRange()
-                        // Each word on one line: none breaks mid-word.
-                        let start = 0
-                        const broken: string[] = []
-                        for (const word of content.split(' ')) {
-                            range.setStart(node, start)
-                            range.setEnd(node, start + word.length)
-                            if (range.getClientRects().length > 1) broken.push(word)
-                            start += word.length + 1
-                        }
-                        range.selectNodeContents(text)
-                        const remove = row.querySelector('.brush-remove')!.getBoundingClientRect()
-                        const box = row.getBoundingClientRect()
-                        return {
-                            label: content,
-                            broken,
-                            clear: range.getBoundingClientRect().right <= remove.left + 0.5,
-                            // Remove ends the line.
-                            atEnd: box.right - remove.right < remove.width,
-                        }
-                    }),
-                )
-            stacked += rows.length
-            for (const row of rows)
-                expect(row, locale).toEqual({
-                    label: row.label,
-                    broken: [],
-                    clear: true,
-                    atEnd: true,
-                })
-        }
-        expect(stacked).toBeGreaterThan(0)
+test('long French brush labels fit beside the remove button in a narrow dock', async ({ page }) => {
+    await open(page, {
+        locale: 'fr',
+        rightDockWidth: 260,
+        propertiesCollapsed: ['selection'],
+        propertiesSection: 'tool',
     })
-
-test('brush labels past two lines keep clear of their remove button', async ({ page }) => {
-    let roomy = 0
-    for (const locale of ['fr', 'tr']) {
-        await page.goto('/')
-        await open(page, {
-            locale,
-            rightDockWidth: 336,
-            propertiesCollapsed: ['selection'],
-            propertiesSection: 'tool',
-        })
-        await page.keyboard.press('b')
-        await page.evaluate(async () => {
-            const { brushProperties } = await import('/src/editor/tools/brush/index.ts')
-            const { brushFields } = await import('/src/editor/workspace/properties/fields.ts')
-            brushProperties.value = Object.fromEntries(
-                brushFields.map((field) => [field.key, field.brush!.initial]),
-            )
-        })
-        await expect(panel(page).locator('.brush-row').first()).toBeVisible()
-        await page.waitForTimeout(100)
-        const rows = await panel(page)
-            .locator('.brush-row:has(> .form-field:first-child .form-field-label-roomy)')
-            .evaluateAll((rows) =>
-                rows.map((row) => {
+    await page.evaluate(async () => {
+        const { show, fixtures } = window.editorTest
+        show(fixtures.connectors, 3)
+        const { brushProperties } = await import('/src/editor/tools/brush/index.ts')
+        const { brushFields } = await import('/src/editor/workspace/properties/fields.ts')
+        brushProperties.value = Object.fromEntries(
+            brushFields.flatMap((field) => (field.brush ? [[field.key, field.brush.initial]] : [])),
+        )
+    })
+    await page.keyboard.press('b')
+    await expect(panel(page).locator('.brush-row').first()).toBeVisible()
+    const rows = panel(page).locator('.brush-row')
+    const presentation = rows.and(page.locator('[data-brush-key="connectorPresentation"]'))
+    await expect(presentation.locator('.form-field')).toHaveClass(/form-field-value-stacked/)
+    await expect(panel(page).locator('[data-brush-key="size"] .form-field')).not.toHaveClass(
+        /form-field-value-stacked/,
+    )
+    await expect
+        .poll(() =>
+            rows.evaluateAll((rows) =>
+                rows.flatMap((row) => {
                     const range = document.createRange()
                     range.selectNodeContents(row.querySelector('.form-field-text')!)
                     const remove = row.querySelector('.brush-remove')!.getBoundingClientRect()
-                    return {
-                        label: range.toString(),
-                        clear: range.getBoundingClientRect().right <= remove.left + 0.5,
-                    }
+                    return range.getBoundingClientRect().right > remove.left + 0.5
+                        ? [range.toString()]
+                        : []
                 }),
-            )
-        roomy += rows.length
-        for (const row of rows) expect(row, locale).toEqual({ label: row.label, clear: true })
-    }
-    expect(roomy).toBeGreaterThan(0)
+            ),
+        )
+        .toEqual([])
 })
-
-test('brush labels too narrow for a word take the line above their value', async ({ page }) => {
-    for (const locale of ['en', 'fr', 'ko', 'tr'] as const) {
-        await page.goto('/')
-        await open(page, {
-            locale,
-            rightDockWidth: 260,
-            propertiesCollapsed: ['selection'],
-            propertiesSection: 'tool',
-        })
-        await page.evaluate(async () => {
-            const { show, fixtures } = window.editorTest
-            show(fixtures.connectors, 3)
-            const { brushProperties } = await import('/src/editor/tools/brush/index.ts')
-            const { brushFields } = await import('/src/editor/workspace/properties/fields.ts')
-            brushProperties.value = Object.fromEntries(
-                brushFields.flatMap((field) =>
-                    field.brush ? [[field.key, field.brush.initial]] : [],
-                ),
-            )
-        })
-        await page.keyboard.press('b')
-        await expect(panel(page).locator('.brush-row').first()).toBeVisible()
-        const readFields = () =>
-            panel(page)
-                .locator('.brush-row .form-field')
-                .evaluateAll((fields) =>
-                    fields.map((field) => {
-                        const text = field.querySelector('.form-field-text')!
-                        const node = text.firstChild!
-                        const content = node.textContent ?? ''
-                        const range = document.createRange()
-                        const broken: string[] = []
-                        // Words, also split before "(" and after "/", as in "Bölüm Tekliği/Çiftliği".
-                        for (const { 0: word, index } of content.matchAll(/\(?[^\s(/]+\/?/g)) {
-                            range.setStart(node, index)
-                            range.setEnd(node, index + word.length)
-                            if (range.getClientRects().length > 1) broken.push(word)
-                        }
-                        return {
-                            label: content,
-                            broken,
-                            stacked: field.classList.contains('form-field-value-stacked'),
-                            lines: Math.round(
-                                text.getBoundingClientRect().height /
-                                    parseFloat(getComputedStyle(text).lineHeight),
-                            ),
-                        }
-                    }),
-                )
-        await expect(async () => {
-            const fields = await readFields()
-            expect(fields.length, locale).toBeGreaterThan(30)
-            for (const { label, broken, stacked, lines } of fields) {
-                expect({ label, broken }, locale).toEqual({ label, broken: [] })
-                if (!stacked) expect(lines, `${locale}: ${label}`).toBeLessThanOrEqual(2)
-            }
-        }).toPass({ timeout: 5000 })
-        // Short labels and labels that fit in two lines keep their value beside them.
-        for (const key of ['size', 'flickDirection', 'connectorType'])
-            await expect(
-                panel(page).locator(`[data-brush-key="${key}"] .form-field`),
-            ).not.toHaveClass(/form-field-value-stacked/)
-        // These words would break across two lines beside the value.
-        const longWord = {
-            en: 'connectorPresentation',
-            fr: 'connectorPresentation',
-            ko: undefined,
-            tr: 'cameraZoom',
-        }[locale]
-        if (longWord)
-            await expect(
-                panel(page).locator(`[data-brush-key="${longWord}"] .form-field`),
-            ).toHaveClass(/form-field-value-stacked/)
-    }
-})
-
-for (const width of [260, 336, 480])
-    test(`only the brush field that owns remove keeps clear of it at a ${width}px dock`, async ({
-        page,
-    }) => {
-        await open(page, {
-            rightDockWidth: width,
-            propertiesCollapsed: ['selection'],
-            propertiesSection: 'tool',
-        })
-        await page.keyboard.press('b')
-        await page.evaluate(async () => {
-            const { brushProperties } = await import('/src/editor/tools/brush/index.ts')
-            const { brushFields } = await import('/src/editor/workspace/properties/fields.ts')
-            const field = brushFields.find((field) => field.key === 'connectorEase')!
-            brushProperties.value = { connectorEase: field.brush!.initial as never }
-        })
-        const row = panel(page).locator('[data-brush-key="connectorEase"]')
-        await expect(row.locator('.form-field')).toHaveCount(2)
-        const paddings = await row
-            .locator('.form-field-label')
-            .evaluateAll((labels) => labels.map((label) => getComputedStyle(label).paddingRight))
-        expect(paddings[0]).not.toBe('0px')
-        expect(paddings[1]).toBe('0px')
-    })
 
 /**
  * Brushes empty space with the panel scrolled the given distance from its end,

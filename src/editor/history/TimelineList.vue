@@ -1562,7 +1562,6 @@ defineExpose({
                                     ? tabIndex(row, 'main')
                                     : undefined
                             "
-                            data-history-entry-header
                             :data-history-group-header="isCountedParent(row) ? '' : undefined"
                         >
                             <span v-if="expandable(row)" role="gridcell" class="shrink-0">

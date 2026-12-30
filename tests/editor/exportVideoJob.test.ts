@@ -28,13 +28,15 @@ const failed = (error: Error): FromWorker => ({
     error: serializeExportError(error),
 })
 
-/** A worker that prepares, then answers its `start` with `reply`, or holds it when undefined. */
+/** A worker that prepares, then replies to views and starts. */
 const fakeWorker = (prepare: FromWorker, reply?: (to: ToWorker) => FromWorker | undefined) => {
     const worker = {
         onmessage: undefined as ((event: { data: FromWorker }) => void) | undefined,
         postMessage(message: ToWorker) {
             const answer =
-                message.type === 'prepare' ? prepare : message.type === 'start' && reply?.(message)
+                message.type === 'prepare'
+                    ? prepare
+                    : (message.type === 'start' || message.type === 'view') && reply?.(message)
             if (answer) setImmediate(() => worker.onmessage?.({ data: answer }))
         },
         terminate() {},
@@ -209,47 +211,30 @@ test('a failed preparation is tried again by the export', async () => {
     assert.equal(workers, 2)
 })
 
-test('an Antialiasing change after the first view sets the filter of later views and the export', async () => {
-    for (const [first, then, filter] of [
-        [false, true, 4],
-        [true, false, 'single'],
-    ] as const) {
-        const sent: ToWorker[] = []
+test('changing Antialiasing updates later views and the export', async () => {
+    for (const first of [false, true]) {
+        const options = jobOptions()
+        const antialias: boolean[] = []
         const job = createExportJob({
-            ...jobOptions(),
-            settings: { ...jobOptions().settings, antialias: first },
+            ...options,
+            settings: { ...options.settings, antialias: first },
             destination: async () => staged(),
-            worker: () => {
-                const made = {
-                    onmessage: undefined as ((event: { data: FromWorker }) => void) | undefined,
-                    postMessage(message: ToWorker) {
-                        sent.push(message)
-                        const answer: FromWorker | undefined =
-                            message.type === 'prepare'
-                                ? { type: 'prepared' }
-                                : message.type === 'view'
-                                  ? { type: 'view', bitmap: { close() {} } as ImageBitmap }
-                                  : message.type === 'start'
-                                    ? { type: 'done', result: {}, warnings: [] }
-                                    : undefined
-                        if (answer) setImmediate(() => made.onmessage?.({ data: answer }))
-                    },
-                    terminate() {},
-                }
-                return made as unknown as Worker
-            },
+            worker: () =>
+                fakeWorker({ type: 'prepared' }, (message) => {
+                    if (message.type === 'view') {
+                        antialias.push(message.settings.antialias)
+                        return { type: 'view', bitmap: { close() {} } as ImageBitmap }
+                    }
+                    if (message.type === 'start') {
+                        antialias.push(message.config.settings.antialias)
+                        return { type: 'done', result: {}, warnings: [] }
+                    }
+                }),
         })
         await job.preview(0)
-        job.configure({ ...jobOptions().settings, antialias: then })
+        job.configure({ ...options.settings, antialias: !first })
         await job.preview(0)
         assert.equal((await job.start()).phase, 'ready')
-        const filters = sent.flatMap((message) =>
-            message.type === 'view'
-                ? [message.filter]
-                : message.type === 'start'
-                  ? [message.config.filter]
-                  : [],
-        )
-        assert.deepEqual(filters, [first ? 4 : 'single', filter, filter])
+        assert.deepEqual(antialias, [first, !first, !first])
     }
 })

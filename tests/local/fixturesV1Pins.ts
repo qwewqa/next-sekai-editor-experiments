@@ -8,14 +8,6 @@
 /** The editor build the fixtures were written by: the `appVersion` of every file and dump. */
 export const FIXTURE_BUILDS: readonly string[] = ['0.5.22+9ed545fb']
 
-/**
- * The commit the fixtures are confirmed at: the build that wrote them, or a later commit at which a
- * maintainer checked that the format paths changed since hold nothing a v1 file or row contains.
- * `npm run release:tag -- 0.6.0` stops when a format path changed since it (scripts/release/rules.mjs
- * `fixturePaths`), and when it is not in the history of the commit tagged: merge with a merge commit.
- */
-export const FIXTURES_CONFIRMED_AT = '0a7c14347'
-
 /** The SHA-256 of each folder's SHA256SUMS file. */
 export const SUMS_DIGESTS: Readonly<Record<'nxsp-v1' | 'web-storage-v1', string>> = {
     'nxsp-v1': 'c7cacc0d509f7c2481fecdfdd259567c7617a4262230b5de547eba6ae584f308',

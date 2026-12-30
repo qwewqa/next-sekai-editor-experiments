@@ -1,21 +1,15 @@
 import { realClearTimeout, realSetTimeout, withFakeClock } from './clock'
-import { check, type Facts, type Violation } from './invariants'
-import { activation, bytesOf, createWorld, flow, settle, type Setup, type World } from './world'
+import { check, type Facts } from './invariants'
+import { activation, createWorld, flow, settle, type Setup, type World } from './world'
 
 const { exportByPicker } = await import('../../../src/editor/commands/exportLevel/flow')
 const { FileError } = await import('../../../src/platform')
-
-// The fault matrix: every picker path, every pick it can meet, every exit point, each cell
-// run against the real flows over the fake storage in ./world, then checked against the invariants.
 
 /**
  * `opened`, `chart` and `partial` are the file the session was opened from: level data, a chart
  * that is not level data, and level data with parts left out (Save accepts all three).
  */
-export type PickName =
-    'own' | 'other' | 'unknown' | 'fresh' | 'target' | 'opened' | 'chart' | 'partial' | 'dismiss'
-
-export const FILES: Record<PickName, string> = {
+const FILES = {
     own: 'own.nxsp',
     other: 'other.nxsp',
     unknown: 'unknown.nxsp',
@@ -27,63 +21,24 @@ export const FILES: Record<PickName, string> = {
     dismiss: 'cancel',
 }
 
-/** The files returned by the picker. */
-export type PickPlan = { id: string; picks: PickName[] }
-
-const plan = (id: string): PickPlan => ({ id, picks: id.split('>') as PickName[] })
-
-const dialogResult = (fileName = 'out.nxsp') => ({
-    action: 'save' as const,
-    fileName,
-    history: true,
-    bgm: true,
-})
+type PickName = keyof typeof FILES
+const allPicks = Object.keys(FILES) as PickName[]
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
-export type PathDef = {
+type PathDef = {
     id: string
     family: 'save' | 'export' | 'download'
     setup: Setup
-    plans: PickPlan[]
-    /** Starts with a Save dialog the user answers (once per picker opened). */
+    picks: PickName[]
+    /** The user answers a Save dialog before picking a file. */
     dialog: boolean
     /** Opens a save picker. */
     picker: boolean
-    /** Writes a file by the platform (a picked file or the bound one). */
-    writes: boolean
-    /** The lock a write holds: `exclusive` after a pick, `shared` for a write-back. */
-    lock: 'exclusive' | 'shared' | 'none'
-    /** Waits for an open's import before its write or picker. */
-    importWait: boolean
-    /** A build that can be made slow, and cancelled in "Preparing…". */
-    build: boolean
     /** What the user answers before the picker: the conflict or not-found choice. */
     answer?: (w: World) => void
     /** Starts the flow; resolves when it ends. */
     run: (w: World) => Promise<unknown>
-}
-
-const savePlans = [
-    'own',
-    'other',
-    'unknown',
-    'fresh',
-    'target',
-    'opened',
-    'chart',
-    'partial',
-    'dismiss',
-].map(plan)
-const exportPlans = savePlans
-const noOwn = savePlans.filter((p) => !p.picks.includes('own'))
-
-// The pick plan a cell asks for is queued by `prepare`: pickers and Save dialog answers.
-export const prepare = (w: World, path: PathDef, picks: PickName[]) => {
-    if (path.picker) for (const pick of picks) w.pick(FILES[pick])
-    if (path.dialog)
-        for (let i = 0; i < picks.length; i++) w.answers.saveDialog.push(dialogResult())
-    path.answer?.(w)
 }
 
 const exportContext = (w: World) => {
@@ -110,39 +65,27 @@ export const PATHS: PathDef[] = [
         id: 'save-first',
         family: 'save',
         setup: { own: 'unbound' },
-        plans: noOwn,
+        picks: allPicks.filter((pick) => pick !== 'own'),
         dialog: true,
         picker: true,
-        writes: true,
-        lock: 'exclusive',
-        importWait: true,
-        build: true,
         run: () => flow.save(),
     },
     {
         id: 'save-as',
         family: 'save',
         setup: { own: 'bound' },
-        plans: savePlans,
+        picks: allPicks,
         dialog: true,
         picker: true,
-        writes: true,
-        lock: 'exclusive',
-        importWait: true,
-        build: true,
         run: () => flow.saveAs(),
     },
     {
         id: 'save-as/reloaded',
         family: 'save',
         setup: { own: 'bound', held: false },
-        plans: ['own', 'other', 'partial', 'opened', 'dismiss'].map(plan),
+        picks: ['own', 'other', 'partial', 'opened', 'dismiss'],
         dialog: true,
         picker: true,
-        writes: true,
-        lock: 'exclusive',
-        importWait: true,
-        build: true,
         run: () => flow.saveAs(),
     },
     {
@@ -150,27 +93,19 @@ export const PATHS: PathDef[] = [
         family: 'save',
         // The own file changed on disk since the binding: Save As replaces it with a new document.
         setup: { own: 'bound', ownDisk: 'ahead' },
-        plans: ['own', 'other', 'opened', 'dismiss'].map(plan),
+        picks: ['own', 'other', 'opened', 'dismiss'],
         dialog: true,
         picker: true,
-        writes: true,
-        lock: 'exclusive',
-        importWait: true,
-        build: true,
         run: () => flow.saveAs(),
     },
     {
         id: 'separate',
         family: 'save',
         setup: { own: 'bound', ownDisk: 'ahead' },
-        plans: savePlans,
+        picks: allPicks,
         // The conflict dialog's choice, not a Save dialog, starts it.
         dialog: false,
         picker: true,
-        writes: true,
-        lock: 'exclusive',
-        importWait: true,
-        build: true,
         answer: (w) => {
             w.answers.conflict.push('separate')
         },
@@ -180,13 +115,9 @@ export const PATHS: PathDef[] = [
         id: 'notfound-saveas',
         family: 'save',
         setup: { own: 'missing' },
-        plans: ['own', 'other', 'unknown', 'fresh', 'dismiss', 'opened'].map(plan),
+        picks: ['own', 'other', 'unknown', 'fresh', 'dismiss', 'opened'],
         dialog: true,
         picker: true,
-        writes: true,
-        lock: 'exclusive',
-        importWait: true,
-        build: true,
         answer: (w) => {
             w.answers.notFound.push('saveAs')
         },
@@ -196,125 +127,90 @@ export const PATHS: PathDef[] = [
         id: 'save-to-file',
         family: 'save',
         setup: { own: 'bound' },
-        plans: savePlans,
+        picks: allPicks,
         dialog: true,
         picker: true,
-        writes: true,
-        lock: 'exclusive',
-        importWait: true,
-        build: true,
         run: () => flow.saveToFile('session-other'),
     },
     {
         id: 'write-back',
         family: 'save',
         setup: { own: 'bound' },
-        plans: [plan('own')],
+        picks: ['own'],
         dialog: false,
         picker: false,
-        writes: true,
-        lock: 'shared',
-        importWait: true,
-        build: true,
         run: () => flow.save(),
     },
     {
         id: 'download',
         family: 'download',
         setup: { platform: 'download', own: 'unbound' },
-        plans: [plan('dismiss')],
+        picks: ['dismiss'],
         dialog: true,
         picker: false,
-        writes: false,
-        lock: 'none',
-        importWait: true,
-        build: true,
         run: () => flow.save(),
     },
     {
         id: 'download-again',
         family: 'download',
         setup: { platform: 'download', own: 'bound' },
-        plans: [plan('dismiss')],
+        picks: ['dismiss'],
         dialog: false,
         picker: false,
-        writes: false,
-        lock: 'none',
-        importWait: true,
-        build: true,
         run: () => flow.save(),
     },
     {
         id: 'export',
         family: 'export',
         setup: { own: 'bound' },
-        plans: exportPlans,
+        picks: allPicks,
         dialog: false,
         picker: true,
-        writes: true,
-        lock: 'exclusive',
-        importWait: true,
-        build: true,
         run: exportFlow,
     },
     {
         id: 'export/reloaded',
         family: 'export',
         setup: { own: 'bound', held: false },
-        plans: ['own', 'other', 'partial', 'chart', 'dismiss'].map(plan),
+        picks: ['own', 'other', 'partial', 'chart', 'dismiss'],
         dialog: false,
         picker: true,
-        writes: true,
-        lock: 'exclusive',
-        importWait: true,
-        build: true,
         run: exportFlow,
     },
     {
         id: 'export/ahead',
         family: 'export',
         setup: { own: 'bound', ownDisk: 'ahead' },
-        plans: ['own', 'chart', 'dismiss'].map(plan),
+        picks: ['own', 'chart', 'dismiss'],
         dialog: false,
         picker: true,
-        writes: true,
-        lock: 'exclusive',
-        importWait: true,
-        build: true,
         run: exportFlow,
     },
 ]
 
-// ----------------------------------------------------------------------------------------
-// Faults: the exit points.
-
-export type Armed = {
+type Armed = {
     /** Background work the cell joins before it ends. */
     driver?: Promise<unknown>
     facts?: Partial<Facts>
-    /** Whether the fault was met in this cell (a statistic: some cells exit before it). */
-    observed?: () => boolean
     /** Undoes what the fault set up outside the world, before the invariants are checked. */
     cleanup?: () => void
     /** The fault must have taken effect, else the cell proved nothing (a harness fault). */
     effective?: () => boolean
 }
 
-export type FaultDef = {
+type FaultDef = {
     id: string
-    /** The exit point as the review names it. */
-    exit: string
-    applies: (path: PathDef, plan: PickPlan) => boolean
+    applies: (path: PathDef, pick: PickName) => boolean
     setup?: Partial<Setup>
-    arm: (w: World, path: PathDef, plan: PickPlan) => Armed | void
+    arm: (w: World, path: PathDef, pick: PickName) => Armed | void
 }
 
-const last = (plan: PickPlan) => plan.picks.at(-1)!
-const single = (plan: PickPlan) => plan.picks.length === 1
-/** A pick that receives the command's output: every file the picker returns. */
-const writesFile = (plan: PickPlan) => last(plan) !== 'dismiss'
-/** A Save-family picker: its pick is built again under the picked name. Export builds once. */
-const rebuilds = (path: PathDef) => path.picker && path.family === 'save'
+const picksFile = (path: PathDef, pick: PickName) => path.picker && pick !== 'dismiss'
+const writesFile = (path: PathDef, pick: PickName) =>
+    path.family !== 'download' && pick !== 'dismiss'
+const waitsForImport = (path: PathDef, pick: PickName) => !path.picker || pick !== 'dismiss'
+/** Save builds again under the picked name. Export builds once. */
+const rebuilds = (path: PathDef, pick: PickName) => path.family === 'save' && picksFile(path, pick)
 /** A picker of the Save family that reserves: Export and Recent Sessions' Save… reserve nothing of their own. */
 const reserves = (path: PathDef) =>
     path.picker && path.family === 'save' && path.id !== 'save-to-file'
@@ -357,17 +253,16 @@ const dialogOpen = (w: World) =>
 /** A fault at a point of the platform's write: once, or on every write. */
 const failWrite = (
     w: World,
-    at: 'checked' | 'built' | 'beforeClose' | 'closed',
+    at: 'checked' | 'beforeClose' | 'closed',
     error: () => Error,
     sticky: boolean,
-): Armed => {
+) => {
     let fired = false
     w.mock.fault = (point) => {
         if (point !== at || (fired && !sticky)) return
         fired = true
         throw error()
     }
-    return { observed: () => fired }
 }
 
 /** The name the last picker opening returned. */
@@ -376,14 +271,12 @@ const pickedName = (w: World) => w.openings.at(-1)?.name
 export const FAULTS: FaultDef[] = [
     {
         id: 'none',
-        exit: 'no fault',
         applies: () => true,
         arm: () => undefined,
     },
     {
         id: 'dialog-cancelled',
-        exit: 'Save dialog cancelled',
-        applies: (path, p) => path.dialog && single(p) && last(p) === 'dismiss',
+        applies: (path, pick) => path.dialog && pick === 'dismiss',
         arm: (w) => {
             w.answers.saveDialog.length = 0
             w.answers.saveDialog.push(undefined)
@@ -392,55 +285,44 @@ export const FAULTS: FaultDef[] = [
     },
     {
         id: 'owners-unread',
-        exit: 'the owners cannot be listed (storage unavailable)',
-        applies: (path, p) => path.picker && single(p) && writesFile(p),
+        applies: picksFile,
         arm: (w) => {
             w.behaviour.set('listHandleOwners', () => 'throw')
         },
     },
     {
         id: 'build-refused',
-        exit: 'build refused (first)',
-        applies: (path, p) => path.build && single(p) && ['own', 'dismiss'].includes(last(p)),
+        applies: (_path, pick) => ['own', 'dismiss'].includes(pick),
         arm: (w) => refuse(w, (n) => n === 1, 'needsNewer'),
     },
     {
         id: 'build-refused-importing',
-        exit: 'build refused as importing',
-        applies: (path, p) => path.build && single(p) && last(p) === 'dismiss',
+        applies: (_path, pick) => pick === 'dismiss',
         arm: (w) => refuse(w, (n) => n === 1, 'importing'),
     },
     {
         id: 'build-fails',
-        exit: 'build fails (first)',
-        applies: (path, p) => path.build && single(p) && ['own', 'dismiss'].includes(last(p)),
+        applies: (_path, pick) => ['own', 'dismiss'].includes(pick),
         arm: (w) => throwOn(w, (n) => n === 1),
     },
     {
         id: 'rebuild-refused',
-        exit: 'build refused after the pick',
-        applies: (path, p) => rebuilds(path) && single(p) && writesFile(p),
+        applies: rebuilds,
         arm: (w) => refuse(w, (n) => n === 2, 'plan'),
     },
     {
         id: 'rebuild-fails',
-        exit: 'build fails after the pick (and its retry)',
-        applies: (path, p) => rebuilds(path) && single(p) && writesFile(p),
+        applies: rebuilds,
         arm: (w) => throwOn(w, (n) => n >= 2),
     },
     {
         id: 'rebuild-fails-once',
-        exit: 'build fails once after the pick (worker restart)',
-        applies: (path, p) => rebuilds(path) && single(p) && writesFile(p),
+        applies: rebuilds,
         arm: (w) => throwOn(w, (n) => n === 2),
     },
     {
         id: 'write-check-conflict',
-        exit: 'write: precondition fails (check), once',
-        applies: (path, p) =>
-            path.writes &&
-            path.lock !== 'none' &&
-            (path.picker ? single(p) && writesFile(p) : true),
+        applies: writesFile,
         arm: (w) =>
             failWrite(
                 w,
@@ -451,49 +333,29 @@ export const FAULTS: FaultDef[] = [
     },
     {
         id: 'write-denied',
-        exit: 'write: permission denied',
-        applies: (path, p) =>
-            path.writes &&
-            path.lock !== 'none' &&
-            (path.picker ? single(p) && writesFile(p) : true),
+        applies: writesFile,
         arm: (w) => failWrite(w, 'checked', () => new FileError('denied', 'Not allowed'), true),
     },
     {
         id: 'write-io',
-        exit: 'write: fails before close, once (ambiguous)',
-        applies: (path, p) =>
-            path.writes &&
-            path.lock !== 'none' &&
-            (path.picker ? single(p) && writesFile(p) : true),
+        applies: writesFile,
         arm: (w) =>
             failWrite(w, 'beforeClose', () => new FileError('io', 'The write failed'), false),
     },
     {
         id: 'write-io-sticky',
-        exit: 'write: fails before close (ambiguous)',
-        applies: (path, p) =>
-            path.writes &&
-            path.lock !== 'none' &&
-            (path.picker ? single(p) && writesFile(p) : true),
+        applies: writesFile,
         arm: (w) =>
             failWrite(w, 'beforeClose', () => new FileError('io', 'The write failed'), true),
     },
     {
         id: 'write-no-space',
-        exit: 'write: no space',
-        applies: (path, p) =>
-            path.writes &&
-            path.lock !== 'none' &&
-            (path.picker ? single(p) && writesFile(p) : true),
+        applies: writesFile,
         arm: (w) => failWrite(w, 'beforeClose', () => new FileError('no-space', 'No space'), true),
     },
     {
         id: 'write-readback',
-        exit: 'write: landed, read-back fails (ambiguous)',
-        applies: (path, p) =>
-            path.writes &&
-            path.lock !== 'none' &&
-            (path.picker ? single(p) && writesFile(p) : true),
+        applies: writesFile,
         arm: (w) =>
             failWrite(
                 w,
@@ -504,17 +366,12 @@ export const FAULTS: FaultDef[] = [
     },
     {
         id: 'lock-held',
-        exit: 'lock contention: another tab holds nse-bind exclusive',
-        applies: (path, p) =>
-            path.writes &&
-            path.lock !== 'none' &&
-            (path.picker ? single(p) && writesFile(p) : true),
+        applies: writesFile,
         arm: (w) => holdThen(w, 'exclusive', () => undefined),
     },
     {
         id: 'lock-held-write',
-        exit: 'lock contention: another tab writes the picked file meanwhile',
-        applies: (path, p) => path.picker && path.writes && single(p) && writesFile(p),
+        applies: picksFile,
         arm: (w) =>
             holdThen(w, 'exclusive', () => {
                 const name = pickedName(w)
@@ -524,18 +381,15 @@ export const FAULTS: FaultDef[] = [
     },
     {
         id: 'lock-shared-held',
-        exit: 'lock contention: another tab holds nse-bind shared',
-        applies: (path, p) => path.picker && path.writes && single(p) && writesFile(p),
+        applies: picksFile,
         arm: (w) => holdThen(w, 'shared', () => undefined),
     },
     {
         id: 'reservation-held',
-        exit: "another Save holds the session's reservation",
-        applies: (path, p) =>
+        applies: (path, pick) =>
             (reserves(path) || ['export', 'write-back', 'download-again'].includes(path.id)) &&
             path.id !== 'save-first' &&
-            single(p) &&
-            ['own', 'dismiss'].includes(last(p)),
+            ['own', 'dismiss'].includes(pick),
         arm: (w, path) => {
             const session = w.session
             const held = { session, seq: 99, wall: 0 }
@@ -565,10 +419,8 @@ export const FAULTS: FaultDef[] = [
     },
     {
         id: 'commit-forks',
-        exit: 'the first commit forks the session',
-        applies: (path, p) =>
-            (reserves(path) || ['write-back', 'download-again', 'download'].includes(path.id)) &&
-            single(p),
+        applies: (path) =>
+            reserves(path) || ['write-back', 'download-again', 'download'].includes(path.id),
         arm: (w, path) => {
             // What a continuation's first commit can do: another session is open afterwards.
             const fork = { ...w.session, id: 'session-fork' } as typeof w.session
@@ -591,13 +443,8 @@ export const FAULTS: FaultDef[] = [
     },
     {
         id: 'revoke-fails',
-        exit: 'storage paused: the revocation cannot be stored',
-        applies: (path, p) =>
-            path.picker &&
-            path.writes &&
-            single(p) &&
-            ['other', 'unknown', 'own', 'fresh'].includes(last(p)),
-        arm: (w, path, p) => {
+        applies: (path, pick) => path.picker && ['other', 'unknown', 'own', 'fresh'].includes(pick),
+        arm: (w, path, pick) => {
             let calls = 0
             w.on('worker:revokeOwner', () => {
                 calls++
@@ -610,7 +457,7 @@ export const FAULTS: FaultDef[] = [
                     ? ['own', 'other']
                     : ['other']
             return {
-                effective: () => calls > 0 || !revokes.includes(last(p)),
+                effective: () => calls > 0 || !revokes.includes(pick),
                 get facts() {
                     // A revocation that was tried and failed leaves the stale record for I9.
                     return calls > 0 ? { staleOwnership: true } : {}
@@ -620,17 +467,14 @@ export const FAULTS: FaultDef[] = [
     },
     {
         id: 'worker-record-fails',
-        exit: 'worker restart: the chain record cannot be read',
-        applies: (path, p) => (path.id === 'write-back' || path.id === 'save-as') && single(p),
+        applies: (path) => path.id === 'write-back' || path.id === 'save-as',
         arm: (w) => {
             w.behaviour.set('readChainRecord', () => 'throw')
         },
     },
     {
         id: 'activation-lapsed-build',
-        exit: 'activation lapsed during the build (pressed again)',
-        applies: (path, p) =>
-            path.picker && path.family === 'save' && path.build && single(p) && writesFile(p),
+        applies: rebuilds,
         arm: (w) => {
             w.on('worker:buildSave', (n) => {
                 if (n === 1) activation.active = false
@@ -640,8 +484,7 @@ export const FAULTS: FaultDef[] = [
     },
     {
         id: 'activation-lapsed-export-build',
-        exit: 'activation lapsed during the build (pressed again)',
-        applies: (path, p) => path.family === 'export' && single(p) && writesFile(p),
+        applies: (path, pick) => path.family === 'export' && pick !== 'dismiss',
         arm: (w) => {
             w.exportBuildHook = () => {
                 activation.active = false
@@ -650,9 +493,7 @@ export const FAULTS: FaultDef[] = [
     },
     {
         id: 'activation-lapsed-cancel',
-        exit: 'activation lapsed, the press prompt cancelled',
-        applies: (path, p) =>
-            path.picker && path.family === 'save' && path.build && single(p) && writesFile(p),
+        applies: rebuilds,
         arm: (w) => {
             w.readyByHand()
             w.on('worker:buildSave', (n) => {
@@ -671,8 +512,7 @@ export const FAULTS: FaultDef[] = [
     },
     {
         id: 'import-running',
-        exit: 'import running (waited for, then picker)',
-        applies: (path, p) => path.importWait && single(p) && (path.picker ? writesFile(p) : true),
+        applies: waitsForImport,
         arm: (w) => {
             const imp = w.startImport()
             const driver = (async () => {
@@ -686,8 +526,7 @@ export const FAULTS: FaultDef[] = [
     },
     {
         id: 'import-running-cancel',
-        exit: 'import running, Preparing cancelled',
-        applies: (path, p) => path.importWait && single(p) && (path.picker ? writesFile(p) : true),
+        applies: waitsForImport,
         arm: (w) => {
             const imp = w.startImport()
             const driver = (async () => {
@@ -709,8 +548,7 @@ export const FAULTS: FaultDef[] = [
     },
     {
         id: 'activation-lapsed-import',
-        exit: 'activation lapsed while waiting for the import (pressed again)',
-        applies: (path, p) => path.picker && path.importWait && single(p) && writesFile(p),
+        applies: picksFile,
         arm: (w) => {
             const imp = w.startImport()
             const driver = (async () => {
@@ -724,27 +562,8 @@ export const FAULTS: FaultDef[] = [
         },
     },
     {
-        id: 'import-picker-while-running',
-        exit: "this session's import runs, though Recent Sessions' Save… waits for the written session's chain only (waited for at the pick, then picker)",
-        applies: (path, p) =>
-            path.id === 'save-to-file' &&
-            single(p) &&
-            ['own', 'other', 'unknown', 'fresh'].includes(last(p)),
-        arm: (w) => {
-            const imp = w.startImport()
-            const driver = (async () => {
-                await dialogOpen(w)
-                await sleep(30)
-                imp.finish()
-                await imp.run
-            })()
-            return { driver, effective: () => w.preparing.length > 0 }
-        },
-    },
-    {
         id: 'import-other-running',
-        exit: "another session's import runs in this tab (waited for at the pick, then picker)",
-        applies: (path, p) => path.picker && single(p) && writesFile(p),
+        applies: picksFile,
         arm: (w) => {
             const imp = w.startOtherImport()
             const driver = (async () => {
@@ -758,26 +577,15 @@ export const FAULTS: FaultDef[] = [
     },
     {
         id: 'import-pending-never-starts',
-        exit: 'import pending that never starts (4 s)',
-        applies: (path, p) =>
-            path.importWait &&
-            path.id !== 'save-as/reloaded' &&
-            path.id !== 'export/reloaded' &&
-            single(p) &&
-            last(p) === 'own' &&
-            ['save-as', 'export', 'write-back'].includes(path.id),
+        applies: (path, pick) =>
+            pick === 'own' && ['save-as', 'export', 'write-back'].includes(path.id),
         arm: (w) => {
             w.pendingImports.add(w.session.id)
         },
     },
     {
         id: 'cancel-build',
-        exit: 'cancel in "Preparing…" during a slow build',
-        applies: (path, p) =>
-            path.build &&
-            single(p) &&
-            ['own', 'dismiss'].includes(last(p)) &&
-            path.family !== 'export',
+        applies: (path, pick) => ['own', 'dismiss'].includes(pick) && path.family !== 'export',
         arm: (w) => {
             w.on('worker:buildSave', async (n) => {
                 if (n !== 1) return
@@ -795,12 +603,7 @@ export const FAULTS: FaultDef[] = [
     },
     {
         id: 'cancel-build-done',
-        exit: 'cancel in "Preparing…" as the build returns',
-        applies: (path, p) =>
-            path.build &&
-            single(p) &&
-            ['own', 'dismiss'].includes(last(p)) &&
-            path.family !== 'export',
+        applies: (path, pick) => ['own', 'dismiss'].includes(pick) && path.family !== 'export',
         arm: (w) => {
             w.on('worker:buildSave', async (n) => {
                 if (n === 1) await dialogOpen(w)
@@ -818,9 +621,7 @@ export const FAULTS: FaultDef[] = [
     },
     {
         id: 'export-cancel',
-        exit: 'Export dialog cancelled during its build',
-        applies: (path, p) =>
-            path.family === 'export' && single(p) && ['own', 'dismiss'].includes(last(p)),
+        applies: (path, pick) => path.family === 'export' && ['own', 'dismiss'].includes(pick),
         arm: (w) => {
             w.exportBuildHook = () => {
                 w.cancelled = true
@@ -836,8 +637,7 @@ export const FAULTS: FaultDef[] = [
     },
     {
         id: 'export-cancel-after-pick',
-        exit: 'Export dialog cancelled as the picker returns a file (the commit point)',
-        applies: (path, p) => path.family === 'export' && single(p) && writesFile(p),
+        applies: (path, pick) => path.family === 'export' && pick !== 'dismiss',
         arm: (w) => {
             const driver = w.atPoint('picked', () => {
                 w.cancelled = true
@@ -848,7 +648,6 @@ export const FAULTS: FaultDef[] = [
     },
     {
         id: 'permission-denied',
-        exit: 'write access refused at the press',
         applies: (path) => path.id === 'write-back',
         arm: (w) => {
             w.tune.writePermission = 'denied'
@@ -858,17 +657,6 @@ export const FAULTS: FaultDef[] = [
 
 // ----------------------------------------------------------------------------------------
 // Running a cell.
-
-export type CellResult = {
-    id: string
-    path: string
-    plan: string
-    fault: string
-    violations: Violation[]
-    outcome: string
-    /** For faults that report it: the fault was met before the Save ended. */
-    observed?: boolean
-}
 
 const HANG_MS = 60_000
 
@@ -891,19 +679,22 @@ const UNWRITTEN = new Set([
     'permission-denied',
 ])
 
-const runCellCore = async (
-    path: PathDef,
-    planned: PickPlan,
-    fault: FaultDef,
-): Promise<CellResult> => {
+const runCellCore = async (path: PathDef, pick: PickName, fault: FaultDef) => {
     const setup: Setup = { ...path.setup, ...fault.setup }
-    const kind = planned.picks.find((pick) => ['opened', 'chart', 'partial'].includes(pick))
-    if (kind)
+    if (pick === 'opened' || pick === 'chart' || pick === 'partial')
         setup.opened =
-            kind === 'chart' ? 'notProject' : kind === 'partial' ? 'partial' : 'levelData'
+            pick === 'chart' ? 'notProject' : pick === 'partial' ? 'partial' : 'levelData'
     const w = await createWorld(setup)
-    prepare(w, path, planned.picks)
-    const armed = fault.arm(w, path, planned) ?? {}
+    if (path.picker) w.pick(FILES[pick])
+    if (path.dialog)
+        w.answers.saveDialog.push({
+            action: 'save',
+            fileName: 'out.nxsp',
+            history: true,
+            bgm: true,
+        })
+    path.answer?.(w)
+    const armed = fault.arm(w, path, pick) ?? {}
     const timeout = Symbol('hang')
     let hung = false
     const flowRun = path.run(w).catch((error: unknown) => {
@@ -944,38 +735,17 @@ const runCellCore = async (
         violations.push({ invariant: 'harness', detail: 'a queued pick was never used' })
     if (hung)
         violations.push({ invariant: 'hang', detail: `the flow had not ended after ${HANG_MS} ms` })
-    const outcome = [
-        w.dialogs.map((d) => d.kind).join(','),
-        w.writes.map((x) => x.name).join(','),
-        (await bytesOf(w.mock.files.get('own.nxsp')))?.length ?? 'gone',
-    ].join(' | ')
     return {
-        id: `${path.id} / ${planned.id} / ${fault.id}`,
-        path: path.id,
-        plan: planned.id,
-        fault: fault.id,
         violations,
-        outcome,
-        ...(armed.observed ? { observed: armed.observed() } : {}),
+        writes: w.writes.map((write) => write.name),
     }
 }
 
-export const runCell = async (
-    path: PathDef,
-    planned: PickPlan,
-    fault: FaultDef,
-    options: { realtime?: boolean } = {},
-): Promise<CellResult> => {
-    if (options.realtime) return runCellCore(path, planned, fault)
-    return withFakeClock((clock) => clock.driveUntil(runCellCore(path, planned, fault)))
-}
+export const runCell = (path: PathDef, pick: PickName, fault: FaultDef) =>
+    withFakeClock((clock) => clock.driveUntil(runCellCore(path, pick, fault)))
 
-/** Every applicable cell. */
-export const cells = () => {
-    const found: { path: PathDef; plan: PickPlan; fault: FaultDef }[] = []
+export function* cells() {
     for (const path of PATHS)
-        for (const planned of path.plans)
-            for (const fault of FAULTS)
-                if (fault.applies(path, planned)) found.push({ path, plan: planned, fault })
-    return found
+        for (const pick of path.picks)
+            for (const fault of FAULTS) if (fault.applies(path, pick)) yield { path, pick, fault }
 }

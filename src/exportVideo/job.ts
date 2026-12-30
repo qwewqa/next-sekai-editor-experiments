@@ -6,7 +6,6 @@ import { videoLock } from '../platform/videoOutput'
 import { markVideoRunning } from '../platform/videoRunning'
 import type { HideChange } from '../playerSections'
 import type { SoundSource } from '../playerSounds'
-import { readPreviewFilter } from '../preview/previewFilter'
 import { createMirrorSender } from '../preview/worker/mirror'
 import type { State } from '../state'
 import { createSlideInfoLookup } from '../state/entities/slides/lookup'
@@ -195,7 +194,6 @@ export const createExportJob = (options: {
             throw new Error(`Encoder configuration unavailable: ${codecs.reason}`)
         return {
             settings: structuredClone(settings),
-            filter: readPreviewFilter(settings.antialias),
             codecs,
             samples,
             frames: settings.frames,
@@ -212,12 +210,7 @@ export const createExportJob = (options: {
                 if (!mirror) throw new Error('Export snapshot is missing')
                 host = createExportHost(options.worker())
                 host.visibility(document.hidden)
-                const ready = host.prepare({
-                    settings,
-                    assets,
-                    mirror,
-                    filter: readPreviewFilter(settings.antialias),
-                })
+                const ready = host.prepare({ settings, assets, mirror })
                 assets = undefined
                 await abortable(ready, signal)
             } catch (error) {
@@ -444,11 +437,7 @@ export const createExportJob = (options: {
             const pending = (async () => {
                 await prepare()
                 if (!host) throw new Error('Export worker is unavailable')
-                return host.view(
-                    time,
-                    { ...settings, ...viewSettings },
-                    readPreviewFilter(settings.antialias),
-                )
+                return host.view(time, { ...settings, ...viewSettings })
             })()
             lastView = pending
             return pending

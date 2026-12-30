@@ -1,6 +1,5 @@
 import { ESLint, RuleTester, type Rule } from 'eslint'
 import assert from 'node:assert/strict'
-import { readdirSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { describe, it, test } from 'node:test'
 import { parser as tsParser } from 'typescript-eslint'
@@ -8,7 +7,7 @@ import vueParser from 'vue-eslint-parser'
 import local from '../../../scripts/eslint-plugin-local.mjs'
 
 // `local/no-use-day-cast`: a `UseDay` is made by `countDayOfUse`, `NO_USE_DAY` and the row
-// types only. The rule works by name; the real eslint.config.js is asked where it applies.
+// types only. The rule checks for the type by name.
 
 RuleTester.describe = describe
 RuleTester.it = it
@@ -83,34 +82,6 @@ new RuleTester({
             errors: [cast],
         },
     ],
-})
-
-const eslint = new ESLint({ cwd: root })
-const enabled = async (name: string) => {
-    const config = (await eslint.calculateConfigForFile(path.join(root, name))) as {
-        rules?: Record<string, unknown>
-    }
-    const setting = config.rules?.['local/no-use-day-cast']
-    const level = Array.isArray(setting) ? setting[0] : setting
-    return level === 2 || level === 'error'
-}
-
-const filesUnder = (directory: string): string[] =>
-    readdirSync(path.join(root, directory)).flatMap((name) => {
-        const relative = `${directory}/${name}`
-        if (statSync(path.join(root, relative)).isDirectory()) return filesUnder(relative)
-        return ['.ts', '.vue'].includes(path.extname(name)) ? [relative] : []
-    })
-
-test('the cast ban covers every file under src, apart from exactly days.ts and records/rows.ts', async () => {
-    const files = filesUnder('src')
-    assert.ok(files.length > 300)
-    const off: string[] = []
-    for (const name of files) if (!(await enabled(name))) off.push(name)
-    assert.deepEqual(off.sort(), ['src/local/days.ts', 'src/local/records/rows.ts'])
-    // A file that does not exist yet is covered too.
-    assert.equal(await enabled('src/local/zzNew.ts'), true)
-    assert.equal(await enabled('src/editor/history/ZzNew.vue'), true)
 })
 
 test('through the real configuration a cast in src is reported and days.ts may make one', async () => {

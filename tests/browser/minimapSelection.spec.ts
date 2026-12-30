@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { GUTTER_MARK_WIDTH } from '../../src/editor/minimap/mapping'
-import { importLevelData, openEditor } from './memoryBaseline'
+import { importLevelData, openWithFileInput } from './levelDataImport'
 
 // The minimap's selection marks: a white lift on each selected note and a cyan rail at the right
 // edge. What paints when, the gate that keeps the marks on the image the content canvas shows,
@@ -14,7 +14,7 @@ const selectionCanvas = '[data-minimap-layer="selection"]'
 type Chart = 'interaction' | 'notes' | 'connectors' | 'events'
 
 const open = async (page: Page, chart: Chart = 'notes') => {
-    await openEditor(page)
+    await openWithFileInput(page)
     await page.evaluate(async (chart) => {
         const { settings, fixtures, show, nextTick } = window.editorTest
         settings.showMinimap = true
@@ -567,7 +567,7 @@ test.describe('the gate', () => {
         page,
     }) => {
         test.setTimeout(120_000)
-        await openEditor(page)
+        await openWithFileInput(page)
         await page.evaluate(() => {
             window.editorTest.settings.showMinimap = true
         })

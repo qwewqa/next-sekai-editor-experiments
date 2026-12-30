@@ -8,7 +8,7 @@ function readTestBackendMode(): TestBackendMode {
     if (!testKeysOpen) return 'auto'
     try {
         const value = localStorage.getItem('nse.test.tempoBackend')
-        if (value === 'webgl2' || value === 'wasm' || value === 'webgl2-fail') {
+        if (value === 'webgl2' || value === 'wasm') {
             return value
         }
     } catch {

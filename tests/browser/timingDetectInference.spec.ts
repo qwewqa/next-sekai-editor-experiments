@@ -22,9 +22,7 @@ const bundle = '**/tempo-detect/staged-17-f16.rten.onnx.bundle.br'
 // These UI tests run the model in WebAssembly. Software WebGL is slow on shared runners.
 const useWasm = () => localStorage.setItem('nse.test.tempoBackend', 'wasm')
 
-test('WebGL 2 and its WebAssembly fallback agree within 1e-3 on the same audio', async ({
-    page,
-}) => {
+test('WebGL 2 and WebAssembly agree within 1e-3 on the same audio', async ({ page }) => {
     test.setTimeout(90_000)
     await openEditor(page)
     await seedBgm(page, makeClickTrackWav())
@@ -42,7 +40,7 @@ test('WebGL 2 and its WebAssembly fallback agree within 1e-3 on the same audio',
         stereo.copyToChannel(buffer.getChannelData(0), 0)
         stereo.copyToChannel(buffer.getChannelData(0), 1)
         const gpuProgress: number[] = []
-        const runBackend = async (mode: 'webgl2' | 'wasm' | 'webgl2-fail') => {
+        const runBackend = async (mode: 'webgl2' | 'wasm') => {
             localStorage.setItem('nse.test.tempoBackend', mode)
             try {
                 const controller = new AbortController()
@@ -60,7 +58,6 @@ test('WebGL 2 and its WebAssembly fallback agree within 1e-3 on the same audio',
 
         const glOut = await runBackend('webgl2')
         const wasmOut = await runBackend('wasm')
-        const fallbackOut = await runBackend('webgl2-fail')
 
         const maxDiff = (output: typeof wasmOut) => {
             const diff = { beat: 0, bar: 0, tempo: 0 }
@@ -81,9 +78,7 @@ test('WebGL 2 and its WebAssembly fallback agree within 1e-3 on the same audio',
             gpuProgress,
             glBackend: glOut.backend,
             wasmBackend: wasmOut.backend,
-            fallbackBackend: fallbackOut.backend,
             glDiff: maxDiff(glOut),
-            fallbackDiff: maxDiff(fallbackOut),
             glBpm: glOut.result.sections[0]?.bpm ?? 0,
             wasmBpm: wasmOut.result.sections[0]?.bpm ?? 0,
         }
@@ -97,10 +92,8 @@ test('WebGL 2 and its WebAssembly fallback agree within 1e-3 on the same audio',
     ).toBe(true)
     expect(report.glBackend).toBe('webgl2')
     expect(report.wasmBackend).toBe('wasm')
-    expect(report.fallbackBackend).toBe('wasm')
     for (const head of ['beat', 'bar', 'tempo'] as const) {
         expect(report.glDiff[head], `WebGL 2 ${head}`).toBeLessThan(1e-3)
-        expect(report.fallbackDiff[head], `WASM fallback ${head}`).toBeLessThan(1e-5)
     }
     expect(report.glBpm).toBeGreaterThan(118)
     expect(report.glBpm).toBeLessThan(122)

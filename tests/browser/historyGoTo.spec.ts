@@ -85,8 +85,6 @@ test('Go To picks the latest step of a day and loads newer pages without a jump'
     await expect(items(page).nth(1)).toContainText(`${LONG_DAY} steps`)
     await expect(items(page).nth(3)).toContainText(dayName(0))
     await expect(items(page).nth(3)).toContainText(`${LONG_DAY + 1} steps`)
-    if (process.env.NSE_SHOTS)
-        await page.screenshot({ path: 'test-results/history-shots/spec-goto.png' })
 
     await items(page).nth(3).click()
     await expect(goTo(page)).toHaveCount(0)

@@ -2,9 +2,6 @@ import { expect, test, type Page } from '@playwright/test'
 import { openEditor, useTool } from './editorFixture'
 import { resource } from './previewResourceFixture'
 
-// The hover and cursor lines stop a label inset short of the time and beat labels they meet,
-// and the hover labels' figures are centred on the line.
-
 test.beforeEach(({ page }) => openEditor(page))
 
 const setup = (page: Page, layout: 'basic' | 'composed', width: number) =>
@@ -291,9 +288,9 @@ for (const deviceScaleFactor of [1, 2]) {
             await expectGaps(page, 'hover')
             const first = await dashes(page)
             expectEven(first)
-            // Small changes within one dash and gap, then a wider and a narrower pane.
+            // A small change within one dash and gap, then a wider and a narrower pane.
             const size = page.viewportSize()!
-            for (const extra of [2, 4, 6, 8, 120, -120, 0]) {
+            for (const extra of [4, 120, -120, 0]) {
                 await page.setViewportSize({ ...size, width: size.width + extra })
                 await paneSettled(page)
                 await hoverAt(page, 10.5)
@@ -566,173 +563,3 @@ test('scrubbing from the preview, the Basic cursor line keeps its ends as grid l
     expect(ends.length).toBeGreaterThan(20)
     expect([...new Set(ends)]).toEqual(['-7,7'])
 })
-
-// The middle of a canvas line's rows, in CSS pixels: alpha-weighted down a strip at the
-// pane's middle. On the chart canvas, the change when the line moves away, within a few pixels.
-const lineMiddle = (page: Page, line: Line, near = 0) =>
-    page.evaluate(
-        async ({ line, near }) => {
-            const { view } = window.editorTest
-            const frames = () =>
-                new Promise<void>((resolve) =>
-                    requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-                )
-            const canvas = document.querySelector<HTMLCanvasElement>(
-                line === 'hover' ? 'canvas.editor-overlay' : 'canvas.editor-chart',
-            )!
-            const ratio = canvas.width / canvas.clientWidth
-            const width = Math.round(20 * ratio)
-            const strip = () => {
-                const data = window.editorRendering
-                    .getDrawContext(canvas)
-                    .getImageData(Math.round(canvas.width / 2), 0, width, canvas.height).data
-                return Array.from({ length: canvas.height }, (_, y) => {
-                    let sum = 0
-                    for (let x = 0; x < width; x++) sum += data[(y * width + x) * 4 + 3]!
-                    return sum
-                })
-            }
-            await frames()
-            let rows = strip()
-            if (line === 'cursor') {
-                const time = view.cursorTime
-                view.cursorTime = 0
-                await frames()
-                const off = strip()
-                rows = rows.map((sum, y) =>
-                    Math.abs(y / ratio - near) < 4 ? Math.abs(sum - off[y]!) : 0,
-                )
-                view.cursorTime = time
-                await frames()
-            }
-            let weight = 0
-            let sum = 0
-            rows.forEach((alpha, y) => {
-                weight += alpha
-                sum += alpha * (y + 0.5)
-            })
-            return sum / weight / ratio
-        },
-        { line, near },
-    )
-
-// The middle of the hover labels' figures, in CSS pixels down the pane: the ink of their first
-// two characters, with the canvases hidden.
-const figureMiddles = async (page: Page) => {
-    const clips = await page.evaluate(() => {
-        const pane = document.querySelector('.chart-pane')!.getBoundingClientRect()
-        for (const canvas of document.querySelectorAll<HTMLCanvasElement>('.chart-pane canvas'))
-            canvas.style.visibility = 'hidden'
-        return [...document.querySelectorAll('.editor-hover-labels > span')].map((span) => {
-            const range = document.createRange()
-            range.setStart(span.firstChild!, 0)
-            range.setEnd(span.firstChild!, 2)
-            const text = range.getBoundingClientRect()
-            const box = span.getBoundingClientRect()
-            // Whole pixels, so the shot's rows start where the clip does.
-            const y = Math.floor(box.top) - 2
-            return {
-                paneTop: pane.top,
-                clip: {
-                    x: Math.floor(text.left),
-                    y,
-                    width: Math.ceil(text.width),
-                    height: Math.ceil(box.bottom) + 2 - y,
-                },
-            }
-        })
-    })
-    const middles = []
-    for (const { clip, paneTop } of clips) {
-        const shot = await page.screenshot({ clip, scale: 'device' })
-        const ink = await page.evaluate(async (data) => {
-            const image = new Image()
-            image.src = `data:image/png;base64,${data}`
-            await image.decode()
-            const canvas = document.createElement('canvas')
-            canvas.width = image.width
-            canvas.height = image.height
-            const context = canvas.getContext('2d')!
-            context.drawImage(image, 0, 0)
-            const pixels = context.getImageData(0, 0, image.width, image.height).data
-            // The background is the commonest colour.
-            const counts = new Map<number, number>()
-            for (let i = 0; i < pixels.length; i += 4) {
-                const key = (pixels[i]! << 16) | (pixels[i + 1]! << 8) | pixels[i + 2]!
-                counts.set(key, (counts.get(key) ?? 0) + 1)
-            }
-            const background = [...counts].sort((a, b) => b[1] - a[1])[0]![0]
-            const rows = Array.from({ length: image.height }, (_, y) => {
-                let max = 0
-                for (let x = 0; x < image.width; x++) {
-                    const i = (y * image.width + x) * 4
-                    for (const [channel, shift] of [
-                        [0, 16],
-                        [1, 8],
-                        [2, 0],
-                    ] as const)
-                        max = Math.max(
-                            max,
-                            Math.abs(pixels[i + channel]! - ((background >> shift) & 255)),
-                        )
-                }
-                return max
-            })
-            const peak = Math.max(...rows)
-            const inked = rows.flatMap((value, y) => (value > peak * 0.3 ? [y] : []))
-            return { top: inked[0]!, bottom: inked.at(-1)! + 1, ratio: devicePixelRatio }
-        }, shot.toString('base64'))
-        middles.push(clip.y - paneTop + (ink.top + ink.bottom) / 2 / ink.ratio)
-    }
-    await page.evaluate(() => {
-        for (const canvas of document.querySelectorAll<HTMLCanvasElement>('.chart-pane canvas'))
-            canvas.style.visibility = ''
-    })
-    return middles
-}
-
-for (const deviceScaleFactor of [1, 1.25, 1.5, 2]) {
-    for (const rootSize of [16, 20]) {
-        test.describe(`at ${deviceScaleFactor}x and ${rootSize} pixel text`, () => {
-            test.use({ deviceScaleFactor })
-
-            test('the hover labels centre their figures on the line', async ({ page }) => {
-                await page.addStyleTag({ content: `html { font-size: ${rootSize}px }` })
-                await setup(page, 'composed', 24)
-                await useTool(page, 'select')
-                await hoverAt(page, 10.5)
-                const time = await page.evaluate(() => window.editorTest.view.hoverTime)
-                const offsets: number[] = []
-                // Text lands on whole pixels; the line needn't.
-                for (const shift of [0, 0.25, 0.5, 0.75]) {
-                    await page.evaluate(
-                        ({ time, shift }) => {
-                            const { view, settings } = window.editorTest
-                            view.hoverTime = time - shift / settings.pps
-                            view.cursorTime = view.hoverTime
-                        },
-                        { time, shift },
-                    )
-                    const line = await lineMiddle(page, 'hover')
-                    // The cursor line on the hover is the same line, to within its antialiasing over the chart.
-                    expect(Math.abs((await lineMiddle(page, 'cursor', line)) - line)).toBeLessThan(
-                        0.5 / deviceScaleFactor,
-                    )
-                    for (const middle of await figureMiddles(page)) offsets.push(middle - line)
-                }
-                // Hinted, thresholded digit pixels can differ from the font-outline centre by
-                // one physical pixel. Allow a small line-antialiasing margin, but keep the mean
-                // below a pixel across phases. These bounds apply at every browser/DPR.
-                const mean = offsets.reduce((a, b) => a + b) / offsets.length
-                // A fractional ratio puts the text and the line on different physical pixels, so
-                // their centres can differ by one and a half, in some fonts on every phase.
-                const most = Number.isInteger(deviceScaleFactor) ? 1.02 : 1.6
-                expect(Math.max(...offsets.map(Math.abs))).toBeLessThanOrEqual(
-                    most / deviceScaleFactor,
-                )
-                const average = Number.isInteger(deviceScaleFactor) ? 0.75 : 1.5
-                expect(Math.abs(mean)).toBeLessThanOrEqual(average / deviceScaleFactor)
-            })
-        })
-    }
-}

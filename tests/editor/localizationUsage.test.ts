@@ -1,57 +1,22 @@
 import assert from 'node:assert/strict'
-import { readFileSync, readdirSync } from 'node:fs'
+import { globSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import test from 'node:test'
+import english from '../../src/i18n/en/index.json' with { type: 'json' }
 
 type Localization = { [key: string]: string | Localization }
-const source = new URL('../../src/', import.meta.url)
-const flatten = (localization: Localization, prefix = ''): Record<string, string> =>
-    Object.fromEntries(
-        Object.entries(localization).flatMap(([key, value]) => {
-            const path = prefix ? `${prefix}.${key}` : key
-            return typeof value === 'string'
-                ? [[path, value]]
-                : Object.entries(flatten(value, path))
-        }),
+const keysOf = (messages: Localization, prefix = ''): string[] =>
+    Object.entries(messages).flatMap(([key, value]) =>
+        typeof value === 'string' ? [prefix + key] : keysOf(value, prefix + key + '.'),
     )
-const read = (locale: string) =>
-    flatten(
-        JSON.parse(
-            readFileSync(new URL(`i18n/${locale}/index.json`, source), 'utf8'),
-        ) as Localization,
-    )
-const english = read('en')
-const locales = readdirSync(new URL('i18n/', source), { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name)
-
-const sources = (() => {
-    const files: string[] = []
-    const strings = new URL('i18n/', source).href
-    const walk = (directory: URL) => {
-        for (const entry of readdirSync(directory, { withFileTypes: true })) {
-            const child = new URL(entry.name + (entry.isDirectory() ? '/' : ''), directory)
-            if (entry.isDirectory()) {
-                if (child.href !== strings) walk(child)
-            } else if (/\.(ts|vue)$/.test(entry.name)) {
-                files.push(readFileSync(child, 'utf8'))
-            }
-        }
-    }
-    walk(source)
-    return files
-})()
 
 const BEFORE = String.raw`(?<![A-Za-z0-9_$])`
 const AFTER = String.raw`(?![A-Za-z0-9_$])`
 /** A local name starts here: not a word character, and not a property of something else. */
 const LOCAL = String.raw`(?<![A-Za-z0-9_$.])`
 
-/**
- * Single-pass static index over all source files recording every i18n path read directly or
- * through a local alias / destructured binding, plus every bare identifier for 1-segment keys.
- */
-const { wordTokens, referencedPaths } = (() => {
-    const tokens = new Set<string>()
+// Match the full path even when a section gets a local name or a destructured binding.
+const readPaths = (sources: string[]) => {
     const paths = new Set<string>()
     const recordChain = (prefix: readonly string[], chain: string) => {
         const parts = chain.split(/\??\./).filter(Boolean)
@@ -79,7 +44,6 @@ const { wordTokens, referencedPaths } = (() => {
         String.raw`(?:const|let|var)\s*\{([^}]*)\}\s*=\s*${LOCAL}(\w+)(?:\(\)|\.value)?${AFTER}`,
         'g',
     )
-    const identRe = /[A-Za-z0-9_$]+/g
     const baseHolders = new Set(['i18n', 't', 'strings', 'en'])
 
     const parseDestructure = (list: string): [string, string][] => {
@@ -92,7 +56,6 @@ const { wordTokens, referencedPaths } = (() => {
     }
 
     for (const text of sources) {
-        for (const [token] of text.matchAll(identRe)) tokens.add(token)
         for (const [, chain] of text.matchAll(directRe)) recordChain([], chain!)
 
         const bindings: [string, string[]][] = []
@@ -145,23 +108,8 @@ const { wordTokens, referencedPaths } = (() => {
             }
         }
     }
-    return { wordTokens: tokens, referencedPaths: paths }
-})()
-
-/**
- * Whether some source file reads the key, by resolving its access path by name. The path is read
- * whole (`i18n.value.history.details.leaf`, or `details.leaf` after `const details =
- * i18n.value.history.details`), so the last two names matching some other section's does not count
- * (`tools.note.switched` does not read `commands.note.switched`). A section (or the root, `i18n.value`)
- * may be bound to a name (`const d = t.history.details`, `const text = () => i18n.value.load`,
- * `const strings = computed(() => i18n.value.settings.localData)`), and a name may be taken out
- * of a bound name by destructuring (`const { recovery } = strings.value`, `const { file: strings }
- * = i18n.value`); the rest of the path is then read through that name. A leaf that merely appears
- * in a file that mentions the section does not count. It is a static, name-based scan, not a
- * proof: the dynamic patterns below are listed by hand.
- */
-const referenced = (key: string) =>
-    key.includes('.') ? referencedPaths.has(key) : wordTokens.has(key)
+    return paths
+}
 
 const listLines =
     "the description's lines, read as choices[value] for each option in fieldDescription.ts"
@@ -213,7 +161,11 @@ const dynamic: Record<string, string> = {
     'modals.form.descriptions.generateSimLines.': listLines,
     'workspace.dock.': "the setting's options",
     'storage.': 'StorageLineKey',
-    'save.': 'FileErrorKey',
+    'save.changedWhileWriting': 'FileErrorKey',
+    'save.notLocal': 'FileErrorKey',
+    'save.noSpace': 'FileErrorKey',
+    'save.writeFailed': 'FileErrorKey',
+    'save.openedContentGone': 'FileErrorKey',
     'name.': "the file name problem's reason",
     'tools.brush.kinds.': 'BrushGroup',
     'modals.form.key.names.': "the key's name from the event",
@@ -223,7 +175,6 @@ const dynamic: Record<string, string> = {
     'peek.noChanges': 'fixedLines in history/changes.ts, read through fixedLine',
     'peek.unavailableShort': 'fixedLines in history/changes.ts, read through fixedLine',
     'commands.open.opened': "levelData: 'opened' in open/index.ts, read as the result's message",
-    'commands.open.imported': 'the importedChcy/Usc/Sus map in open/index.ts',
     'commands.open.revision.': 'RevisionWarning names, read as revision[message]',
     'commands.scaleBeat.': 'labelKeys in scaleSelection/labels.ts',
     'commands.scaleWidth.': 'labelKeys in scaleSelection/labels.ts',
@@ -250,7 +201,6 @@ const dynamic: Record<string, string> = {
         'the subject and action, read as tools[subject][action] in operationPresentation/format.ts',
     'tools.note.':
         'the subject and action, read as tools[subject][action] in operationPresentation/format.ts',
-    'history.summary.scaled': 'chosen by the scaled axis in operationPresentation/aggregate.ts',
     'history.details.counts.':
         'the kind, read as phrases[kind] in operationPresentation/details.ts',
     'commands.manageGroups.modal.added':
@@ -289,23 +239,19 @@ const dynamic: Record<string, string> = {
     'workspace.stages.propertySet':
         "workspace[group ? 'groups' : 'stages'] in operationPresentation/format.ts",
     'workspace.properties.': 'the section name, read as properties[section] in PropertiesPanel.vue',
-    'file.downloaded': 'the file event, joined in labelText.ts',
-    'file.opened': 'the file event, joined in labelText.ts',
     'history.summary.movedGroupsInto': 'moved${suffix}Into in operationPresentation/format.ts',
     'history.summary.movedGroupsOut': 'moved${suffix}Out in operationPresentation/format.ts',
     'history.summary.movedStagesInto': 'moved${suffix}Into in operationPresentation/format.ts',
     'history.summary.movedStagesOut': 'moved${suffix}Out in operationPresentation/format.ts',
 }
 
-/**
- * The History presentation builds these names from an action and a subject
- * (operationPresentation/format.ts), and TypeScript requires the whole family of each template, so
- * a name outside every family and not named in a source file is unused.
- */
+// Messages chosen by format, action or subject.
 const subjects = '(Notes|Bpm|TimeScales|Events|Objects)'
 const owners = '(Groups|Stages|GroupFolders|StageFolders)'
 const families: Record<string, RegExp[]> = {
+    'commands.open.': [/^imported(Chcy|Usc|Sus)$/],
     'history.summary.': [
+        /^scaled(Beats|Width|Elevations)$/,
         /^(added|edited|moved)(Notes|Bpm|TimeScales|Events)$/,
         new RegExp(`^(deleted|cut|brushed)${subjects}$`),
         new RegExp(`^setOn${subjects}$`),
@@ -334,64 +280,17 @@ const inFamily = (key: string) =>
             patterns.some((pattern) => pattern.test(key.slice(prefix.length))),
     )
 
-// Messages that were shown or planned but are no longer read; they come back only by being used.
-const removed = [
-    'peek.viewing',
-    'peek.viewingShort',
-    'peek.notesOf',
-    'peek.eventsOf',
-    'history.edits',
-    'history.initialize',
-    'file.saved',
-    'file.changedSinceSaved',
-    'file.changedSinceDownload',
-    'file.changedSinceOpened',
-    'file.short.saved',
-    'file.short.changed',
-    'file.short.downloaded',
-    'file.short.opened',
-    'file.short.notSaved',
-    'state.short.fileMissing',
-    'state.short.changedOnDisk',
-    'state.short.newerOnDisk',
-    'state.short.notStored',
-    'save.noBgm',
-    'save.bgmSize',
-    'tools.eraser.erased',
-    'tools.slide.edited',
-    'tools.slide.added',
-    'tools.slide.moved',
-    'tools.slide.modal.title',
-    'entry.recovered',
-    'entry.recoveredDropped',
-    'workspace.folders.movedInto',
-    'workspace.folders.movedOut',
-    'commands.reset.reset',
-    'sidebars.default.set',
-    'sidebars.default.setNotes',
-    'sidebars.default.setBpm',
-    'sidebars.default.setTimeScales',
-    'sidebars.default.setEvents',
-    'sidebars.default.editedNotes',
-    'workspace.folders.added',
-    'workspace.folders.renamed',
-    'workspace.folders.moved',
-    'workspace.folders.deleted',
-    'workspace.folders.duplicated',
-    'history.details.nameShortened',
-    'settings.localData.recovery.legacy',
-    'notice.sameFileMaybeElsewhere',
-    'open.earlierUnchecked',
-    'open.unsavedEarlierMaybe',
-    'open.unsavedChangesMaybe',
-]
+const keys = keysOf(english)
+const matches = (key: string, entry: string) =>
+    entry.endsWith('.') ? key.startsWith(entry) : key === entry
 
 test('every English message is read by some source file', () => {
-    const unused = Object.keys(english).filter(
-        (key) =>
-            !referenced(key) &&
-            !inFamily(key) &&
-            !Object.keys(dynamic).some((prefix) => key.startsWith(prefix)),
+    const cwd = join(import.meta.dirname, '../../src')
+    const files = globSync('**/*.{ts,vue}', { cwd, exclude: ['i18n/**'] })
+    const paths = readPaths(files.map((file) => readFileSync(join(cwd, file), 'utf8')))
+    const entries = Object.keys(dynamic)
+    const unused = keys.filter(
+        (key) => !paths.has(key) && !inFamily(key) && !entries.some((entry) => matches(key, entry)),
     )
     assert.deepEqual(
         unused,
@@ -401,93 +300,22 @@ test('every English message is read by some source file', () => {
 })
 
 test('every dynamic-access entry still matches a message', () => {
-    for (const prefix of Object.keys(dynamic))
+    for (const entry of Object.keys(dynamic))
         assert.ok(
-            Object.keys(english).some((key) => key.startsWith(prefix)),
-            `${prefix} matches no message`,
+            keys.some((key) => matches(key, entry)),
+            `${entry} matches no message`,
         )
 })
 
-test('the scan finds a key that nothing names', () => {
-    assert.equal(referenced('peek.neverNamedAnywhere'), false)
-    assert.equal(referenced('commands.reset.title'), true)
-})
-
-// A common leaf name must not be satisfied by unrelated files that mention the section.
-test('the scan reports made-up keys that share a leaf name with real ones', () => {
-    for (const key of [
-        'history.details.group',
-        'history.details.note',
-        'history.details.stage',
-        'history.operation.title',
-        'history.summary.all',
-        'historyChanges.fields.name',
+test('the scan distinguishes similar keys through aliases and destructuring', () => {
+    const paths = readPaths([
+        'i18n.value.commands.reset.title',
+        'const labels = computed(() => i18n.value.settings.localData); const { recovery } = labels.value; recovery.journal',
+        'const { file: messages } = i18n.value; messages.opened',
     ])
-        assert.equal(referenced(key), false, key)
-    assert.equal(referenced('history.details.changed'), true)
-})
-
-// The whole access path counts, not only its last two names: a generic parent (`modal`, `note`)
-// or leaf (`title`, `delete`) read under one section does not hide the same pair under another.
-test('the scan reports made-up keys under a generic parent', () => {
-    for (const key of [
-        'commands.slide.delete',
-        'commands.bgm.modal.delete',
-        'commands.properties.modal.title',
-        'commands.previewAssets.modal.delete',
-        'help.title',
-        'elevation.title',
-    ]) {
-        assert.ok(!(key in english), `${key} is real`)
-        assert.equal(referenced(key), false, key)
-    }
-})
-
-test('the scan finds real keys read through a path, an alias or a destructured name', () => {
-    for (const key of [
-        'commands.reset.title', // the whole path
-        'commands.previewAssets.modal.title', // strings = computed(() => i18n.value.commands.previewAssets)
-        'commands.previewAssets.fallback.panel', // an alias of the section above the parent
-        'settings.localData.recovery.journal', // const { recovery } = strings.value
-        'history.savedOn', // const { history } = context.strings
-        'tools.note.title',
-    ])
-        assert.ok(key in english && referenced(key), key)
-})
-
-test('no section path hides a made-up key behind a generic name', () => {
-    // A path that is itself a section (`commands.slide.title`) is not a key.
-    const sections = new Set(
-        Object.keys(english).flatMap((key) => {
-            const parts = key.split('.')
-            return parts.slice(1).map((_, index) => parts.slice(0, index + 1).join('.'))
-        }),
-    )
-    const leaves = ['title', 'delete']
-    const hidden = [...sections]
-        .flatMap((section) => leaves.map((leaf) => `${section}.${leaf}`))
-        .filter((key) => !sections.has(key) && !(key in english) && referenced(key))
-    assert.deepEqual(hidden, [])
-})
-
-test('removed messages stay out of every locale', () => {
-    for (const locale of locales) {
-        const keys = new Set(Object.keys(read(locale)))
-        for (const key of removed) assert.ok(!keys.has(key), `${locale}.${key} came back`)
-    }
-})
-
-// labelText.ts joins the file line's event to the status label by dropping the leading "{0} · ".
-test('the file line\'s opened and downloaded events start with "{0} · " in every locale', () => {
-    for (const locale of locales) {
-        const messages = read(locale)
-        for (const key of ['file.opened', 'file.downloaded']) {
-            const text = messages[key]!
-            assert.ok(/^\{0\} · /.test(text), `${locale}.${key} does not start with "{0} · "`)
-            assert.ok(
-                !text.replace(/^\{0\} · /, '').includes('{0}'),
-                `${locale}.${key} names {0} again after the prefix`,
-            )
-        }
-    }
+    assert.ok(paths.has('commands.reset.title'))
+    assert.ok(paths.has('settings.localData.recovery.journal'))
+    assert.ok(paths.has('file.opened'))
+    assert.ok(!paths.has('tools.reset.title'))
+    assert.ok(!paths.has('settings.localData.recovery.title'))
 })

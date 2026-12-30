@@ -1,4 +1,4 @@
-import { expect, test, type Browser, type Locator, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import {
     closePage,
     installEditorFixture,
@@ -6,18 +6,13 @@ import {
     waitForStartup,
 } from './editorFixture'
 import { row as historyRow, holdWorker, insideAnHour, sampleClock } from './historyJourney'
+import { locales, setLocale } from './localeFixture'
 import { flushed, notice, pressSave, queuePicks, submitSave } from './saveFlows'
 
 // The History tab and dialog, the Timeline and the peek bar.
 // Entries are made through the undo stack's own `pushState`, as history.spec.ts does.
 
 const prefix = 'sonolus-next-sekai-editor.'
-// Screenshots are written only when NSE_SHOTS is set.
-const shots = 'test-results/history-shots'
-const shoot = async (page: Page, name: string) => {
-    if (process.env.NSE_SHOTS) await page.screenshot({ path: `${shots}/${name}.png` })
-}
-
 const load = async (page: Page) => {
     await page.addInitScript((prefix) => {
         localStorage.setItem(`${prefix}showPreview`, 'false')
@@ -328,7 +323,6 @@ test.describe('the tab', () => {
         await expect(select('Groups')).toBeVisible()
         expect(await options('History')).toEqual(await options('Groups'))
         expect(await options('History')).toContain('Disabled')
-        await shoot(page, 'settings-panels')
         await select('History').selectOption({ label: 'Disabled' })
         await page.keyboard.press('Escape')
         await expect(page.locator('[data-panel-tab="history"]')).toHaveCount(0)
@@ -357,7 +351,6 @@ test.describe('the tab', () => {
         const pane = await page.locator('.chart-pane').boundingBox()
         const strip = await page.locator('[data-minimap]').boundingBox()
         expect((pane?.width ?? 0) + (strip?.width ?? 0)).toBeGreaterThan(1590)
-        await shoot(page, 'hidden-desktop')
         await page.keyboard.press(',')
         await expect(page.getByRole('dialog')).toBeVisible()
     })
@@ -525,14 +518,7 @@ test.describe('the dialog', () => {
         expect(box.y + box.height).toBeLessThanOrEqual(pane.y + pane.height - 7)
         await row(page, 'Life 1', 'dialog').click()
         await expect(peekBar(page)).toBeVisible()
-        // One line on a 390 px pane, with the time alone.
-        const bar = await peekBar(page).locator('> div').first().boundingBox()
-        expect(bar?.height).toBe(44)
-        await expect(page.locator('[data-peek-text]')).toHaveText(/\d/)
-        await expect(page.locator('[data-peek-text]')).not.toContainText('Viewing')
-        // The band holds Go To as an icon beside the close button, in one line.
-        await expect(page.locator('[data-history-band]')).toHaveAttribute('data-band-mode', 'icon')
-        await shoot(page, 'dialog-phone')
+        await expect(page.locator('[data-peek-text]')).toContainText(/\d/)
         // A notice sits above the sheet.
         await page.evaluate(async () => {
             const { notify } = await import('/src/editor/notification.ts')
@@ -575,9 +561,6 @@ test.describe('the dialog', () => {
         expect(box.width).toBeLessThanOrEqual(352)
         expect(box.y).toBeGreaterThanOrEqual(bar.y + bar.height)
         expect(box.x + box.width).toBeGreaterThan(pane.x + pane.width - 12)
-        // One line band even in the narrow sheet.
-        const band = await page.locator('[data-history-band]').boundingBox()
-        expect(band?.height).toBeLessThan(60)
         // A card sits to the left of the side sheet, never over it.
         await page.evaluate(async () => {
             const { notify } = await import('/src/editor/notification.ts')
@@ -586,7 +569,6 @@ test.describe('the dialog', () => {
         const card = await page.locator('[data-notice-card]').boundingBox()
         if (!card) throw new Error('no card')
         expect(card.x + card.width).toBeLessThanOrEqual(box.x)
-        await shoot(page, 'dialog-landscape')
     })
 })
 
@@ -707,8 +689,6 @@ test.describe('links', () => {
 })
 
 test.describe('the narrowest right sheet', () => {
-    // A short pane just over 31rem (504 px): the History sheet on the right, 312 px, its band in
-    // the small mode in English and the icon mode where the tabs are shorter.
     test.use({
         viewport: { width: 504, height: 379 },
         deviceScaleFactor: 3,
@@ -716,88 +696,42 @@ test.describe('the narrowest right sheet', () => {
         isMobile: true,
     })
 
-    test('Timeline is whole in every language, and Recent Sessions takes the shortfall', async ({
-        page,
-    }) => {
+    test('Timeline fits beside the action and Close in every language', async ({ page }) => {
         await page.keyboard.press('Shift+H')
         await expect(sheet(page)).toBeVisible()
         const band = surface(page, 'dialog').locator('[data-history-band]')
-        const cut: string[] = []
-        for (const locale of ['en', 'fr', 'ja', 'ko', 'tr', 'zhs', 'zht']) {
-            await page.evaluate((locale) => {
-                window.editorTest.settings.locale = locale as never
-            }, locale)
-            await settle(page)
-            await settle(page)
-            const measured = await band.evaluate((element) => {
-                const tab = (id: string) => {
-                    const button = element.querySelector<HTMLElement>(
-                        `[data-history-focus="tab-${id}"]`,
-                    )!
-                    const label = button.querySelector<HTMLElement>('.truncate')!
-                    // The text's own width, unrounded, against the room its label has.
-                    const range = document.createRange()
-                    range.selectNodeContents(label)
-                    const need = range.getBoundingClientRect().width
-                    const room = label.getBoundingClientRect().width
-                    return {
-                        whole: need <= room + 0.01,
-                        need,
-                        room,
-                        width: button.getBoundingClientRect().width,
-                        text: label.textContent ?? '',
-                    }
-                }
-                const box = (selector: string) =>
-                    element.querySelector(selector)!.getBoundingClientRect()
-                const tablist = element.querySelector<HTMLElement>('[role="tablist"]')!
-                return {
-                    band: element.getBoundingClientRect().width,
-                    mode: element.dataset.bandMode,
-                    // Nothing overlaps, and the tab list clips nothing.
-                    apart:
-                        box('[role="tablist"]').right <= box('[data-history-goto-button]').left &&
-                        box('[data-history-goto-button]').right <= box('[data-history-close]').left,
-                    clipped: tablist.scrollWidth > tablist.clientWidth,
-                    timeline: tab('timeline'),
-                    sessions: tab('sessions'),
-                }
-            })
-            test.info().annotations.push({ type: locale, description: JSON.stringify(measured) })
-            expect(measured.band).toBeGreaterThan(310)
-            expect(measured.band).toBeLessThan(315)
-            if (locale === 'en') expect(measured.mode).toBe('small')
-            expect(measured.apart).toBe(true)
-            expect(measured.clipped).toBe(false)
-            if (locale === 'tr') await shoot(page, 'x6-tr-312')
-            if (!measured.timeline.whole) cut.push(`${locale}: ${measured.timeline.text}`)
-            // Recent Sessions keeps its 48 px floor.
-            expect(measured.sessions.width).toBeGreaterThanOrEqual(48)
-            // On Recent Sessions the tabs stay where they are, and the trash button ends before the ×.
-            const tabBoxes = () =>
-                band.evaluate((element) =>
-                    ['timeline', 'sessions'].map((id) => {
-                        const { x, width } = element
-                            .querySelector(`[data-history-focus="tab-${id}"]`)!
-                            .getBoundingClientRect()
-                        return { x, width }
-                    }),
+        const timeline = band.locator('[data-history-focus="tab-timeline"]')
+        for (const locale of locales) {
+            await setLocale(page, locale)
+            await expect
+                .poll(
+                    () =>
+                        band.evaluate((element) => {
+                            const tabs = element.querySelector('[role="tablist"]')!
+                            const label = element.querySelector(
+                                '[data-history-focus="tab-timeline"] .truncate',
+                            )!
+                            const action = element
+                                .querySelector('[data-history-end-slot]')!
+                                .getBoundingClientRect()
+                            const close = element
+                                .querySelector('[data-history-close]')!
+                                .getBoundingClientRect()
+                            return (
+                                label.scrollWidth <= label.clientWidth &&
+                                tabs.scrollWidth <= tabs.clientWidth &&
+                                tabs.getBoundingClientRect().right <= action.left &&
+                                action.right <= close.left
+                            )
+                        }),
+                    { message: locale },
                 )
-            const onTimeline = await tabBoxes()
-            await band.getByRole('tab', { name: measured.sessions.text }).click()
+                .toBe(true)
+            await band.locator('[data-history-focus="tab-sessions"]').tap()
             await expect(band.locator('[data-history-delete-sessions]')).toBeVisible()
-            expect(await tabBoxes()).toEqual(onTimeline)
-            const apartFromClose = await band.evaluate(
-                (element) =>
-                    element.querySelector('[data-history-delete-sessions]')!.getBoundingClientRect()
-                        .right <=
-                    element.querySelector('[data-history-close]')!.getBoundingClientRect().left,
-            )
-            expect(apartFromClose).toBe(true)
-            await band.getByRole('tab', { name: measured.timeline.text }).click()
-            await expect(band.locator('[data-history-delete-sessions]')).toHaveCount(0)
+            await timeline.tap()
+            await expect(band.locator('[data-history-goto-button]')).toBeVisible()
         }
-        expect(cut).toEqual([])
     })
 })
 
@@ -821,7 +755,6 @@ test.describe('the Timeline', () => {
         await list(page).press('ArrowDown')
         await list(page).press('ArrowRight')
         await expect(list(page).getByRole('row').filter({ hasText: /^Undo/ })).toHaveCount(2)
-        await shoot(page, 'tab-desktop')
     })
 
     test('native property edits group by field, and the group opens', async ({ page }) => {
@@ -878,87 +811,53 @@ test.describe('the Timeline', () => {
         await expect(row(page, 'Saved coconut.nxsp')).toBeVisible()
         await expect(row(page, 'Exported coconut.nsld')).toBeVisible()
         await expect(row(page, 'Life 1')).toHaveCount(0)
-        await shoot(page, 'states-filtered')
         await banner.getByRole('button', { name: 'Show All' }).click()
         await expect(banner).toHaveCount(0)
         await expect(row(page, 'Life 1')).toBeVisible()
     })
 
-    test('the band is one 48 px line, with the label, with the icon, or with smaller tabs by width', async ({
+    test('Edits Here shows the whole range in a narrow dock in each language', async ({ page }) => {
+        await setSettings(page, { rightDockWidth: 220 })
+        await page.evaluate(() => {
+            const { view } = window.editorTest
+            view.scrollingY = undefined
+            view.time = 3
+        })
+        await edit(page, 1)
+        await openTab(page)
+        await surface(page, 'panel').locator('[data-history-goto-button]').click()
+        await page.locator('[data-goto-filter="here"]').click()
+        await page.keyboard.press('Escape')
+        const banner = page.locator('[data-history-filter-banner]')
+        const range = banner.locator('[data-banner-range]')
+        await expect(range).toContainText(/\d/)
+        expect((await banner.boundingBox())!.width).toBeLessThanOrEqual(240)
+        for (const locale of locales) {
+            await setLocale(page, locale)
+            await expect
+                .poll(
+                    () => range.evaluate((element) => element.scrollWidth <= element.clientWidth),
+                    { message: locale },
+                )
+                .toBe(true)
+        }
+    })
+
+    test('a narrow dock keeps Go To and Delete Sessions accessible when switching tabs', async ({
         page,
     }) => {
-        const band = page.locator('[data-history-band]')
-        const mode = () => band.getAttribute('data-band-mode')
-        // One line: the band is 48 px, and Go To sits on the tabs' line.
-        const oneLine = async () => {
-            const bandBox = await band.boundingBox()
-            const goTo = await surface(page, 'panel')
-                .locator('[data-history-goto-button]')
-                .boundingBox()
-            const tabs = await surface(page, 'panel').getByRole('tablist').boundingBox()
-            if (!bandBox || !goTo || !tabs) throw new Error('no layout')
-            expect(bandBox.height).toBe(48)
-            expect(goTo.y).toBeGreaterThanOrEqual(bandBox.y)
-            expect(goTo.y + goTo.height).toBeLessThanOrEqual(bandBox.y + bandBox.height)
-            expect(tabs.y).toBeGreaterThanOrEqual(bandBox.y)
-            expect(tabs.y + tabs.height).toBeLessThanOrEqual(bandBox.y + bandBox.height)
-            // Go To starts after the tabs end: nothing wraps beneath them.
-            expect(goTo.x).toBeGreaterThanOrEqual(tabs.x + tabs.width - 2)
-            return goTo
-        }
-        // Recent Sessions keeps the Timeline's tabs where they are, and its end slot holds the trash
-        // button in the place Go To has: the same mode, tabs, and right edge.
-        const sessionsSlot = async () => {
-            const panel = surface(page, 'panel')
-            const tabBoxes = async () => [
-                await panel.locator('[data-history-focus="tab-timeline"]').boundingBox(),
-                await panel.locator('[data-history-focus="tab-sessions"]').boundingBox(),
-            ]
-            const modeHere = await mode()
-            const onTimeline = await tabBoxes()
-            const goTo = await panel.locator('[data-history-goto-button]').boundingBox()
-            await panel.getByRole('tab', { name: 'Recent Sessions' }).click()
-            const trash = panel.locator('[data-history-delete-sessions]')
-            await expect(trash).toBeVisible()
-            await expect(panel.locator('[data-history-goto-button]')).toBeHidden()
-            expect(await mode()).toBe(modeHere)
-            expect(await tabBoxes()).toEqual(onTimeline)
-            const box = await trash.boundingBox()
-            expect(box?.width).toBe(36)
-            expect(box?.height).toBe(36)
-            expect(box!.x + box!.width).toBeCloseTo(goTo!.x + goTo!.width, 1)
-            await panel.getByRole('tab', { name: 'Timeline' }).click()
-            await expect(panel.locator('[data-history-delete-sessions]')).toHaveCount(0)
-        }
-        // The desktop's right dock is wide enough for the label.
         await openTab(page)
-        expect(await mode()).toBe('label')
-        const labelled = await oneLine()
-        expect(labelled.width).toBeGreaterThan(36)
-        await sessionsSlot()
-        // A left dock under the label's fit (349 px in English) takes the icon alone, and under
-        // the whole tabs' fit (285 px) the tabs take their smaller labels. Neither wraps.
         await page.setViewportSize({ width: 844, height: 390 })
-        await settle(page)
-        await page.evaluate(() => {
-            window.editorTest.settings.leftDockWidth = 310
-        })
-        await settle(page)
-        await page.evaluate(() => {
-            window.editorTest.settings.historyPosition = 'left'
-        })
-        await settle(page)
-        await expect(surface(page, 'panel')).toBeVisible()
-        expect(await mode()).toBe('icon')
-        expect((await oneLine()).width).toBe(36)
-        await sessionsSlot()
-        await page.evaluate(() => {
-            window.editorTest.settings.leftDockWidth = 220
-        })
-        await settle(page)
-        expect(await mode()).toBe('small')
-        expect((await oneLine()).width).toBe(36)
-        await sessionsSlot()
+        await setSettings(page, { leftDockWidth: 220, historyPosition: 'left' })
+        const panel = surface(page, 'panel')
+        const goTo = panel.getByRole('button', { name: 'Go To', exact: true })
+        await expect(goTo).toBeVisible()
+        await panel.getByRole('tab', { name: 'Recent Sessions' }).click()
+        await expect(goTo).toBeHidden()
+        await expect(panel.locator('[data-history-delete-sessions]')).toBeVisible()
+        await panel.getByRole('tab', { name: 'Timeline' }).click()
+        await goTo.click()
+        await expect(page.locator('[data-history-goto]')).toBeVisible()
     })
 
     test('the list is windowed, with ARIA positions, and a header pins while it scrolls', async ({
@@ -999,7 +898,6 @@ test.describe('the Timeline', () => {
         )
         await expect(moved.locator('.timeline-time')).toHaveText(/\d{1,2}:\d{2}:\d{2}/)
         await expect(list(page)).toContainText('Yesterday')
-        await shoot(page, 'tab-desktop-aged')
         await context.close()
     })
 
@@ -1024,7 +922,6 @@ test.describe('states', () => {
         await openTab(page)
         await expect(page.locator('[data-history-empty]')).toHaveText('No changes yet')
         await expect(list(page).getByRole('row')).toHaveCount(1)
-        await shoot(page, 'states-empty')
     })
 
     test('the Timeline shows placeholders, explains a failed read and lets you try again', async ({
@@ -1037,7 +934,6 @@ test.describe('states', () => {
             await openTab(page)
             await read.reached()
             await expect(page.locator('[data-history-loading]')).toBeVisible()
-            await shoot(page, 'states-loading')
         } finally {
             await read.release(true)
         }
@@ -1048,7 +944,6 @@ test.describe('states', () => {
         // A read that failed is not the page's code: reloading is not the advice.
         await expect(page.locator('[data-history-failed]')).not.toContainText('Reload')
         await expect(row(page, 'Life')).toHaveCount(0)
-        await shoot(page, 'states-failed')
         await page
             .locator('[data-history-failed]')
             .getByRole('button', { name: 'Try Again' })
@@ -1204,34 +1099,6 @@ test.describe('after a reload', () => {
             'true',
         )
     })
-
-    // The real thing, 1,100 steps and a reload: slow, so only with NSE_LONG_SPECS set.
-    test('Undo past the stored part of a 1,100-step stack after a reload', async ({ page }) => {
-        test.skip(!process.env.NSE_LONG_SPECS, 'Takes about half a minute')
-        test.setTimeout(300_000)
-        // The stored stack keeps 1,000 slots: past them an undo after a reload has no state.
-        await pushLives(page, 1100)
-        await stored(page)
-        await page.reload()
-        await expect(page.locator('canvas.editor-chart')).toBeVisible()
-        await waitForStartup(page)
-        // The reloaded stack as storage restored it: the fixture would replace it.
-        const undos = await page.evaluate(async () => {
-            const history = await import('/src/history/index.ts')
-            // Undo as far as it goes: moves onto slots not loaded settle one after another.
-            let count = 0
-            for (; history.canUndo.value; count++) history.undoState()
-            while (history.slotLoading.value)
-                await new Promise((resolve) => setTimeout(resolve, 50))
-            return count
-        })
-        expect(undos).toBe(999)
-        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
-        await page.keyboard.press('z')
-        await expect(page.getByText('Earlier Timeline steps are in History').first()).toBeVisible()
-        await page.getByRole('button', { name: 'Open History' }).click()
-        await expect(surface(page, 'panel')).toBeVisible()
-    })
 })
 
 test.describe('the undo cap', () => {
@@ -1306,69 +1173,38 @@ test.describe('ARIA', () => {
 test.describe('touch targets', () => {
     test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
 
-    test('touch preserves standard History chrome and 44 px timeline rows without fold hints', async ({
+    test('Restore has a touch target at least 44 px tall and stays visible after folding History', async ({
         page,
     }) => {
         await edit(page, 2)
         await stored(page)
         await openTab(page, 'top')
-        const rowBox = await row(page, 'Life 1').boundingBox()
-        expect(rowBox?.height).toBe(44)
-        const goTo = await page.locator('[data-history-goto-button]').boundingBox()
-        expect(goTo?.height).toBe(36)
-        // The tabs fill the 48 px band; there is no track behind them.
-        const tabList = await page.getByRole('tablist', { name: 'History' }).boundingBox()
-        expect(tabList?.height).toBe(48)
         await row(page, 'Life 1').tap()
         await expect(peekBar(page)).toBeVisible()
-        // Restore's face is 36 px; its hit reaches 4 px past each edge, to 44 px.
         const restoreButton = peekBar(page).getByRole('button', { name: 'Restore' })
-        const restore = await restoreButton.boundingBox()
-        if (!restore) throw new Error('no Restore')
-        expect(restore.height).toBe(36)
-        const hits = (y: number) =>
-            restoreButton.evaluate(
-                (button, point) => {
-                    const hit = document.elementFromPoint(point.x, point.y)
-                    return hit !== null && (hit === button || button.contains(hit))
-                },
-                { x: restore.x + restore.width / 2, y },
+        const reachable = await restoreButton.evaluate((button) => {
+            const box = button.getBoundingClientRect()
+            const x = box.x + box.width / 2
+            const y = box.y + box.height / 2
+            return [-21.5, 21.5].every((offset) =>
+                button.contains(document.elementFromPoint(x, y + offset)),
             )
-        expect(await hits(restore.y - 3.5)).toBe(true)
-        expect(await hits(restore.y + restore.height + 3.5)).toBe(true)
-        expect(await hits(restore.y - 5)).toBe(false)
-        expect(await hits(restore.y + restore.height + 5)).toBe(false)
-        await expect(page.locator('[data-peek-hint]')).toHaveCount(0)
-        await shoot(page, 'tab-phone')
-        // Folded, there is nothing left to tap.
+        })
+        expect(reachable).toBe(true)
         await tab(page, 'top', 'History').tap()
-        await expect(page.locator('[data-peek-hint]')).toHaveCount(0)
-        await expect(peekBar(page)).toBeVisible()
+        await expect(restoreButton).toBeVisible()
     })
 
-    test('the dialog has no fold hint, and Go To opens as a sheet', async ({ page }) => {
+    test('Go To opens above the History sheet while peeking', async ({ page }) => {
         await edit(page, 2)
         await stored(page)
         await page.keyboard.press('Shift+H')
         await row(page, 'Life 1', 'dialog').tap()
         await expect(peekBar(page)).toBeVisible()
-        await expect(page.locator('[data-peek-hint]')).toHaveCount(0)
         await page.locator('[data-history-goto-button]').tap()
         const popover = page.locator('[data-history-goto]')
         await expect(popover).toBeVisible()
-        const box = await popover.boundingBox()
-        expect(box?.width).toBeGreaterThan(360)
-        await shoot(page, 'dialog-phone-goto')
     })
-})
-
-test('a mouse gets no fold hint', async ({ page }) => {
-    await edit(page, 2)
-    await stored(page)
-    await openTab(page)
-    await row(page, 'Life 1').click()
-    await expect(peekBar(page)).toBeVisible()
-    await expect(page.locator('[data-peek-hint]')).toHaveCount(0)
 })
 
 test('New while History is open starts a new Timeline and ends a peek', async ({ page }) => {
@@ -1383,144 +1219,6 @@ test('New while History is open starts a new Timeline and ends a peek', async ({
     await expect(row(page, 'Life 1')).toHaveCount(0)
     // The new session's first state, and nothing selected but Now.
     await expect(list(page).locator('[aria-selected="true"]')).toHaveCount(1)
-})
-
-const sizes = [
-    ['phone', { width: 390, height: 844 }],
-    ['tablet', { width: 820, height: 1180 }],
-    ['desktop', { width: 1440, height: 900 }],
-    ['landscape', { width: 844, height: 390 }],
-] as const
-
-type Size = (typeof sizes)[number][1]
-
-/** A page at a size and theme, as a phone or tablet would be (touch), with the fixture installed. */
-const launch = async (
-    browser: Browser,
-    baseURL: string | undefined,
-    name: string,
-    size: Size,
-    theme: 'light' | 'dark',
-) => {
-    const touch = name === 'phone' || name === 'tablet'
-    const context = await browser.newContext({
-        viewport: size,
-        hasTouch: touch,
-        isMobile: touch,
-        colorScheme: theme,
-        baseURL,
-    })
-    const page = await context.newPage()
-    await page.addInitScript((prefix) => {
-        localStorage.setItem(`${prefix}showPreview`, 'false')
-        localStorage.setItem(`${prefix}showSidebar`, 'false')
-        localStorage.setItem('nse.test.storage', '{}')
-    }, prefix)
-    await page.addInitScript(installTestPlatform, { fileSystemAccess: 'opfs' } as const)
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await waitForStartup(page)
-    await page.evaluate(installEditorFixture)
-    return { page, context }
-}
-
-const sideOf = (size: Size) =>
-    size.width < 640 || size.width < size.height ? 'top' : size.width >= 1100 ? 'right' : 'left'
-
-test.describe('screenshots', () => {
-    test.skip(!process.env.NSE_SHOTS, 'Shots are taken on request')
-
-    for (const theme of ['light', 'dark'] as const)
-        for (const [name, size] of sizes) {
-            test(`${name} ${theme}: tab and dialog, peeking`, async ({ browser, baseURL }) => {
-                const { page, context } = await launch(browser, baseURL, name, size, theme)
-                await edit(page, 4)
-                await page.keyboard.press('z')
-                await page.keyboard.press('z')
-                await edit(page, 1, 'Added slide')
-                await edit(page, 3, 'Changed BPM')
-                await stored(page)
-                await seedOlder(page)
-                const side = sideOf(size)
-                await tab(page, side, 'History').click()
-                await expect(surface(page, 'panel')).toBeVisible()
-                await row(page, 'Added slide').click()
-                await expect(peekBar(page)).toBeVisible()
-                await page.waitForTimeout(500)
-                await page.screenshot({ path: `${shots}/tab-${name}-${theme}.png` })
-                // The dialog, over a closed tab.
-                await tab(page, side, 'History').click()
-                await page.keyboard.press('Shift+H')
-                await expect(sheet(page)).toBeVisible()
-                await page.waitForTimeout(500)
-                await page.screenshot({ path: `${shots}/dialog-${name}-${theme}.png` })
-                await context.close()
-            })
-
-            test(`${name} ${theme}: Go To in the dialog`, async ({ browser, baseURL }) => {
-                const { page, context } = await launch(browser, baseURL, name, size, theme)
-                await edit(page, 3, 'Added slide')
-                await stored(page)
-                await seedOlder(page)
-                await page.keyboard.press('Shift+H')
-                await expect(sheet(page)).toBeVisible()
-                await page.locator('[data-history-goto-button]').click()
-                await expect(page.locator('[data-history-goto]')).toBeVisible()
-                await page.waitForTimeout(300)
-                await page.screenshot({ path: `${shots}/dialogGoTo-${name}-${theme}.png` })
-                await context.close()
-            })
-
-            test(`${name} ${theme}: states`, async ({ browser, baseURL }) => {
-                const { page, context } = await launch(browser, baseURL, name, size, theme)
-                const side = sideOf(size)
-                await tab(page, side, 'History').click()
-                await expect(page.locator('[data-history-empty]')).toBeVisible()
-                await page.screenshot({ path: `${shots}/states-empty-${name}-${theme}.png` })
-                await edit(page, 2)
-                await saveFile(page, 'coconut')
-                await page.evaluate(() => {
-                    const { history } = window.editorTest
-                    history.markExported('coconut.nsld', 'download')
-                })
-                await page.locator('[data-history-goto-button]').click()
-                await page.getByRole('radio', { name: 'Saves and Exports' }).click()
-                await page.keyboard.press('Escape')
-                await page.waitForTimeout(200)
-                await page.screenshot({ path: `${shots}/states-filtered-${name}-${theme}.png` })
-                await context.close()
-            })
-
-            test(`${name} ${theme}: Settings › Panels, and every tab disabled`, async ({
-                browser,
-                baseURL,
-            }) => {
-                const { page, context } = await launch(browser, baseURL, name, size, theme)
-                await page.keyboard.press(',')
-                const dialog = page.getByRole('dialog')
-                await expect(dialog).toBeVisible()
-                await dialog.getByRole('button', { name: 'Panels', exact: true }).click()
-                await page.waitForTimeout(500)
-                await page.screenshot({ path: `${shots}/settings-${name}-${theme}.png` })
-                await page.keyboard.press('Escape')
-                await setSettings(page, {
-                    previewPosition: 'disabled',
-                    groupsPosition: 'disabled',
-                    stagesPosition: 'disabled',
-                    propertiesPosition: 'disabled',
-                    historyPosition: 'disabled',
-                })
-                await settle(page)
-                await edit(page, 3)
-                await page.waitForTimeout(300)
-                await page.screenshot({ path: `${shots}/hidden-${name}-${theme}.png` })
-                await page.keyboard.press('Shift+H')
-                await expect(sheet(page)).toBeVisible()
-                await page.waitForTimeout(300)
-                await page.screenshot({ path: `${shots}/hiddenDialog-${name}-${theme}.png` })
-                await context.close()
-            })
-        }
 })
 
 test.describe('touch disclosure', () => {

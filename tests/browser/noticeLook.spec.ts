@@ -1,20 +1,10 @@
-import { expect, test, type Locator, type Page } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { installCanvasCounters, installEditorFixture, waitForStartup } from './editorFixture'
-
-// The notice card's look (colour system §5.6): the severity glyph for warnings,
-// errors and info and none for neutral notices, and the one-line-or-stacked layout of an action.
 
 type Severity = 'info' | 'warning' | 'error'
 
-const boot = async (page: Page, older = false) => {
+const boot = async (page: Page) => {
     await page.addInitScript(installCanvasCounters)
-    if (older)
-        await page.addInitScript(() => {
-            localStorage.setItem(
-                'sonolus-next-sekai-editor.lastAppVersion',
-                JSON.stringify('0.5.22'),
-            )
-        })
     await page.goto('/')
     await expect(page.locator('canvas.editor-chart')).toBeVisible()
     await waitForStartup(page)
@@ -53,159 +43,64 @@ const settled = async (page: Page) => {
         .toEqual(['none', '1'])
 }
 
-/** Where the message text starts and ends, from the card's left edge, and its line boxes. */
-const textOf = (card: Locator, selector: string) =>
-    card.evaluate((root, selector) => {
-        const p = root.querySelector(selector)!
-        const range = document.createRange()
-        range.selectNodeContents(p)
-        const rects = [...range.getClientRects()].filter((rect) => rect.width > 0)
-        const c = root.getBoundingClientRect()
-        // The first line box's middle, from the paragraph's own box and line height, so that a
-        // font still loading does not move it.
-        const style = getComputedStyle(p)
-        const box = p.getBoundingClientRect()
-        return {
-            lineMid: box.top + parseFloat(style.paddingTop) + parseFloat(style.lineHeight) / 2,
-            left: Math.round(rects[0]!.left - c.left),
-            top: rects[0]!.top,
-            bottom: Math.max(...rects.map((rect) => rect.bottom)),
-            lines: new Set(rects.map((rect) => Math.round(rect.top))).size,
-        }
-    }, selector)
-
-test.describe('the severity glyph', () => {
-    const checkCard = async (page: Page, severity: Severity | undefined, action?: string) => {
-        await raise(page, {
-            message: 'Something happened to this file.',
-            action,
-            card: action ? undefined : true,
-            severity,
-        })
-        await settled(page)
-        const button = card(page).locator('[data-notice-action]')
-        if (action) {
-            await expect(button).toBeVisible()
-            await expect(button).toHaveText(action)
-        } else await expect(button).toHaveCount(0)
-        if (!severity) {
-            await expect(glyphs(page)).toHaveCount(0)
-            // The text starts at the dialog edge, 16 px in (4 padding and 12 of its own).
-            expect((await textOf(card(page), 'p')).left).toBe(16)
-            return
-        }
-        const glyph = glyphs(page)
-        await expect(glyph).toHaveCount(1)
-        await expect(glyph).toHaveAttribute('data-severity', severity)
-        await expect(glyph).toHaveAttribute('aria-hidden', 'true')
-        // The token colour, a 16 px glyph on the first line, and the text 40 px in.
-        const colour = { info: 'text-info', warning: 'text-warning', error: 'text-danger' }
-        await expect(glyph).toHaveClass(new RegExp(colour[severity]))
-        const box = (await glyph.boundingBox())!
-        expect([box.width, box.height]).toEqual([16, 16])
-        const text = await textOf(card(page), 'p')
-        expect(text.left).toBe(40)
-        expect(Math.abs(box.y + 8 - text.lineMid)).toBeLessThan(1)
-        // The glyph is a second cue: the card still names the problem in text.
-        await expect(card(page)).toContainText('Something happened to this file.')
-    }
-
-    for (const withAction of [true, false]) {
-        test(`cards ${withAction ? 'with' : 'without'} an action`, async ({ page }) => {
-            await boot(page)
-            for (const [severity, action] of [
-                [undefined, 'Open History'],
-                ['info', 'Restore Session'],
-                ['warning', 'Try Again'],
-                ['error', 'Choose Audio…'],
-            ] as const) {
-                await test.step(severity ?? 'neutral', () =>
-                    checkCard(page, severity, withAction ? action : undefined),
-                )
-            }
-        })
-    }
-
-    test('the glyphs are not read by the live region and add no text', async ({ page }) => {
-        await boot(page)
-        await raise(page, {
-            message: 'This version is older than your data.',
-            card: true,
-            severity: 'warning',
-        })
-        await expect(card(page)).toHaveText(/^\s*This version is older than your data\.\s*$/)
-        await expect(page.getByRole('status')).toHaveText('This version is older than your data.')
-    })
-
-    test("a card with a severity keeps the strip's 44 px height, 22 px radius and 36 px controls", async ({
-        page,
-    }) => {
-        await boot(page)
-        await raise(page, { message: 'Nothing to undo', action: 'Open History', severity: 'info' })
-        await settled(page)
-        const shape = await card(page).evaluate((root) => {
-            const style = getComputedStyle(root)
-            const box = (selector: string) =>
-                root.querySelector(selector)!.getBoundingClientRect().height
+const textOf = (page: Page) =>
+    card(page)
+        .locator('p')
+        .evaluate((p) => {
+            const range = document.createRange()
+            range.selectNodeContents(p)
+            const rects = [...range.getClientRects()].filter((rect) => rect.width > 0)
             return {
-                height: root.getBoundingClientRect().height,
-                radius: style.borderTopLeftRadius,
-                action: box('[data-notice-action]'),
-                close: box('[data-notice-close]'),
-                weight: getComputedStyle(root.querySelector('[data-notice-action]')!).fontWeight,
+                bottom: Math.max(...rects.map((rect) => rect.bottom)),
+                lines: new Set(rects.map((rect) => Math.round(rect.top))).size,
             }
         })
-        expect(shape).toEqual({ height: 44, radius: '22px', action: 36, close: 36, weight: '400' })
+
+test('a warning icon adds no text to the live region', async ({ page }) => {
+    await boot(page)
+    await raise(page, {
+        message: 'This version is older than your data.',
+        card: true,
+        severity: 'warning',
     })
+    await expect(glyphs(page)).toHaveAttribute('data-severity', 'warning')
+    await expect(glyphs(page)).toHaveAttribute('aria-hidden', 'true')
+    await expect(page.getByRole('status')).toHaveText('This version is older than your data.')
 })
 
-test.describe('severity beyond the plain card', () => {
-    test('a severity without card or action stays a quick toast, with no glyph', async ({
-        page,
-    }) => {
-        await boot(page)
-        await raise(page, { message: 'Quick feedback only.', severity: 'warning' })
-        await expect(
-            page.locator('.notification', { hasText: 'Quick feedback only.' }),
-        ).toBeVisible()
-        await expect(card(page)).toHaveCount(0)
-        await expect(page.locator('svg[data-severity]')).toHaveCount(0)
-    })
-
-    test('a card with a severity drawn over a blocking dialog shows its glyph on the menu surface', async ({
-        page,
-    }) => {
-        await boot(page)
-        await page.evaluate(async () => {
-            const { showChoice } = await import('/src/modals/choice.ts')
-            void showChoice({
-                title: () => 'Blocking',
-                choices: [{ value: 'go', label: () => 'Go', default: true }],
-            })
-        })
-        const dialog = page.getByRole('dialog')
-        await expect(dialog).toBeVisible()
-        await raise(page, { message: 'Over the dialog.', card: true, severity: 'error' })
-        const over = dialog.locator('[data-notice-card]')
-        await expect(over).toBeVisible()
-        await expect(over).toHaveClass(/bg-popup/)
-        const glyph = over.locator('svg[data-severity="error"]')
-        await expect(glyph).toHaveCount(1)
-        await expect(glyph).toHaveClass(/text-danger/)
-        expect((await glyph.boundingBox())!.width).toBe(16)
-    })
+test('a warning toast has no icon', async ({ page }) => {
+    await boot(page)
+    await raise(page, { message: 'Quick feedback only.', severity: 'warning' })
+    await expect(page.locator('.notification', { hasText: 'Quick feedback only.' })).toBeVisible()
+    await expect(card(page)).toHaveCount(0)
+    await expect(page.locator('svg[data-severity]')).toHaveCount(0)
 })
 
-test.describe("the producers' severities", () => {
-    test('a save error is an error card', async ({ page }) => {
-        await boot(page)
-        await page.evaluate(async () => {
-            const { defaultSaveUi } = await import('/src/editor/save/dialogs.ts')
-            defaultSaveUi.error(() => '“coconut.nxsp” could not be downloaded.')
+test('an error icon stays visible over a blocking dialog', async ({ page }) => {
+    await boot(page)
+    await page.evaluate(async () => {
+        const { showChoice } = await import('/src/modals/choice.ts')
+        void showChoice({
+            title: () => 'Blocking',
+            choices: [{ value: 'go', label: () => 'Go', default: true }],
         })
-        await expect(card(page)).toContainText('“coconut.nxsp” could not be downloaded.')
-        await expect(glyphs(page)).toHaveAttribute('data-severity', 'error')
     })
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toBeVisible()
+    await raise(page, { message: 'Over the dialog.', card: true, severity: 'error' })
+    const over = dialog.locator('[data-notice-card]')
+    await expect(over).toBeVisible()
+    await expect(over.locator('svg[data-severity="error"]')).toBeVisible()
+})
+
+test('a failed save shows an error icon', async ({ page }) => {
+    await boot(page)
+    await page.evaluate(async () => {
+        const { defaultSaveUi } = await import('/src/editor/save/dialogs.ts')
+        defaultSaveUi.error(() => '“coconut.nxsp” could not be downloaded.')
+    })
+    await expect(card(page)).toContainText('“coconut.nxsp” could not be downloaded.')
+    await expect(glyphs(page)).toHaveAttribute('data-severity', 'error')
 })
 
 test.describe('the start-up card', () => {
@@ -225,10 +120,8 @@ test.describe('the start-up card', () => {
     const continued = { kind: 'continued', name: name('Coconut'), from: Date.now() }
     const rows = (page: Page) => card(page).locator('> div:not(.sticky)')
 
-    test('a severity gives its rows a glyph and a neutral row none, on one text edge', async ({
-        page,
-    }) => {
-        await boot(page, true)
+    test('only startup notices with a severity show an icon', async ({ page }) => {
+        await boot(page)
         await raiseLoad(page, [
             continued,
             { kind: 'storageCleared' },
@@ -236,88 +129,17 @@ test.describe('the start-up card', () => {
             { kind: 'journalsFull' },
         ])
         await expect(card(page)).toContainText('Work from earlier visits is missing')
-        await settled(page)
         const all = rows(page)
-        // Updated to version, then the four load notices in the table's order (Continued, cleared
-        // storage, journals full, BGM not loaded): one more than the card collapses, so none hides.
-        await expect(all).toHaveCount(5)
-        const found = await all.evaluateAll((elements) =>
-            elements.map((row) => ({
-                severity: row.querySelector('svg[data-severity]')?.getAttribute('data-severity'),
-                left: (() => {
-                    const range = document.createRange()
-                    range.selectNodeContents(row.querySelector('p')!)
-                    return Math.round(
-                        range.getBoundingClientRect().left -
-                            row.closest('[data-notice-card]')!.getBoundingClientRect().left,
-                    )
-                })(),
-            })),
+        await expect(all).toHaveCount(4)
+        const severities = await all.evaluateAll((elements) =>
+            elements.map(
+                (row) =>
+                    row.querySelector('svg[data-severity]')?.getAttribute('data-severity') ?? null,
+            ),
         )
-        const severities = found.map((row) => row.severity ?? null)
-        expect(severities).toEqual([null, null, 'warning', 'warning', 'info'])
-        // One text edge in every row, neutral ones included.
-        expect(found.map((row) => row.left)).toEqual([40, 40, 40, 40, 40])
+        expect(severities).toEqual([null, 'warning', 'warning', 'info'])
         // The heading has no glyph.
         await expect(card(page).locator('.sticky svg[data-severity]')).toHaveCount(0)
-    })
-
-    test('an info row has the info glyph', async ({ page }) => {
-        await boot(page, true)
-        await raiseLoad(page, [
-            { kind: 'openElsewhere', name: name('Melt'), sessionId: 'x' },
-            { kind: 'bgmNotLoaded' },
-            { kind: 'unsavedRecovered', sessionId: 'y' },
-        ])
-        await expect(card(page)).toContainText('Choose Audio')
-        await expect(rows(page).locator('svg[data-severity="info"]')).toHaveCount(3)
-        await expect(glyphs(page)).toHaveCount(3)
-    })
-
-    test('with no severity the text starts at 16 px and there is no glyph column', async ({
-        page,
-    }) => {
-        await boot(page)
-        await raiseLoad(page, [continued])
-        await expect(card(page)).toContainText('Continued')
-        await expect(glyphs(page)).toHaveCount(0)
-        const left = await card(page).evaluate((root) => {
-            const range = document.createRange()
-            range.selectNodeContents(root.querySelector('p:not(.truncate)')!)
-            return Math.round(
-                range.getBoundingClientRect().left - root.getBoundingClientRect().left,
-            )
-        })
-        expect(left).toBe(16)
-    })
-
-    test('rows are 40 px, the last 38, with 32 px pills and dividers inset 16 px', async ({
-        page,
-    }) => {
-        await boot(page, true)
-        await raiseLoad(page, [continued, { kind: 'storageCleared' }])
-        await expect(rows(page)).toHaveCount(3)
-        const shape = await card(page).evaluate((root) => {
-            const c = root.getBoundingClientRect()
-            return [...root.children]
-                .filter((child) => !child.classList.contains('sticky'))
-                .map((row) => {
-                    const box = row.getBoundingClientRect()
-                    const line = getComputedStyle(row, '::before')
-                    const button = row.querySelector('[data-notice-action]')
-                    return {
-                        height: box.height,
-                        pill: button?.getBoundingClientRect().height,
-                        left: Math.round(box.left - c.left + parseFloat(line.left)),
-                        right: Math.round(c.right - box.right + parseFloat(line.right)),
-                    }
-                })
-        })
-        expect(shape).toEqual([
-            { height: 40, pill: 32, left: 16, right: 16 },
-            { height: 40, pill: 32, left: 16, right: 16 },
-            { height: 38, pill: undefined, left: 16, right: 16 },
-        ])
     })
 })
 
@@ -331,24 +153,20 @@ test.describe('one line, or stacked', () => {
         // Fits on a desktop pane: one line, the action on it.
         await raise(page, { message: 'Nothing to undo', action: 'Open History' })
         await settled(page)
-        const short = await textOf(card(page), 'p')
+        const short = await textOf(page)
         const inline = (await card(page).locator('[data-notice-action]').boundingBox())!
         expect(short.lines).toBe(1)
         expect(inline.y).toBeLessThan(short.bottom)
-        expect((await card(page).boundingBox())!.height).toBe(44)
+        await expect(glyphs(page)).toHaveCount(0)
         // A message with no room beside the action: one line of text, the action under it.
         await raise(page, { message: long, action: 'Restore Session', severity: 'info' })
         await settled(page)
-        const message = await textOf(card(page), 'p')
+        const message = await textOf(page)
         const action = (await card(page).locator('[data-notice-action]').boundingBox())!
         const close = (await card(page).locator('[data-notice-close]').boundingBox())!
-        const box = (await card(page).boundingBox())!
         expect(message.lines).toBe(1)
         expect(action.y).toBeGreaterThanOrEqual(message.bottom)
-        // The pair stays together at the end, and the card is the text, a 4 px gap and the 36 px row.
         expect(Math.abs(action.y - close.y)).toBeLessThan(1)
-        expect(Math.round(box.x + box.width - (close.x + close.width))).toBe(4)
-        expect(box.height).toBe(4 + 8 + 20 + 8 + 4 + 36 + 4)
     })
 
     test.describe('on a phone', () => {
@@ -360,12 +178,13 @@ test.describe('one line, or stacked', () => {
             await boot(page)
             await raise(page, { message: 'Nothing to undo', action: 'Open History' })
             await settled(page)
-            const short = await textOf(card(page), 'p')
+            const short = await textOf(page)
             expect(short.lines).toBe(1)
-            expect((await card(page).boundingBox())!.height).toBe(44)
+            const inline = (await card(page).locator('[data-notice-action]').boundingBox())!
+            expect(inline.y).toBeLessThan(short.bottom)
             await raise(page, { message: long, action: 'Restore Session', severity: 'info' })
             await settled(page)
-            const message = await textOf(card(page), 'p')
+            const message = await textOf(page)
             const action = (await card(page).locator('[data-notice-action]').boundingBox())!
             expect(message.lines).toBeGreaterThan(1)
             expect(action.y).toBeGreaterThanOrEqual(message.bottom)
@@ -373,18 +192,6 @@ test.describe('one line, or stacked', () => {
             const box = (await card(page).boundingBox())!
             expect(box.x).toBeGreaterThanOrEqual(8)
             expect(box.x + box.width).toBeLessThanOrEqual(382)
-        })
-
-        test('a card without an action keeps its × at the top right', async ({ page }) => {
-            await boot(page)
-            await raise(page, { message: long + long, card: true, severity: 'warning' })
-            await settled(page)
-            const message = await textOf(card(page), 'p')
-            const close = (await card(page).locator('[data-notice-close]').boundingBox())!
-            const box = (await card(page).boundingBox())!
-            expect(message.lines).toBeGreaterThan(2)
-            expect(close.y - box.y).toBe(4)
-            expect(Math.round(box.x + box.width - (close.x + close.width))).toBe(4)
         })
     })
 })

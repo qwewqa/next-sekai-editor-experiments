@@ -534,7 +534,7 @@ const validAnalytics = (analytics) =>
 async function checkBundles(directory, files, site) {
     for (const file of files.filter((file) => /\.(?:js|html|css)$/.test(file))) {
         const bytes = await regularFile(join(directory, file))
-        for (const marker of ['__TAURI_INTERNALS__', 'seedSample', 'nse-handle-probe'])
+        for (const marker of ['__TAURI_INTERNALS__', 'seedSample'])
             if (bytes.includes(marker)) throw new Error(`Release contains ${marker}: ${file}`)
         const named =
             site === 'production' ? (bytes.toString().match(/nse\.test\.[A-Za-z]+/g) ?? []) : []

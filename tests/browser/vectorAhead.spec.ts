@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { readFileSync } from 'node:fs'
-import { importLevelData, openEditor } from './memoryBaseline'
+import { importLevelData, openWithFileInput } from './levelDataImport'
 
 // Vector sections near the view are compiled at idle time (rendering.md). A later visit replays
 // them, and its pixels are the ones sections compiled in the frame give.
@@ -10,7 +10,7 @@ for (const layout of ['basic', 'composed'] as const) {
         page,
     }) => {
         test.setTimeout(120_000)
-        await openEditor(page)
+        await openWithFileInput(page)
         await importLevelData(
             page,
             'level.json',

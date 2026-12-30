@@ -613,9 +613,7 @@ test.describe('safe mode', () => {
         await expect(dialog).toContainText(en.prompt.notStored)
         // The safe default is Save, on the right.
         await expect(dialog.getByRole('button', { name: 'Save' })).toBeFocused()
-        // A press in the dialog's first moments is not a choice.
-        await page.waitForTimeout(400)
-        await dialog.getByRole('button', { name: 'Cancel' }).click()
+        await confirmWhenReady(dialog.getByRole('button', { name: 'Cancel' }), dialog)
         await expect(page).toHaveURL(/\?safe$/)
         await leave(page).click()
         await confirmWhenReady(dialog.getByRole('button', { name: 'Leave Anyway' }), dialog)

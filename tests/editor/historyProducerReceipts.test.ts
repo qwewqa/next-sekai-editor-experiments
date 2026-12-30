@@ -979,11 +979,13 @@ test('origin, continue, restore, recovery and the file events carry their own fi
             { id: 'b', beat: 32, bpm: 160, meter: 4 },
         ],
     })
+    assert.ok('input' in detected)
     accepted(detected.input)
     const detectedNoOffset = buildTimingState(baseState(), {
         offset: 0,
         anchors: [{ id: 'a', beat: 0, bpm: 140, meter: 4 }],
     })
+    assert.ok('input' in detectedNoOffset)
     accepted(detectedNoOffset.input)
     accepted({ id: 'nse.origin', data: { origin: 'new' } })
     accepted({ id: 'nse.origin', data: { origin: 'import', source: captureName('song.sus') } })

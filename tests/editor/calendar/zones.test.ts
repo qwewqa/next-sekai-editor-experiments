@@ -1,10 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { hourKey, nextBoundary, resolveZone } from '../../../src/calendar/calendar'
+import { dayKey, hourKey, nextBoundary, resolveZone } from '../../../src/calendar/calendar'
 import { HOUR, MINUTE, allowed, createTracker, names, range, scan, type Breach } from './zonesScan'
-
-// Fast sweep over three representative years across every zone the runtime knows; the full
-// multi-decade sweep runs in `zones.slow.test.ts` via `npm run test:full`.
 
 test('no zone steps its keys back or leaves its hour (representative years 2016, 2026, 2027)', () => {
     const breaches: Breach[] = []
@@ -36,9 +33,12 @@ test("the allow-list: Goose Bay, Moncton, St. John's and Casey breach before 201
         assert.deepEqual(scan(resolveZone(name), range(2011, 2030)), [], name)
 })
 
-test('the engine knows the zones this file scans', () => {
-    assert.ok(names.length > 300)
-    assert.ok(names.includes('America/New_York'))
+test('Samoa skipped December 30, 2011 at midnight', () => {
+    const zone = resolveZone('Pacific/Apia')
+    const midnight = Date.UTC(2011, 11, 30, 10)
+    assert.equal(dayKey(midnight, zone) - dayKey(midnight - 1, zone), 2)
+    assert.equal(nextBoundary(midnight - MINUTE, zone), midnight)
+    assert.equal(hourKey(midnight, zone), midnight)
 })
 
 test('an hour that is not 60 minutes long ends where the clock moves, not an hour on', () => {

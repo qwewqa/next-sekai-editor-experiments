@@ -276,7 +276,6 @@ export type FlushReport = {
     sessionId: string
     entries: number
     newChunks: number
-    textBytes: number
     /** Main-thread time: extraction slices plus building the batch. */
     mainMs: number
     slices: number[]
@@ -1460,8 +1459,6 @@ export class Flusher {
             durability: isStrict ? 'strict' : 'default',
         }
         const mainMs = slices.reduce((sum, ms) => sum + ms, 0) + performance.now() - start
-        // Read before the buffer is transferred.
-        const textBytes = text.length
 
         const result = await this.deps.transport(
             wire,
@@ -1555,7 +1552,6 @@ export class Flusher {
                     sessionId: session.id,
                     entries: entries.length,
                     newChunks: batch.texts.length,
-                    textBytes,
                     mainMs,
                     slices,
                     strict: isStrict,

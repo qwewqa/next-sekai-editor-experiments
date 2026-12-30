@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { existsSync, readFileSync } from 'node:fs'
-import { importLevelData, openEditor } from './memoryBaseline'
+import { importLevelData, openWithFileInput } from './levelDataImport'
 
 // The minimap's content pipeline, driven on detached canvases with the app's real state and
 // history. The strip itself is not mounted here.
@@ -11,7 +11,7 @@ const hasCoconut = existsSync(coconutPath)
 const coconut = readFileSync(hasCoconut ? coconutPath : 'tests/fixtures/generated-large.json')
 
 test.beforeEach(async ({ page }) => {
-    await openEditor(page)
+    await openWithFileInput(page)
 })
 
 /** Installs the helpers every case shares on `window`, in the app's own module instances. */

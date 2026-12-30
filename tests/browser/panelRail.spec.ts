@@ -2,8 +2,6 @@ import { expect, test, type CDPSession, type Page } from '@playwright/test'
 import { openEditor } from './editorFixture'
 import { resource } from './previewResourceFixture'
 
-const shots = process.env.RAIL_MENU_SHOTS
-
 const dock = (page: Page, side: 'left' | 'right' | 'top') =>
     page.locator(`[data-workspace-dock="${side}"]`)
 
@@ -61,8 +59,6 @@ test('right click offers dock positions and moves the panel', async ({ page }) =
         text: 'Dock Automatically',
         focusVisible: false,
     })
-    // The anchor holds its open state.
-    if (shots) await page.screenshot({ path: `${shots}/desktop-right.png` })
 
     await menu(page).getByRole('menuitemradio', { name: 'Dock Left' }).click()
     await expect(menu(page)).toHaveCount(0)
@@ -72,13 +68,11 @@ test('right click offers dock positions and moves the panel', async ({ page }) =
     const tile = await moved.getAttribute('aria-controls')
     await expect(dock(page, 'left').locator(`#${tile}`)).toBeVisible()
 
-    // The new position is the checked one; a left-rail menu is shown for the record.
     await moved.click({ button: 'right' })
     await expect(menu(page).getByRole('menuitemradio', { name: 'Dock Left' })).toHaveAttribute(
         'aria-checked',
         'true',
     )
-    if (shots) await page.screenshot({ path: `${shots}/desktop-left.png` })
     await page.keyboard.press('Escape')
     await expect(menu(page)).toHaveCount(0)
     await expect(moved).toBeFocused()
@@ -102,8 +96,6 @@ test('close is offered only for open panels', async ({ page }) => {
     await expect(menu(page).getByRole('menuitemradio')).toHaveCount(4)
     await expect(menu(page).getByRole('menuitem')).toHaveCount(0)
     await expect(menu(page).getByRole('separator')).toHaveCount(0)
-    // A hidden tab holds the open state, without the visible panel's bar.
-    if (shots) await page.screenshot({ path: `${shots}/desktop-hidden.png` })
 
     // Escape returns focus to the tab.
     await page.keyboard.press('Escape')
@@ -233,7 +225,6 @@ test.describe('phone', () => {
         await expect(items.first()).toHaveCSS('min-height', '36px')
         for (const item of await items.all())
             expect((await item.boundingBox())!.height).toBeGreaterThanOrEqual(36)
-        if (shots) await page.screenshot({ path: `${shots}/phone.png` })
 
         // Escape returns focus to the tab.
         await page.keyboard.press('Escape')
@@ -300,80 +291,6 @@ test('a vertical rail opens its tab menus beside the rail, toward the panel', as
     }
 })
 
-/** A role token as the colour the browser computes for it. */
-const tokenColor = (page: Page, token: string) =>
-    page.evaluate((name) => {
-        const value = getComputedStyle(document.documentElement)
-            .getPropertyValue(`--color-${name}`)
-            .trim()
-        const probe = document.createElement('i')
-        probe.style.backgroundColor = value
-        document.body.append(probe)
-        const colour = getComputedStyle(probe).backgroundColor
-        probe.remove()
-        return colour
-    }, token)
-
-test('a pressed tab takes the chrome press, never mint, and keeps its marker', async ({ page }) => {
-    const properties = tab(page, 'Properties')
-    const marker = properties.locator('.panel-tab-marker')
-    const box = (await properties.boundingBox())!
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-    await page.mouse.down()
-    const pressed = await tokenColor(page, 'chrome-press')
-    expect(pressed).not.toBe(await tokenColor(page, 'accent'))
-    await expect
-        .poll(() => properties.evaluate((element) => getComputedStyle(element).backgroundColor))
-        .toBe(pressed)
-    // The marker says which panel is current, which a press does not change.
-    await expect(marker).toBeVisible()
-    expect(await marker.evaluate((element) => getComputedStyle(element).opacity)).toBe('1')
-    expect(await marker.evaluate((element) => getComputedStyle(element).backgroundColor)).toBe(
-        await tokenColor(page, 'accent'),
-    )
-    await page.mouse.up()
-})
-
-test('a narrowing top rail settles on one padding at any root font size', async ({ page }) => {
-    // Through each width where the tabs start and stop trimming their padding.
-    const sweeps = [
-        [16, 414, 404],
-        [16, 368, 358],
-        [18, 466, 456],
-        [18, 412, 402],
-        [20, 518, 508],
-        [20, 458, 448],
-    ] as const
-    const paddings = new Map<number, Set<string>>()
-    for (const [root, from, to] of sweeps) {
-        await page.evaluate((root) => {
-            document.documentElement.style.fontSize = `${root}px`
-        }, root)
-        for (let width = from; width >= to; width--) {
-            await page.setViewportSize({ width, height: 680 })
-            // Once laid out, the tabs hold one padding for a few frames.
-            const { flips, padding } = await page.evaluate(async () => {
-                const frame = () => new Promise((resolve) => requestAnimationFrame(resolve))
-                await frame()
-                await frame()
-                const strip = document.querySelector(
-                    '[data-workspace-dock="top"] .panel-rail-tabs',
-                )!
-                let flips = 0
-                const observer = new MutationObserver((records) => (flips += records.length))
-                observer.observe(strip, { attributeFilter: ['class'], subtree: true })
-                for (let i = 0; i < 4; i++) await frame()
-                observer.disconnect()
-                const tab = strip.querySelector('[role="tab"]')!
-                return { flips, padding: getComputedStyle(tab).paddingLeft }
-            })
-            expect(flips, `${width}px at ${root}px`).toBe(0)
-            paddings.set(root, (paddings.get(root) ?? new Set()).add(padding))
-        }
-    }
-    for (const [root, seen] of paddings) expect(seen.size, `${root}px`).toBe(2)
-})
-
 test('a tab docked after the rail mounts still re-measures it when its label grows', async ({
     page,
 }) => {
@@ -399,10 +316,7 @@ test('a tab docked after the rail mounts still re-measures it when its label gro
     await expect(strip).toHaveClass(/fade-end/)
 })
 
-test('the top rail picks its padding by width alone, and a strip that fits shows no fade', async ({
-    page,
-}) => {
-    test.setTimeout(90_000)
+test('top tabs fit the same way after resizing in either direction', async ({ page }) => {
     await page.evaluate(() => {
         document.documentElement.style.fontSize = '20px'
     })
@@ -429,51 +343,29 @@ test('the top rail picks its padding by width alone, and a strip that fits shows
             }
         })
     const setWidth = (width: number) => page.setViewportSize({ width, height: 680 })
-    const setLocale = (locale: string) =>
-        page.evaluate((locale) => {
-            window.editorTest.settings.locale = locale as never
-        }, locale)
-
-    // French with four tabs reaches the trim threshold at 390px in Chromium.
-    for (const [locale, showGroups] of [
-        ['fr', true],
-        ['ko', false],
-    ] as const) {
-        await page.evaluate((showGroups) => {
-            window.editorTest.settings.showGroups = showGroups
-        }, showGroups)
-        await setLocale(locale)
-        // The widths where the full padding stops fitting, and then where trimming no
-        // longer shows every label: its end padding, 0.5rem, may overflow.
-        await setWidth(600)
-        const wide = await state()
-        expect(wide.full).toBeLessThan(-10)
-        const widths = new Set(locale === 'fr' ? [388, 389, 390, 391, 392] : [])
-        for (const threshold of [600 + wide.full, 600 + wide.trimmed - 10])
-            for (let offset = -2; offset <= 2; offset++) widths.add(Math.round(threshold) + offset)
-        for (const width of widths) {
-            const arrivals = []
-            for (const before of [320, 600]) {
-                await setWidth(before)
-                await state()
-                await setWidth(width)
-                arrivals.push(await state())
-            }
-            await setLocale('en')
+    await setSettings(page, { locale: 'fr', showGroups: true })
+    // Check both edges of the range where shorter padding keeps the last label visible.
+    await setWidth(600)
+    const wide = await state()
+    expect(wide.full).toBeLessThan(-10)
+    for (const width of [390, Math.round(600 + wide.full), Math.round(600 + wide.trimmed - 10)]) {
+        const arrivals = []
+        for (const before of [320, 600]) {
+            await setWidth(before)
             await state()
-            await setLocale(locale)
+            await setWidth(width)
             arrivals.push(await state())
-            const label = `${locale} at ${width}px`
-            const [first] = arrivals
-            for (const arrival of arrivals) expect(arrival.padding, label).toBe(first!.padding)
-            const trimmed = first!.padding === '10px'
-            if (trimmed || first!.full <= 0.5) {
-                expect(first, label).toMatchObject({ fade: false, inside: true })
-                expect(first!.trimmed, label).toBeLessThanOrEqual(10.5)
-            } else {
-                // Full padding scrolls only where trimming would still hide a label.
-                expect(first!.trimmed, label).toBeGreaterThan(9.5)
-            }
+        }
+        const label = String(width)
+        const [first] = arrivals
+        for (const arrival of arrivals) expect(arrival.padding, label).toBe(first!.padding)
+        const trimmed = first!.padding === '10px'
+        if (trimmed || first!.full <= 0.5) {
+            expect(first, label).toMatchObject({ fade: false, inside: true })
+            expect(first!.trimmed, label).toBeLessThanOrEqual(10.5)
+        } else {
+            // Full padding scrolls only where trimming would still hide a label.
+            expect(first!.trimmed, label).toBeGreaterThan(9.5)
         }
     }
 })

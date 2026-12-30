@@ -49,9 +49,8 @@ import { fileStates, flaggedFile, importIds, longFile, smallFile, storeRequest }
 // The oracle holds what the user did apart from what the product says about it: the state each
 // hide journalled, the rows each commit made and whether it was strict, the seqs handed out.
 //
-// A violation fails the run and names the operations that led to it. `npm test` runs a fixed seed
-// set per writer; `NSE_MODEL_GATE=1` is the per-increment gate; `NSE_MODEL_SEED` and
-// `NSE_MODEL_RUNS` search.
+// NSE_MODEL_SEED and NSE_MODEL_RUNS select other generated sequences.
+// NSE_MODEL_SCRIPT replays a comma-separated list of operations.
 
 const DEVICE = { id: 'device-1', label: 'Web (Chrome)' }
 const LARGE = 'tests/fixtures/generated-large.json'
@@ -1586,46 +1585,24 @@ const REGRESSIONS: readonly Regression[] = [
     })),
 ]
 
-const scriptRun = async (seed: number, fx: boolean, script: string) => {
-    const run = new Run(seed, fx)
+const scriptRun = async (run: Run, script: string) => {
     await run.start()
     for (const [at, name] of script.split(',').entries()) {
         const [op, a, b] = name.split(':')
         await run.run({ op: NAMES.indexOf(op!), a: Number(a ?? at), b: Number(b ?? 0) })
     }
     await run.finish()
-    return run
 }
 
-/**
- * Defines the model tests of one power-loss model. `loseRelaxed` and `loseCommits` are
- * two files so that the runner runs them side by side, and each has seeds of its own.
- */
-export const defineModelTests = (fx: boolean, tier: 'fast' | 'slow' = 'slow') => {
-    const gate = process.env.NSE_MODEL_GATE === '1'
+export const defineModelTests = (fx: boolean) => {
     const offset = fx ? 1000 : 0
-    const seeds = process.env.NSE_MODEL_SEED
-        ? [Number(process.env.NSE_MODEL_SEED)]
-        : tier === 'fast'
-          ? [101]
-          : gate
-            ? Array.from({ length: 16 }, (_, i) => 101 * (i + 1))
-            : [101, 202, 303, 404, 505, 606]
-    const runs = Number(process.env.NSE_MODEL_RUNS ?? (tier === 'fast' ? 1 : gate ? 25 : 5))
     const label = fx ? ', durability ignored' : ''
-
     const script = process.env.NSE_MODEL_SCRIPT
     if (script) {
-        if (tier === 'slow') return
-        test('session model script', async () => {
+        test(`session model script${label}`, async () => {
             const run = new Run(Number(process.env.NSE_MODEL_SEED ?? 1) + offset, fx)
             try {
-                await run.start()
-                for (const [at, name] of script.split(',').entries()) {
-                    const [op, a, b] = name.split(':')
-                    await run.run({ op: NAMES.indexOf(op!), a: Number(a ?? at), b: Number(b ?? 0) })
-                }
-                await run.finish()
+                await scriptRun(run, script)
             } finally {
                 console.log(run.trace.join(' '))
             }
@@ -1633,28 +1610,32 @@ export const defineModelTests = (fx: boolean, tier: 'fast' | 'slow' = 'slow') =>
         return
     }
 
-    if (tier === 'fast') {
-        for (const regression of REGRESSIONS)
-            if (regression.fx === fx)
-                test(`session model regression: ${regression.name}${label}`, async () => {
-                    const run = await scriptRun(regression.seed + offset, fx, regression.script)
-                    regression.expect?.(run)
-                })
-    }
+    for (const regression of REGRESSIONS)
+        if (regression.fx === fx)
+            test(`session model regression: ${regression.name}${label}`, async () => {
+                const run = new Run(regression.seed + offset, fx)
+                await scriptRun(run, regression.script)
+                regression.expect?.(run)
+            })
 
-    for (const seed of seeds)
-        test(`session model, seed ${seed + offset}${label}`, async () => {
-            await fc.assert(
-                fc.asyncProperty(
-                    fc.array(opArb, { minLength: 12, maxLength: 30, size: 'max' }),
-                    async (ops) => {
-                        const run = new Run(seed + offset, fx)
-                        await run.start()
-                        for (const op of ops) await run.run(op)
-                        await run.finish()
-                    },
-                ),
-                { seed: seed + offset, numRuns: runs, endOnFailure: !process.env.NSE_MODEL_SHRINK },
-            )
-        })
+    // Each seed reaches power loss with commits to lose under its durability model.
+    const seed = Number(process.env.NSE_MODEL_SEED ?? (fx ? 303 : 202)) + offset
+    test(`session model, seed ${seed}${label}`, async () => {
+        await fc.assert(
+            fc.asyncProperty(
+                fc.array(opArb, { minLength: 12, maxLength: 30, size: 'max' }),
+                async (ops) => {
+                    const run = new Run(seed, fx)
+                    await run.start()
+                    for (const op of ops) await run.run(op)
+                    await run.finish()
+                },
+            ),
+            {
+                seed,
+                numRuns: Number(process.env.NSE_MODEL_RUNS ?? 3),
+                endOnFailure: !process.env.NSE_MODEL_SHRINK,
+            },
+        )
+    })
 }

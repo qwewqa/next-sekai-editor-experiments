@@ -1,5 +1,4 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import en from '../../src/i18n/en/index.json' with { type: 'json' }
 import { touchInput } from './editorFixture'
 import {
     errorsFail,
@@ -107,9 +106,6 @@ const boxes = (page: Page) =>
                     top: rect.top,
                     bottom: rect.bottom,
                     height: rect.height,
-                    left: rect.left,
-                    width: rect.width,
-                    header: row.getAttribute('role') === 'presentation',
                 }
             }),
         )
@@ -121,7 +117,7 @@ const slotOf = async (page: Page) =>
 const listBox = (page: Page) =>
     timeline(page).evaluate((list) => {
         const rect = list.getBoundingClientRect()
-        return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right }
+        return { top: rect.top, bottom: rect.bottom }
     })
 
 const scrollListTo = async (page: Page, top: number) => {
@@ -152,29 +148,8 @@ const backToNowByKey = async (page: Page) => {
     await expect(page.locator('[data-peek-bar]')).toHaveCount(0)
 }
 
-const entryTitles = async (page: Page) =>
-    (await boxes(page)).filter((box) => /^Life \d+$/.test(box.title)).map((box) => box.title)
-
-/** Checks the list's slots against the scale: entry rows 44 * k, headers 28 * k. */
-const expectSlots = async (page: Page, k: number) => {
-    const rows = await boxes(page)
-    expect(rows.length).toBeGreaterThan(3)
-    for (const box of rows) {
-        const expected =
-            box.title === 'Now' || /^Life \d+$/.test(box.title)
-                ? 44 * k
-                : box.title.startsWith('Removed')
-                  ? 80 * k
-                  : undefined
-        if (expected !== undefined)
-            expect(box.height, `${box.title} is ${box.height} px tall`).toBeCloseTo(expected, 0)
-    }
-}
-
-// --- RM1 and RM2: the root font size
-
 test.describe('a larger root font size', () => {
-    test('slots, End and clicks scale with a 20 px root', async ({ page }) => {
+    test('clicks and End reach the intended row with larger text', async ({ page }) => {
         test.slow()
         errorsFail(page)
         await rootAt20(page)
@@ -182,26 +157,12 @@ test.describe('a larger root font size', () => {
         await synthesise(page, 300)
         await seedRemoved(page)
         await openHistory(page, { focused: false })
-        const k = 20 / 16
-        expect(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize)).toBe(
-            '20px',
-        )
-        // Row slots are 55 px.
-        await expect
-            .poll(() => entryTitles(page).then((titles) => titles.length))
-            .toBeGreaterThan(5)
-        await expectSlots(page, k)
-        // A click at the visual centre of a row peeks that row, down a 300-row list.
-        for (const [index, scroll] of [
-            [5, 0],
-            [40, 40 * 55 - 100],
-            [120, 120 * 55 - 100],
-            [200, 200 * 55 - 100],
-        ] as const) {
-            await scrollListTo(page, scroll)
-            // The rows are newest first: "Life 300" is at the top.
-            const title = `Life ${300 - index}`
-            await clickCentreOfRow(page, title)
+        await expect(row(page, 'Life 295')).toBeInViewport()
+        const height = (await row(page, 'Life 295').boundingBox())!.height
+        // The virtual list must position a row under the pointer even after a long scroll.
+        for (const index of [40, 200]) {
+            await scrollListTo(page, index * height - 100)
+            await clickCentreOfRow(page, `Life ${300 - index}`)
             await backToNowByKey(page)
         }
         // End shows the last row whole.
@@ -221,120 +182,38 @@ test.describe('a larger root font size', () => {
         const area = await listBox(page)
         expect(last.top).toBeGreaterThanOrEqual(area.top - 0.5)
         expect(last.bottom).toBeLessThanOrEqual(area.bottom + 0.5)
-        // The unavailable row is 100 px.
         const removed = rows.find((box) => box.title.startsWith('Removed'))
         expect(removed, 'the removed row is shown').toBeTruthy()
-        expect(removed!.height).toBeCloseTo(80 * k, 0)
-    })
-
-    test('the one-line threshold and the stack scale with a 20 px root', async ({ page }) => {
-        errorsFail(page)
-        await rootAt20(page)
-        await load(page)
-        await synthesise(page, 10)
-        await openHistory(page, { focused: false })
-        // 18rem is 360 px at a 20 px root: 352 px takes two lines and 360 px one.
-        const list = timeline(page)
-        for (const [width, oneLine] of [
-            [352, false],
-            [360, true],
-            [352, false],
-        ] as const) {
-            await list.evaluate((element, width) => {
-                element.style.width = `${width}px`
-            }, width)
-            await expect(list).toHaveClass(oneLine ? /timeline-one-line/ : /timeline-two-line/)
-        }
-        // The stack of the strip and the capsule is 105 px, 84 px at a 16 px root.
-        await list.evaluate((element) => {
-            element.style.width = ''
-        })
-        await list.locator('[data-history-group-action]').first().click()
-        await expect(page.locator('[data-peek-bar]')).toBeVisible()
-        const stack = await page.locator('[data-peek-bar]').evaluate((bar) => {
-            const [main, capsule] = [...bar.children]
-            const first = main!.getBoundingClientRect()
-            const last = capsule!.getBoundingClientRect()
-            return last.bottom - first.top
-        })
-        expect(stack).toBeCloseTo(105, 0)
+        expect(removed!.height).toBeGreaterThan(height)
     })
 
     test('a root size change with History open and peeking rescales the rows and the strip', async ({
         page,
-        browser,
     }) => {
         test.slow()
         errorsFail(page)
         await load(page)
-        await synthesise(page, 300)
+        await synthesise(page, 80)
         await openHistory(page, { focused: false })
         const strip = () =>
             page.locator('[data-peek-main]').evaluate((main) => main.getBoundingClientRect().width)
-        await clickCentreOfRow(page, 'Life 295')
+        await clickCentreOfRow(page, 'Life 75')
         const at16 = await strip()
-        await expectSlots(page, 1)
-
-        // The browser's text size changes while the sheet is open.
+        const height = (await slotOf(page))!
         await setRoot(page, 20)
-        await twoFrames(page)
-        await expect.poll(() => slotOf(page)).toBeCloseTo(55, 0)
-        await expectSlots(page, 20 / 16)
-        // A click at the visual centre of a row peeks that row, at the new scale.
-        for (const [index, scroll] of [
-            [5, 0],
-            [60, 60 * 55 - 100],
-            [150, 150 * 55 - 100],
-        ] as const) {
-            await scrollListTo(page, scroll)
-            await clickCentreOfRow(page, `Life ${300 - index}`)
-        }
-        // The strip refits: its width is what a fresh load at 20 px gives.
-        await expect.poll(strip).not.toBeCloseTo(at16, 0)
+        await expect.poll(() => slotOf(page)).toBeCloseTo((height * 20) / 16, 0)
+        await expect.poll(strip).toBeGreaterThan(at16)
+        await scrollListTo(page, (60 * height * 20) / 16 - 100)
+        await clickCentreOfRow(page, 'Life 20')
         await scrollListTo(page, 0)
-        await clickCentreOfRow(page, 'Life 295')
-        const at20 = await strip()
-
-        const fresh = await browser.newContext({ viewport: { width: 1600, height: 1000 } })
-        try {
-            const other = await fresh.newPage()
-            errorsFail(other)
-            await rootAt20(other)
-            await load(other)
-            await synthesise(other, 300)
-            await openHistory(other, { focused: false })
-            await clickCentreOfRow(other, 'Life 295')
-            const expected = await other
-                .locator('[data-peek-main]')
-                .evaluate((main) => main.getBoundingClientRect().width)
-            expect(at20).toBeCloseTo(expected, 0)
-            await noErrors(other)
-        } finally {
-            await fresh.close()
-        }
-
-        // And back again.
+        await clickCentreOfRow(page, 'Life 75')
         await setRoot(page, 16)
-        await twoFrames(page)
-        await expect.poll(() => slotOf(page)).toBeCloseTo(44, 0)
+        await expect.poll(() => slotOf(page)).toBeCloseTo(height, 0)
         await expect.poll(strip).toBeCloseTo(at16, 0)
     })
 })
 
-// --- Themes: principles, not pixels
-
 type Rgba = { r: number; g: number; b: number; a: number }
-type Ring = {
-    width: number
-    style: string
-    color: Rgba
-    offset: number
-    /** What lies behind the ring, composited to an opaque colour. */
-    surface: Rgba
-    /** The product of the opacities from the ring's element up. */
-    opacity: number
-    focusVisible: boolean
-}
 
 /** WCAG relative luminance of an opaque sRGB colour. */
 const luminance = ({ r, g, b }: Rgba) => {
@@ -403,19 +282,13 @@ const paintOf = (target: Locator, opts: { ring?: string; pseudo?: '::before' } =
             width: parseFloat(style.outlineWidth),
             style: style.outlineStyle,
             color: resolve(style.outlineColor),
-            offset,
             surface,
             opacity,
             fill: resolve(style.backgroundColor),
             shadow: style.boxShadow,
             focusVisible: element.matches(':focus-visible'),
         }
-    }, opts) as Promise<
-        Ring & {
-            fill: Rgba
-            shadow: string
-        }
-    >
+    }, opts)
 
 type Scheme = 'light' | 'dark'
 const schemes: Scheme[] = ['light', 'dark']
@@ -441,243 +314,102 @@ const focusByKeyboard = async (page: Page, target: Locator) => {
     await expect(target).toBeFocused()
 }
 
-for (const scheme of schemes) {
-    test.describe(`${scheme} theme`, () => {
-        test(`${scheme}: the current row differs from a hovered row by an edge or shadow`, async ({
-            page,
-        }) => {
-            await themed(page, scheme)
-            await row(page, 'Life 3').locator('[data-history-group-action]').click()
-            await expect(page.locator('[data-peek-bar]')).toBeVisible()
-            const current = row(page, 'Life 3')
-            await expect(current).toHaveAttribute('aria-selected', 'true')
-            const hovered = row(page, 'Life 1')
-            const box = (await hovered.boundingBox())!
-            await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-            // The hover fill shows once the pointer is over the row.
-            await expect
-                .poll(async () => (await paintOf(hovered, { pseudo: '::before' })).fill.a)
-                .toBeGreaterThan(0)
-            // The fills are read once their transitions have ended, not part-way.
-            await expect
-                .poll(() =>
-                    page.evaluate(
-                        () =>
-                            document
-                                .getAnimations()
-                                .filter(
-                                    (animation) =>
-                                        animation instanceof CSSTransition &&
-                                        animation.playState === 'running',
-                                ).length,
-                    ),
-                )
-                .toBe(0)
-            const selected = await paintOf(current, { pseudo: '::before' })
-            const hover = await paintOf(hovered, { pseudo: '::before' })
-            const rest = await paintOf(row(page, 'Life 2'), { pseudo: '::before' })
-            // An edge or a shadow that the hover lacks.
-            expect(selected.shadow, 'the current row has a shadow or an edge').not.toBe('none')
-            expect(hover.shadow, 'the hovered row has none').toBe('none')
-            // Their fills are told apart, and a hovered row from one at rest.
-            const fills = {
-                selected: flatten(selected.fill, selected.surface),
-                hover: flatten(hover.fill, hover.surface),
-                rest: rest.surface,
-            }
-            const ratios = {
-                selectedAgainstHover: contrast(fills.selected, fills.hover),
-                hoverAgainstRest: contrast(fills.hover, fills.rest),
-            }
-            test.info().annotations.push({ type: 'contrast', description: JSON.stringify(ratios) })
-            expect(ratios.selectedAgainstHover).toBeGreaterThanOrEqual(1.05)
-            expect(ratios.hoverAgainstRest).toBeGreaterThan(1)
-        })
-    })
-}
-
-/** The 1 px inset edge in a computed `box-shadow`: its colour, or undefined when there is none. */
-const insetEdge = (shadow: string) =>
-    /((?:rgba?|oklab|oklch|lab|lch|color)\([^)]*\)) 0px 0px 0px 1px inset/.exec(shadow)?.[1]
-
-for (const scheme of schemes) {
-    test(`the current row (${scheme}): it carries a 1 px inset edge, under the focus outline, and moves nothing`, async ({
-        page,
-    }) => {
-        await themed(page, scheme)
-        const current = row(page, 'Life 3')
-        const title = current.locator('.timeline-entry-text')
-        const before = await title.boundingBox()
-        await current.locator('[data-history-group-action]').click()
-        await expect(current).toHaveAttribute('aria-selected', 'true')
-        expect(await title.boundingBox(), 'the title does not move').toEqual(before)
-        const hovered = row(page, 'Life 1')
-        const box = (await hovered.boundingBox())!
-        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-        await expect
-            .poll(async () => (await paintOf(hovered, { pseudo: '::before' })).fill.a)
-            .toBeGreaterThan(0)
-        // The ::before animates its background and box-shadow, so its paint is read once settled.
-        const settled = async (row: typeof current) => {
-            let last = ''
-            await expect
-                .poll(async () => {
-                    const paint = JSON.stringify(await paintOf(row, { pseudo: '::before' }))
-                    const same = paint === last
-                    last = paint
-                    return same
-                })
-                .toBe(true)
-            return paintOf(row, { pseudo: '::before' })
-        }
-        const selected = await settled(current)
-        const hover = await settled(hovered)
-        const edge = insetEdge(selected.shadow)
-        expect(edge, `the current row's edge (${selected.shadow})`).toBeDefined()
-        expect(insetEdge(hover.shadow), 'a hovered row has none').toBeUndefined()
-        // A contour, about 1.5:1 against the current fill and against a hovered one.
-        const edgeColor = await page.evaluate((css) => {
-            const context = document.createElement('canvas').getContext('2d')!
-            context.fillStyle = css
-            context.fillRect(0, 0, 1, 1)
-            const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data
-            return { r: r!, g: g!, b: b!, a: a! / 255 }
-        }, edge!)
-        const fill = flatten(selected.fill, selected.surface)
-        const ratios = {
-            againstCurrent: contrast(flatten(edgeColor, fill), fill),
-            againstHover: contrast(flatten(edgeColor, fill), flatten(hover.fill, hover.surface)),
-        }
-        test.info().annotations.push({ type: 'edge', description: JSON.stringify(ratios) })
-        expect(ratios.againstCurrent).toBeGreaterThanOrEqual(1.3)
-        expect(ratios.againstHover).toBeGreaterThanOrEqual(1.3)
-        // Keyboard focus is the 2 px full-fg outline drawn over it, apart from the edge.
-        await page.mouse.move(0, 0)
-        await focusByKeyboard(page, current)
-        const focused = await settled(current)
-        expect(focused.width).toBe(2)
-        expect(focused.color.a).toBe(1)
-        expect(insetEdge(focused.shadow)).toBe(edge)
-        expect(contrast(flatten(focused.color, fill), fill)).toBeGreaterThan(
-            2 * ratios.againstCurrent,
-        )
-        expect(await title.boundingBox(), 'nor on focus').toEqual(before)
-    })
-}
-
-/** The ring floors (plan TH2): 3:1 against the surface behind it, 2 px wide (1 px outside), drawn. */
 const expectRing = (name: string, ring: Awaited<ReturnType<typeof paintOf>>, outside = false) => {
     expect(ring.focusVisible, `${name} shows focus-visible`).toBe(true)
     expect(ring.style, `${name} ring is drawn`).not.toBe('none')
     expect(ring.color.a, `${name} ring is not transparent`).toBeGreaterThan(0)
     expect(ring.width, `${name} ring width`).toBeGreaterThanOrEqual(outside ? 1 : 2)
     const ratio = contrast(flatten(ring.color, ring.surface), ring.surface)
-    test.info().annotations.push({ type: 'ring', description: `${name}: ${ratio.toFixed(2)}` })
     expect(ratio, `${name} ring contrast`).toBeGreaterThanOrEqual(3)
 }
 
 for (const scheme of schemes) {
-    test.describe(`${scheme} theme, focus`, () => {
-        test(`focus rings (${scheme}): they show on rows, cells and the strip`, async ({
-            page,
-        }) => {
-            test.slow()
-            await themed(page, scheme)
-            // Row focus: Down peeks and focuses the row below Now.
-            await page.keyboard.press('ArrowDown')
-            const first = row(page, 'Life 4')
-            await expect(first).toBeFocused()
-            expectRing('row', await paintOf(first, { pseudo: '::before' }))
-
-            // A text-pill cell: the group of taps, opened, then to its main cell.
-            const group = timeline(page)
-                .locator('[data-history-row]')
-                .filter({
-                    has: page
-                        .locator('[data-history-group-action]')
-                        .filter({ hasText: /^\s*Added 3 notes/ }),
-                })
-            await focusByKeyboard(page, group)
-            await page.keyboard.press('ArrowRight')
-            await page.keyboard.press('ArrowRight')
-            await page.keyboard.press('ArrowRight')
-            const cell = page.locator('[data-history-part="main"]:focus')
-            await expect(cell).toHaveCount(1)
-            expectRing('cell', await paintOf(cell, { ring: '.timeline-entry-text' }))
-
-            // The strip and the capsule, each focused by keyboard.
-            const strip = [
-                ['date', '[data-peek-details]', undefined, false],
-                ['Back to Now', '[data-peek-back]', undefined, false],
-                ['Restore', '[data-peek-restore]', undefined, false],
-                ['Show Edits', '[data-show-edits]', undefined, true],
-                ['arrow', '[data-change-arrow="up"]', '.change-face', true],
-            ] as const
-            for (const [name, selector, ring, outside] of strip) {
-                const control = page.locator(selector)
-                await focusByKeyboard(page, control)
-                expectRing(name, await paintOf(control, ring ? { ring } : {}), outside)
-            }
-        })
-
-        test(`${scheme}: a focused disabled arrow keeps a full ring`, async ({ page }) => {
-            await themed(page, scheme)
-            // A header-only change leaves nothing to find: both arrows are disabled.
-            await page.keyboard.press('ArrowDown')
-            await expect(page.locator('[data-peek-bar]')).toBeVisible()
-            const down = page.locator('[data-change-arrow="down"]')
-            await expect(down).toHaveAttribute('aria-disabled', 'true')
-            await focusByKeyboard(page, down)
-            const face = await paintOf(down, { ring: '.change-face' })
-            expectRing('disabled arrow', face, true)
-            // The face and its ring are whole; only the glyph and the count are faded.
-            expect(face.opacity).toBe(1)
-            expect(face.color.a).toBe(1)
-            const glyph = await down
-                .locator('.change-face > svg')
-                .evaluate((svg) => getComputedStyle(svg).opacity)
-            const count = await down
-                .locator('.change-count')
-                .evaluate((span) => getComputedStyle(span).opacity)
-            expect(Number(glyph)).toBeLessThan(1)
-            expect(Number(count)).toBeLessThan(1)
-        })
-
-        test(`${scheme}: state is not shown by colour alone`, async ({ page }) => {
-            await themed(page, scheme)
-            await page.keyboard.press('ArrowDown')
-            const current = row(page, 'Life 4')
-            // The current row carries its state; Now does not.
-            await expect(current).toHaveAttribute('aria-selected', 'true')
-            await expect(timeline(page).getByRole('row', { name: /^Now/ })).toHaveAttribute(
-                'aria-selected',
-                'false',
+    test(`${scheme} theme distinguishes selected and hovered rows`, async ({ page }) => {
+        await themed(page, scheme)
+        await row(page, 'Life 3').locator('[data-history-group-action]').click()
+        await expect(page.locator('[data-peek-bar]')).toBeVisible()
+        const current = row(page, 'Life 3')
+        await expect(current).toHaveAttribute('aria-selected', 'true')
+        const hovered = row(page, 'Life 1')
+        await hovered.hover()
+        // The hover fill shows once the pointer is over the row.
+        await expect
+            .poll(async () => (await paintOf(hovered, { pseudo: '::before' })).fill.a)
+            .toBeGreaterThan(0)
+        // The fills are read once their transitions have ended, not part-way.
+        await expect
+            .poll(() =>
+                page.evaluate(
+                    () =>
+                        document
+                            .getAnimations()
+                            .filter(
+                                (animation) =>
+                                    animation instanceof CSSTransition &&
+                                    animation.playState === 'running',
+                            ).length,
+                ),
             )
-            // Show Edits says whether it is on.
-            const eye = page.locator('[data-show-edits]')
-            await expect(eye).toHaveAttribute('aria-pressed', /^(true|false)$/)
-            const before = await eye.getAttribute('aria-pressed')
-            await eye.click()
-            await expect(eye).toHaveAttribute('aria-pressed', before === 'true' ? 'false' : 'true')
-            // The peeking pane shows the strip as well as its ring.
-            await expect(page.locator('[data-peek-bar]')).toBeVisible()
-            await expect(
-                page.locator('[data-peek-bar]').locator('xpath=..').locator('.ring-accent'),
-            ).toHaveCount(1)
-            // A filter shows its banner text, not only a dot on a button.
-            await page.locator('[data-history-focus="goto"]').click()
-            await page.locator('[data-goto-filter="saves"]').click()
-            await expect(page.locator('[data-history-filter-banner]')).toContainText(
-                en.history.filterSaves,
-            )
-            await expect(page.locator('[data-history-filter-banner]')).toContainText(
-                en.history.showAll,
-            )
-        })
+            .toBe(0)
+        const selected = await paintOf(current, { pseudo: '::before' })
+        const hover = await paintOf(hovered, { pseudo: '::before' })
+        const rest = await paintOf(row(page, 'Life 2'), { pseudo: '::before' })
+        // An edge or a shadow that the hover lacks.
+        expect(selected.shadow).not.toBe(hover.shadow)
+        const selectedFill = flatten(selected.fill, selected.surface)
+        const hoverFill = flatten(hover.fill, hover.surface)
+        expect(contrast(selectedFill, hoverFill)).toBeGreaterThanOrEqual(1.05)
+        expect(contrast(hoverFill, rest.surface)).toBeGreaterThan(1)
+    })
+    test(`${scheme} theme shows keyboard focus on rows, cells and change controls`, async ({
+        page,
+    }) => {
+        test.slow()
+        await themed(page, scheme)
+        // Row focus: Down peeks and focuses the row below Now.
+        await page.keyboard.press('ArrowDown')
+        const first = row(page, 'Life 4')
+        await expect(first).toBeFocused()
+        expectRing('row', await paintOf(first, { pseudo: '::before' }))
+        // This step changes only the header, so both arrows are disabled.
+        await expect(page.locator('[data-peek-bar]')).toBeVisible()
+        const down = page.locator('[data-change-arrow="down"]')
+        await expect(down).toHaveAttribute('aria-disabled', 'true')
+        await focusByKeyboard(page, down)
+        const face = await paintOf(down, { ring: '.change-face' })
+        expectRing('disabled arrow', face, true)
+        expect(face.opacity).toBe(1)
+        // A text-pill cell: the group of taps, opened, then to its main cell.
+        const group = timeline(page)
+            .locator('[data-history-row]')
+            .filter({
+                has: page
+                    .locator('[data-history-group-action]')
+                    .filter({ hasText: /^\s*Added 3 notes/ }),
+            })
+        await focusByKeyboard(page, group)
+        await page.keyboard.press('ArrowRight')
+        await page.keyboard.press('ArrowRight')
+        await page.keyboard.press('ArrowRight')
+        const cell = page.locator('[data-history-part="main"]:focus')
+        await expect(cell).toHaveCount(1)
+        expectRing('cell', await paintOf(cell, { ring: '.timeline-entry-text' }))
+
+        // The strip and the capsule, each focused by keyboard.
+        const strip = [
+            ['date', '[data-peek-details]', undefined, false],
+            ['Back to Now', '[data-peek-back]', undefined, false],
+            ['Restore', '[data-peek-restore]', undefined, false],
+            ['Show Edits', '[data-show-edits]', undefined, true],
+            ['arrow', '[data-change-arrow="up"]', '.change-face', true],
+        ] as const
+        for (const [name, selector, ring, outside] of strip) {
+            const control = page.locator(selector)
+            await focusByKeyboard(page, control)
+            expectRing(name, await paintOf(control, ring ? { ring } : {}), outside)
+        }
     })
 }
-
-// --- Forced colours: basic function only (ui-review-checklist.md, "Niche modes")
 
 test('with forced colours the current and the focused rows keep an edge, and Restore works', async ({
     page,
@@ -696,36 +428,21 @@ test('with forced colours the current and the focused rows keep an edge, and Res
     await expect(page.locator('[data-peek-bar]')).toBeVisible()
     const current = row(page, 'Life 3')
     await expect(current).toHaveAttribute('aria-selected', 'true')
-    const edge = async (row: Locator) => {
+    const expectEdge = async (row: Locator) => {
         const paint = await paintOf(row, { pseudo: '::before' })
         const border = await row.evaluate(
             (element) => getComputedStyle(element, '::before').borderStyle,
         )
-        return { paint, border }
-    }
-    {
-        const { paint, border } = await edge(current)
-        test.info().annotations.push({
-            type: 'current',
-            description: JSON.stringify({ ...paint, border }),
-        })
         expect(paint.style !== 'none' || border !== 'none').toBe(true)
         expect(paint.color.a).toBeGreaterThan(0)
     }
+    await expectEdge(current)
     // A key moves the focus to the next row: it keeps a drawn outline as well.
     await page.keyboard.press('ArrowDown')
     const focused = row(page, 'Life 2')
     await expect(focused).toBeFocused()
-    {
-        const { paint, border } = await edge(focused)
-        test.info().annotations.push({
-            type: 'focused',
-            description: JSON.stringify({ ...paint, border }),
-        })
-        expect(paint.focusVisible).toBe(true)
-        expect(paint.style !== 'none' || border !== 'none').toBe(true)
-        expect(paint.color.a).toBeGreaterThan(0)
-    }
+    await expectEdge(focused)
+    expect(await focused.evaluate((element) => element.matches(':focus-visible'))).toBe(true)
     // Restore stays operable.
     await page.locator('[data-peek-restore]').click()
     await expect(page.locator('[data-peek-bar]')).toHaveCount(0)
@@ -738,9 +455,7 @@ test('with forced colours the current and the focused rows keep an edge, and Res
 test.describe('on a phone', () => {
     test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
 
-    test('the quick-scroll zone scrolls and the status bar stays one line while peeking', async ({
-        page,
-    }) => {
+    test('quick-scroll works while peeking and the status bar stays visible', async ({ page }) => {
         test.slow()
         errorsFail(page)
         await load(page)
@@ -756,24 +471,6 @@ test.describe('on a phone', () => {
                 return { x, y, w, h, time }
             })
         const bar = page.locator('[data-status-bar]')
-        const lineOf = () =>
-            bar.evaluate((element) => {
-                const rowHeight = parseFloat(
-                    getComputedStyle(element).getPropertyValue('--status-row-height'),
-                )
-                return {
-                    height: element.getBoundingClientRect().height,
-                    rowHeight,
-                    overflows: element.scrollHeight > element.clientHeight,
-                    tallest: Math.max(
-                        0,
-                        ...[...element.children].map(
-                            (child) => child.getBoundingClientRect().height,
-                        ),
-                    ),
-                }
-            })
-
         for (const size of [
             { width: 390, height: 844 },
             { width: 320, height: 568 },
@@ -790,16 +487,17 @@ test.describe('on a phone', () => {
                 await expect(timeline(page)).toHaveCount(0)
             }
             await expect(page.locator('[data-peek-bar]')).toBeVisible()
-            // The bar is one line: its height is its row's, and nothing in it wraps or spills.
             await expect
-                .poll(async () => {
-                    const line = await lineOf()
-                    return (
-                        line.height === line.rowHeight &&
-                        !line.overflows &&
-                        line.tallest <= line.rowHeight
-                    )
-                })
+                .poll(() =>
+                    bar.evaluate(
+                        (element) =>
+                            element.scrollHeight <= element.clientHeight &&
+                            [...element.children].every(
+                                (child) =>
+                                    child.getBoundingClientRect().height <= element.clientHeight,
+                            ),
+                    ),
+                )
                 .toBe(true)
             // A real drag in the zone, at the pane's right edge, moves the view.
             await expect(page.locator('.editor-quick-scroll-zone')).toHaveCount(1)

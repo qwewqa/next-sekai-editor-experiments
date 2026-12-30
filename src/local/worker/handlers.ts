@@ -120,12 +120,6 @@ export const createContext = (emit: WorkerContext['emit']) => {
                 },
             )
         },
-        /** Test: commits a meta row and asks the page to close at once, without waiting for it. */
-        testPutUnacknowledged: ({ key, value }: { key: string; value: unknown }) => {
-            testOnly()
-            void context.core.write(['meta'], (tx) => tx.put('meta', { key: `test.${key}`, value }))
-            return true
-        },
         testGet: async (key: string) => {
             testOnly()
             const row = (await context.core.read(['meta'], (tx) =>
@@ -139,12 +133,6 @@ export const createContext = (emit: WorkerContext['emit']) => {
             setTimeout(() => {
                 throw new Error('Test crash')
             }, 0)
-            return true
-        },
-        /** Test: a test point, as the flush package's are, killing the worker when armed. */
-        testPoint: (name: string) => {
-            testOnly()
-            context.core.testPoint(name)
             return true
         },
         /** Test: a write that passes a test point after its first put, before it commits. */

@@ -522,8 +522,6 @@ None of these can be undone. Remove deletes a stored preview asset whether or no
 
 Adding to either list needs a reason in the entry.
 
-A migration can exempt files it has not reached yet in lists named `tests/editor/colorRoles/legacy-C<n>.txt` or `legacy-C<n>-H<n>.txt`. The test reads them when the directory exists, and fails on a listed file that is already clean and on a violating file that is not listed. No such list exists now.
-
 ### 9.4 Fixtures
 
 A unit test feeds one synthetic line per inventoried form through the detector and expects a hit. Each is a bare line, not a CSS rule: `bg-accent text-on-accent` in a class string, `active:`, `group-active:`, `peer-active:`, `has-[:active]:` and `has-active:` with mint, `!bg-accent`, `@apply bg-accent text-on-accent`, `color: var(--color-accent)`, `hover:shadow-accent`, `focus-visible:ring-white`, `focus-visible:outline-fg`, `focus-visible:outline-none`, `focus:outline-none`, `focus-visible:outline-hidden`, `@apply focus-visible:outline-none`, `group-active:bg-on-accent/30`, `active:border-on-accent`, `active:ring-on-accent`, `text-amber-300` and `bg-[#fff]`. A second list must pass: the recipes (`btn btn-secondary`, `btn btn-primary focus-out`, `ghost ghost-band btn-toggle`, `row-checked row-current focus-edge`, `row-select`), `text-danger bg-danger-fill text-on-danger`, `bg-ghost-press text-fg-strong`, `active:bg-ghost-press`, `focus-visible:outline-offset-2`, `@apply bg-press text-fg-strong`, `text-warning text-info`, a plain `outline-hidden` and `bg-on-accent`. The test requires every snippet of the first list to hit and every snippet of the second to pass, so the check keeps working when no file in `src` violates a rule.

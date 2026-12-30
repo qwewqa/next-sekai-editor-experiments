@@ -1,7 +1,4 @@
 import { expect, test, type Page } from '@playwright/test'
-import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { gunzipSync } from 'node:zlib'
 import { openEditor } from './editorFixture'
 
 // The Open Context Menu command opens at the selected note where it is drawn, so its
@@ -151,88 +148,4 @@ for (const layout of ['basic', 'composed'] as const) {
         await page.keyboard.press('Escape')
         await expect(menu(page)).toHaveCount(0)
     })
-}
-
-// Real levels from the engine's resource cache: SEKAI_LEVELS=<...>/resources/levels.
-const levels = process.env.SEKAI_LEVELS
-for (const id of ['16471', '21888']) {
-    for (const layout of ['basic', 'composed'] as const) {
-        test(`${layout}: level ${id} pastes onto a note on an offset stage`, async ({ page }) => {
-            const file = levels && join(levels, `coconut-next-sekai-${id}`, 'data')
-            test.skip(!file || !existsSync(file), 'Set SEKAI_LEVELS to the engine level cache')
-            const data = JSON.parse(gunzipSync(readFileSync(file!)).toString()) as {
-                entities: unknown[]
-            }
-            const picked = await page.evaluate(
-                async ({ data, layout }) => {
-                    const { show, view, history, settings } = window.editorTest
-                    const { parseLevelDataChart } =
-                        await import('/src/chart/parse/levelData/index.ts')
-                    const { createComposedLayout } = await import('/src/editor/composed.ts')
-                    const { beatToTime } = await import('/src/state/integrals/bpms.ts')
-                    show(
-                        parseLevelDataChart(
-                            data.entities as Parameters<typeof parseLevelDataChart>[0],
-                        ),
-                    )
-                    const source = history.state.value
-                    const composed = createComposedLayout(source)
-                    const notes = [...source.store.slides.note.values()].flat()
-                    // Composed paste snaps the note to its stage's lattice, so take one on it.
-                    const onLattice = (note: (typeof notes)[number]) => {
-                        const lane =
-                            (note.left - composed.gridOffset(note.stageId, note.beat)) *
-                            view.laneDivision
-                        return Math.abs(lane - Math.round(lane)) < 1e-9
-                    }
-                    // The first such note on a stage drawn over a lane from its authored place.
-                    const note = notes
-                        .filter((note) => !note.isAttached && onLattice(note))
-                        .sort((a, b) => a.beat - b.beat)
-                        .find((note) => Math.abs(composed.offset(note.stageId, note.beat)) > 1)!
-                    const offset = composed.offset(note.stageId, note.beat)
-                    view.layout = layout
-                    view.time = beatToTime(source.bpms, note.beat)
-                    view.lane = note.left + note.size / 2 + (layout === 'composed' ? offset : 0)
-                    history.replaceState({ ...source, selectedEntities: [note] })
-                    settings.keyboardShortcuts = {
-                        ...settings.keyboardShortcuts,
-                        openContextMenu: 'F9',
-                    }
-                    Object.defineProperty(navigator.clipboard, 'writeText', {
-                        configurable: true,
-                        value: async () => undefined,
-                    })
-                    Object.defineProperty(navigator.clipboard, 'readText', {
-                        configurable: true,
-                        value: async () => {
-                            throw new DOMException('Clipboard denied', 'NotAllowedError')
-                        },
-                    })
-                    return {
-                        beat: note.beat,
-                        left: note.left,
-                        size: note.size,
-                        offset,
-                        count: notes.length,
-                        x: view.x + view.w / 2,
-                    }
-                },
-                { data, layout },
-            )
-            expect(Math.abs(picked.offset)).toBeGreaterThan(1)
-            await page.keyboard.press('c')
-            await page.keyboard.press('F9')
-            await expectMenuAt(page, picked.x)
-            await menu(page).getByRole('menuitem', { name: 'Paste', exact: true }).click()
-            await expect
-                .poll(() => page.evaluate(() => window.editorTest.snapshot().notes.length))
-                .toBe(picked.count + 1)
-            await expect
-                .poll(() => page.evaluate(() => window.editorTest.snapshot().selected))
-                .toEqual([
-                    { type: 'note', beat: picked.beat, left: picked.left, size: picked.size },
-                ])
-        })
-    }
 }

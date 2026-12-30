@@ -50,8 +50,6 @@ async function runInference(
     if (backendMode !== 'wasm') {
         let gl: WebGL2InferenceEngine | undefined
         try {
-            if (backendMode === 'webgl2-fail')
-                throw new WebGL2FallbackError('Simulated WebGL 2 failure.')
             gl = WebGL2InferenceEngine.create()
             progress({ phase: 'infer', backend: 'webgl2', fraction: 0 })
             const logits = await gl.runSong(mel, frames, cfg, graphs, {

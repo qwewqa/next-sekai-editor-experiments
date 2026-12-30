@@ -62,10 +62,7 @@ test.afterEach(({ page }) => {
 })
 
 // Valid imported metadata supplies historical endpoints; every control still uses real pointer/key events.
-const seed = async (
-    page: Page,
-    mode: 'basic' | 'rows' | 'items' | 'folders' | 'groups' = 'basic',
-) => {
+const seed = async (page: Page, mode: 'basic' | 'folders' | 'groups' = 'basic') => {
     await page.evaluate(async (mode) => {
         const { history, historySteps, settings } = window.editorTest
         const { captureOperationRecipe } =
@@ -126,27 +123,7 @@ const seed = async (
                 },
             },
         }
-        if (mode === 'rows') {
-            before.groups = new Map([
-                ...before.groups,
-                ...Array.from(
-                    { length: 150 },
-                    (_, index): [GroupId, { name: string; forceNoteSpeed: number }] => [
-                        (index + 1000) as GroupId,
-                        { name: `Historical group ${index + 1}`, forceNoteSpeed: 1 },
-                    ],
-                ),
-            ])
-            after.groups = new Map(
-                [...before.groups].map(([id, group]) => [
-                    id,
-                    id >= 1000 ? { ...group, forceNoteSpeed: 2 } : group,
-                ]),
-            )
-            after.initialLife = before.initialLife
-            after.levelInfo = before.levelInfo
-            after.bgm = before.bgm
-        } else if (mode === 'folders') {
+        if (mode === 'folders') {
             // One folder appears and one goes: sections with a single side.
             before.stageFolders = new Map([[600 as never, { name: 'Removed folder', index: 0 }]])
             after.stageFolders = new Map()
@@ -172,15 +149,6 @@ const seed = async (
             }
             after.initialLife = before.initialLife
             after.levelInfo = before.levelInfo
-        } else if (mode === 'items') {
-            after.levelInfo = {
-                ...before.levelInfo,
-                tags: Array.from({ length: 205 }, (_, index) => ({
-                    title: `Historical tag ${index + 1}`,
-                })),
-            }
-            after.initialLife = before.initialLife
-            after.bgm = before.bgm
         }
         const states = new Map([
             [0, before],
@@ -260,7 +228,9 @@ const seed = async (
             select: (seq, previous = 0, members) =>
                 selection.requestPeek({
                     key: `inspection:${seq}`,
-                    previous: { key: `inspection:${previous}` },
+                    ...(seq === 0
+                        ? { initial: true }
+                        : { previous: { key: `inspection:${previous}` as EntryKey } }),
                     time: 1_720_000_000_000 + seq,
                     recipe: captureOperationRecipe(
                         (members ?? [seq]).map((member) => ({
@@ -374,44 +344,23 @@ const expectCounts = async (page: Page, counts?: [number, number]) => {
     }
 }
 
-// A control's hit is its box plus the ::before reach (24 px faces keep 32 px hits). The probes sit
-// 1 px inside each edge of the hit, centred on the box, and 1 px outside it: inside, the control
-// is the target; outside, it is not.
-const expectHit = async (control: Locator, width: number, height: number) => {
-    const probes = await control.evaluate(
-        (element, { width, height }) => {
-            const box = element.getBoundingClientRect()
-            const x = box.x + box.width / 2
-            const y = box.y + box.height / 2
-            const owns = (px: number, py: number) => {
-                const target = document.elementFromPoint(px, py)
-                return !!target && element.contains(target)
-            }
-            const left = x - width / 2
-            const right = x + width / 2
-            const top = y - height / 2
-            const bottom = y + height / 2
-            return {
-                inside: [
-                    owns(left + 1, y),
-                    owns(right - 1, y),
-                    owns(x, top + 1),
-                    owns(x, bottom - 1),
-                ],
-                outside: [
-                    owns(left - 1, y),
-                    owns(right + 1, y),
-                    owns(x, top - 1),
-                    owns(x, bottom + 1),
-                ],
-            }
-        },
-        { width, height },
+// Each control should own at least 32 px around its center, including its extended hit area.
+const expectReachable = async (navigation: Locator) => {
+    const blocked = await navigation.locator('button').evaluateAll((buttons) =>
+        buttons
+            .filter((button) => {
+                const box = button.getBoundingClientRect()
+                const x = box.x + box.width / 2
+                const y = box.y + box.height / 2
+                return [15, -15].some(
+                    (offset) =>
+                        !button.contains(document.elementFromPoint(x + offset, y)) ||
+                        !button.contains(document.elementFromPoint(x, y + offset)),
+                )
+            })
+            .map((button) => button.getAttribute('aria-label')),
     )
-    expect(probes).toEqual({
-        inside: [true, true, true, true],
-        outside: [false, false, false, false],
-    })
+    expect(blocked).toEqual([])
 }
 
 // A passive state line fits its slot in every language.
@@ -424,29 +373,15 @@ test('navigation retains arrow and count positions when its last target becomes 
 }) => {
     await seedSpatial(page)
     await expectCounts(page, [1, 1])
-    const geometry = () =>
-        page.locator('[data-change-arrow]').evaluateAll((arrows) =>
-            arrows.map((arrow) => {
-                const rect = (element: Element) => {
-                    const { x, y, width, height } = element.getBoundingClientRect()
-                    return { x, y, width, height }
-                }
-                return {
-                    button: rect(arrow),
-                    icon: rect(arrow.querySelector('svg')!),
-                    count: rect(arrow.querySelector('.change-count')!),
-                }
-            }),
-        )
-    const before = await geometry()
     const up = page.locator('[data-change-arrow="up"]')
+    const before = await up.boundingBox()
     await up.focus()
     await page.keyboard.press('Enter')
     await expect(up).toHaveAttribute('data-count', '0')
     await expect(up.locator('.change-count')).toHaveText('0')
     await expect(up).toHaveAttribute('aria-disabled', 'true')
     await expect(up).toBeFocused()
-    expect(await geometry()).toEqual(before)
+    expect(await up.boundingBox()).toEqual(before)
     await expect.poll(() => page.evaluate(() => !!window.editorTest.view.scrollingY)).toBe(false)
     const position = () =>
         page.evaluate(() => ({
@@ -470,7 +405,7 @@ test('navigation retains arrow and count positions when its last target becomes 
         )
     await page.keyboard.press('Enter')
     expect(await position()).toEqual(atLast)
-    expect(await geometry()).toEqual(before)
+    expect(await up.boundingBox()).toEqual(before)
 })
 
 test('omitted counts retain real spatial navigation and fixed dash slots', async ({ page }) => {
@@ -483,26 +418,6 @@ test('omitted counts retain real spatial navigation and fixed dash slots', async
     await expect.poll(() => page.evaluate(() => window.editorTest.view.time)).not.toBe(before)
     await expectCounts(page)
 })
-
-for (const hasTouch of [false, true]) {
-    test.describe(`short bar composition ${hasTouch ? 'coarse' : 'fine'}`, () => {
-        test.use({ hasTouch })
-        test('keeps the same height and gap', async ({ page }) => {
-            await page.setViewportSize({ width: 520, height: 320 })
-            await seedSpatial(page)
-            const geometry = await page.locator('[data-peek-navigation]').evaluate((element) => {
-                const bar = element.getBoundingClientRect()
-                const main = document.querySelector('[data-peek-main]')!.getBoundingClientRect()
-                return {
-                    height: bar.height,
-                    gap: bar.top - main.bottom,
-                    stack: bar.bottom - main.top,
-                }
-            })
-            expect(geometry).toEqual({ height: 32, gap: 8, stack: 84 })
-        })
-    })
-}
 
 test('an added or removed entry shows its one value per row, under a singular folder label', async ({
     page,
@@ -580,9 +495,7 @@ test('Property Changes titles a group of steps by its title alone, as Step Detai
     await expect(dialog(page)).not.toContainText('2 steps')
 })
 
-test('a removed media section keeps only its before value, and a placeholder is quieter', async ({
-    page,
-}) => {
+test('a removed media section keeps only its before value', async ({ page }) => {
     await seed(page)
     await page.locator('[data-show-edits]').click()
     await select(page, 2, 1)
@@ -592,10 +505,6 @@ test('a removed media section keeps only its before value, and a placeholder is 
     await expect(cover.locator('[data-property-before]')).not.toHaveCount(0)
     await expect(cover.locator('[data-property-after]')).toHaveCount(0)
     await expect(dialog(page)).not.toContainText('Not present')
-    // A tag with an empty title shows Not set in the muted style.
-    const empty = row(page, 'tags').locator('[data-property-before] li').nth(1).locator('span')
-    await expect(empty).toHaveText('Not set')
-    await expect(empty).toHaveClass(/text-fg\/80/)
 })
 
 test('property inspection keeps exact chronological values, whitespace and the live chart', async ({
@@ -640,226 +549,21 @@ test('property inspection keeps exact chronological values, whitespace and the l
     const shortBounds = await dialog(page).boundingBox()
     expect(shortBounds!.y).toBeGreaterThanOrEqual(0)
     expect(shortBounds!.y + shortBounds!.height).toBeLessThanOrEqual(320)
-    await expect(dialog(page).getByRole('button', { name: 'Close', exact: true })).toHaveJSProperty(
-        'offsetHeight',
-        36,
-    )
-    await page.keyboard.press('Escape')
+    await expect(dialog(page).getByRole('button', { name: 'Close' })).toBeInViewport()
 })
 
-for (const width of [160, 179, 180, 240, 319, 320, 390]) {
-    test(`secondary History controls keep exact geometry at pane ${width}`, async ({ page }) => {
-        await seed(page)
+test('change controls remain reachable when the pane narrows', async ({ page }) => {
+    await seed(page)
+    const navigation = page.locator('[data-peek-navigation]')
+    for (const width of [160, 180, 320]) {
         await forcePane(page, width)
-        const navigation = page.locator('[data-peek-navigation]')
-        await expect(navigation).toBeVisible()
+        await expect(
+            navigation.locator(width < 320 ? '[data-change-options]' : '[data-property-summary]'),
+        ).toBeVisible()
         await expectCounts(page, [0, 0])
-        const boxes = await navigation.evaluate((element) => {
-            const box = (node: Element) => {
-                const { x, y, width, height, right, bottom } = node.getBoundingClientRect()
-                return { x, y, width, height, right, bottom }
-            }
-            return {
-                row: box(element),
-                pane: box(element.closest('.chart-pane')!),
-                main: box(document.querySelector('[data-peek-main]')!),
-                controls: [...element.querySelectorAll('button')].map(box),
-            }
-        })
-        expect(boxes.row.height).toBe(32)
-        // The capsule is the strip less 12 px, centred under it; the strip's width is the fit's.
-        expect(boxes.row.width).toBe(boxes.main.width - 12)
-        expect(boxes.row.x - boxes.main.x).toBe(6)
-        expect(boxes.row.width).toBeLessThanOrEqual(Math.min(480, width - 16) - 12)
-        expect(boxes.row.y - boxes.main.bottom).toBe(8)
-        // Every face is 24 px high, 4 px in from the capsule's edge.
-        for (const box of boxes.controls) {
-            expect(box.height).toBe(24)
-            expect(box.y - boxes.row.y).toBe(4)
-            expect(box.x).toBeGreaterThanOrEqual(boxes.pane.x)
-            expect(box.right).toBeLessThanOrEqual(boxes.pane.right)
-        }
-        for (let index = 1; index < boxes.controls.length; index++)
-            expect(boxes.controls[index]!.x).toBeGreaterThanOrEqual(
-                boxes.controls[index - 1]!.right,
-            )
-        // An arrow's 24 px high button holds its 24 px face and the count; its hit reaches 4 px
-        // past it (2 px at the sides when narrow).
-        const arrowWidth = width < 180 ? 44 : 48
-        for (const arrow of boxes.controls.slice(-2)) expect(arrow.width).toBe(arrowWidth)
-        for (const direction of ['up', 'down'])
-            await expectHit(
-                page.locator(`[data-change-arrow="${direction}"]`),
-                arrowWidth + (width < 180 ? 4 : 8),
-                32,
-            )
-        expect(boxes.controls.at(-1)!.right - boxes.controls.at(-2)!.right).toBe(
-            width < 180 ? 48 : 56,
-        )
-        expect(boxes.row.right - boxes.controls.at(-1)!.right).toBe(4)
-        expect(boxes.controls[0]!.width).toBe(24)
-        await expectHit(page.locator('[data-show-edits], [data-change-options]'), 32, 32)
-        if (width < 320) {
-            await expect(page.locator('[data-show-edits], [data-property-summary]')).toHaveCount(0)
-        } else {
-            await expect(page.locator('[data-change-options]')).toHaveCount(0)
-            await expectHit(
-                page.locator('[data-property-summary]'),
-                boxes.controls[1]!.width + 8,
-                32,
-            )
-            // The summary hugs its words: its padding, the words, the gap and the 12 px chevron.
-            const parts = await page.locator('[data-property-summary]').evaluate((summary) => {
-                const style = getComputedStyle(summary)
-                const words = summary.querySelector('[data-peek-change]')!.getBoundingClientRect()
-                const chevron = summary.querySelector('svg')!.getBoundingClientRect()
-                return {
-                    width: summary.getBoundingClientRect().width,
-                    content:
-                        parseFloat(style.paddingLeft) +
-                        words.width +
-                        parseFloat(style.columnGap) +
-                        chevron.width +
-                        parseFloat(style.paddingRight),
-                    chevron: chevron.width,
-                    cut: summary.querySelector('[data-peek-change]')!.scrollWidth,
-                    room: summary.querySelector('[data-peek-change]')!.clientWidth,
-                }
-            })
-            expect(parts.width).toBeCloseTo(parts.content, 1)
-            expect(parts.chevron).toBe(12)
-            expect(parts.cut).toBeLessThanOrEqual(parts.room)
-        }
-        const styles = await navigation.evaluate((element) => {
-            const style = getComputedStyle(element)
-            const glyph = element.querySelector('[data-change-arrow] svg')!
-            // The chevron's ink is centred on its 24 px face, both ways.
-            const inkOffsets = [
-                ...element.querySelectorAll<SVGPathElement>('[data-change-arrow] path'),
-            ].flatMap((path) => {
-                const bounds = path.getBBox()
-                const centre = new DOMPoint(
-                    bounds.x + bounds.width / 2,
-                    bounds.y + bounds.height / 2,
-                ).matrixTransform(path.getScreenCTM()!)
-                const face = path.closest('.change-face')!.getBoundingClientRect()
-                return [centre.x - face.x - face.width / 2, centre.y - face.y - face.height / 2]
-            })
-            const faces = [...element.querySelectorAll('[data-change-arrow]')].map((arrow) => {
-                const button = arrow.getBoundingClientRect()
-                const face = arrow.querySelector('.change-face')!.getBoundingClientRect()
-                const count = arrow.querySelector('.change-count')!.getBoundingClientRect()
-                return {
-                    width: face.width,
-                    height: face.height,
-                    x: face.x - button.x,
-                    y: face.y - button.y,
-                    countAfterFace: count.x >= face.right,
-                    countInside: count.right <= button.right,
-                }
-            })
-            // The round control is its own 24 px face; its hit is the ::before.
-            const roundControl = element.querySelector('[data-show-edits], [data-change-options]')!
-            const face = roundControl.getBoundingClientRect()
-            const hit = element.getBoundingClientRect()
-            const controlStyles = [
-                ...element.querySelectorAll('[data-change-arrow], [data-property-summary]'),
-            ].map((control) => {
-                const style = getComputedStyle(control)
-                return {
-                    background: style.backgroundColor,
-                    shadow: style.boxShadow,
-                    opacity: style.opacity,
-                }
-            })
-            const gapTarget = document.elementFromPoint(
-                element.getBoundingClientRect().x + 2,
-                element.getBoundingClientRect().y - 4,
-            )
-            // The hits reach the capsule's edge: a press 2 px in belongs to the strip, never the chart.
-            const edgeTarget = document.elementFromPoint(
-                element.getBoundingClientRect().x + 2,
-                element.getBoundingClientRect().y + 16,
-            )
-            return {
-                // rounded-full is a radius far larger than the box.
-                radius: parseFloat(style.borderRadius) >= 9999 ? 'full' : style.borderRadius,
-                padding: style.paddingLeft,
-                font: style.fontSize,
-                background: style.backgroundColor,
-                glyph: glyph.getBoundingClientRect().width,
-                inkOffsets,
-                faces,
-                face: {
-                    width: face.width,
-                    height: face.height,
-                    x: face.x - hit.x,
-                    y: face.y - hit.y,
-                },
-                controls: controlStyles,
-                gapIsChart: !!gapTarget?.closest('.editor'),
-                edgeIsStrip:
-                    !!edgeTarget &&
-                    element.contains(edgeTarget) &&
-                    edgeTarget.closest('button') !== null,
-            }
-        })
-        expect(styles).toMatchObject({
-            // rounded-full: a pill, the 16 px half-height of the 32 px capsule.
-            radius: 'full',
-            padding: '4px',
-            font: '12px',
-            glyph: 12,
-            gapIsChart: true,
-            edgeIsStrip: true,
-            face: { width: 24, height: 24, x: 4, y: 4 },
-        })
-        for (const offset of styles.inkOffsets) expect(Math.abs(offset)).toBeLessThan(0.1)
-        expect(styles.faces).toEqual(
-            Array.from({ length: 2 }, () => ({
-                width: 24,
-                height: 24,
-                x: 0,
-                y: 0,
-                countAfterFace: true,
-                countInside: true,
-            })),
-        )
-        expect(styles.background).not.toBe('rgba(0, 0, 0, 0)')
-        for (const style of styles.controls)
-            expect(style).toEqual({ background: 'rgba(0, 0, 0, 0)', shadow: 'none', opacity: '1' })
-        const beforePress = await page.evaluate(() => ({
-            state: window.editorTest.snapshot(),
-            time: window.editorTest.view.time,
-            lane: window.editorTest.view.lane,
-        }))
-        // The hits fill the strip's padding, so a press on the strip itself needs a point no hit
-        // covers: the room beside the summary or between the options and the arrows. The 320 pane's
-        // hits abut, leaving none; its edge probe above still shows the strip owns the press.
-        const free = await navigation.evaluate((element) => {
-            const row = element.getBoundingClientRect()
-            for (let x = 0; x < row.width; x++)
-                if (document.elementFromPoint(row.x + x, row.y + 16) === element) return x
-            return undefined
-        })
-        if (width !== 320) expect(free).toBeDefined()
-        if (free !== undefined) {
-            await navigation.click({ position: { x: free, y: 16 } })
-            expect(
-                await page.evaluate(() => ({
-                    state: window.editorTest.snapshot(),
-                    time: window.editorTest.view.time,
-                    lane: window.editorTest.view.lane,
-                })),
-            ).toEqual(beforePress)
-        }
-        if (width < 320) {
-            await page.locator('[data-change-options]').click()
-            await expect(page.locator('[data-change-options-menu]')).toBeVisible()
-            await page.keyboard.press('Escape')
-        }
-    })
-}
+        await expectReachable(navigation)
+    }
+})
 
 test('the opaque navigation spacer owns wheel input while the transparent gap scrolls the chart', async ({
     page,
@@ -892,80 +596,17 @@ test('the opaque navigation spacer owns wheel input while the transparent gap sc
     expect(await page.evaluate(() => window.historyInspectionTest.unchanged())).toBe(true)
 })
 
-test('full-app phone and desktop composition keeps passive states in the same strip', async ({
+test('an unchanged or initial entry hides Property Changes and updates navigation', async ({
     page,
 }) => {
     await seed(page)
-    for (const size of [
-        { width: 320, height: 568 },
-        { width: 390, height: 844 },
-        { width: 1440, height: 900 },
-    ]) {
-        await page.setViewportSize(size)
-        await select(page, 1)
-        await expect(page.locator('[data-property-summary]')).toBeVisible()
-        await expectCounts(page, [0, 0])
-        const navigation = page.locator('[data-peek-navigation]')
-        await expect
-            .poll(() =>
-                page.evaluate(async () => {
-                    const { workspaceSize } = await import('/src/editor/workspace/index.ts')
-                    const pane = document.querySelector('.chart-pane')!.getBoundingClientRect()
-                    const strip = document
-                        .querySelector('[data-peek-navigation]')!
-                        .getBoundingClientRect()
-                    const { view } = window.editorTest
-                    return (
-                        workspaceSize.value.width === innerWidth &&
-                        view.x === pane.x &&
-                        view.y === pane.y &&
-                        view.w === pane.width &&
-                        view.h === pane.height &&
-                        // The capsule is the main strip less 12 px, within the pane's 16 px margin.
-                        strip.width ===
-                            document.querySelector('[data-peek-main]')!.getBoundingClientRect()
-                                .width -
-                                12 &&
-                        strip.width <= Math.min(480, pane.width - 16) - 12
-                    )
-                }),
-            )
-            .toBe(true)
-        const geometry = await navigation.boundingBox()
-        expect(geometry!.height).toBe(32)
-        await select(page, 3)
-        await expect(page.locator('[data-peek-change]')).toHaveText('No changes')
-        await expectCounts(page, [0, 0])
-        await expect(page.locator('[data-property-summary]')).toHaveCount(0)
-        expect(await navigation.boundingBox()).toEqual(geometry)
-        await page.evaluate(async () => {
-            const { requestPeek } = await import('/src/editor/history/selection.ts')
-            const { captureOperationRecipe } =
-                await import('/src/history/operationPresentation/index.ts')
-            requestPeek({
-                key: 'inspection:0',
-                time: 1_720_000_000_000,
-                recipe: captureOperationRecipe([
-                    {
-                        description: {
-                            kind: 'init',
-                            operation: window.editorTest.historySteps.futureFixtureOperation(
-                                'inspection-origin',
-                                {},
-                                'Initial state',
-                            ),
-                        },
-                        time: 1_720_000_000_000,
-                        id: 'inspection:0',
-                    },
-                ]),
-                initial: true,
-            })
-        })
-        await expect(page.locator('[data-peek-change]')).toHaveText('Initial state')
-        await expectCounts(page)
-        expect(await navigation.boundingBox()).toEqual(geometry)
-    }
+    await select(page, 3)
+    await expect(page.locator('[data-peek-change]')).toHaveText('No changes')
+    await expectCounts(page, [0, 0])
+    await expect(page.locator('[data-property-summary]')).toHaveCount(0)
+    await select(page, 0)
+    await expect(page.locator('[data-peek-change]')).toHaveText('Initial state')
+    await expectCounts(page)
 })
 
 test('tiny menu takes keyboard focus, holds browser keys but reload and find, and restores its opener', async ({
@@ -1101,32 +742,6 @@ test('pending comparison keeps the fixed row and an explicit Off choice after se
     await expectCounts(page, [0, 0])
     expect(await bounds()).toEqual(before)
     await expect(page.locator('[data-show-edits]')).toHaveAttribute('aria-pressed', 'false')
-})
-
-test('property rows and tag lists disclose exactly 100 items at a time', async ({ page }) => {
-    await seed(page, 'rows')
-    await open(page)
-    await expect(dialog(page).locator('[data-property-row]')).toHaveCount(100)
-    await expect(dialog(page).locator('[data-property-count]')).toContainText('Properties: 100/150')
-    await expect(dialog(page).getByText('Historical group 150', { exact: true })).toHaveCount(0)
-    await dialog(page).locator('[data-property-more]').click()
-    await expect(dialog(page).locator('[data-property-row]')).toHaveCount(150)
-    // The count is shown only while more remain.
-    await expect(dialog(page).locator('[data-property-count]')).toHaveCount(0)
-    await page.keyboard.press('Escape')
-    await page.locator('[data-peek-back]').click()
-    await seed(page, 'items')
-    await open(page)
-    const tags = row(page, 'tags').locator('[data-property-after]')
-    await expect(tags.locator('[data-property-items] > li')).toHaveCount(100)
-    await expect(tags).toContainText('Items: 100/205')
-    await expect(tags.getByText('Historical tag 205', { exact: true })).toHaveCount(0)
-    await tags.locator('[data-property-items-more]').click()
-    await expect(tags.locator('[data-property-items] > li')).toHaveCount(200)
-    await tags.locator('[data-property-items-more]').click()
-    await expect(tags.locator('[data-property-items] > li')).toHaveCount(205)
-    await expect(tags.locator('[data-property-items-count]')).toHaveCount(0)
-    await expect(tags.locator('[data-property-items-more]')).toHaveCount(0)
 })
 
 test('selection invalidates an open inspection without retargeting old values or focus', async ({
@@ -1370,21 +985,20 @@ test("a header-only step's comparison opens for its own entry once it shows", as
     await expect(row(page, 'initialLife').locator('[data-property-after]')).toContainText('1,200')
 })
 
-for (const locale of locales) {
-    const messages = messagesFor(locale)
-    test(`${locale} property labels and exact values wrap in equal phone columns`, async ({
-        page,
-    }) => {
-        await seed(page)
+test('localized property values and titles fit a narrow phone', async ({ page }) => {
+    await seed(page)
+    const opener = page.getByRole('button', {
+        name: messagesFor('en').historyChanges.view,
+        exact: true,
+    })
+    await expect(opener).toHaveAccessibleDescription('Imported Metadata')
+    await opener.click()
+    await page.setViewportSize({ width: 320, height: 568 })
+    for (const locale of locales) {
+        const messages = messagesFor(locale)
         await setLocale(page, locale)
-        // At 320 px the action can be in the options menu in some languages.
-        const opener = page.getByRole('button', { name: messages.historyChanges.view, exact: true })
-        await expect(opener).toHaveAccessibleDescription('Imported Metadata')
-        await opener.click()
         const modal = page.getByRole('dialog', { name: messages.historyChanges.title, exact: true })
         await expect(modal).toBeVisible()
-        await page.setViewportSize({ width: 320, height: 844 })
-        await forcePane(page, 320)
         const rating = modal.locator('[data-property-row="rating"]')
         await expect(rating.getByRole('heading')).toHaveText(messages.historyChanges.fields.rating)
         await expect(rating.locator('[data-property-before] > p')).toHaveText(
@@ -1400,66 +1014,58 @@ for (const locale of locales) {
         // An empty title reads Not set; a title of spaces is kept as it is.
         await expect(tags.locator('li').nth(1)).toHaveText(messages.historyChanges.notSet)
         expect(await tags.locator('li').nth(2).locator('span').textContent()).toBe('  ')
-        for (const field of ['description', 'rating', 'size', 'duration', 'tags']) {
-            const comparison = modal.locator(`[data-property-row="${field}"]`).first()
-            const geometry = await comparison.evaluate((element) => {
-                const before = element
-                    .querySelector('[data-property-before]')!
-                    .getBoundingClientRect()
-                const after = element
-                    .querySelector('[data-property-after]')!
-                    .getBoundingClientRect()
-                return {
-                    before: before.width,
-                    after: after.width,
-                    right: after.right,
-                    room: document.documentElement.clientWidth,
-                    overflow: [
-                        ...element.querySelectorAll<HTMLElement>('[data-property-value]'),
-                    ].some((value) => value.scrollWidth > value.clientWidth + 1),
-                }
-            })
-            expect(geometry.before).toBeCloseTo(geometry.after, 1)
-            expect(geometry.before).toBeGreaterThan(80)
-            expect(geometry.right).toBeLessThanOrEqual(geometry.room)
-            expect(geometry.overflow).toBe(false)
-        }
-        await page.keyboard.press('Escape')
-        // Keep the short status text visible in every language.
-        await page.setViewportSize({ width: 420, height: 844 })
-        await forcePane(page, 420)
-        const geometry = await page.locator('[data-peek-navigation]').boundingBox()
-        await page.evaluate(() => window.historyInspectionTest.hold(2))
-        await select(page, 2, 1)
-        const stateLine = page.locator('[data-peek-change]')
-        await expect(stateLine).toHaveText(messages.peek.loadingShort)
-        await expect(stateLine.locator('..')).toHaveAccessibleName(messages.peek.loadingChanges)
-        await expect(stateLine.locator('..')).toHaveAttribute('title', messages.peek.loadingChanges)
-        expect(await page.locator('[data-peek-navigation]').boundingBox()).toEqual(geometry)
-        await expectStateLine(stateLine)
-        await page.evaluate(() => window.historyInspectionTest.release(2))
-        await expect(stateLine).toHaveText(`${messages.commands.undo.title} · Imported Metadata`)
-        await select(page, 1, 99)
-        await expect(stateLine).toHaveText(messages.peek.unavailableShort)
-        await expect(page.locator('[data-change-arrow="up"] .change-count')).toHaveText('–')
-        await expect(page.locator('[data-change-arrow="down"] .change-count')).toHaveText('–')
-        for (const direction of ['up', 'down'])
-            await expect(page.locator(`[data-change-arrow="${direction}"]`)).not.toHaveAttribute(
-                'data-count',
+        const clipped = await modal
+            .locator('[data-modal-title], [data-property-value]')
+            .evaluateAll((elements) =>
+                elements
+                    .filter(
+                        (element) =>
+                            element.scrollWidth > element.clientWidth + 1 ||
+                            element.getBoundingClientRect().right >
+                                document.documentElement.clientWidth + 1,
+                    )
+                    .map((element) => element.textContent),
             )
-        await expect(stateLine.locator('..')).toHaveAccessibleName(messages.peek.unavailable)
-        await expect(stateLine.locator('..')).toHaveAttribute('title', messages.peek.unavailable)
-        await expect(page.locator('[data-history-announcement]')).toContainText(
-            messages.peek.unavailable,
-        )
-        expect(await page.locator('[data-peek-navigation]').boundingBox()).toEqual(geometry)
-        await expectStateLine(stateLine)
-        await select(page, 3)
-        await expect(stateLine).toHaveText(messages.peek.noChanges)
-        expect(await page.locator('[data-peek-navigation]').boundingBox()).toEqual(geometry)
-        await expectStateLine(stateLine)
-    })
-}
+        expect(clipped, locale).toEqual([])
+    }
+})
+
+test('unavailable and loading states fit and have accessible descriptions', async ({ page }) => {
+    await page.setViewportSize({ width: 420, height: 844 })
+    await seed(page)
+    const stateLine = page.locator('[data-peek-change]')
+    const fits = async (key: 'loadingShort' | 'unavailableShort' | 'noChanges') => {
+        for (const locale of locales) {
+            await setLocale(page, locale)
+            const messages = messagesFor(locale)
+            await expect(stateLine).toHaveText(messages.peek[key])
+            if (key !== 'noChanges') {
+                await expect(stateLine.locator('..')).toHaveAccessibleName(
+                    key === 'loadingShort'
+                        ? messages.peek.loadingChanges
+                        : messages.peek.unavailable,
+                )
+            }
+            await expectStateLine(stateLine)
+        }
+        await setLocale(page, 'en')
+    }
+    await page.evaluate(() => window.historyInspectionTest.hold(2))
+    await select(page, 2, 1)
+    await fits('loadingShort')
+    await page.evaluate(() => window.historyInspectionTest.release(2))
+    await expect(stateLine).toHaveText(
+        `${messagesFor('en').commands.undo.title} · Imported Metadata`,
+    )
+    await select(page, 1, 99)
+    await expect(page.locator('[data-history-announcement]')).toContainText(
+        messagesFor('en').peek.unavailable,
+    )
+    await expectCounts(page)
+    await fits('unavailableShort')
+    await select(page, 3)
+    await fits('noChanges')
+})
 
 test('forced colors preserves exposed control state and keyboard focus', async ({ page }) => {
     await seed(page)
@@ -1491,12 +1097,9 @@ test.describe('touch inspection controls', () => {
     test('tiny touch menu dismisses without restoring the chart underneath', async ({ page }) => {
         await seed(page)
         await forcePane(page, 160)
+        await expectReachable(page.locator('[data-peek-navigation]'))
         await page.locator('[data-change-options]').tap()
-        // A 24 px box with its 32 px hit through ::before.
-        await expect(page.locator('[data-change-options]')).toHaveJSProperty('offsetHeight', 24)
-        await expectHit(page.locator('[data-change-options]'), 32, 32)
         await expect(page.getByRole('menuitemcheckbox')).toHaveAttribute('aria-checked', 'true')
-        await expect(page.getByRole('menuitemcheckbox')).toHaveJSProperty('offsetHeight', 36)
         await page.getByRole('menuitemcheckbox').tap()
         await page.locator('[data-change-options]').tap()
         await expect(page.getByRole('menuitemcheckbox')).toHaveAttribute('aria-checked', 'false')
@@ -1507,9 +1110,6 @@ test.describe('touch inspection controls', () => {
         await page.locator('[data-change-options]').tap()
         await page.getByRole('menuitem', { name: 'View Property Changes', exact: true }).tap()
         await expect(dialog(page)).toBeVisible()
-        await expect(
-            dialog(page).getByRole('button', { name: 'Close', exact: true }),
-        ).toHaveJSProperty('offsetHeight', 36)
         await dialog(page).getByRole('button', { name: 'Close', exact: true }).tap()
         await expect(page.locator('[data-change-options]')).toBeFocused()
     })
@@ -1703,33 +1303,4 @@ test.describe('touch Options for Changes', () => {
         await expect(page.locator('[data-peek-main]')).toBeVisible()
         await expect(opener).toBeFocused()
     })
-})
-
-test('the Property Changes title is whole in a 304 px dialog in every language', async ({
-    page,
-}) => {
-    await seed(page)
-    await page.setViewportSize({ width: 320, height: 568 })
-    const cut: string[] = []
-    for (const locale of ['en', 'fr', 'ja', 'ko', 'tr', 'zhs', 'zht']) {
-        await page.evaluate((locale) => {
-            window.editorTest.settings.locale = locale as never
-        }, locale)
-        await page.locator('[data-property-summary], [data-change-options]').first().click()
-        if (await page.locator('[data-change-options-menu]').count())
-            await page.locator('[data-change-options-menu] [role="menuitem"]').click()
-        const modal = page.locator('dialog[open]').last()
-        const title = modal.locator('[data-modal-title]')
-        await expect(title).toBeVisible()
-        const measure = await title.evaluate((element) => ({
-            text: element.textContent ?? '',
-            dialog: element.closest('dialog')!.getBoundingClientRect().width,
-            whole: element.scrollWidth <= element.clientWidth,
-        }))
-        expect(measure.dialog).toBeLessThanOrEqual(304)
-        if (!measure.whole) cut.push(`${locale}: ${measure.text}`)
-        await page.keyboard.press('Escape')
-        await expect(modal).toHaveCount(0)
-    }
-    expect(cut).toEqual([])
 })

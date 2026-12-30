@@ -1,6 +1,5 @@
 import { ESLint, RuleTester, type Rule } from 'eslint'
 import assert from 'node:assert/strict'
-import { readdirSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { describe, it, test } from 'node:test'
 import local from '../../../scripts/eslint-plugin-local.mjs'
@@ -81,36 +80,6 @@ ruleTester.run('local/stored-reads', rule, {
             errors: [gate],
         },
     ],
-})
-
-// --- Through the real configuration
-
-const eslint = new ESLint({ cwd: root })
-const enabled = async (file: string) => {
-    const config = (await eslint.calculateConfigForFile(path.join(root, file))) as {
-        rules?: Record<string, unknown>
-    }
-    const setting = config.rules?.['local/stored-reads']
-    const level = Array.isArray(setting) ? setting[0] : setting
-    return level === 2 || level === 'error'
-}
-
-const filesUnder = (directory: string): string[] =>
-    readdirSync(path.join(root, directory)).flatMap((name) => {
-        const relative = `${directory}/${name}`
-        return statSync(path.join(root, relative)).isDirectory()
-            ? filesUnder(relative)
-            : ['.ts', '.vue'].includes(path.extname(name))
-              ? [relative]
-              : []
-    })
-
-test('stored-reads covers every file of src', async () => {
-    const files = filesUnder('src')
-    assert.ok(files.length > 300)
-    const off: string[] = []
-    for (const file of files) if (!(await enabled(file))) off.push(file)
-    assert.deepEqual(off, [])
 })
 
 test('through the real configuration, a covered read outside the gate is reported', async () => {

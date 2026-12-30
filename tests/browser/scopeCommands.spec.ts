@@ -196,9 +196,6 @@ for (const [device, options] of Object.entries({
             await expect(
                 panel.getByRole('button', { name: 'Show Third', exact: true }),
             ).toBeEnabled()
-            // For review screenshots, e.g. SCOPE_SHOTS=/tmp/shots.
-            const shots = process.env.SCOPE_SHOTS
-            if (shots) await page.screenshot({ path: `${shots}/scope-all-${device}.png` })
         })
     })
 }

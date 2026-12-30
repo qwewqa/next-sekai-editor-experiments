@@ -256,8 +256,7 @@ test("a continuation copies only the five blocks of its parent's stored window",
     )
     await page.flusher.flush()
     assert.deepEqual(page.errors, [])
-    const copied = page.reports.at(-1)!.stats.rowsByStore.stackBlocks ?? 0
-    assert.equal(copied, 5)
+    assert.equal(page.reports.at(-1)!.stats.stackBlocks, 5)
     // The next edit rewrites one block, as any flush does.
     page.flusher.append(
         { kind: 'edit', step: editStep(futureFixtureOperation('And another')) },
@@ -265,7 +264,7 @@ test("a continuation copies only the five blocks of its parent's stored window",
         true,
     )
     await page.flusher.flush()
-    assert.equal(page.reports.at(-1)!.stats.rowsByStore.stackBlocks, 1)
+    assert.equal(page.reports.at(-1)!.stats.stackBlocks, 1)
     assert.deepEqual(checkStored(world.memory), [])
 })
 
@@ -288,7 +287,7 @@ test('a reload takes its session up again: no new row, and its next entry follow
     assert.equal(rows(world, 'sessions').size, 1)
     assert.deepEqual(kinds(world, session.id), ['1 init', '2 edit', '3 edit'])
     // The stored blocks were read back: the flush rewrites only the one it touches.
-    assert.equal(page.reports.at(-1)!.stats.rowsByStore.stackBlocks, 1)
+    assert.equal(page.reports.at(-1)!.stats.stackBlocks, 1)
     const stored = storedStack(world, session.id)
     assert.deepEqual(stackMismatches(stored, replay(storedEntries(world, session.id))), [])
     assert.deepEqual(checkStored(world.memory), [])

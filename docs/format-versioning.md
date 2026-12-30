@@ -163,7 +163,7 @@ The canonical v1 fixtures below follow the current writer. The separate immutabl
 
 **Only what v1 can write is frozen.** Content a v1 build cannot write (a newer `levelVersion`, a `parts` key, an unknown choice value) is not a v1 artifact. Its correct reading changes when a later version defines it, so a frozen copy would pin the wrong behavior. v1's rules for such content are in the crafted reader tests (`tests/local/nxsp/read.test.ts` and the agreement probes). Tests that need such a file make it from a fixture when they run.
 
-**How the fixtures were made.** `npm run fixtures:v1` (`tests/fixtures-v1/write.fixtures.ts`) ran the scenario in Chromium before the v0.6.0 tag. The release check compared the last format change with `FIXTURES_CONFIRMED_AT` in `tests/local/fixturesV1Pins.ts`. That file also pins the build and the digest of each set's `SHA256SUMS`. Do not regenerate the frozen sets.
+**How the fixtures were made.** The v0.6.0 fixture writer ran the scenario in Chromium. The writer and its Playwright configuration are on the `v0.6.0` tag. [fixturesV1Pins.ts](../tests/local/fixturesV1Pins.ts) pins the build and the digest of each set's `SHA256SUMS`. Do not regenerate the frozen sets.
 
 **A gap found later** (a state the scenario did not reach) is filled from the `v0.6.0` tag, never a later build, which would write its own format:
 1. Branch from the `v0.6.0` tag.

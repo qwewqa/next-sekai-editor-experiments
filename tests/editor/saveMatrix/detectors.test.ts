@@ -1,17 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { check, type Facts } from './invariants'
-import { FAULTS, FILES, PATHS, runCell } from './matrix'
-import { bytesOf, createWorld, startsWith } from './world'
+import { FAULTS, PATHS, runCell } from './matrix'
+import { createWorld } from './world'
 
 // Negative controls for the fault matrix: each invariant check must be able to fail, and the
 // baseline cells must really reach the picker and write, or a clean matrix would prove nothing.
 
-const facts: Facts = {}
-const invariants = async (
-    world: Awaited<ReturnType<typeof createWorld>>,
-    extra: Partial<Facts> = {},
-) => (await check(world, { ...facts, ...extra })).map((v) => v.invariant)
+const invariants = async (world: Awaited<ReturnType<typeof createWorld>>, facts: Facts = {}) =>
+    (await check(world, facts)).map((v) => v.invariant)
 
 test('I1 sees a picked file left empty with no failure shown for it', async () => {
     const world = await createWorld()
@@ -22,7 +19,7 @@ test('I1 sees a picked file left empty with no failure shown for it', async () =
     world.dialogs.push({ kind: 'notFound', args: ['own.nxsp'], lockHeld: false })
     assert.deepEqual(await invariants(world), ['I1'])
     world.dialogs.push({ kind: 'failed', args: ['other.nxsp'], lockHeld: false, emptied: true })
-    assert.deepEqual(await invariants(world), ['info:emptied'])
+    assert.deepEqual(await invariants(world), [])
 })
 
 test('I2 sees a picked file written without nse-bind exclusive', async () => {
@@ -93,20 +90,13 @@ test('the baseline cells reach their picker and write, and a Save cancelled in i
     const none = FAULTS.find((f) => f.id === 'none')!
     const dismissed = FAULTS.find((f) => f.id === 'dialog-cancelled')!
     for (const id of ['save-as', 'separate', 'notfound-saveas', 'save-to-file', 'export']) {
-        const result = await runCell(byId(id), { id: 'unknown', picks: ['unknown'] }, none)
-        assert.deepEqual(
-            result.violations.map((v) => v.invariant).filter((x) => x !== 'info:emptied'),
-            [],
-            id,
-        )
-        assert.match(result.outcome, /\| unknown\.nxsp \|/, `${id} wrote the picked file`)
+        const result = await runCell(byId(id), 'unknown', none)
+        assert.deepEqual(result.violations, [], id)
+        assert.deepEqual(result.writes, ['unknown.nxsp'], `${id} wrote the picked file`)
     }
-    const result = await runCell(byId('save-as'), { id: 'dismiss', picks: ['dismiss'] }, dismissed)
+    const result = await runCell(byId('save-as'), 'dismiss', dismissed)
     assert.deepEqual(result.violations, [])
-    assert.equal(result.outcome.split(' | ')[1], '')
-    assert.ok(FILES.dismiss)
-    void startsWith
-    void bytesOf
+    assert.deepEqual(result.writes, [])
 })
 
 test("I9 sees a file bound to two chains, or bound and another chain's Export target", async () => {

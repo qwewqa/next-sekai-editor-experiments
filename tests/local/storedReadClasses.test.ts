@@ -92,17 +92,14 @@ const CLASSES = {
     // Test hooks.
     testHandleReads: 'test',
     testPut: 'test',
-    testPutUnacknowledged: 'test',
     testGet: 'test',
     testCrash: 'test',
-    testPoint: 'test',
     testPutThrough: 'test',
     testLocation: 'test',
     testArmCrash: 'test',
     testRows: 'test',
     testDamage: 'test',
     testThin: 'test',
-    testSaveHooks: 'test',
 } as const satisfies Record<keyof StorageHandlers, Class>
 
 /** The handler modules `storage.worker.ts` spreads, each with the factory that makes them. */

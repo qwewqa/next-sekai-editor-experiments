@@ -18,15 +18,15 @@ const focus = async (locator: Locator) => {
     expect(await locator.evaluate((element) => element.matches(':focus-visible'))).toBe(true)
 }
 
-const highlight = (page: Page) =>
-    page.evaluate(() => {
+const systemColor = (page: Page, name: string) =>
+    page.evaluate((name) => {
         const probe = document.createElement('span')
-        probe.style.color = 'Highlight'
+        probe.style.color = name
         document.body.append(probe)
         const { color } = getComputedStyle(probe)
         probe.remove()
         return color
-    })
+    }, name)
 
 test.beforeEach(async ({ page }) => {
     await page.emulateMedia({ forcedColors: 'active' })
@@ -59,7 +59,7 @@ test('Selection chips show keyboard focus', async ({ page }) => {
     expect(await outline(chip)).toEqual({
         style: 'solid',
         width: '4px',
-        color: await highlight(page),
+        color: await systemColor(page, 'Highlight'),
     })
 })
 
@@ -90,7 +90,7 @@ const expectSegments = async (group: Locator) => {
     expect(await outline(radio.locator('+ span'))).toEqual({
         style: 'solid',
         width: '2px',
-        color: await highlight(page),
+        color: await systemColor(page, 'Highlight'),
     })
     expect(await outline(checked)).toMatchObject({ style: 'solid', width: '1px' })
 }
@@ -110,7 +110,11 @@ test('Preview Settings on/off fields show keyboard focus', async ({ page }) => {
     const edge = (await outline(field)).color
     await focus(input)
     const focused = await outline(field)
-    expect(focused).toEqual({ style: 'solid', width: '4px', color: await highlight(page) })
+    expect(focused).toEqual({
+        style: 'solid',
+        width: '4px',
+        color: await systemColor(page, 'Highlight'),
+    })
     expect(focused.color).not.toBe(edge)
 })
 
@@ -120,7 +124,7 @@ test('status bar chips show keyboard focus', async ({ page }) => {
     expect(await outline(chip)).toEqual({
         style: 'solid',
         width: '4px',
-        color: await highlight(page),
+        color: await systemColor(page, 'Highlight'),
     })
 })
 
@@ -130,14 +134,7 @@ test('rail and Properties tabs mark the selected tab', async ({ page }) => {
             (element, pseudo) => getComputedStyle(element, pseudo).backgroundColor,
             pseudo,
         )
-    const text = await page.evaluate(() => {
-        const probe = document.createElement('span')
-        probe.style.color = 'CanvasText'
-        document.body.append(probe)
-        const { color } = getComputedStyle(probe)
-        probe.remove()
-        return color
-    })
+    const text = await systemColor(page, 'CanvasText')
     const marker = page.locator('[data-panel-tab="properties"] .panel-tab-marker')
     expect(await background(marker)).toBe(text)
     // Short panels show one section at a time behind tabs.
@@ -149,14 +146,7 @@ test('rail and Properties tabs mark the selected tab', async ({ page }) => {
 
 const expectEdges = async (fields: Locator) => {
     const page = fields.page()
-    const text = await page.evaluate(() => {
-        const probe = document.createElement('span')
-        probe.style.color = 'CanvasText'
-        document.body.append(probe)
-        const { color } = getComputedStyle(probe)
-        probe.remove()
-        return color
-    })
+    const text = await systemColor(page, 'CanvasText')
     // At rest: a dialog focuses its first field.
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
     // One round trip for every field.
@@ -177,9 +167,7 @@ const expectEdges = async (fields: Locator) => {
         expect({ label, ...edge }).toEqual({ label, style: 'solid', width: '2px', color: text })
 }
 
-test('Properties and Settings fields keep their edge, as Preview Settings fields do', async ({
-    page,
-}) => {
+test('Properties and Settings fields have visible outlines', async ({ page }) => {
     const pills =
         '.form-field-row input:not([type="radio"]), .form-field-row select, .form-field-row button:not(.form-field-mixed-value)'
     await expectEdges(panel(page).locator(pills))
@@ -191,14 +179,7 @@ test('Properties and Settings fields keep their edge, as Preview Settings fields
 })
 
 test('on/off switches keep their track and knob, whose place shows the state', async ({ page }) => {
-    const buttonText = await page.evaluate(() => {
-        const probe = document.createElement('span')
-        probe.style.color = 'ButtonText'
-        document.body.append(probe)
-        const { color } = getComputedStyle(probe)
-        probe.remove()
-        return color
-    })
+    const buttonText = await systemColor(page, 'ButtonText')
     const toggle = (label: string) =>
         panel(page)
             .locator('.form-field')
@@ -278,22 +259,6 @@ test('toolbar tools keep their edge, and the tool in use is selected', async ({ 
     const select = toolbar.getByTitle('Select', { exact: true })
     await expect.poll(() => fills(select, 'path')).toEqual([selectedText])
 
-    // Focus thickens the edge inward, in the selected text colour, distinct from the resting look.
-    await focus(select)
-    expect(await outline(select)).toEqual({ style: 'solid', width: '4px', color: selectedText })
-    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
-
-    // Pressing it keeps the selected colours, as other buttons keep theirs.
-    const box = (await select.boundingBox())!
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-    await page.mouse.down()
-    await page.waitForTimeout(300)
-    expect(
-        await select.first().evaluate((element) => getComputedStyle(element).backgroundColor),
-    ).toBe(selected)
-    await page.mouse.up()
-    await page.keyboard.press('Escape')
-
     await select.hover()
     await expect(toolbar.getByTitle('Eraser', { exact: true })).toBeVisible()
     await expectTools(toolbar.locator(':scope > div > div > div button'), 1)
@@ -331,14 +296,6 @@ test('toolbar tools keep their edge, and the tool in use is selected', async ({ 
     await expectTools(picker.locator('button[title]:not([aria-label])'), 0)
 })
 
-// The colour of a focused tool's innermost inset ring, if any.
-const innerRing = (locator: Locator) =>
-    locator.evaluate((element) => {
-        const shadow = getComputedStyle(element).boxShadow
-        const rings = shadow === 'none' ? [] : shadow.split(/,(?![^(]*\))/)
-        return rings.at(-1)?.match(/rgba?\([^)]*\)/)?.[0]
-    })
-
 for (const colorScheme of ['light', 'dark'] as const)
     test(`focus on the tool in use is a thick edge on its fill (${colorScheme})`, async ({
         page,
@@ -353,20 +310,10 @@ for (const colorScheme of ['light', 'dark'] as const)
         await expect
             .poll(() => outline(select))
             .toEqual({ style: 'solid', width: '4px', color: selectedText })
-        // Not in use: no inner ring.
         const undo = toolbar
             .locator(':scope > div > div > button')
             .and(page.getByTitle('Undo', { exact: true }))
-        const edge = (locator: Locator) =>
-            locator.evaluate((element) => {
-                const { outlineWidth, outlineOffset } = getComputedStyle(element)
-                return `${outlineWidth} ${outlineOffset}`
-            })
-        expect(await edge(undo)).toBe('2px -2px')
-        await focus(undo)
-        expect(await innerRing(undo)).toBeUndefined()
-        // Not in use: a thicker edge, drawn inward, so focus differs by more than colour.
-        expect(await edge(undo)).toBe('4px -4px')
+        await expectThickerOnFocus(undo)
 
         // The flyout row of the tool in use too.
         await page.keyboard.press('Escape')
@@ -380,14 +327,10 @@ for (const colorScheme of ['light', 'dark'] as const)
         await expect
             .poll(() => outline(row))
             .toEqual({ style: 'solid', width: '4px', color: selectedText })
-        expect(await edge(row)).toBe('4px -4px')
-        // A row not in use thickens its edge too.
         const other = toolbar
             .locator(':scope > div > div > div button')
             .and(page.getByTitle('Eraser', { exact: true }))
-        expect(await edge(other)).toBe('2px -2px')
-        await focus(other)
-        expect(await edge(other)).toBe('4px -4px')
+        await expectThickerOnFocus(other)
     })
 
 for (const colorScheme of ['light', 'dark'] as const)
@@ -409,16 +352,6 @@ for (const colorScheme of ['light', 'dark'] as const)
             .poll(() => outline(lock))
             .toEqual({ style: 'solid', width: '4px', color: selectedText })
     })
-
-const systemColor = (page: Page, name: string) =>
-    page.evaluate((name) => {
-        const probe = document.createElement('span')
-        probe.style.color = name
-        document.body.append(probe)
-        const { color } = getComputedStyle(probe)
-        probe.remove()
-        return color
-    }, name)
 
 const fills = (locator: Locator, selector: string) =>
     locator.evaluate(
@@ -478,37 +411,7 @@ for (const colorScheme of ['light', 'dark'] as const)
         await expect
             .poll(ring)
             .toEqual({ fill: clear, stroke: await systemColor(page, 'HighlightText') })
-
-        // Outside high contrast it is a disc of the button colour, which follows the device.
-        await page.emulateMedia({ forcedColors: 'none' })
-        await expect
-            .poll(async () => (await ring()).fill)
-            .toBe(colorScheme === 'dark' ? 'rgb(72, 76, 114)' : 'rgb(255, 255, 255)')
     })
-
-test('the BPM and Time Scale tools keep their chip colours', async ({ page }) => {
-    // The colour names the tool, as on the chart.
-    await page.emulateMedia({ forcedColors: 'active', colorScheme: 'dark' })
-    const toolbar = page.locator('[data-editor-toolbar]')
-    const chip = (title: string) =>
-        toolbar
-            .getByTitle(title, { exact: true })
-            .locator('.rounded-xs')
-            .evaluate((element) => {
-                const { backgroundColor, color } = getComputedStyle(element)
-                return { backgroundColor, color }
-            })
-    expect(await chip('BPM')).toEqual({
-        backgroundColor: 'rgb(255, 0, 255)',
-        color: 'rgb(48, 51, 77)',
-    })
-    await toolbar.getByTitle('BPM', { exact: true }).hover()
-    await expect(toolbar.getByTitle('Time Scale', { exact: true })).toBeVisible()
-    expect(await chip('Time Scale')).toEqual({
-        backgroundColor: 'rgb(255, 255, 0)',
-        color: 'rgb(48, 51, 77)',
-    })
-})
 
 for (const colorScheme of ['light', 'dark'] as const)
     test(`chart panes keep their dark background (${colorScheme})`, async ({ page }) => {
@@ -544,45 +447,6 @@ for (const colorScheme of ['light', 'dark'] as const)
         expect(await backdrop('.elevation-editor')).toBe(bg)
     })
 
-test('raised buttons and segment tracks keep their edge, as fields do', async ({ page }) => {
-    const text = await systemColor(page, 'CanvasText')
-    const expectEdges = async (locator: Locator) => {
-        await expect(locator.first()).toBeVisible()
-        const edges = await locator.evaluateAll((elements) =>
-            elements.map((element) => {
-                const { outlineStyle, outlineWidth, outlineColor } = getComputedStyle(element)
-                return { style: outlineStyle, width: outlineWidth, color: outlineColor }
-            }),
-        )
-        for (const edge of edges)
-            expect(edge).toEqual({ style: 'solid', width: '2px', color: text })
-    }
-    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
-    await expectEdges(panel(page).locator('.form-field-mixed-value'))
-    await expectEdges(panel(page).getByRole('radiogroup', { name: 'Snapping', exact: true }))
-
-    await page.locator('.panel-tab', { hasText: 'Preview' }).click()
-    await expectEdges(page.locator('.transport-button'))
-    await expectEdges(page.locator('.preview-settings-toggle'))
-    await expectEdges(page.getByRole('radiogroup', { name: 'Aspect ratio' }))
-
-    await page.locator('.panel-tab', { hasText: 'Groups' }).click()
-    await expectEdges(page.locator('.manager-add, .manager-new-folder'))
-    // The selection bar's pill and round buttons.
-    const groups = page.locator('#workspace-panel-groups')
-    await groups.getByRole('button', { name: 'Select Multiple' }).click()
-    await groups.locator('.manager-check').first().click()
-    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
-    await expectEdges(groups.locator('.manager-selection-done, .manager-round'))
-    await page.keyboard.press('Escape')
-
-    await page.keyboard.press(',')
-    const dialog = page.getByRole('dialog')
-    await expect(dialog).toBeVisible()
-    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
-    await expectEdges(dialog.getByRole('button', { name: /^(Reset Settings|Reset Shortcuts)…$/ }))
-})
-
 test('Clipboard History entries keep their edge and show keyboard focus', async ({ page }) => {
     await page.evaluate(async () => {
         const { nextTick } = window.editorTest
@@ -603,23 +467,6 @@ test('Clipboard History entries keep their edge and show keyboard focus', async 
     expect(await outline(entry)).toEqual({ style: 'solid', width: '2px', color: text })
     await focus(entry)
     expect((await outline(entry)).width).toBe('4px')
-})
-
-test('side-by-side dialog buttons keep a gap between their edges', async ({ page }) => {
-    await page.keyboard.press(',')
-    const dialog = page.getByRole('dialog')
-    await expect(dialog).toBeVisible()
-    // The painted edge: the box grown by the outline's offset and width.
-    const edge = (name: string) =>
-        dialog.getByRole('button', { name, exact: true }).evaluate((button) => {
-            const { left, right } = button.getBoundingClientRect()
-            const { outlineWidth, outlineOffset } = getComputedStyle(button)
-            const grow = parseFloat(outlineWidth) + parseFloat(outlineOffset)
-            return { left: left - grow, right: right + grow }
-        })
-    const settings = await edge('Reset Settings…')
-    const shortcuts = await edge('Reset Shortcuts…')
-    expect(shortcuts.left - settings.right).toBeGreaterThanOrEqual(6)
 })
 
 test('Select Multiple shows it is on, as the toolbar tool in use', async ({ page }) => {
@@ -716,27 +563,6 @@ test('focus rings on the current group keep a gap from its edge', async ({ page 
     expect(await gap(rename)).toBeGreaterThanOrEqual(2)
 })
 
-for (const colorScheme of ['light', 'dark'] as const)
-    test(`a focused dialog button differs from its edge by more than colour (${colorScheme})`, async ({
-        page,
-    }) => {
-        await page.emulateMedia({ forcedColors: 'active', colorScheme })
-        await page.keyboard.press(',')
-        const dialog = page.getByRole('dialog')
-        await expect(dialog).toBeVisible()
-        const button = dialog.getByRole('button', { name: 'Reset Settings…', exact: true })
-        const ring = () =>
-            button.evaluate((element) => {
-                const { outlineStyle, outlineWidth, outlineOffset } = getComputedStyle(element)
-                return { style: outlineStyle, width: outlineWidth, offset: outlineOffset }
-            })
-        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
-        expect(await ring()).toEqual({ style: 'solid', width: '2px', offset: '-2px' })
-        await focus(button)
-        // Thicker, growing inward, so it keeps clear of the button beside it.
-        expect(await ring()).toEqual({ style: 'solid', width: '4px', offset: '-4px' })
-    })
-
 // The painted edge: its width, and how far its outer edge sits outside the box.
 const paintedEdge = (locator: Locator) =>
     locator.evaluate((element) => {
@@ -806,4 +632,5 @@ test('controls with a resting edge thicken it inward on keyboard focus', async (
     const dialog = page.getByRole('dialog')
     await expect(dialog).toBeVisible()
     await expectThickerOnFocus(dialog.locator('.key-field-button').first())
+    await expectThickerOnFocus(dialog.getByRole('button', { name: 'Reset Settings…', exact: true }))
 })

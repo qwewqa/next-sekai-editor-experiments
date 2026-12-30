@@ -344,26 +344,20 @@ test('a jump and the index on a 10,000-entry chain', async () => {
         })
     const page = await seed(sessions)
     const head = sessions.at(-1)!.id
-    let started = performance.now()
     const { pieces, path } = await index(page, { sessionId: head })
-    const indexTime = performance.now() - started
     assert.equal(pieces.length, 40)
     assert.equal(
         pieces.reduce((sum, piece) => sum + piece.count, 0),
         10_000,
     )
     const target = pieces[30]!
-    started = performance.now()
     const [below, above] = await Promise.all([
         read(page, { sessionId: target.sessionId, before: target.newestSeq + 1, limit: 100 }),
         read(page, { sessionId: target.sessionId, after: target.newestSeq, limit: 100, path }),
     ])
-    const jumpTime = performance.now() - started
     assert.equal(below.entries[0]?.seq, target.newestSeq)
     assert.equal(above.entries.length, 100)
     assert.equal(above.newer?.count, 30 * 250 - 100)
-    if (process.env.NSE_MEASURE)
-        console.log(`index ${indexTime.toFixed(1)} ms, jump ${jumpTime.toFixed(1)} ms`)
 })
 
 test('the index and pages reach the oldest day of a chain of 300 visits', async () => {

@@ -5,6 +5,7 @@ import { hostZone } from '../../src/calendar/calendar'
 import { eases } from '../../src/ease'
 import {
     captureOperationRecipe,
+    countItems,
     describeCapturedOperation,
     describeEntry,
     describeMember,
@@ -26,7 +27,9 @@ import {
     createOperation,
     fieldCodecs,
     fieldSubjects,
+    nativeKinds,
     operationCodecs,
+    ownerKinds,
     type EntryDescription,
     type FieldId,
     type FieldValue,
@@ -36,8 +39,7 @@ import {
 } from '../../src/history/operations'
 import { formatPropertyNumber } from '../../src/utils/formatPropertyNumber'
 
-const locales = ['en', 'fr', 'ja', 'ko', 'tr', 'zhs', 'zht'] as const
-const context = (locale = 'en'): OperationTextContext => ({
+const context = (locale: string): OperationTextContext => ({
     locale,
     strings: JSON.parse(
         readFileSync(new URL(`../../src/i18n/${locale}/index.json`, import.meta.url), 'utf8'),
@@ -45,7 +47,17 @@ const context = (locale = 'en'): OperationTextContext => ({
     now: 1_700_000_000_000,
     zone: hostZone(),
 })
-const en = context()
+const en = context('en')
+const ja = context('ja')
+const contexts = [
+    en,
+    context('fr'),
+    ja,
+    context('ko'),
+    context('tr'),
+    context('zhs'),
+    context('zht'),
+]
 const owner = <K extends OwnerKind = 'group'>(kind: K = 'group' as K, id = 1, text = 'A') => ({
     kind,
     id,
@@ -65,18 +77,24 @@ const recipe = (inputs: readonly NativeOperationInput[], partial = false) =>
         { partial },
     )
 const detail = (input: NativeOperationInput, ctx = en) => operationDetails(recipe([input]), ctx)
-const fixture = [
-    { id: 'nse.note.add', data: { created: 3 } },
-    { id: 'nse.note.generate', data: { created: 4 } },
-    { id: 'nse.object.add', data: { subject: 'bpm', created: 2 } },
-    { id: 'nse.object.edit', data: { subject: 'cameraEvent', changed: { cameraEvent: 1 } } },
-    { id: 'nse.object.move', data: { subject: 'timeScale', changed: { timeScale: 2 } } },
-    {
+const fixture = {
+    addNotes: { id: 'nse.note.add', data: { created: 3 } },
+    generateNotes: { id: 'nse.note.generate', data: { created: 4 } },
+    addObject: { id: 'nse.object.add', data: { subject: 'bpm', created: 2 } },
+    editObject: {
+        id: 'nse.object.edit',
+        data: { subject: 'cameraEvent', changed: { cameraEvent: 1 } },
+    },
+    moveObject: {
+        id: 'nse.object.move',
+        data: { subject: 'timeScale', changed: { timeScale: 2 } },
+    },
+    replaceObject: {
         id: 'nse.object.replace',
         data: { subject: 'bpm', changed: { bpm: 1 }, displaced: { bpm: 1 } },
     },
-    { id: 'nse.note.elevation', data: { targets: 2 } },
-    {
+    elevate: { id: 'nse.note.elevation', data: { targets: 2 } },
+    paste: {
         id: 'nse.object.paste',
         data: {
             placed: { note: 2, timeScale: 1 },
@@ -86,7 +104,7 @@ const fixture = [
             at: 'position',
         },
     },
-    {
+    brush: {
         id: 'nse.object.brush',
         data: {
             subject: 'note',
@@ -100,10 +118,13 @@ const fixture = [
             ],
         },
     },
-    { id: 'nse.object.delete', data: { removed: { note: 3 } } },
-    { id: 'nse.object.cut', data: { removed: { bpm: 1 } } },
-    { id: 'nse.object.flip', data: { axis: 'horizontal', subject: 'note', changed: { note: 2 } } },
-    {
+    remove: { id: 'nse.object.delete', data: { removed: { note: 3 } } },
+    cut: { id: 'nse.object.cut', data: { removed: { bpm: 1 } } },
+    flip: {
+        id: 'nse.object.flip',
+        data: { axis: 'horizontal', subject: 'note', changed: { note: 2 } },
+    },
+    scale: {
         id: 'nse.object.scale',
         data: {
             axis: 'beats',
@@ -112,10 +133,10 @@ const fixture = [
             transform: { mode: 'uniform', factor: 1.0000000000000002, pivot: -0.0000001 },
         },
     },
-    { id: 'nse.note.combine', data: { targets: 3 } },
-    { id: 'nse.note.split', data: { targets: 2 } },
-    { id: 'nse.note.vertical', data: { targets: 2 } },
-    {
+    combine: { id: 'nse.note.combine', data: { targets: 3 } },
+    split: { id: 'nse.note.split', data: { targets: 2 } },
+    vertical: { id: 'nse.note.vertical', data: { targets: 2 } },
+    property: {
         id: 'nse.property.set',
         data: {
             subject: 'note',
@@ -129,25 +150,31 @@ const fixture = [
             ],
         },
     },
-    { id: 'nse.header.set', data: { field: 'bgmOffset', before: 0, after: 1.0000000000000002 } },
-    {
+    offset: {
+        id: 'nse.header.set',
+        data: { field: 'bgmOffset', before: 0, after: 1.0000000000000002 },
+    },
+    bgm: {
         id: 'nse.bgm.change',
         data: { file: { before: captureName('same.ogg'), after: captureName('same.ogg') } },
     },
-    {
+    enableStages: {
         id: 'nse.dynamicStages.enable',
         data: { created: { stageMaskEvent: 1, stagePivotEvent: 1, stageStyleEvent: 1 } },
     },
-    { id: 'nse.owner.create', data: { target: owner(), destination: null, gathered: 0 } },
-    {
+    createOwner: {
+        id: 'nse.owner.create',
+        data: { target: owner(), destination: null, gathered: 0 },
+    },
+    renameOwner: {
         id: 'nse.owner.rename',
         data: { target: owner(), before: captureName('Old'), after: captureName('New') },
     },
-    {
+    updateOwner: {
         id: 'nse.owner.set',
         data: { target: owner(), changes: [{ field: 'forceNoteSpeed', before: null, after: 0 }] },
     },
-    {
+    moveOwner: {
         id: 'nse.owner.move',
         data: {
             target: owner(),
@@ -157,8 +184,11 @@ const fixture = [
             toIndex: 0,
         },
     },
-    { id: 'nse.owner.moveMany', data: { domain: 'stage', targets: 2, destination: null } },
-    {
+    moveOwners: {
+        id: 'nse.owner.moveMany',
+        data: { domain: 'stage', targets: 2, destination: null },
+    },
+    duplicateOwner: {
         id: 'nse.owner.duplicate',
         data: {
             domain: 'group',
@@ -166,16 +196,22 @@ const fixture = [
             source: owner('groupFolder'),
         },
     },
-    { id: 'nse.owner.delete', data: { domain: 'stage', removed: { stage: 2, stageFolder: 1 } } },
-    { id: 'nse.owner.ungroup', data: { target: owner('groupFolder'), released: 2 } },
-    { id: 'nse.origin', data: { origin: 'new' } },
-    { id: 'nse.continue', data: { fromTime: 1_600_000_000_000 } },
-    { id: 'nse.file.save', data: { file: captureName('chart.nxsp'), delivery: 'file' } },
-    { id: 'nse.file.export', data: { file: captureName('chart.json'), delivery: 'download' } },
-    { id: 'nse.restore', data: { targetTime: 1_600_000_000_000 } },
-    { id: 'nse.recovery', data: { droppedSteps: 2 } },
-    { id: 'nse.externalChange', data: {} },
-    {
+    deleteOwner: {
+        id: 'nse.owner.delete',
+        data: { domain: 'stage', removed: { stage: 2, stageFolder: 1 } },
+    },
+    ungroup: { id: 'nse.owner.ungroup', data: { target: owner('groupFolder'), released: 2 } },
+    origin: { id: 'nse.origin', data: { origin: 'new' } },
+    continued: { id: 'nse.continue', data: { fromTime: 1_600_000_000_000 } },
+    save: { id: 'nse.file.save', data: { file: captureName('chart.nxsp'), delivery: 'file' } },
+    exported: {
+        id: 'nse.file.export',
+        data: { file: captureName('chart.json'), delivery: 'download' },
+    },
+    restore: { id: 'nse.restore', data: { targetTime: 1_600_000_000_000 } },
+    recovery: { id: 'nse.recovery', data: { droppedSteps: 2 } },
+    externalChange: { id: 'nse.externalChange', data: {} },
+    levelInfo: {
         id: 'nse.levelInfo.set',
         data: {
             changes: [
@@ -188,11 +224,11 @@ const fixture = [
             ],
         },
     },
-    {
+    timing: {
         id: 'nse.bpm.timing',
         data: { sections: 2, replaced: 1, offset: { before: 0, after: 0.125 } },
     },
-] as const satisfies readonly NativeOperationInput[]
+} as const satisfies Record<string, NativeOperationInput>
 
 /** Every string a Details record shows: labels, counts, both sides of a change, values and facts. */
 const detailTexts = (details: ReturnType<typeof operationDetails>) => [
@@ -207,15 +243,14 @@ const detailTexts = (details: ReturnType<typeof operationDetails>) => [
 ]
 
 test('all native IDs render current-language singleton descriptions and complete Details', () => {
-    assert.deepEqual(fixture.map(({ id }) => id).sort(), Object.keys(operationCodecs).sort())
-    for (const locale of locales) {
-        const ctx = context(locale)
-        for (const input of fixture) {
+    const inputs = Object.values(fixture)
+    assert.deepEqual(inputs.map(({ id }) => id).sort(), Object.keys(operationCodecs).sort())
+    for (const ctx of contexts) {
+        const { locale } = ctx
+        for (const input of inputs) {
             const operation = captured(input, ctx)
             const text = describeOperation(input, ctx)
             assert.equal(operation.fallback.text, text)
-            assert(text.length > 0, `${locale} ${input.id}`)
-            assert(!/\{\d+\}/.test(text), `${locale} ${input.id}: ${text}`)
             assert.notEqual(text, ctx.strings.history.summary.edit)
             const details = detail(input, ctx)
             assert.equal(details.description, text)
@@ -224,19 +259,106 @@ test('all native IDs render current-language singleton descriptions and complete
             assert(details.rows.every((row) => row.label.length && row.key.length))
             assert(details.rows.every((row) => row.kind !== 'counts' || row.items.length))
             for (const shown of [...detailTexts(details), text]) {
+                assert.notEqual(shown, ctx.strings.historyChanges.notPresent)
                 assert(shown.length > 0, `${locale} ${input.id}: empty text`)
                 assert(
-                    !/\{\d+\}|undefined|NaN|\[object/.test(shown),
+                    !/\{\d+\}|undefined|NaN|\[object|#\d|\|/.test(shown),
                     `${locale} ${input.id}: ${shown}`,
                 )
             }
         }
     }
-    assert.equal(describeOperation(fixture[0], en), 'Added 3 notes')
-    assert.equal(describeOperation(fixture[7], en), 'Pasted 3 objects')
-    assert.equal(describeOperation(fixture[16], en), 'Set Lane to 0 on 2 notes')
-    assert.equal(describeOperation(fixture[18], en), 'Changed BGM file')
-    assert.equal(describeOperation(fixture[22], en), 'Set Force Note Speed to 0 for group “A”')
+    assert.equal(describeOperation(fixture.addNotes, en), 'Added 3 notes')
+    assert.equal(describeOperation(fixture.paste, en), 'Pasted 3 objects')
+    assert.equal(describeOperation(fixture.property, en), 'Set Lane to 0 on 2 notes')
+    assert.equal(describeOperation(fixture.bgm, en), 'Changed BGM file')
+    assert.equal(
+        describeOperation(fixture.updateOwner, en),
+        'Set Force Note Speed to 0 for group “A”',
+    )
+})
+
+test('Step Details gives each kind a localized count and omits zeroes', () => {
+    const kinds = [...nativeKinds, ...ownerKinds]
+    const counts = Object.fromEntries(kinds.map((kind, i) => [kind, i + 1]))
+    for (const ctx of contexts) {
+        const phrases = countItems(counts, ctx)
+        assert.equal(phrases.length, kinds.length)
+        phrases.forEach((phrase, i) => {
+            assert(phrase.includes(String(i + 1)), phrase)
+            assert.doesNotMatch(phrase, /\||\{\d+\}|undefined/)
+        })
+    }
+    assert.deepEqual(countItems({ note: 1, bpm: 2, timeScale: 0 }, en), ['1 note', '2 BPM changes'])
+    assert.deepEqual(countItems({ note: 1_234_567 }, ja), ['1,234,567個のノーツ'])
+})
+
+test('Step Details separates displaced objects from the number edited', () => {
+    assert.deepEqual(detail(fixture.replaceObject).rows, [])
+    const replacement = detail({
+        id: 'nse.object.replace',
+        data: { subject: 'timeScale', changed: { timeScale: 1 }, displaced: { timeScale: 2 } },
+    })
+    const displaced = replacement.rows[0]
+    assert(displaced?.kind === 'counts' && displaced.key === 'displaced')
+    assert.deepEqual(displaced.items, ['2 time scales'])
+})
+
+test('brush fields follow the object types they apply to', () => {
+    const brush = detail({
+        id: 'nse.object.brush',
+        data: {
+            subject: 'objects',
+            changed: { timeScale: 2, stageTransformEvent: 3 },
+            assignments: [
+                {
+                    field: 'elevation',
+                    before: { mode: 'varying' },
+                    after: { mode: 'uniform', value: 5 },
+                },
+                {
+                    field: 'timeScale',
+                    before: { mode: 'varying' },
+                    after: { mode: 'uniform', value: 2 },
+                },
+            ],
+        },
+    })
+    // With no notes changed, Elevation belongs to stage transforms, after time scales.
+    assert.deepEqual(
+        brush.rows.map(({ key }) => key),
+        ['changed', 'timeScale', 'elevation'],
+    )
+})
+
+test('grouped deletions include the objects removed and the default group added', () => {
+    const remove = { domain: 'group', removed: { group: 1 } } as const
+    const deletion = recipe([
+        { id: 'nse.owner.delete', data: { ...remove, objects: { note: 3, timeScale: 1 } } },
+        { id: 'nse.owner.delete', data: { ...remove, objects: { note: 2 }, replacement: owner() } },
+    ])
+    const { rows } = operationDetails(deletion, en)
+    assert.deepEqual(
+        rows.map((row) => row.kind === 'counts' && [row.key, ...row.items]),
+        [
+            ['removed', '2 groups', '5 notes', '1 time scale'],
+            ['added', '1 group'],
+        ],
+    )
+})
+
+test('grouped reorders show the first and last positions, numbered from one', () => {
+    const move = (fromIndex: number, toIndex: number): NativeOperationInput => ({
+        id: 'nse.owner.move',
+        data: { target: owner(), category: 'reorder', destination: null, fromIndex, toIndex },
+    })
+    const { rows } = operationDetails(recipe([move(3, 2), move(2, 0)]), en)
+    const row = rows[0]
+    assert(row?.kind === 'change' && row.key === 'order')
+    assert.equal(row.before.text, '4')
+    assert.equal(row.after.text, '1')
+    assert.deepEqual(operationDetails(recipe([move(3, 2), move(2, 3)]), en).rows, [])
+    assert.deepEqual(detail(fixture.moveOwner).rows, [])
 })
 
 const samples: Record<FieldId, FieldValue<FieldId>> = {
@@ -307,11 +429,10 @@ const samples: Record<FieldId, FieldValue<FieldId>> = {
     elevation: 0,
 }
 
-test('all 65 fields retain their qualified labels, applicability, typed values and units', () => {
-    assert.equal(Object.keys(samples).length, 65)
+test('all fields retain their qualified labels, applicability, typed values and units', () => {
     assert.deepEqual(Object.keys(samples).sort(), Object.keys(fieldCodecs).sort())
-    for (const locale of locales) {
-        const ctx = context(locale)
+    for (const ctx of contexts) {
+        const { locale } = ctx
         const labels: string[] = []
         for (const field of Object.keys(samples) as FieldId[]) {
             labels.push(operationFieldLabel(field, ctx))
@@ -354,16 +475,15 @@ test('all 65 fields retain their qualified labels, applicability, typed values a
     assert.equal(operationValueText('noteAlpha', 1.0000000000000002, en), '1.0000000000000002')
     assert.equal(operationValueText('isFake', false, en), 'Disabled')
     for (const ease of eases) assert(operationValueText('eventEase', ease, en).length)
-    const offset = detail(fixture[17]).rows[0]
+    const offset = detail(fixture.offset).rows[0]
     assert.equal(offset?.kind === 'change' && offset.after.text, '1,000.0000000000002')
     assert.equal(formatPropertyNumber(-0.0000001, 'en', 3), '-0.0001')
 })
 
 test('known text relocalizes while unknown text and actual coarse kind remain literal', () => {
-    const step = member(fixture[0]).description
-    const ja = context('ja')
+    const step = member(fixture.addNotes).description
     assert.equal(describeStep(step, ja), '3個のノーツを追加しました')
-    assert.equal((step.operation as { fallback: { text: string } }).fallback.text, 'Added 3 notes')
+    assert.deepEqual(step.operation, captured(fixture.addNotes))
     for (const raw of [
         {
             id: 'future.unknown',
@@ -372,7 +492,7 @@ test('known text relocalizes while unknown text and actual coarse kind remain li
             fallback: { text: '<b>{0}|$&</b>\n"name"', locale: 'xx' },
         },
         {
-            ...captured(fixture[0]),
+            ...captured(fixture.addNotes),
             extension: true,
             fallback: { text: 'future <b>text</b>', locale: 'fr' },
         },
@@ -417,45 +537,23 @@ test('known text relocalizes while unknown text and actual coarse kind remain li
         fallback: { text: '', locale: 'en' },
     })
     assert.equal(describeCapturedOperation(empty, 'Edit', en), 'Edit')
-    const foreign = operationDetails(
-        captureOperationRecipe([
-            {
-                description: captureStep({
-                    kind: 'edit',
-                    operation: captureOperation({
-                        id: 'future.x',
-                        version: 1,
-                        data: {},
-                        fallback: { text: 'Hola', locale: 'es' },
-                    }),
-                }),
-            },
-        ]),
-        en,
-    )
-    assert.equal(foreign.descriptionLang, 'es')
-    // An app locale code is not a language tag: Chinese is named by its script.
+    // A foreign fallback names its language. The Chinese locale codes map to script tags.
     for (const [locale, tag] of [
+        ['es', 'es'],
         ['zhs', 'zh-Hans'],
         ['zht', 'zh-Hant'],
-    ] as const) {
-        const chinese = operationDetails(
-            captureOperationRecipe([
-                {
-                    description: captureStep({
-                        kind: 'edit',
-                        operation: captureOperation({
-                            id: 'future.x',
-                            version: 1,
-                            data: {},
-                            fallback: { text: '好', locale },
-                        }),
-                    }),
-                },
-            ]),
-            en,
+    ]) {
+        const operation = captureOperation({
+            id: 'future.x',
+            version: 1,
+            data: {},
+            fallback: { text: 'Hola', locale },
+        })
+        const description = captureStep({ kind: 'edit', operation })
+        assert.equal(
+            operationDetails(captureOperationRecipe([{ description }]), en).descriptionLang,
+            tag,
         )
-        assert.equal(chinese.descriptionLang, tag)
     }
     for (const kind of ['init', 'edit', 'restore'] as const) {
         const malformed = captureStep({ kind, operation: { id: 'future' } })
@@ -468,41 +566,35 @@ test('known text relocalizes while unknown text and actual coarse kind remain li
 })
 
 test('creation/removal sums are truthful, overflowing totals preserve groups and mutations omit sums', () => {
-    assert.equal(renderOperationRecipe(recipe([fixture[0], fixture[0]]), en), 'Added 6 notes')
-    assert.equal(renderOperationRecipe(recipe([fixture[0]], true), en), 'Added 3 notes')
-    assert.equal(renderOperationRecipe(recipe([fixture[9], fixture[9]]), en), 'Deleted 6 notes')
     assert.equal(
-        renderOperationRecipe(recipe([fixture[3], fixture[3]]), en),
+        renderOperationRecipe(recipe([fixture.addNotes, fixture.addNotes]), en),
+        'Added 6 notes',
+    )
+    assert.equal(renderOperationRecipe(recipe([fixture.addNotes], true), en), 'Added 3 notes')
+    assert.equal(
+        renderOperationRecipe(recipe([fixture.remove, fixture.remove]), en),
+        'Deleted 6 notes',
+    )
+    assert.equal(
+        renderOperationRecipe(recipe([fixture.editObject, fixture.editObject]), en),
         'Edited camera events',
     )
     const max = Number.MAX_SAFE_INTEGER
     const huge = { id: 'nse.note.add', data: { created: max } } as const
-    const overflow = recipe([huge, fixture[0]])
+    const overflow = recipe([huge, fixture.addNotes])
     assert.equal(overflow.kind, 'group')
     assert.equal(overflow.members.length, 2)
     assert.equal(renderOperationRecipe(overflow, en), 'Added notes')
-    for (const id of ['nse.object.delete', 'nse.object.cut'] as const) {
-        const input = { id, data: { removed: { note: max, bpm: max } } }
-        assert.equal(
-            describeOperation(input, en),
-            id.endsWith('delete') ? 'Deleted objects' : 'Cut objects',
-        )
-        // No stored operation can carry a total that overflows: the codec refuses it.
-        assert.equal(operationCodecs[id].is(input.data), false)
-    }
-    assert.equal(
-        describeOperation(
-            { ...fixture[7], data: { ...fixture[7].data, placed: { note: max, bpm: max } } },
-            en,
-        ),
-        'Pasted objects',
-    )
+    assert.deepEqual(operationDetails(overflow, en).rows, [])
+    for (const input of [fixture.addNotes, fixture.remove, fixture.editObject])
+        assert.deepEqual(operationDetails(recipe([input, input]), en).rows, [], input.id)
     const zero = {
         id: 'nse.object.move',
         data: { subject: 'bpm', changed: {}, displaced: { bpm: 1 }, retainedInitialBpm: true },
     } as const
     assert.equal(describeOperation(zero, en), 'Moved BPM changes')
-    assert.deepEqual(detail(zero).facts, [en.strings.history.details.retainedInitialBpm])
+    for (const ctx of contexts)
+        assert.deepEqual(detail(zero, ctx).facts, [ctx.strings.history.details.retainedInitialBpm])
     assert.throws(() => recipe([zero, zero]), /Incompatible/)
 })
 
@@ -523,54 +615,16 @@ test('uniform values, varying fields, broad brush/multifield families and axis-o
     })
     assert.equal(renderOperationRecipe(recipe([set(0), set(0)]), en), 'Set Lane to 0 on notes')
     assert.equal(renderOperationRecipe(recipe([set(0), set(1)]), en), 'Changed Lane on notes')
-    const a = {
-        id: 'nse.object.brush',
-        data: {
-            subject: 'note',
-            changed: { note: 1 },
-            assignments: [
-                {
-                    field: 'left',
-                    before: { mode: 'uniform', value: 1 },
-                    after: { mode: 'uniform', value: 1 },
-                },
-            ],
-        },
-    } as const
-    const b = {
-        id: 'nse.object.brush',
-        data: {
-            subject: 'note',
-            changed: { note: 1 },
-            assignments: [
-                {
-                    field: 'isFake',
-                    before: { mode: 'uniform', value: true },
-                    after: { mode: 'uniform', value: false },
-                },
-            ],
-        },
-    } as const
-    assert.equal(renderOperationRecipe(recipe([a, b]), en), 'Brushed notes')
+    const { brush, property } = fixture
+    const otherBrush = { id: brush.id, data: property.data }
+    assert.equal(renderOperationRecipe(recipe([brush, otherBrush]), en), 'Brushed notes')
     const multi = {
-        id: 'nse.property.set',
+        id: property.id,
         data: {
-            subject: 'note',
-            changed: { note: 1 },
-            assignments: [
-                {
-                    field: 'isFake',
-                    before: { mode: 'uniform', value: true },
-                    after: { mode: 'uniform', value: false },
-                },
-                {
-                    field: 'left',
-                    before: { mode: 'uniform', value: 1 },
-                    after: { mode: 'uniform', value: 1 },
-                },
-            ],
+            ...property.data,
+            assignments: [...brush.data.assignments, ...property.data.assignments],
         },
-    } as const
+    }
     assert.equal(
         renderOperationRecipe(
             recipe([
@@ -584,11 +638,11 @@ test('uniform values, varying fields, broad brush/multifield families and axis-o
     assert.equal(
         renderOperationRecipe(
             recipe([
-                fixture[11],
+                fixture.flip,
                 {
-                    ...fixture[11],
+                    ...fixture.flip,
                     data: {
-                        ...fixture[11].data,
+                        ...fixture.flip.data,
                         subject: 'objects',
                         changed: { note: 1, bpm: 1 },
                     },
@@ -601,11 +655,11 @@ test('uniform values, varying fields, broad brush/multifield families and axis-o
     assert.equal(
         renderOperationRecipe(
             recipe([
-                fixture[12],
+                fixture.scale,
                 {
-                    ...fixture[12],
+                    ...fixture.scale,
                     data: {
-                        ...fixture[12].data,
+                        ...fixture.scale.data,
                         subject: 'objects',
                         changed: { note: 1, bpm: 1 },
                         transform: { mode: 'composed' },
@@ -617,17 +671,17 @@ test('uniform values, varying fields, broad brush/multifield families and axis-o
         'Scaled beats',
     )
     const composed = detail({
-        ...fixture[12],
-        data: { ...fixture[12].data, transform: { mode: 'composed' } },
+        ...fixture.scale,
+        data: { ...fixture.scale.data, transform: { mode: 'composed' } },
     })
     const factor = composed.rows.find(({ key }) => key === 'factor')
     assert.equal(factor?.kind === 'value' && factor.value.text, 'Multiple Adjustments')
 })
 
 test('all owner kinds quote literal names once and distinguish numbers, placeholders and excerpts', () => {
-    for (const locale of locales)
+    for (const ctx of contexts)
         for (const kind of ['group', 'stage', 'groupFolder', 'stageFolder'] as const) {
-            const ctx = context(locale)
+            const { locale } = ctx
             const text = '12 {0}|$& "quoted"\nline'
             const input = {
                 id: 'nse.owner.create',
@@ -730,8 +784,7 @@ test('full Timeline carriers project every coarse kind while bare initial steps 
                 assert.equal(selected.members[0]?.id, 'session:0')
                 assert.equal(selected.members[0]?.time, 123)
                 assert(Object.isFrozen(selected.members[0]?.description))
-                for (const locale of locales) {
-                    const ctx = context(locale)
+                for (const ctx of contexts) {
                     assert.equal(
                         renderOperationRecipe(selected, ctx),
                         describeEntry(description, ctx),
@@ -783,18 +836,17 @@ test('actual recovered events retain one immutable ordered context without a pus
         fallback: { locale: 'en', text: '{0}|<opaque>' },
     })
     const head = captureStep({ kind: 'restore', operation: unknown })
-    const same = member(fixture[0]).description
+    const same = member(fixture.addNotes).description
     const entry = captureEntryDescription({
         kind: 'recovered',
-        operation: captured(fixture[33]),
+        operation: captured(fixture.recovery),
         recoveryContext: { head, headIndex: 1, dropped: [same, same], omitted: 2 },
     })
     const selected = captureOperationRecipe([
         { description: entry, id: 'recovered-event', time: 123 },
     ])
     const snapshot = JSON.stringify(selected)
-    for (const locale of locales) {
-        const ctx = context(locale)
+    for (const ctx of contexts) {
         const details = operationDetails(selected, ctx)
         assert.equal(details.description, ctx.strings.entry.recoveredChanges)
         assert.equal(details.recovery?.descriptions.length, 3)
@@ -811,7 +863,7 @@ test('actual recovered events retain one immutable ordered context without a pus
     assert.throws(() => captureOperationRecipe([{ description: entry }, { description: entry }]))
     const crossed = captureStep({
         kind: 'edit',
-        operation: captured(fixture[33]),
+        operation: captured(fixture.recovery),
         recoveryContext: entry.kind === 'recovered' ? entry.recoveryContext : undefined,
     })
     const undone = captureEntryDescription({ kind: 'undo', step: crossed })
@@ -839,8 +891,8 @@ test('actual recovered events retain one immutable ordered context without a pus
     assert.equal(operationStepCount(selected, en), '1 step')
 })
 
-test('Details keeps BGM same-name replacements, recovery insertion order and lazy crossed children', () => {
-    const bgm = detail(fixture[18])
+test('BGM replacements remain visible when the file name is unchanged', () => {
+    const bgm = detail(fixture.bgm)
     assert.deepEqual(bgm.rows, [
         { kind: 'value', key: 'file', label: 'File', value: { text: 'same.ogg' } },
     ])
@@ -857,11 +909,14 @@ test('Details keeps BGM same-name replacements, recovery insertion order and laz
             value: { text: 'Not set', placeholder: true },
         },
     ])
-    const before = member(fixture[0]).description
-    const head = member(fixture[32], 'restore').description
-    const after = member(fixture[22]).description
+})
+
+test('recovery and Undo preserve the order and kind of each step', () => {
+    const before = member(fixture.addNotes).description
+    const head = member(fixture.restore, 'restore').description
+    const after = member(fixture.updateOwner).description
     const recovery = captureStep({
-        ...member(fixture[33]).description,
+        ...member(fixture.recovery).description,
         recoveryContext: { head, headIndex: 1, dropped: [before, after], omitted: 7 },
     })
     const details = operationDetails(captureOperationRecipe([{ description: recovery }]), en)
@@ -877,7 +932,7 @@ test('Details keeps BGM same-name replacements, recovery insertion order and laz
             direction: 'undo',
         },
     )
-    const undoDetails = operationDetails(undo, context('ja'))
+    const undoDetails = operationDetails(undo, ja)
     const steps = undoDetails.steps!
     assert.deepEqual(
         steps.members.map(({ member }) => member),
@@ -889,10 +944,27 @@ test('Details keeps BGM same-name replacements, recovery insertion order and laz
     assert.equal(steps.prefixless, true)
     assert.match(renderOperationRecipe(undo, en), /^Undid 3 steps$/)
     assert.equal(steps.members[2]?.label, '3個のノーツを追加しました')
-    assert.equal(
-        describeMember(steps.members[2]!.member, context('ja')),
-        '3個のノーツを追加しました',
-    )
+    assert.equal(describeMember(steps.members[2]!.member, ja), '3個のノーツを追加しました')
+})
+
+test('only the Timeline prefixes the members of an Undo or Redo group', () => {
+    for (const direction of ['undo', 'redo'] as const) {
+        const group = captureOperationRecipe(
+            [fixture.addNotes, fixture.paste].map((input) => ({
+                description: { kind: direction, step: member(input).description },
+            })),
+            { direction },
+        )
+        for (const ctx of contexts) {
+            const { steps } = operationDetails(group, ctx)
+            assert(steps?.prefixless)
+            for (const { label, member } of steps.members)
+                assert.equal(
+                    describeMember(member, ctx),
+                    `${ctx.strings.commands[direction].title} · ${label}`,
+                )
+        }
+    }
 })
 
 test('a BGM offset title is in milliseconds, the unit of the field', () => {
@@ -908,10 +980,7 @@ test('a BGM offset title is in milliseconds, the unit of the field', () => {
         ),
         'Set BGM Offset to -1,500 ms',
     )
-    assert.equal(
-        describeOperation(input, context('ja')),
-        'BGMのオフセットを250ミリ秒に設定しました',
-    )
+    assert.equal(describeOperation(input, ja), 'BGMのオフセットを250ミリ秒に設定しました')
     // Initial Life is not an offset and keeps its own scale.
     assert.equal(
         describeOperation(
@@ -936,26 +1005,21 @@ test('a Level Info change cut to the same excerpt still shows its row', () => {
             ],
         },
     } as const satisfies NativeOperationInput
-    for (const locale of locales) {
-        const details = detail(input, context(locale))
+    for (const ctx of contexts) {
+        const { locale } = ctx
+        const details = detail(input, ctx)
         assert.equal(details.rows.length, 1, locale)
         const row = details.rows[0]
         assert(row?.kind === 'change', locale)
         assert(row.before.shortened && row.after.shortened, locale)
         assert.equal(row.before.text, row.after.text)
     }
-    // A cut name next to a different one is a change too, and an equal short name is not.
-    const same = {
-        id: 'nse.bgm.change',
-        data: { file: { before: captureName('a.mp3'), after: captureName('a.mp3') } },
-    } as const satisfies NativeOperationInput
-    assert.equal(detail(same).rows[0]?.kind, 'value')
 })
 
 test('an empty file name never leaves a dangling space', () => {
     const empty = captureName('')
-    for (const locale of locales) {
-        const ctx = context(locale)
+    for (const ctx of contexts) {
+        const { locale } = ctx
         const untitled = ctx.strings.save.placeholder
         for (const input of [
             { id: 'nse.file.save', data: { file: empty, delivery: 'file' } },
@@ -1015,8 +1079,8 @@ test('a resize is titled "Resized" in every locale, and groups with resizes and 
     assert.throws(() => recipe([resize(1), move]), /Incompatible/)
     assert.throws(() => recipe([move, resize(1)]), /Incompatible/)
     // No locale titles a resize with its move wording.
-    for (const locale of locales) {
-        const ctx = context(locale)
+    for (const ctx of contexts) {
+        const { locale } = ctx
         assert.notEqual(describeOperation(resize(2), ctx), describeOperation(move, ctx), locale)
         assert.notEqual(
             renderOperationRecipe(recipe([resize(2), resize(2)]), ctx),

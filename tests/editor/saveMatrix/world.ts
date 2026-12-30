@@ -5,13 +5,8 @@ import { isFakeClockActive, nextTurn } from './clock'
 import './env'
 import { activation } from './env'
 
-// The fault-matrix harness's world: the Save
-// core's real flow.ts and Export's real flow over the existing mock platform and its lock manager,
-// with the storage side replaced by in-memory fakes that keep the facts the six invariants need:
-// every reservation and how it ended, every write to a picked file and the locks held then, every
-// picker opening with the activation and import state at that moment, every dialog and whether the
-// lock was held while it showed. Nothing under src/ is changed: the singletons the browser's
-// startup sets are the stubs in ./stubs, and the dialogs are `saveUi`'s test seam.
+// Save and Export use the mock platform and lock manager. The record and handle methods run
+// the real storage handlers in ./door. The flusher, builds, session reads and dialogs are fakes.
 
 const { createMockPlatform } = await import('../../../src/platform/mock')
 const { setPlatformForTests } = await import('../../../src/platform')
@@ -52,10 +47,8 @@ const NOW = 1_700_000_000_000
 export const bytesOf = async (blob: Blob | undefined) =>
     blob ? new Uint8Array(await blob.arrayBuffer()) : undefined
 
-export const startsWith = (bytes: Uint8Array, prefix: Uint8Array) =>
-    bytes.length >= prefix.length && prefix.every((byte, i) => bytes[i] === byte)
-
-export const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && startsWith(a, b)
+export const sameBytes = (a: Uint8Array, b: Uint8Array) =>
+    a.length === b.length && a.every((byte, i) => byte === b[i])
 
 /** A small valid ZIP with a `project.json` revision, so disk states compare as a `.nxsp`'s do. */
 export const nxsp = async (revision: string, text: string) =>

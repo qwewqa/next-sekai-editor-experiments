@@ -1,6 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import type { EffectData, ParticleData, SkinData } from '@sonolus/core'
-import { mkdirSync } from 'node:fs'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { pngHeader } from '../preview/files/fixtures'
 import { confirmWhenReady } from './confirmWhenReady'
@@ -34,26 +33,7 @@ import {
     type Type,
 } from './previewAssetsPackages'
 
-// The Preview Assets dialog with From a File. With
-// SHOTS_DIR set, each state is also saved there as a screenshot.
-const shotsDir = process.env.SHOTS_DIR
-if (shotsDir) mkdirSync(shotsDir, { recursive: true })
-
 test.afterEach(({ page }) => expectNoPageErrors(page))
-
-const shot = async (page: Page, name: string, target?: Locator) => {
-    if (!shotsDir) return
-    // Let the thumbnails and the fonts settle, with no hover left on what was clicked.
-    await page.mouse.move(0, 0)
-    await page.evaluate(async () => {
-        await document.fonts.ready
-        await Promise.all(
-            [...document.images].map((image) => image.decode().catch(() => undefined)),
-        )
-        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
-    })
-    await (target ?? page).screenshot({ path: `${shotsDir}/${name}.png` })
-}
 
 /** Picks a file in the open chooser the way a user does: the button, then the system dialog. */
 const pick = async (page: Page, name: string, bytes: Uint8Array) => {
@@ -957,144 +937,6 @@ test.describe('refusing a file', () => {
 })
 
 // Every state of the dialog and the chooser, wide and narrow, light and dark.
-test.describe('looks', () => {
-    for (const theme of ['light', 'dark'] as const)
-        for (const [size, viewport] of [
-            ['wide', { width: 1600, height: 1000 }],
-            ['narrow', { width: 360, height: 740 }],
-        ] as const)
-            test(`the chooser and the lists, ${size}, in the ${theme} theme`, async ({ page }) => {
-                test.setTimeout(90_000)
-                await page.setViewportSize(viewport)
-                await start(page)
-                await page.evaluate((theme) => (window.editorTest.settings.theme = theme), theme)
-                await open(page, 'skin')
-                const name = (state: string) => `${state}-${size}-${theme}`
-                const frame = dialog(page)
-
-                await shot(page, name('sources-start'), frame)
-                await choose(page)
-                await shot(page, name('chooser-empty'), frame)
-
-                // Reading a file, held so the progress shows.
-                await page.evaluate(() => {
-                    const original = Blob.prototype.arrayBuffer
-                    Blob.prototype.arrayBuffer = async function (this: Blob) {
-                        await new Promise((resolve) => setTimeout(resolve, 60_000))
-                        return original.call(this)
-                    }
-                    ;(window as unknown as { restoreBlob: () => void }).restoreBlob = () => {
-                        Blob.prototype.arrayBuffer = original
-                    }
-                })
-                await pick(page, 'slow.scp', await variants('skin', [{ name: 'slow' }]))
-                await expect(chooserProgress(page)).toHaveText(/Reading file…/)
-                await shot(page, name('chooser-reading'), frame)
-                await page.evaluate(() =>
-                    (window as unknown as { restoreBlob: () => void }).restoreBlob(),
-                )
-                await cancelButton(page).click()
-                await choose(page)
-
-                // A lone item with the other types of its name offered.
-                await pick(
-                    page,
-                    'neon-pack.scp',
-                    await collection({
-                        skin: [{ name: 'neon', title: 'Neon Skin', author: 'Someone' }],
-                        particle: [{ name: 'neon', title: 'Neon Particle' }],
-                        effect: [{ name: 'neon', title: 'Neon Sounds' }],
-                    }),
-                )
-                await expect(chooser(page).locator('[data-chooser-also] label')).toHaveCount(2)
-                await chooser(page).locator('[data-chooser-also-type="particle"]').check()
-                await shot(page, name('chooser-listed-one'), frame)
-                await useButton(page).click()
-                await expect(chooser(page)).toHaveCount(0)
-                await shot(page, name('sources-stored'), frame)
-
-                // Several items, none selected.
-                await choose(page)
-                await pick(
-                    page,
-                    'skins.scp',
-                    await variants('skin', [
-                        { name: 'a', title: 'First Skin', author: 'Ann' },
-                        {
-                            name: 'b',
-                            title: 'A skin with a very long title that has to be cut somewhere',
-                            author: 'Bo',
-                        },
-                        { name: 'c', title: 'Third Skin', author: 'Cy' },
-                    ]),
-                )
-                await expect(chooserItems(page)).toHaveCount(3)
-                await shot(page, name('chooser-listed-many'), frame)
-                // Using the first leaves Neon Skin stored but not in use.
-                await chooser(page).locator('[data-chooser-item="a"]').click()
-                await useButton(page).click()
-                await expect(chooser(page)).toHaveCount(0)
-                await choose(page)
-
-                await pick(page, 'particles.scp', builtinBytes('particle'))
-                await expect(chooser(page).locator('[data-chooser-empty]')).toBeVisible()
-                await shot(page, name('chooser-none'), frame)
-
-                await pick(page, 'broken.scp', utf8('not a package'))
-                await expect(chooser(page).locator('[data-chooser-error]')).toBeVisible()
-                await shot(page, name('chooser-error'), frame)
-
-                await pick(
-                    page,
-                    'big.scp',
-                    await patched('skin', { resources: { texture: pngHeader(8192, 8192) } }),
-                )
-                await useButton(page).click()
-                await expect(chooser(page).locator('[data-chooser-error]')).toContainText('8192')
-                await shot(page, name('chooser-error-size'), frame)
-                await cancelButton(page).click()
-
-                // Working: the sound effects decode slowly, so the progress shows.
-                await tabOf(page, 'effect').click()
-                await slowDecoding(page, 60_000)
-                await choose(page)
-                await pick(
-                    page,
-                    'sounds.scp',
-                    await variants('effect', [{ name: 'neon', title: 'Neon Sounds' }]),
-                )
-                await useButton(page).click()
-                await expect(chooserProgress(page)).toBeVisible()
-                await shot(page, name('chooser-working'), frame)
-                await cancelButton(page).click()
-
-                // A gone file under its row, with Choose Again.
-                await page.evaluate((choice) => {
-                    const settings = window.editorTest.settings
-                    settings.previewAssets = {
-                        ...settings.previewAssets,
-                        background: choice as unknown as typeof settings.previewAssets.background,
-                    }
-                }, nightSky)
-                await tabOf(page, 'background').click()
-                await expect(dialog(page).locator('[data-asset-choose-again]')).toBeVisible()
-                await shot(page, name('sources-file-gone'), frame)
-
-                await tabOf(page, 'stored').click()
-                await expect(dialog(page).locator('[data-stored-item]')).toHaveCount(3)
-                await shot(page, name('stored'), frame)
-                await dialog(page)
-                    .locator('[data-stored-item]')
-                    .filter({ hasText: 'First Skin' })
-                    .locator('[data-stored-remove]')
-                    .click()
-                await expect(page.locator('dialog[open]').last()).toContainText(
-                    'Remove “First Skin”?',
-                )
-                await shot(page, name('stored-remove'), page.locator('dialog[open]').last())
-            })
-})
-
 test.describe('narrow', () => {
     test.use({ viewport: { width: 360, height: 740 } })
 

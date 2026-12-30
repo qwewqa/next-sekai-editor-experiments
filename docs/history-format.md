@@ -574,7 +574,7 @@ Any other id is not native; tests use `test.future.*` for unknown ones.
 - *No-op:* an out-of-range beat is refused; an empty `changed` says "no change"; then the stack rule. A missing receipt throws.
 - *Groups:* one assignment: family `property` by subject and field, keeping the first `before` and the shared `after` ("Set Lane to 2 on notes", or "Changed Lane on notes"); several: family `edit`, shared with `nse.object.edit`.
 
-Tests: `tests/editor/` `historyProducerReceipts`, `historyReceiptProperties`, `historySelectionReceipts`, `historyCodecTable`, `historyOperationDetails`, `historyOperationPresentation`, `historyOperations`, `noOpSteps`; browser `historyNativeProducers`, `historySelectionProducers`, `historyDetails`, `historyChanges`, `historyRecords`, `elevationNotices`, `scaleSelection`.
+Tests: `tests/editor/` `historyProducerReceipts`, `historyReceiptProperties`, `historySelectionReceipts`, `historyCodecTable`, `historyOperationPresentation`, `historyOperations`, `noOpSteps`; browser `historyNativeProducers`, `historySelectionProducers`, `historyDetails`, `historyChanges`, `historyRecords`, `elevationNotices`, `scaleSelection`.
 
 #### Header, BGM, level info, dynamic stages
 
@@ -783,7 +783,7 @@ Each rule says what must never happen, where the code enforces it and the tests 
 | Recent Sessions' Save writes only its own session. Try Again and Save As after a failure repeat it. | `afterOutcome` (its `again` callback) | `editor/saveMatrix/saveToFile.test.ts`, browser `recentSessions.spec.ts` |
 | Recent Sessions' Save applies the session's pending journal first, as Restore does. A journal that failed to apply or needs a newer version stays in place and stops it before the picker; one kept as a recovery session saves that session. | `saveToFileNow`, `applyPendingJournal` | `editor/saveMatrix/saveToFile.test.ts` |
 | A file records the name it was written under. A picker's rename is rebuilt into `revision.fileName` and the `save` entry. When that rebuild fails or is refused, the first build is written with the typed name, since the picked file is already empty and that build was verified. | `projectPicked`, `sessionFilePicked` | `editor/saveMatrix/saveToFile.test.ts`, browser `saveAudit.spec.ts` |
-| Every save picker is opened by the pick session; `platform.saveFile` opens none. | `pickSession.ts` | `editor/saveMatrix/b4Acceptance.test.ts` |
+| The pick session opens the save picker. On the web, `platform.saveFile` downloads a file when no target is set. | `pickSession.ts`, `platform/web.ts` | `editor/save/pickSession.test.ts`, `platform/web.test.ts` |
 | Repair at save stores again only a missing body, a body that fails its check or media with an unreadable `Blob`. An append also passes media whose stored `Blob` could not be read during the build (`unreadableMedia`) without marking damage. The replacement is verified against its key (a chunk by inflate and hash, a root or kind node by schema and hash, media by its whole `sha256`), bottom-up and only once everything it reaches is whole. A repair never clears a mark. | `repairFromSource`, `buildSave` | `local/save/selfPick.test.ts` |
 | Save (including Recent Sessions) and Export pickers wait for pending imports (section 3.5). Only Save refuses if its cut still shows an import. Save dialogs discard estimates made during an import. | the attempt's start (`waitForChainImports`), `whenImported` (`src/local/open/importLoop.ts`), the Save dialog's estimate `load` | browser `saveOwnFile.spec.ts` |
 | Every Save in a tab runs through one queue: none overlaps, none is dropped. | `src/editor/save/queue.ts` | `editor/save/queue.test.ts` |
@@ -846,8 +846,7 @@ Any change to an existing id's `data` raises that id's `version`, and a new oper
 | Where | What to add |
 | --- | --- |
 | `tests/editor/historyCodecTable.test.ts` | Valid and invalid `data`; the table is a `Record<OperationId, Row>`, so a missing id fails to compile. |
-| `tests/editor/historyOperationDetails.cases.json` and `.snap.txt` | Inventory cases (one, many, zero, huge; `locales: true` adds the en, fr and ja snapshot). Every case renders in all seven locales. A case holds what a producer can emit; one that holds a shape the codec accepts and no producer emits says so in its `note` ("Not produced today"). Regenerate with `UPDATE_SNAPSHOTS=1` and say so in the commit. |
-| `tests/editor/historyOperationPresentation.test.ts` | Its fixture must name every id; add title and Details expectations for special rules. |
+| `tests/editor/historyOperationPresentation.test.ts` | Check every operation in all seven locales. Add title and Step Details expectations for special cases. |
 | `tests/editor/historyProducerReceipts.test.ts` | A receipt test of the producer; the last test requires one for every id, here or in the browser spec it names. |
 | `tests/editor/noOpSteps.test.ts` | When the no-op rule changes. |
 | `tests/browser/historyNativeProducers.spec.ts`, `historyManagerProducers.spec.ts`, `historySelectionProducers.spec.ts` | The real producer end to end. |
@@ -864,7 +863,7 @@ Any change to an existing id's `data` raises that id's `version`, and a new oper
 3. Add the `operationGroup` case, the title and the `nativeRecord` (the compiler lists what is missing).
 4. Add the strings in all seven locales.
 5. Write the producer so an unchanged chart pushes no step: build `data` from the result and let `pushState` compare.
-6. Add the receipt test, the inventory cases and the snapshot.
+6. Add the receipt test and the example for the title and Step Details.
 7. If a golden holds the id, add a golden with the new shape and run the checker on both.
 8. Update section 4.3 and `CHANGELOG.md` under Unreleased when users see it.
 9. Run `npm test`, then the producer's History browser specs.

@@ -1,6 +1,4 @@
 import { expect, test, type Browser, type Page } from '@playwright/test'
-import { mkdirSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { installTestPlatform, waitForStartup } from './editorFixture'
 import {
     chartOf,
@@ -25,7 +23,6 @@ import { pressSave, queuePicks, rows, submitSave } from './saveFlows'
 
 // History in files: a future operation and a 520-entry history go
 // through Save, a reopen in a fresh context (a new chain), the Timeline, Restore and an append.
-// NSE_DUMP_FILES=<dir> keeps the saved files there, for the Python checker.
 
 const opfs = { fileSystemAccess: 'opfs' } as const
 
@@ -101,14 +98,6 @@ const store = (page: Page, name: string, base64: string) =>
         },
         { name, base64 },
     )
-
-/** Keeps the OPFS file `name` in NSE_DUMP_FILES, as `as` (the name it is kept under). */
-const keep = async (page: Page, name: string, as = name) => {
-    const dir = process.env.NSE_DUMP_FILES
-    if (!dir) return
-    mkdirSync(dir, { recursive: true })
-    writeFileSync(join(dir, as), Buffer.from(await encoded(page, name), 'base64'))
-}
 
 /** A fresh context and page with the platform override: nothing stored, so a file opens as a new chain. */
 const freshPage = async (browser: Browser, time?: number) => {
@@ -194,7 +183,6 @@ test('an operation from a newer editor survives Save, reopen, Restore and an app
         )
     expect(futureOf(first)).toHaveLength(1)
     expect(JSON.stringify(futureOf(first)[0]!.step!.operation)).toBe(pushed)
-    await keep(page, 'f1.nxsp')
 
     // A fresh context: the file opens as a new chain.
     const { context, page: other } = await freshPage(browser)
@@ -252,7 +240,6 @@ test('an operation from a newer editor survives Save, reopen, Restore and an app
         ).toBe(JSON.stringify(first.manifest.entries))
         expect(futureOf(second)).toHaveLength(1)
         expect(JSON.stringify(futureOf(second)[0]!.step!.operation)).toBe(pushed)
-        await keep(other, 'f1.nxsp', 'f1-appended.nxsp')
         noErrors(other)
     } finally {
         await context.close()
@@ -284,7 +271,6 @@ test('a 520-entry file crosses a segment, pages in order, restores and appends',
     expect(first.segments).toHaveLength(1)
     expect(first.segments[0]!.entries).toHaveLength(500)
     expect(first.manifest.entries).toHaveLength(total - 500)
-    await keep(page, 'f2.nxsp')
 
     const { context, page: other } = await freshPage(browser, clock.now)
     try {
@@ -354,7 +340,6 @@ test('a 520-entry file crosses a segment, pages in order, restores and appends',
         expect(second.segments).toHaveLength(1)
         expect(second.crcs['history/segments/1.json']).toBe(first.crcs['history/segments/1.json'])
         expect(second.segments[0]).toEqual(first.segments[0])
-        await keep(other, 'f2.nxsp', 'f2-appended.nxsp')
         noErrors(other)
     } finally {
         await context.close()

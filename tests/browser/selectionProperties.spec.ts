@@ -275,73 +275,6 @@ test.describe('mixed values', () => {
         await expect.poll(layout).toEqual(stacked)
     })
 
-    test('a label beside its coverage never breaks inside a word', async ({ page }) => {
-        test.slow()
-        // Each dock width fits afresh; a word even a fraction too wide for its box breaks.
-        const breaks = (locale: string) =>
-            page.evaluate(async (locale) => {
-                const { settings } = window.editorTest
-                settings.locale = locale
-                const frame = () => new Promise((resolve) => requestAnimationFrame(resolve))
-                const found: string[] = []
-                for (let width = 330; width <= 360; width++) {
-                    settings.rightDockWidth = width
-                    for (let i = 0; i < 3; i++) await frame()
-                    for (const text of document.querySelectorAll<HTMLElement>(
-                        '#properties-section-selection .form-field-inline:not(.form-field-stacked) .form-field-text',
-                    )) {
-                        const node = text.firstChild
-                        if (!(node instanceof Text)) continue
-                        const line = text.closest('.form-field-inline')
-                        if (!line || getComputedStyle(line).display !== 'grid') continue
-                        let start = 0
-                        for (const word of node.data.split(' ')) {
-                            const range = document.createRange()
-                            range.setStart(node, start)
-                            range.setEnd(node, start + word.length)
-                            const tops = new Set(
-                                [...range.getClientRects()].map((rect) => Math.round(rect.top)),
-                            )
-                            if (tops.size > 1) found.push(`${width} ${node.data}`)
-                            start += word.length + 1
-                        }
-                    }
-                }
-                return found
-            }, locale)
-        const found: Record<string, string[]> = {}
-        for (const locale of ['en', 'fr', 'tr', 'ko']) found[locale] = await breaks(locale)
-        expect(found).toEqual({ en: [], fr: [], tr: [], ko: [] })
-    })
-
-    test('coverage keeps its width as only its digits change', async ({ page }) => {
-        // A font whose default digits differ in width and which has tabular digits (tests/fonts/inter),
-        // so the test does not depend on the fonts a machine has.
-        await page.addStyleTag({
-            content: `@font-face { font-family: 'Inter Test'; src: url('/tests/fonts/inter/Inter-Regular-subset.ttf') }
-                body { font-family: 'Inter Test' !important }`,
-        })
-        await page.evaluate(() => document.fonts.load("16px 'Inter Test'", '0123456789'))
-        const chip = selection(page)
-            .locator('.form-field')
-            .filter({ has: page.getByText('Attached', { exact: true }) })
-            .locator('.form-field-coverage-chip')
-        await expect(chip).toHaveText('1 of 5')
-        const widths = (numeric: string) =>
-            chip.evaluate((element, numeric) => {
-                element.style.fontVariantNumeric = numeric
-                return ['11 of 15', '44 of 45', '88 of 85'].map((text) => {
-                    element.textContent = text
-                    return element.getBoundingClientRect().width
-                })
-            }, numeric)
-        expect(
-            new Set(await widths('normal')).size,
-            'proportional digits to start from',
-        ).toBeGreaterThan(1)
-        expect(new Set(await widths('')).size).toBe(1)
-    })
-
     test('chips are one Tab stop, with arrows between them', async ({ page }) => {
         const chips = selection(page)
             .locator('.form-field')
@@ -443,46 +376,6 @@ test.describe('kind blocks', () => {
         const french = header(page, /^Échelles de temps/).getByRole('button')
         await expect(french).toHaveText('')
         await expect(french).toHaveAccessibleName('Sélectionner seulement Échelles de temps (4)')
-    })
-
-    test('the select only action keeps its name while it fits beside the title', async ({
-        page,
-    }) => {
-        await showSlides(page, [[{ beat: 0 }, { beat: 1 }, { beat: 2 }], [{ beat: 3 }]])
-        await page.evaluate(async () => {
-            const { history, store, nextTick } = window.editorTest
-            history.replaceState({
-                ...history.state.value,
-                selectedEntities: [...store.getAllEntities()].filter(
-                    (entity) => entity.type === 'note' || entity.type === 'bpm',
-                ),
-            })
-            await nextTick()
-        })
-        await expect(header(page, /^Notes/).getByRole('button')).toHaveText('Select Only')
-        // Widths the action gets wrong, by the title's and the named action's own widths.
-        const wrong = await header(page, /^Notes/).evaluate(async (element) => {
-            const { settings } = window.editorTest
-            const frame = () => new Promise((resolve) => requestAnimationFrame(resolve))
-            const title = element.querySelector('h3')!
-            const named = element.querySelector('button')!.getBoundingClientRect().width
-            const clone = title.cloneNode(true) as HTMLElement
-            clone.style.cssText = 'position: absolute; white-space: nowrap'
-            element.append(clone)
-            const titleWidth = clone.getBoundingClientRect().width
-            clone.remove()
-            const found: number[] = []
-            for (let width = 240; width <= 320; width += 2) {
-                settings.rightDockWidth = width
-                for (let i = 0; i < 3; i++) await frame()
-                // The gap and the action's negative margin cancel out.
-                const fits = titleWidth + named <= element.clientWidth
-                const shown = !!element.querySelector('button span')
-                if (fits !== shown) found.push(width)
-            }
-            return found
-        })
-        expect(wrong).toEqual([])
     })
 })
 

@@ -1,12 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Quad } from '../../src/preview/engine/math'
-import {
-    BlendMode,
-    createPreviewRenderer,
-    type BlendModeValue,
-    type PreviewFilter,
-} from '../../src/preview/gl'
+import { BlendMode, createPreviewRenderer, type BlendModeValue } from '../../src/preview/gl'
 import type { Sprite } from '../../src/preview/skin'
 
 const sprite: Sprite = { u0: 0.1, v0: 0.2, u1: 0.7, v1: 0.8 }
@@ -20,7 +15,7 @@ const quad: Quad = {
 const createFixture = (
     failure?: 'compile' | 'link' | 'buffer' | 'texture',
     deleted: string[] = [],
-    filter?: PreviewFilter,
+    antialias = true,
 ) => {
     const allocations: number[] = []
     const uploads: { data: Float32Array; buffer: ArrayBufferLike }[] = []
@@ -121,7 +116,7 @@ const createFixture = (
             return gl
         },
     }
-    const renderer = createPreviewRenderer(canvas as unknown as HTMLCanvasElement, true, filter)
+    const renderer = createPreviewRenderer(canvas as unknown as HTMLCanvasElement, antialias)
     renderer.setTexture(0, {} as ImageBitmap, true)
     return {
         renderer,
@@ -298,14 +293,10 @@ test('text and background vertices carry an empty UV box', () => {
         assert.deepEqual([...data.subarray(vertex * 14 + 10, vertex * 14 + 14)], [0, 0, 0, 0])
 })
 
-test('the atlases take the tap cap of the filter, and pixel-art atlases a single tap', () => {
-    for (const [filter, cap] of [
-        [undefined, 4],
-        [4, 4],
-        [3, 3],
-        ['single', 0],
-    ] as const) {
-        const { renderer, taps } = createFixture(undefined, [], filter)
+test('only interpolated atlases use four taps per axis with Antialiasing', () => {
+    for (const antialias of [true, false]) {
+        const cap = antialias ? 4 : 0
+        const { renderer, taps } = createFixture(undefined, [], antialias)
         renderer.setTexture(1, {} as ImageBitmap, false)
         renderer.begin(1600, 900)
         renderer.draw(sprite, quad, [0], 1)

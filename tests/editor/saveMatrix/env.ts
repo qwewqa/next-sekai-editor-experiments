@@ -24,7 +24,6 @@ Object.defineProperty(globalThis, 'localStorage', {
 })
 const target = new EventTarget()
 const listen = target.addEventListener.bind(target)
-const classes = new Set<string>()
 /** What the navigator reports as transient activation: the harness turns it off to lapse a press. */
 export const activation = { active: true }
 Object.defineProperty(navigator, 'userActivation', {
@@ -57,7 +56,6 @@ const windowStub = Object.assign(target, {
     requestAnimationFrame: (fn: () => void) => Number(setTimeout(fn, 16).unref()),
     cancelAnimationFrame: (id: number) => clearTimeout(id),
 })
-void classes
 // An open BroadcastChannel keeps the process alive (a takeover broadcasts): a channel to nobody.
 class SilentChannel {
     onmessage = null

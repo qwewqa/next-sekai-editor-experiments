@@ -1,48 +1,53 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { isKnown, KNOWN } from './known'
-import { cells, runCell, type CellResult } from './matrix'
+import { cells, runCell } from './matrix'
 
-// A matrix file: runs the cells of some paths, fails on any violation the known list does not
-// name, and states each known violation as a `todo` test that stays. The todo lists the cells
-// where the violation occurs and passes, so a passing run lists no failing tests. Once it occurs in
-// no cell, the todo fails. A failing todo does not fail the run, and the entry can be removed.
+// If listing owners fails, an old binding or Export target can survive a Save (R8).
+const ownerPaths = [
+    'save-first',
+    'save-as',
+    'save-as/reloaded',
+    'save-as/ahead',
+    'separate',
+    'notfound-saveas',
+]
 
 export const defineMatrix = (pathIds: string[]) => {
-    const results: CellResult[] = []
+    const known: string[] = []
     test(`fault matrix: ${pathIds.join(', ')}`, async () => {
-        for (const { path, plan, fault } of cells())
-            if (pathIds.includes(path.id)) results.push(await runCell(path, plan, fault))
-        assert.ok(results.length > 0)
-        assert.deepEqual(new Set(results.map((cell) => cell.path)), new Set(pathIds))
-        const unexpected = results.flatMap((cell) =>
-            cell.violations
-                .filter((v) => !v.invariant.startsWith('info:') && !isKnown(cell, v))
-                .map((v) => `${cell.id}: ${v.invariant}: ${v.detail}`),
-        )
-        assert.deepEqual(unexpected, [], 'invariant violations the known list does not name')
+        const covered = new Set<string>()
+        const unexpected: string[] = []
+        for (const { path, pick, fault } of cells()) {
+            if (!pathIds.includes(path.id)) continue
+            const { violations } = await runCell(path, pick, fault)
+            covered.add(path.id)
+            for (const { invariant, detail } of violations) {
+                const message = `${path.id} / ${pick} / ${fault.id}: ${invariant}: ${detail}`
+                if (
+                    invariant === 'I9' &&
+                    fault.id === 'owners-unread' &&
+                    ownerPaths.includes(path.id) &&
+                    (pick === 'other' || pick === 'target') &&
+                    /is bound to chain-other and chain-own|is chain-target's Export target/.test(
+                        detail,
+                    )
+                )
+                    known.push(message)
+                else unexpected.push(message)
+            }
+        }
+        assert.ok(covered.size > 0)
+        assert.deepEqual(covered, new Set(pathIds))
+        assert.deepEqual(unexpected, [])
     })
-    for (const known of KNOWN) {
-        if (!known.paths.some((path) => pathIds.includes(path))) continue
-        test(`${known.id}: ${known.title}`, { todo: 'an accepted residual' }, (t) => {
-            const found = results
-                .filter(
-                    (cell) =>
-                        known.paths.includes(cell.path) &&
-                        cell.fault === known.fault &&
-                        (known.plans?.includes(cell.plan) ?? true),
-                )
-                .flatMap((cell) =>
-                    cell.violations
-                        .filter(
-                            (v) =>
-                                v.invariant === known.invariant &&
-                                (known.detail?.test(v.detail) ?? true),
-                        )
-                        .map((v) => `${cell.id}: ${v.detail}`),
-                )
-            for (const line of found) t.diagnostic(line)
-            assert.ok(found.length > 0, `${known.id} no longer occurs in any cell here`)
-        })
-    }
+
+    if (pathIds.some((path) => ownerPaths.includes(path)))
+        test(
+            'R8-owners: stale bindings when listing owners fails',
+            { todo: 'an accepted residual' },
+            (t) => {
+                for (const line of known) t.diagnostic(line)
+                assert.ok(known.length > 0, 'R8-owners no longer occurs in any cell here')
+            },
+        )
 }
