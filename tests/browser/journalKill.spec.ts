@@ -164,17 +164,14 @@ const edit = (page: Page, kind: 'notes' | 'wholeChart' | 'bgm' | 'third' | 'guid
         { kind, n },
     )
 
-/** Flushes and waits until nothing is pending. */
-const settled = (page: Page) =>
-    expect
-        .poll(() =>
-            page.evaluate(async () => {
-                const test = window.nseFlushTest!
-                await test.flusher.flush({ strict: true })
-                return !test.flusher.hasPending
-            }),
-        )
-        .toBe(true)
+const settled = async (page: Page) => {
+    const pending = await page.evaluate(async () => {
+        const { flusher } = window.nseFlushTest!
+        await flusher.flush({ strict: true, oneGo: true })
+        return flusher.hasPending
+    })
+    expect(pending).toBe(false)
+}
 
 /** What the live state hashes to, and its session. */
 const head = (page: Page) =>
@@ -321,10 +318,7 @@ const killAndRecover = async (
     // Values that survive level data: the recovered state hashes as the flushed one would.
     expect(hex(entry.snapshot)).toBe(expected.root)
     // The key went once the journal was applied.
-    const keys = await next.evaluate(() =>
-        Object.keys(localStorage).filter((key) => key.includes('.journal.')),
-    )
-    expect(keys).toEqual([])
+    expect(await journalKeys(next)).toEqual([])
 }
 
 for (const [kind, name] of kinds) {
@@ -402,27 +396,15 @@ test('a second hide for the same seq writes nothing, and the key goes once a com
     await settled(page)
     await holdFlushes(page)
     await edit(page, 'notes')
-    const hide = () =>
-        page.evaluate(() => {
-            Object.defineProperty(document, 'visibilityState', {
-                value: 'hidden',
-                configurable: true,
-            })
-            document.dispatchEvent(new Event('visibilitychange'))
-            window.dispatchEvent(new PageTransitionEvent('pagehide'))
-        })
-    await hide()
-    await hide()
-    const writes = () => page.evaluate(() => window.nseFlushTest!.journal.writes.length)
-    expect(await writes()).toBe(1)
-    const journalKeys = () =>
-        page.evaluate(() => Object.keys(localStorage).filter((key) => key.includes('.journal.')))
-    expect(await journalKeys()).toHaveLength(1)
+    await hide(page)
+    await hide(page)
+    expect(await page.evaluate(() => window.nseFlushTest!.journal.writes.length)).toBe(1)
+    expect(await journalKeys(page)).toHaveLength(1)
     await page.evaluate(() => {
         window.nseFlushTest!.stall = false
     })
     await settled(page)
-    expect(await journalKeys()).toEqual([])
+    expect(await journalKeys(page)).toEqual([])
 })
 
 test('with localStorage full the journal does not verify, and the session is not durably stored', async ({

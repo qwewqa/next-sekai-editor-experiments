@@ -283,7 +283,9 @@ test("A's Timeline shows its dividers, the recovered entry and the damaged row, 
             return { labels, dividers }
         })
     const first = await read()
-    await list.evaluate((element) => {
+    await list.evaluate(async (element) => {
+        // The dialog restores its scroll position on the first frame.
+        await new Promise(requestAnimationFrame)
         element.scrollTop = element.scrollHeight
     })
     await expect(list.getByRole('row', { name: /^Exported fixture-level/ })).toBeVisible({
