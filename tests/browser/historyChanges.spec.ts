@@ -576,14 +576,8 @@ test("the row menu's Show Change peeks the row and brings its change into view",
     await row(page, 'Added 1 note').click({ button: 'right' })
     await page.getByRole('menuitem', { name: 'Show Change' }).click()
     await expect(peekLine(page)).toHaveText('1 change')
-    await expect
-        .poll(async () => {
-            const module = await page.evaluate(async () =>
-                (await import('/src/editor/history/changes.ts')).bandTimes(),
-            )
-            return Math.round(module.top + module.bottom)
-        })
-        .toBe(60)
+    await expect.poll(async () => (await changes(page)).band.top).toBeGreaterThan(0)
+    await expect.poll(() => changes(page)).toMatchObject({ rings: 1, off: { above: 0, below: 0 } })
 })
 
 test('a header-only change dims nothing; an entry that changed nothing says so', async ({
