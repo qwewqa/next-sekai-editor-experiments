@@ -40,26 +40,25 @@ const mock = async (context: BrowserContext, answer: Answer = 'ok') => {
     const batches: Item[][] = []
     const stray: string[] = []
     const held: Route[] = []
-    await context.route(
-        (url) => url.hostname !== '127.0.0.1',
-        async (route) => {
-            const url = new URL(route.request().url())
-            if (url.origin !== ORIGIN || url.pathname !== '/api/batch') {
-                stray.push(url.href)
-                return route.abort()
-            }
-            const items = JSON.parse(route.request().postData() ?? '[]') as Item[]
-            batches.push(items)
-            if (answer === 'abort') return route.abort()
-            if (answer === 'hang') return void held.push(route)
-            await route.fulfill({
-                status: answer === 'error' ? 500 : 200,
-                contentType: 'application/json',
-                headers: { 'Access-Control-Allow-Origin': '*' },
-                body: JSON.stringify({ size: items.length, processed: items.length, errors: 0 }),
-            })
-        },
-    )
+    // A function matcher sends every local request through the test process.
+    const outsideDevServer = /^(?!http:\/\/127\.0\.0\.1:\d+\/)/
+    await context.route(outsideDevServer, async (route) => {
+        const url = new URL(route.request().url())
+        if (url.origin !== ORIGIN || url.pathname !== '/api/batch') {
+            stray.push(url.href)
+            return route.abort()
+        }
+        const items = JSON.parse(route.request().postData() ?? '[]') as Item[]
+        batches.push(items)
+        if (answer === 'abort') return route.abort()
+        if (answer === 'hang') return void held.push(route)
+        await route.fulfill({
+            status: answer === 'error' ? 500 : 200,
+            contentType: 'application/json',
+            headers: { 'Access-Control-Allow-Origin': '*' },
+            body: JSON.stringify({ size: items.length, processed: items.length, errors: 0 }),
+        })
+    })
     return { batches, stray }
 }
 
