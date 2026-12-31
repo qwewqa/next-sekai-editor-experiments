@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
+import { chooseOffset } from './bgmFixture'
 import { installCanvasCounters, installEditorFixture, openEditor } from './editorFixture'
+import { setLocale } from './localeFixture'
 
 const panel = (page: Page) => page.locator('#workspace-panel-properties')
 
@@ -159,18 +161,22 @@ test('Korean labels too long for two lines by word still break between words', a
 })
 
 for (const [locale, command, label] of [
-    ['zht', ',', '水平捲動上限（軌道）'],
-    ['zht', ',', '跟隨位置（%）'],
-    ['zhs', ',', '背景音乐音量（%）'],
-    ['zhs', ',', '跟随位置（%）'],
-    ['ja', 'm', 'オフセット\u00a0(ミリ秒)'],
+    ['zht', 'settings', '水平捲動上限（軌道）'],
+    ['zht', 'settings', '跟隨位置（%）'],
+    ['zhs', 'settings', '背景音乐音量（%）'],
+    ['zhs', 'settings', '跟随位置（%）'],
+    ['ja', 'offset', 'オフセット\u00a0(ミリ秒)'],
 ] as const)
     test(`${locale} ${label} keeps its unit whole, on the line of the word before it`, async ({
         page,
     }) => {
         await page.setViewportSize({ width: 320, height: 700 })
-        await open(page, locale)
-        await page.keyboard.press(command)
+        await openEditor(page)
+        await setLocale(page, locale)
+        if (command === 'offset') {
+            await chooseOffset(page)
+            await chooseOffset(page)
+        } else await page.keyboard.press(',')
         const dialog = page.getByRole('dialog')
         await expect(dialog).toBeVisible()
         const unit = /[(（][^()（）]*[)）]$/.exec(label)![0]
