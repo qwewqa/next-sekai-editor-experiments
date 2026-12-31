@@ -27,8 +27,6 @@
             "changed": "Changed BGM",
             "modal": {
                 "file": "File",
-                "offset": "Offset (ms)",
-                "offsetDescription": "Time of the first beat relative to the start of the audio. Positive values move the chart later.",
                 "loading": "Loading file…",
                 "decoding": "Decoding audio…",
                 "generating": "Generating waveform…",
@@ -243,7 +241,10 @@
         },
         "offset": {
             "title": "Offset",
-            "switched": "Switched to Offset tool"
+            "switched": "Switched to Offset tool",
+            "enter": "Choose Offset again to enter a value.",
+            "label": "Offset (ms)",
+            "description": "Time of the first beat relative to the start of the audio. Positive values move the chart later."
         },
         "open": {
             "title": "Open…",
@@ -814,7 +815,8 @@
                 "defaults": "Choose Camera Event or another event tool again to show its default properties."
             },
             "offset": {
-                "drag": "Drag up or down to change the BGM offset."
+                "drag": "Drag up or down to shift the whole chart.",
+                "enter": "Enter a value in the Properties panel. If the panel is hidden, choose Offset again."
             }
         },
         "recentSessions": "To find unsaved work stored in this browser, open History › Recent Sessions.",
@@ -865,7 +867,7 @@
             "toggle": "Play starts playback, or stops it at the current position."
         },
         "bgm": {
-            "load": "Loads the music and sets its offset."
+            "load": "Loads the music and opens the Timing Editor."
         },
         "previewAssets": {
             "browser": "Changes how the preview looks and sounds in this browser, for every chart you open."

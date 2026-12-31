@@ -131,7 +131,7 @@ test.describe('Timing Editor', () => {
         await expect(dialog.locator('[data-timing-apply]')).toBeDisabled()
     })
 
-    test('Undo restores the offset confirmed in BGM before removing the song', async ({ page }) => {
+    test('Undo reverts timing before removing the song', async ({ page }) => {
         await page.addInitScript(() => Reflect.deleteProperty(window, 'showOpenFilePicker'))
         await page.goto('/')
         await waitForStartup(page)
@@ -149,15 +149,10 @@ test.describe('Timing Editor', () => {
         ).setFiles({ name: 'beat.wav', mimeType: 'audio/wav', buffer: makeClickTrackWav(3) })
         const confirm = bgm.getByRole('button', { name: 'Confirm', exact: true })
         await expect(bgm.locator('input[type="button"]')).toHaveValue(/^00:03/)
-        const offset = bgm.getByRole('spinbutton')
-        await offset.fill('')
-        await confirm.click()
-        await expect(offset).toBeVisible()
-        await offset.fill('137.25')
         await confirm.click()
 
         const time = page.locator('[data-timing-time-input]')
-        await expect(time).toHaveValue('137.25')
+        await expect(time).toHaveValue('0')
         await enterValue(time, '160')
         await page.locator('[data-timing-apply]').click()
         await expect(time).toHaveCount(0)
@@ -170,7 +165,7 @@ test.describe('Timing Editor', () => {
             })
         expect(await read()).toBe(0.16)
         await page.keyboard.press('ControlOrMeta+z')
-        await expect.poll(read).toBe(0.13725)
+        await expect.poll(read).toBe(0)
         await page.keyboard.press('ControlOrMeta+z')
         await expect.poll(read).toBeNull()
     })

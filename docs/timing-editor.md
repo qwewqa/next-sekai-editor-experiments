@@ -1,6 +1,8 @@
 # Timing Editor and tempo detection
 
-The [Timing Editor command](../src/editor/commands/timing/index.ts) edits a draft of the chart's BPM changes and BGM offset. Without BGM, the dialog shows **Choose Audio…**. Confirming BGM with audio loaded opens the Timing Editor. The song and offset are committed first, so discarding the timing draft keeps them.
+The [Timing Editor command](../src/editor/commands/timing/index.ts) edits a draft of the chart's BPM changes and BGM offset. Without BGM, the dialog shows **Choose Audio…**. Confirming BGM with audio loaded opens the Timing Editor. The song is committed first. Discarding the timing draft keeps the song and the original offset.
+
+The [Offset tool](../src/editor/tools/offset/index.ts) shifts the whole chart, keeping beat positions. In the Timing Editor, changing **Offset** keeps notes and events at their times in the song.
 
 ## Beats, seconds and locks
 

@@ -350,7 +350,7 @@ const nativeRecord = (
                       )
                     : numberChange(
                           'offset',
-                          t.commands.bgm.modal.offset,
+                          t.commands.offset.label,
                           operation.data.before,
                           operation.data.after,
                           context,
@@ -371,7 +371,7 @@ const nativeRecord = (
                 rows.push(
                     ...numberChange(
                         'offset',
-                        t.commands.bgm.modal.offset,
+                        t.commands.offset.label,
                         offset.before,
                         offset.after,
                         context,
@@ -391,7 +391,7 @@ const nativeRecord = (
                 rows.push(
                     ...numberChange(
                         'offset',
-                        t.commands.bgm.modal.offset,
+                        t.commands.offset.label,
                         offset.before,
                         offset.after,
                         context,
@@ -692,7 +692,7 @@ const groupRows = (recipe: OperationRecipe, context: OperationTextContext): Deta
         rows.push(
             ...numberChange(
                 offset ? 'offset' : 'life',
-                offset ? t.commands.bgm.modal.offset : t.commands.properties.modal.life,
+                offset ? t.commands.offset.label : t.commands.properties.modal.life,
                 first.data.before,
                 last.data.after,
                 context,

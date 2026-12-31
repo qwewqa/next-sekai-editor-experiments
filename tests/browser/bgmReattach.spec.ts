@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { chooseBgmFile, confirmBgm, disableAutoDetect } from './bgmFixture'
+import { chooseBgmFile, confirmBgm, disableAutoDetect, setOffsetInDialog } from './bgmFixture'
 import { installTestPlatform, waitForStartup } from './editorFixture'
 import { wav } from './levelInfoFiles'
 import { pressSave, submitSave } from './saveFlows'
@@ -224,7 +224,7 @@ test.describe('with a stored BGM', () => {
         await expect(page.getByText('The BGM is not loaded.', { exact: true })).toHaveCount(0)
     })
 
-    test('the BGM dialog with the same file attaches it as Choose Audio… does; an offset with it is one step', async ({
+    test('reattaching the same file in BGM keeps the offset set while audio was missing', async ({
         page,
     }) => {
         await visit(page)
@@ -236,23 +236,14 @@ test.describe('with a stored BGM', () => {
         await expect(page.getByText('The BGM is not loaded.', { exact: true })).toBeVisible()
         const entries = await storedCount(page, 'entries')
 
-        // Picked where the dialog says "BGM not loaded": no "Changed BGM" step from it to itself.
+        await setOffsetInDialog(page, '25')
+        await settled(page)
+        await expect.poll(() => storedCount(page, 'entries')).toBe(entries + 1)
         await pickBgm(page, 'renamed.wav', file)
-        await expect.poll(() => liveBgm(page)).toEqual(picked)
-        await expect.poll(() => storedCount(page, 'media')).toBe(1)
-        expect(await storedCount(page, 'entries')).toBe(entries)
-
-        // Lost again, then picked with a new offset: the offset is the one step.
-        await dropMedia(page, picked.hash!)
-        await reload(page)
-        await expect(page.getByText('The BGM is not loaded.', { exact: true })).toBeVisible()
-        const before = await storedCount(page, 'entries')
-        const modal = await chooseBgmFile(page, 'renamed.wav', file)
-        await modal.getByRole('spinbutton', { name: 'Offset (ms)' }).fill('25')
-        await confirmBgm(modal)
         await settled(page)
         expect(await liveBgm(page)).toEqual({ ...picked, offset: 0.025 })
-        await expect.poll(() => storedCount(page, 'entries')).toBe(before + 1)
+        await expect.poll(() => storedCount(page, 'media')).toBe(1)
+        expect(await storedCount(page, 'entries')).toBe(entries + 1)
         const step = await page.evaluate(
             async () => (await import('/src/history/stack.ts')).headStep.value?.operation,
         )

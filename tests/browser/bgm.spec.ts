@@ -1,7 +1,13 @@
 import { expect, test } from '@playwright/test'
 import { BGM_MAX_MINUTES } from '../../src/utils/bgmLimit'
 import { pcm16Wav } from '../helpers/wav'
-import { chooseBgmFile, confirmBgm, disableAutoDetect } from './bgmFixture'
+import {
+    chooseBgmFile,
+    chooseOffset,
+    confirmBgm,
+    disableAutoDetect,
+    offsetField,
+} from './bgmFixture'
 import { installCanvasCounters, installEditorFixture } from './editorFixture'
 import { en, said } from './messages'
 
@@ -568,60 +574,72 @@ test('the file picked again is no step until the setting draws another waveform,
     expect(again).toMatchObject({ newStep: false, images: drawn.images, created: 1, revoked: 0 })
 })
 
-test('a loaded BGM offset shows in milliseconds without floating point noise', async ({ page }) => {
-    await page.goto('/')
-    await expect(page.locator('canvas.editor-chart')).toBeVisible()
-    await page.evaluate(installEditorFixture)
-    const dialogs = page.getByRole('dialog')
-    for (const [seconds, shown] of [
-        [0.0041, '4.1'],
-        [0.0153, '15.3'],
-        [-4.095, '-4095'],
-    ] as const) {
-        await page.evaluate((offset) => {
-            const { history, fixtures } = window.editorTest
-            history.resetState(false, fixtures.interaction, offset, { sourceName: 'offset.json' })
-        }, seconds)
-        await page.keyboard.press('m')
-        await expect(dialogs.getByRole('spinbutton', { name: 'Offset (ms)' })).toHaveValue(shown)
-        await dialogs.getByRole('button', { name: 'Close', exact: true }).click()
-        await expect(dialogs).toHaveCount(0)
-    }
-})
-
-test('BGM preserves the exact offset on Confirm and discards changes on Close', async ({
+test('Offset moves the whole chart without audio and preserves fractional milliseconds', async ({
     page,
 }) => {
     await page.goto('/')
     await expect(page.locator('canvas.editor-chart')).toBeVisible()
     await page.evaluate(installEditorFixture)
-    const dialogs = page.getByRole('dialog')
-    for (const seconds of [0.0041, 0.0153, -4.095, 0.1234567]) {
-        await page.evaluate((offset) => {
-            const { history, fixtures } = window.editorTest
-            history.resetState(false, fixtures.interaction, offset, { sourceName: 'offset.json' })
-        }, seconds)
-        await page.keyboard.press('m')
-        await dialogs.getByRole('button', { name: 'Confirm' }).click()
-        await expect(dialogs).toHaveCount(0)
-        expect(await page.evaluate(() => window.editorTest.history.state.value.bgm.offset)).toBe(
-            seconds,
-        )
-    }
-    // A typed offset converts without float noise too.
-    await page.keyboard.press('m')
-    await dialogs.getByRole('spinbutton', { name: 'Offset (ms)' }).fill('4.1')
-    await page.mouse.click(8, 8)
-    await expect(dialogs).toBeVisible()
-    await dialogs.getByRole('button', { name: 'Confirm' }).click()
-    await expect(dialogs).toHaveCount(0)
-    expect(await page.evaluate(() => window.editorTest.history.state.value.bgm.offset)).toBe(0.0041)
+    await page.evaluate(() => {
+        const { history, fixtures, settings } = window.editorTest
+        history.resetState(false, fixtures.interaction, 0.0041, { sourceName: 'offset.json' })
+        settings.showSidebar = true
+        settings.propertiesCollapsed = ['tool']
+    })
+    await expect(page.locator('#workspace-panel-properties')).toBeVisible()
+    await chooseOffset(page)
+    const field = offsetField(page)
+    await expect(field).toHaveValue('4.1')
+    const read = () =>
+        page.evaluate(() => {
+            const { bgm, store } = window.editorTest.history.state.value
+            return {
+                offset: bgm.offset,
+                beats: [...store.slides.note.values()].flat().map((note) => note.beat),
+            }
+        })
+    const before = await read()
+    expect(before.beats.length).toBeGreaterThan(0)
+    await field.fill('-4095')
+    await field.press('Escape')
+    await expect(field).toHaveValue('4.1')
+    await field.fill('')
+    await field.press('Enter')
+    await expect(field).toHaveValue('4.1')
+    await field.fill('-15.375')
+    await field.press('Enter')
+    expect(await read()).toEqual({ ...before, offset: -0.015375 })
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect(field).toHaveValue('4.1')
+    expect(await read()).toEqual(before)
+    await field.fill('4.10')
+    await field.press('Enter')
+    await page.keyboard.press('y')
+    await expect(field).toHaveValue('-15.375')
+})
 
-    await page.keyboard.press('m')
-    await dialogs.getByRole('spinbutton').fill('250')
-    await dialogs.getByRole('button', { name: 'Close', exact: true }).click()
-    await expect(dialogs).toHaveCount(0)
-    expect(await page.evaluate(() => window.editorTest.history.state.value.bgm.offset)).toBe(0.0041)
+test.describe('Offset on a phone', () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
+
+    test('choosing Offset again opens the field when Properties is hidden', async ({ page }) => {
+        await page.goto('/')
+        await expect(page.locator('canvas.editor-chart')).toBeVisible()
+        await page.evaluate(installEditorFixture)
+        const toolbar = page.locator('[data-editor-toolbar]')
+        const offset = toolbar.getByTitle('Offset', { exact: true })
+        await toolbar.getByTitle('Play', { exact: true }).tap()
+        await offset.tap()
+        await expect(offset).toHaveAttribute('aria-pressed', 'true')
+        await offset.tap()
+        await toolbar.locator('[popover]').getByTitle('Offset', { exact: true }).tap()
+        const field = offsetField(page)
+        await field.fill('4.1')
+        await page.getByRole('button', { name: 'Close', exact: true }).tap()
+        await expect(field).toHaveCount(0)
+        expect(await page.evaluate(() => window.editorTest.history.state.value.bgm.offset)).toBe(
+            0.0041,
+        )
+    })
 })
 
 test('a BGM longer than 90 minutes is refused before decoding, and the BGM is unchanged', async ({

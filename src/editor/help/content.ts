@@ -186,7 +186,10 @@ export const helpSections = [
             {
                 id: 'offset',
                 commands: ['offset'],
-                lines: [{ text: () => i18n.value.help.modal.offset.drag }],
+                lines: [
+                    { text: () => i18n.value.help.modal.offset.drag },
+                    { text: () => i18n.value.help.modal.offset.enter },
+                ],
             },
             {
                 id: 'previewAssets',

@@ -894,11 +894,11 @@ test('object.scale: beats record the occupant it replaced, width records none', 
 test('header.set, bgm.change, owner.rename and owner.set come from the label builders', () => {
     accepted(initialLifeInput(1000, 900))
     accepted(bgmOffsetInput(0, 0.25))
-    const same = { buffer: {}, filename: 'a.mp3', offset: 0 }
-    assert.equal(bgmInput(same, { ...same, offset: 1 }).id, 'nse.header.set')
-    const changed = accepted(bgmInput(same, { buffer: {}, filename: 'b.mp3', offset: 1 }))
+    const changed = accepted(
+        bgmInput({ filename: 'a.mp3', offset: 1 }, { filename: 'b.mp3', offset: 1 }),
+    )
     assert.equal(changed.id, 'nse.bgm.change')
-    accepted(bgmInput({ offset: 0 }, { buffer: {}, filename: 'b.mp3', offset: 0 }))
+    accepted(bgmInput({ offset: 0 }, { filename: 'b.mp3', offset: 0 }))
     const group = { name: 'Lead', forceNoteSpeed: 1 }
     assert.equal(accepted(groupEditInput(1, group, 'name', 'Lead 2')).id, 'nse.owner.rename')
     assert.equal(accepted(groupEditInput(1, group, 'forceNoteSpeed', 2)).id, 'nse.owner.set')

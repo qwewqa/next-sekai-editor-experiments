@@ -473,7 +473,7 @@ Guarded by `tests/editor/noOpSteps.test.ts`.
 | `nse.object.flip` | `edit` | Flip, Flip Vertical | `{axis, subject, changed, displaced?, retainedInitialBpm?}` |
 | `nse.object.scale` | `edit` | Scale Beat, Width, Elevation | `{axis, subject, changed, transform, displaced?, retainedInitialBpm?}` |
 | `nse.property.set` | `edit` | Properties panel, quick edits, Move to Group or Stage | property data |
-| `nse.header.set` | `edit` | Level Info (Initial Life alone), Offset tool, BGM dialog and Timing Editor (offset change with no moved objects) | `{field, before, after}` |
+| `nse.header.set` | `edit` | Level Info (Initial Life alone), Offset tool and Timing Editor (offset change with no moved objects) | `{field, before, after}` |
 | `nse.bgm.change` | `edit` | BGM dialog, audio open | `{file, offset?}` |
 | `nse.bpm.timing` | `edit` | Timing Editor (tempo map changes or an offset change that moves objects) | `{sections, replaced, offset?}` |
 | `nse.levelInfo.set` | `edit` | Level Info dialog (one Apply) | `{changes}` |
@@ -582,7 +582,7 @@ The builders are in `src/editor/headerLabelText.ts`, wrapped by `src/editor/head
 
 **`nse.header.set`** `{field: initialLife | bgmOffset, before, after}` (finite numbers; `bgmOffset` in seconds).
 
-- *Produced by:* Level Info for Initial Life alone (`applyLevelInfo`, `src/editor/levelInfo/apply.ts`), the Offset tool drop, the BGM dialog (`bgmInput`) and the Timing Editor (`buildTimingState`) when the offset changed without moving any objects or changing the tempo map. The codec allows `before === after`; producers return first when the value is unchanged or the dialog was canceled.
+- *Produced by:* Level Info for Initial Life alone (`applyLevelInfo`, `src/editor/levelInfo/apply.ts`), the Offset tool (drag or numeric entry) and the Timing Editor (`buildTimingState`) when the offset changed without moving any objects or changing the tempo map. The codec allows `before === after`; producers return first when the value is unchanged or the dialog was canceled.
 - *Step Details:* "Set Initial Life to {0}" or "Set BGM Offset to {0} ms" (an exact decimal shift); one change row, `life` ("Initial Life") or `offset` ("Offset (ms)").
 - *Groups:* family `header` by field ("Changed Initial Life"); group Details show one net row.
 
@@ -594,7 +594,7 @@ The builders are in `src/editor/headerLabelText.ts`, wrapped by `src/editor/head
 
 **`nse.bgm.change`** `{file: {before, after: NameText | null}, offset?: {before, after}}` (the file name without extension; `offset` only when it changed).
 
-- *Produced by:* the BGM dialog and `changeBgm` (Open of an audio file) and Choose Audio (the "Choose Audio…" notice actions) with a file other than the one the state names, when the buffer, waveform or file name changed; otherwise the same action gives `nse.header.set`. A file the tab still holds decoded (one of the last three BGMs it used) is picked as that buffer and waveform, so re-picking it with the same offset and name is no step. It is a step, with equal names, only when the Waveform Visualization setting now draws another kind and the pick brings that waveform.
+- *Produced by:* the BGM dialog (including Open of an audio file) when the buffer, waveform or file name changes, and Choose Audio when the file hash changes. Reattaching missing audio adds no step. Re-picking a decoded file with the same name adds a step only if the Waveform Visualization setting now draws another kind of waveform. Older entries can include an offset change.
 - *Apply:* replaces `state.bgm` (name, buffer, waveform, bytes, metadata, offset).
 - *Step Details:* "Changed BGM" (with `offset`) or "Changed BGM file"; a "File" change row, or a value row when both names are equal; an "Offset (ms)" row when stored; a missing name reads "Not set". Never grouped.
 

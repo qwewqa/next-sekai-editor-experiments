@@ -32,7 +32,7 @@ export const propertyFieldLabel = (field: PropertyField) => {
         ...strings.historyChanges.fields,
         initialLife: strings.commands.properties.modal.life,
         dynamicStages: strings.history.dynamicStages.title,
-        offset: strings.commands.bgm.modal.offset,
+        offset: strings.commands.offset.label,
         filename: strings.commands.bgm.modal.file,
         forceNoteSpeed: strings.commands.manageGroups.modal.properties.modal.forceNoteSpeed,
         name: strings.modals.form.name.label,

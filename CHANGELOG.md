@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Moved the offset field from BGM to the Offset tool. If the Properties panel is hidden, choose Offset again to enter a value.
+
 ## 0.8.4 (2026-12-30)
 
 - Detect in the Timing Editor now compares beat grids across longer passages and keeps more tempo changes near gaps in the beat.

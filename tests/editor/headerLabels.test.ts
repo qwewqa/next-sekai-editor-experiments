@@ -36,26 +36,29 @@ test('header operations preserve exact before and after values without formattin
     }
 })
 
-test('BGM operations distinguish offset, file and compound changes including equal basenames', () => {
-    const old = { buffer: {}, filename: 'a{1}$&.mp3', offset: 0.123456789012345 }
-    const offset = bgmInput(old, { ...old, offset: Number.MIN_VALUE })
-    assert.deepEqual(offset, bgmOffsetInput(old.offset, Number.MIN_VALUE))
-    const replacement = capture(bgmInput(old, { ...old, buffer: {} }))
+test('BGM file changes keep both names even when they match', () => {
+    const old = { filename: 'a{1}$&.mp3', offset: 0.123456789012345 }
+    const replacement = capture(bgmInput(old, { ...old }))
     assert.equal(replacement.id, 'nse.bgm.change')
     assert.deepEqual(replacement.data, {
         file: { before: { text: old.filename }, after: { text: old.filename } },
-    })
-    assert.deepEqual(bgmInput(old, { buffer: {}, filename: 'b.mp3', offset: -1e-200 }), {
-        id: 'nse.bgm.change',
-        data: {
-            file: { before: { text: old.filename }, after: { text: 'b.mp3' } },
-            offset: { before: old.offset, after: -1e-200 },
-        },
     })
     assert.deepEqual(bgmInput({ offset: 0 }, { filename: 'x.mp3', offset: 0 }), {
         id: 'nse.bgm.change',
         data: { file: { before: null, after: { text: 'x.mp3' } } },
     })
+})
+
+test('a BGM change from an older project can also carry an offset', () => {
+    const offset = { before: 0.123456789012345, after: -1e-200 }
+    const operation = capture({
+        id: 'nse.bgm.change',
+        data: { file: { before: { text: 'a.mp3' }, after: { text: 'b.mp3' } }, offset },
+    })
+    const decoded = decodeOperation(operation)
+    assert.equal(decoded.status, 'known')
+    assert.equal(decoded.operation.id, 'nse.bgm.change')
+    assert.deepEqual(decoded.operation.data.offset, offset)
 })
 
 test('group property values distinguish clear from zero and retain typed target identity', () => {

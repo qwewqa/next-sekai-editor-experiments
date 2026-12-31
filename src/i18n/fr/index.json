@@ -27,8 +27,6 @@
       "changed": "Musique modifiée",
       "modal": {
         "file": "Fichier",
-        "offset": "Décalage (ms)",
-        "offsetDescription": "Position du premier temps par rapport au début de l’audio. Une valeur positive retarde la partition.",
         "loading": "Chargement du fichier…",
         "decoding": "Décodage audio…",
         "generating": "Génération de forme d’onde…",
@@ -243,7 +241,10 @@
     },
     "offset": {
       "title": "Décalage",
-      "switched": "Outil Décalage activé"
+      "switched": "Outil Décalage activé",
+      "enter": "Choisissez à nouveau Décalage pour saisir une valeur.",
+      "label": "Décalage (ms)",
+      "description": "Position du premier temps par rapport au début de l’audio. Une valeur positive retarde la partition."
     },
     "open": {
       "title": "Ouvrir…",
@@ -814,7 +815,8 @@
         "defaults": "Choisissez à nouveau Événement de caméra ou un autre outil d’événement pour afficher ses propriétés par défaut."
       },
       "offset": {
-        "drag": "Faites glisser vers le haut ou vers le bas pour modifier le décalage de la musique."
+        "drag": "Faites glisser vers le haut ou le bas pour décaler toute la partition.",
+        "enter": "Saisissez une valeur dans le panneau Propriétés. S’il est masqué, choisissez à nouveau Décalage."
       }
     },
     "recentSessions": "Pour retrouver le travail non enregistré conservé dans ce navigateur, ouvrez Historique › Récentes.",
@@ -865,7 +867,7 @@
       "toggle": "Lire lance la lecture ou l’arrête à la position actuelle."
     },
     "bgm": {
-      "load": "Charge la musique et règle son décalage."
+      "load": "Charge la musique et ouvre l’Éditeur de timing."
     },
     "previewAssets": {
       "browser": "Change l’apparence et le son de l’aperçu dans ce navigateur, pour toutes les partitions que vous ouvrez."

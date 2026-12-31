@@ -5,7 +5,6 @@ import { refuseWhilePeeking } from '../../../history/peek'
 import { session } from '../../../history/session'
 import { i18n } from '../../../i18n'
 import { showModal } from '../../../modals'
-import type { Bgm } from '../../../state/bgm'
 import { releaseWaveform } from '../../../waveform'
 import { createAsyncEditGuard } from '../../asyncEditGuard'
 import { bgmOperation } from '../../headerLabels'
@@ -34,47 +33,31 @@ export const changeBgm = async (file?: File) => {
         return
     }
     const guard = createAsyncEditGuard()
-    const openingBgm = currentBgm.value
     try {
-        let newBgm: Bgm | undefined = await showModal(BgmModal, {
-            bgm: openingBgm,
-            file,
-        })
-        // A stale prompt cannot replace later edits.
-        if (!newBgm) return
+        const result: { picked?: PickedBgm } | undefined = await showModal(BgmModal, { file })
+        if (!result) return
+        const { picked } = result
         if (!guard.isCurrent()) {
-            if (newBgm.waveform !== openingBgm.waveform) releaseWaveform(newBgm.waveform)
+            releaseWaveform(picked?.waveform)
             return
         }
-        // The file the state names, picked while it has no audio: attached as Choose Audio…
-        // attaches it, with no step; only an offset changed with it is one.
-        const named = currentBgm.value
-        const { meta, buffer, source } = newBgm
-        if (meta && buffer && source && !named.buffer && named.meta?.hash === meta.hash) {
-            const picked: PickedBgm = {
-                filename: newBgm.filename ?? meta.filename,
-                buffer,
-                ...(newBgm.waveform ? { waveform: newBgm.waveform } : {}),
-                source,
-                meta,
+        if (picked) {
+            const old = currentBgm.value
+            if (!old.buffer && old.meta?.hash === picked.meta.hash) {
+                // Reattach the missing audio without a History step.
+                applyPick(picked, session.value.sessionId, bgmOperation)
+            } else if (
+                picked.buffer !== old.buffer ||
+                picked.waveform !== old.waveform ||
+                picked.filename !== old.filename
+            ) {
+                const bgm = { ...picked, offset: old.offset }
+                if (!pushState(bgmOperation(old, bgm), { ...liveState.value, bgm })) {
+                    releaseWaveform(picked.waveform)
+                    return
+                }
+                cacheBgm(bgm)
             }
-            applyPick(picked, session.value.sessionId, bgmOperation)
-            newBgm = { ...currentBgm.value, offset: newBgm.offset }
-        }
-        const old = currentBgm.value
-        if (
-            newBgm.buffer !== old.buffer ||
-            newBgm.waveform !== old.waveform ||
-            newBgm.offset !== old.offset ||
-            newBgm.filename !== old.filename
-        ) {
-            const operation = bgmOperation(old, newBgm)
-            if (!pushState(operation, { ...liveState.value, bgm: newBgm })) {
-                if (newBgm.waveform !== old.waveform) releaseWaveform(newBgm.waveform)
-                return
-            }
-            // Undo and Redo across this change land with its audio.
-            cacheBgm(newBgm)
         }
         if (currentBgm.value.buffer) void runCommand(timing, 'button')
     } finally {

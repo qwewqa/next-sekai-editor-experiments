@@ -6,6 +6,7 @@ import {
     type NativeOperationInput,
     type OwnerChange,
 } from '../history/operations'
+import type { Bgm } from '../state/bgm'
 import type { LevelInfo, LevelInfoTag, MediaRef } from '../state/levelInfo'
 
 export const initialLifeInput = (before: number, after: number) =>
@@ -14,28 +15,15 @@ export const initialLifeInput = (before: number, after: number) =>
 export const bgmOffsetInput = (before: number, after: number) =>
     ({ id: 'nse.header.set', data: { field: 'bgmOffset', before, after } }) as const
 
-export type BgmParts = { buffer?: unknown; waveform?: unknown; filename?: string; offset: number }
-
-export const bgmInput = (old: BgmParts, next: BgmParts): NativeOperationInput => {
-    if (
-        next.buffer === old.buffer &&
-        next.waveform === old.waveform &&
-        next.filename === old.filename
-    )
-        return bgmOffsetInput(old.offset, next.offset)
-    return {
-        id: 'nse.bgm.change',
-        data: {
-            file: {
-                before: old.filename === undefined ? null : captureName(old.filename),
-                after: next.filename === undefined ? null : captureName(next.filename),
-            },
-            ...(next.offset === old.offset
-                ? {}
-                : { offset: { before: old.offset, after: next.offset } }),
+export const bgmInput = (old: Bgm, next: Bgm): NativeOperationInput => ({
+    id: 'nse.bgm.change',
+    data: {
+        file: {
+            before: old.filename === undefined ? null : captureName(old.filename),
+            after: next.filename === undefined ? null : captureName(next.filename),
         },
-    }
-}
+    },
+})
 
 export type GroupEditKey = 'name' | 'forceNoteSpeed'
 export const groupEditInput = <K extends GroupEditKey>(

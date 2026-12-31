@@ -41,7 +41,7 @@ import {
 } from '../sceneState'
 import { isPreviewScrubbing } from '../player'
 import { entityVisibility, scopeLookup, showGroupNames, showStageNames } from '../scope'
-import { bgmOffsetDelta } from '../tools/offset'
+import { bgmOffsetDelta } from '../tools/offset/value'
 import { tool, tools } from '../tools'
 import { pasteGhostBase, pasteGhostInfos, pasteGhostState } from '../tools/paste'
 import { slideAddGhost } from '../tools/slide/addPreview'

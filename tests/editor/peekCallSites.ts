@@ -69,7 +69,7 @@ export const callSites: Record<string, { push: number; replace: number; gate: Ga
     'src/editor/tools/events/stage/transform/index.ts': { push: 1, replace: 3, gate: 'tool' },
     'src/editor/tools/generateSlideNotes/index.ts': { push: 1, replace: 2, gate: 'tool' },
     'src/editor/tools/note/index.ts': { push: 1, replace: 3, gate: 'tool' },
-    'src/editor/tools/offset/index.ts': { push: 1, replace: 0, gate: 'tool' },
+    'src/editor/tools/offset/value.ts': { push: 1, replace: 0, gate: 'tool' },
     'src/editor/tools/paste/index.ts': { push: 3, replace: 0, gate: 'tool' },
     'src/editor/tools/select.ts': { push: 1, replace: 5, gate: 'select' },
     'src/editor/tools/slide/index.ts': { push: 1, replace: 3, gate: 'tool' },

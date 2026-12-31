@@ -1,73 +1,48 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowReactive, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { isPeeking, liveState } from '../../../history'
 import { i18n } from '../../../i18n'
 import { showModal } from '../../../modals'
 import FileField from '../../../modals/form/FileField.vue'
 import FormModal from '../../../modals/form/FormModal.vue'
-import NumberField from '../../../modals/form/NumberField.vue'
 import LoadingModal from '../../../modals/LoadingModal.vue'
-import type { Bgm } from '../../../state/bgm'
 import { formatTime } from '../../../utils/format'
 import { inlineName } from '../../../utils/inlineName'
-import { releaseWaveform, type Waveform } from '../../../waveform'
+import { releaseWaveform } from '../../../waveform'
 import { bgmStatus } from '../../media/heldBgm'
 import { downloadBgm } from './downloadBgm'
 import type { PickedBgm } from '../../media/applyPick'
 import { loadPickedBgm } from './loadPicked'
 
 const props = defineProps<{
-    bgm: Bgm
     file?: File
 }>()
 
 const emit = defineEmits<{
-    close: [result?: Bgm]
+    close: [result?: { picked?: PickedBgm }]
 }>()
 
-// Drops float noise: 0.0041 s shows as 4.1 ms, not 4.1000000000000005.
-const shownOffset = Number((props.bgm.offset * 1000).toPrecision(15))
-
-const model = shallowReactive({
-    ...props.bgm,
-    offset: shownOffset,
-})
-
 let request: AbortController | undefined
-let ownedWaveform: Waveform | undefined
-// Whether a file was picked here: the dialog then shows that file, not the live BGM.
-const picked = ref(false)
-const hasChanges = () => picked.value || model.offset !== shownOffset
-
-// The live BGM may get its audio or its waveform while this is open (it is read back from storage
-// after a reload). The dialog takes them, so confirming does not drop them.
-watch(
-    () => liveState.value.bgm,
-    (live) => {
-        if (picked.value || !live.buffer || live.meta !== props.bgm.meta) return
-        if (model.buffer && model.buffer !== live.buffer) return
-        model.buffer = live.buffer
-        model.source = live.source
-        model.waveform = live.waveform
-    },
-)
+const picked = shallowRef<PickedBgm>()
+const model = computed(() => picked.value ?? liveState.value.bgm)
+const hasChanges = () => !!picked.value
 
 // Show "BGM not loaded" only after checking storage. The audio may still be decoding.
 const unheld = ref(false)
-if (props.bgm.meta && !props.bgm.buffer) {
-    const { hash, size } = props.bgm.meta
+if (liveState.value.bgm.meta && !liveState.value.bgm.buffer) {
+    const { hash, size } = liveState.value.bgm.meta
     void bgmStatus(hash, size).then((status) => {
         unheld.value = status === 'absent'
     })
 }
 const fileLabel = computed(() => {
-    const name = inlineName(model.meta?.filename ?? model.filename ?? '')
-    if (!unheld.value || model.buffer) return name || i18n.value.commands.bgm.modal.file
+    const name = inlineName(model.value.meta?.filename ?? model.value.filename ?? '')
+    if (!unheld.value || model.value.buffer) return name || i18n.value.commands.bgm.modal.file
     return name ? `${name} · ${i18n.value.save.bgmNotLoaded}` : i18n.value.save.bgmNotLoaded
 })
 const shownFile = computed(() =>
-    model.buffer
-        ? `${formatTime(model.buffer.duration)} · ${i18n.value.commands.previewAssets.choose}`
+    model.value.buffer
+        ? `${formatTime(model.value.buffer.duration)} · ${i18n.value.commands.previewAssets.choose}`
         : i18n.value.notice.chooseAudio,
 )
 
@@ -81,7 +56,7 @@ const onClose = () => {
 
 onBeforeUnmount(() => {
     request?.abort()
-    releaseWaveform(ownedWaveform)
+    releaseWaveform(picked.value?.waveform)
 })
 // It edits the live BGM, so a chart change or a peek closes it.
 watch([() => liveState.value.store, isPeeking], onClose, { flush: 'sync' })
@@ -106,14 +81,8 @@ const onSelect = (file: File) => {
                     () => current.signal.aborted || signal.aborted,
                     current.signal,
                 )
-                releaseWaveform(ownedWaveform)
-                ownedWaveform = loaded.waveform
-                model.filename = loaded.filename
-                model.buffer = loaded.buffer
-                model.waveform = loaded.waveform
-                model.source = loaded.source
-                model.meta = loaded.meta
-                picked.value = true
+                releaseWaveform(picked.value?.waveform)
+                picked.value = loaded
                 published = true
             } finally {
                 signal.removeEventListener('abort', cancel)
@@ -130,29 +99,15 @@ if (props.file) {
 
 const onSubmit = () => {
     request?.abort()
-    // Ownership passes to chart history only after the user confirms this BGM.
-    ownedWaveform = undefined
-    emit('close', {
-        // eslint-disable-next-line @typescript-eslint/no-misused-spread
-        ...model,
-        // An untouched offset stays exact; 4.1 / 1000 would be 0.0040999999999999995.
-        offset:
-            model.offset === shownOffset
-                ? props.bgm.offset
-                : Number((model.offset / 1000).toPrecision(15)),
-    })
+    const file = picked.value
+    picked.value = undefined
+    emit('close', { picked: file })
 }
 </script>
 
 <template>
     <FormModal :title="i18n.commands.bgm.title" :has-changes @close="onClose" @submit="onSubmit">
         <FileField :label="fileLabel" :value="shownFile" @select="onSelect" />
-        <NumberField
-            v-model="model.offset"
-            :label="i18n.commands.bgm.modal.offset"
-            :description="i18n.commands.bgm.modal.offsetDescription"
-            step="any"
-        />
         <template v-if="showDownload" #actions>
             <button
                 class="btn btn-secondary min-h-9 max-w-full min-w-24 rounded-full px-4 py-1 leading-tight text-balance"

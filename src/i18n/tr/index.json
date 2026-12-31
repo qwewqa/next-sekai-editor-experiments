@@ -27,8 +27,6 @@
       "changed": "Arka plan müziği değiştirildi",
       "modal": {
         "file": "Dosya",
-        "offset": "Zaman Kayması (ms)",
-        "offsetDescription": "Sesin başlangıcına göre ilk vuruşun zamanı. Pozitif değerler çizelgeyi geciktirir.",
         "loading": "Dosya yükleniyor…",
         "decoding": "Ses çözümleniyor…",
         "generating": "Dalga formu oluşturuluyor…",
@@ -243,7 +241,10 @@
     },
     "offset": {
       "title": "Zaman Kayması",
-      "switched": "Zaman Kayması aracına geçildi"
+      "switched": "Zaman Kayması aracına geçildi",
+      "enter": "Değer girmek için Zaman Kayması’nı tekrar seçin.",
+      "label": "Zaman Kayması (ms)",
+      "description": "Sesin başlangıcına göre ilk vuruşun zamanı. Pozitif değerler çizelgeyi geciktirir."
     },
     "open": {
       "title": "Aç…",
@@ -814,7 +815,8 @@
         "defaults": "Varsayılan özelliklerini göstermek için Kamera Olayı veya başka bir olay aracını tekrar seçin."
       },
       "offset": {
-        "drag": "Arka plan müziğinin zaman kaymasını değiştirmek için yukarı veya aşağı sürükleyin."
+        "drag": "Çizelgenin tamamını kaydırmak için yukarı veya aşağı sürükleyin.",
+        "enter": "Özellikler paneline bir değer girin. Panel gizliyse Zaman Kayması’nı tekrar seçin."
       }
     },
     "recentSessions": "Bu tarayıcıda tutulan kaydedilmemiş çalışmayı bulmak için Geçmiş › Son Oturumlar bölümünü açın.",
@@ -865,7 +867,7 @@
       "toggle": "Oynat, oynatmayı başlatır veya geçerli konumda durdurur."
     },
     "bgm": {
-      "load": "Müziği yükler ve zaman kaymasını ayarlar."
+      "load": "Müziği yükler ve Zamanlama Editörü’nü açar."
     },
     "previewAssets": {
       "browser": "Bu tarayıcıda açtığınız tüm çizelgeler için önizlemenin görünümünü ve sesini değiştirir."

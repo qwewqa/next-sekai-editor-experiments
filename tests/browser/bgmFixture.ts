@@ -38,3 +38,25 @@ export const confirmBgm = async (dialog: Locator) => {
     await timing.getByRole('button', { name: 'Close', exact: true }).click()
     await expect(timing).toHaveCount(0)
 }
+
+export const chooseOffset = (page: Page) =>
+    page.evaluate(async () => {
+        const { offset } = await import('/src/editor/commands/offset/index.ts')
+        offset.execute()
+    })
+
+export const offsetField = (page: Page) =>
+    page.locator('#properties-section-tool, [data-tool-dialog]').getByRole('spinbutton', {
+        name: 'Offset (ms)',
+        exact: true,
+    })
+
+export const setOffsetInDialog = async (page: Page, ms: string) => {
+    await chooseOffset(page)
+    await chooseOffset(page)
+    const field = offsetField(page)
+    await field.fill(ms)
+    await field.press('Enter')
+    await page.keyboard.press('Escape')
+    await expect(field).toHaveCount(0)
+}

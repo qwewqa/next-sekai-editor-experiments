@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { NativeOperation } from '../../src/history/operations'
 import type { Entity } from '../../src/state/entities'
-import { confirmBgm, disableAutoDetect, openBgmWithFile } from './bgmFixture'
+import { confirmBgm, disableAutoDetect, openBgmWithFile, setOffsetInDialog } from './bgmFixture'
 import { confirmKeyWhenReady, confirmWhenReady } from './confirmWhenReady'
 import { openEditor } from './editorFixture'
 import { wav } from './levelInfoFiles'
@@ -352,17 +352,16 @@ test('an Initial Life dialog keeps a chart edit made while it was open', async (
     ).toEqual({ life: 123, groups })
 })
 
-test('same-basename BGM picks remain file operations and compound changes preserve offsets', async ({
+test('same-basename BGM picks keep the offset and record only the file change', async ({
     page,
 }) => {
     await confirmBgm(await pickBgm(page, 5))
     const firstHash = await page.evaluate(
         () => window.editorTest.history.state.value.bgm.meta?.hash,
     )
+    await setOffsetInDialog(page, '123.456789012345')
     const second = await pickBgm(page, 7)
-    await second
-        .getByRole('spinbutton', { name: 'Offset (ms)', exact: true })
-        .fill('123.456789012345')
+    await expect(second.getByRole('spinbutton')).toHaveCount(0)
     await confirmBgm(second)
     const result = await page.evaluate(() => ({
         hash: window.editorTest.history.state.value.bgm.meta?.hash,
@@ -377,13 +376,13 @@ test('same-basename BGM picks remain file operations and compound changes preser
         id: 'nse.bgm.change',
         data: {
             file: { before: { text: 'same' }, after: { text: 'same' } },
-            offset: { before: 0, after: 0.123456789012345 },
         },
     })
+    expect(result.operations.at(-1)?.data).not.toHaveProperty('offset')
     await page.keyboard.press('m')
-    await page.getByRole('dialog').getByRole('spinbutton').press('Enter')
+    await page.getByRole('dialog').getByRole('button', { name: 'Confirm' }).click()
     await expect(page.getByRole('dialog', { name: 'Timing Editor' })).toBeVisible()
-    expect((await operations(page)).length).toBe(2)
+    expect(await operations(page)).toHaveLength(3)
 })
 
 test('stale BGM submits release only newly picked waveforms and keep history-owned images', async ({
@@ -434,10 +433,7 @@ test('stale BGM submits release only newly picked waveforms and keep history-own
     for (const url of pending) expect(result.revoked).toContain(url)
     for (const url of opening.images) expect(result.revoked).not.toContain(url)
     await page.keyboard.press('m')
-    await page
-        .getByRole('dialog')
-        .getByRole('spinbutton', { name: 'Offset (ms)', exact: true })
-        .fill('50')
+    await expect(page.getByRole('dialog', { name: 'BGM' })).toBeVisible()
     await page.evaluate(() => {
         const { addGroup } = window.managerModules.groups
         addGroup()
@@ -668,7 +664,7 @@ test('Force Note Speed clear is typed absence through the real properties field'
     expect(await operations(page)).toHaveLength(3)
 })
 
-test('Initial Life command and BGM dialog capture exact accepted before and after values', async ({
+test('Initial Life and the Offset tool capture exact accepted before and after values', async ({
     page,
 }) => {
     await page.evaluate(async () => {
@@ -683,9 +679,7 @@ test('Initial Life command and BGM dialog capture exact accepted before and afte
         data: { field: 'initialLife', before: 1000, after: 999 },
     })
     expect(await page.evaluate(() => window.editorTest.history.state.value.initialLife)).toBe(999)
-    await page.keyboard.press('m')
-    await dialog.getByRole('spinbutton', { name: 'Offset (ms)', exact: true }).fill('0.00000001')
-    await dialog.getByRole('button', { name: 'Confirm', exact: true }).click()
+    await setOffsetInDialog(page, '0.00000001')
     expect((await operations(page)).at(-1)).toMatchObject({
         id: 'nse.header.set',
         data: { field: 'bgmOffset', before: 0, after: 1e-11 },

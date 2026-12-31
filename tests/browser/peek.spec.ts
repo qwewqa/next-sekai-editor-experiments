@@ -1,7 +1,14 @@
 import { expect, test, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { pcm16Wav } from '../helpers/wav'
-import { confirmBgm, disableAutoDetect, openBgmWithFile } from './bgmFixture'
+import {
+    chooseOffset,
+    confirmBgm,
+    disableAutoDetect,
+    offsetField,
+    openBgmWithFile,
+    setOffsetInDialog,
+} from './bgmFixture'
 import { confirmWhenReady } from './confirmWhenReady'
 import { installCanvasCounters, installEditorFixture } from './editorFixture'
 import { panel as groupsPanel } from './managerGroups'
@@ -794,12 +801,6 @@ const steppedWav = (gain: number) => {
     })
 }
 
-const pickBgm = async (page: Page, buffer: Buffer, offsetMs: string) => {
-    const dialog = await openBgmWithFile(page, 'song.wav', buffer)
-    await dialog.getByRole('spinbutton', { name: 'Offset (ms)', exact: true }).fill(offsetMs)
-    await confirmBgm(dialog)
-}
-
 /** The chart pane below the peek bars, notices masked, once two shots in a row agree. */
 const chartShot = async (page: Page) => {
     const box = (await page.locator('canvas.editor-chart').boundingBox())!
@@ -826,11 +827,12 @@ test("a step's peek from before a BGM change draws the live waveform at the live
     page,
 }) => {
     await page.evaluate(() => (window.editorTest.settings.waveform = 'volume'))
-    await pickBgm(page, steppedWav(0.8), '0')
+    await confirmBgm(await openBgmWithFile(page, 'song.wav', steppedWav(0.8)))
     const earlier = await newestSeq(page)
-    await pickBgm(page, steppedWav(1), '400')
+    await confirmBgm(await openBgmWithFile(page, 'song.wav', steppedWav(1)))
+    await setOffsetInDialog(page, '400')
     const current = await newestSeq(page)
-    expect(current).toBe(earlier + 1)
+    expect(current).toBe(earlier + 2)
 
     // A step with the current BGM draws it at the step's offset, here the live one.
     await peek(page, current)
@@ -839,4 +841,18 @@ test("a step's peek from before a BGM change draws the live waveform at the live
     await peek(page, earlier)
     expect((await chartShot(page)).equals(live), 'the waveform moved').toBe(true)
     await leave(page)
+})
+
+test('an open Offset field is read-only while peeking', async ({ page }) => {
+    const first = await newestSeq(page)
+    await setOffsetInDialog(page, '95')
+    await chooseOffset(page)
+    const field = offsetField(page)
+    await expect(field).toHaveValue('95')
+    await peek(page, first)
+    await expect(field).toBeDisabled()
+    await expect(field).toHaveValue('0')
+    await leave(page)
+    await expect(field).toBeEnabled()
+    await expect(field).toHaveValue('95')
 })

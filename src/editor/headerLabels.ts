@@ -1,12 +1,12 @@
 import type { GroupObject } from '../chart/groups'
 import type { StageObject } from '../chart/stages'
 import { createHistoryOperation } from '../history/createHistoryOperation'
+import type { Bgm } from '../state/bgm'
 import {
     bgmInput,
     bgmOffsetInput,
     groupEditInput,
     stageEditInput,
-    type BgmParts,
     type GroupEditKey,
     type StageEditKey,
 } from './headerLabelText'
@@ -14,8 +14,7 @@ import {
 export const bgmOffsetOperation = (before: number, after: number) =>
     createHistoryOperation(bgmOffsetInput(before, after))
 
-export const bgmOperation = (old: BgmParts, next: BgmParts) =>
-    createHistoryOperation(bgmInput(old, next))
+export const bgmOperation = (old: Bgm, next: Bgm) => createHistoryOperation(bgmInput(old, next))
 
 export const groupEditOperation = <K extends GroupEditKey>(
     id: number,

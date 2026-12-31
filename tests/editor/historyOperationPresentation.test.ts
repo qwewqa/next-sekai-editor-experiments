@@ -911,6 +911,21 @@ test('BGM replacements remain visible when the file name is unchanged', () => {
     ])
 })
 
+test('older BGM changes show the offset in milliseconds alongside the file', () => {
+    const change = detail({
+        id: 'nse.bgm.change',
+        data: { file: fixture.bgm.data.file, offset: { before: 0.0041, after: -0.03725 } },
+    })
+    assert.equal(change.description, 'Changed BGM')
+    assert.deepEqual(change.rows[1], {
+        kind: 'change',
+        key: 'offset',
+        label: en.strings.commands.offset.label,
+        before: { text: '4.1' },
+        after: { text: '-37.25' },
+    })
+})
+
 test('recovery and Undo preserve the order and kind of each step', () => {
     const before = member(fixture.addNotes).description
     const head = member(fixture.restore, 'restore').description

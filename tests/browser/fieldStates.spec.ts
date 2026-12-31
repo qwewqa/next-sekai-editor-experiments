@@ -241,13 +241,12 @@ test('a form dialog stays open on an invalid number and changes nothing', async 
         page.evaluate(async () => {
             const { history, settings, view } = window.editorTest
             const { notification } = await import('/src/editor/notification.ts')
-            const { initialLife, bgm } = history.state.value
+            const { initialLife } = history.state.value
             return {
                 division: view.division,
                 maxLane: settings.maxLane,
                 customMaxLane: settings.customMaxLane,
                 initialLife,
-                offset: bgm.offset,
                 notice: notification.value.id,
                 canUndo: history.canUndo.value,
             }
@@ -263,7 +262,7 @@ test('a form dialog stays open on an invalid number and changes nothing', async 
         ['laneLimitCustom', 'Maximum Lane (±)', '-3'],
         ['properties', 'Initial Life', '-5'],
         ['properties', 'Initial Life', '1.5'],
-        ['bgm', 'Offset (ms)', ''],
+        ['properties', 'Initial Life', ''],
     ] as const) {
         for (const submit of ['click', 'Enter'] as const) {
             const context = `${command} ${value || 'blank'} ${submit}`
