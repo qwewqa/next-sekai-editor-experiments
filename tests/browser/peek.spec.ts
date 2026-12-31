@@ -4,6 +4,7 @@ import { pcm16Wav } from '../helpers/wav'
 import { confirmBgm, disableAutoDetect, openBgmWithFile } from './bgmFixture'
 import { confirmWhenReady } from './confirmWhenReady'
 import { installCanvasCounters, installEditorFixture } from './editorFixture'
+import { panel as groupsPanel } from './managerGroups'
 import { en } from './messages'
 
 // Peek and its gating: an entry's state shown read-only while writers keep the
@@ -516,7 +517,7 @@ test('the Groups panel is read-only while peeking: visibility works, editing is 
     await page.evaluate(() => {
         window.editorTest.settings.showGroups = true
     })
-    const panel = page.locator('#workspace-panel-groups')
+    const panel = groupsPanel(page)
     await expect(panel.locator('.manager-entry').first()).toBeVisible()
     await deleteAt(page, 3)
     await peek(page, first)
@@ -525,7 +526,7 @@ test('the Groups panel is read-only while peeking: visibility works, editing is 
             [...window.editorTest.history.liveState.value.groups.values()].map(({ name }) => name),
         )
     const before = await names()
-    const add = panel.locator('.manager-add').first()
+    const add = panel.locator('.manager-footer-floating .manager-add')
     await expect(add).toHaveAttribute('aria-disabled', 'true')
     await add.click({ force: true })
     await expect(notice(page)).toHaveText('Read-only while viewing history')
