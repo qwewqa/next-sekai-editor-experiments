@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.8.5 (2026-12-30)
+
 - Moved the offset field from BGM to the Offset tool. If the Properties panel is hidden, choose Offset again to enter a value.
 
 ## 0.8.4 (2026-12-30)
